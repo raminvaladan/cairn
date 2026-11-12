@@ -95,8 +95,9 @@ apply to it; that is why the config builds them from one table rather than stack
 ## 4. The session is an event log (brief §3.4): first-draft catalogue
 
 Every session is an append-only sequence of events in SQLite. An event is **written before the UI shows it**;
-everything on screen is a projection of the log. P3 builds the store, P5 writes most events; this catalogue is a
-draft that P3 turns into Zod schemas in `packages/protocol` and changes here when it does.
+everything on screen is a projection of the log. P3 built the store and turned this catalogue into the Zod schemas in
+`packages/protocol/src/events.ts` (`EventPayloads`, `EventEnvelope`, and the typed `StoredEvent`/`NewEvent`); P5 writes
+most events. Keep this table and those schemas in step.
 
 ### Envelope (every event)
 
@@ -157,9 +158,12 @@ is tens of rows, not thousands.
 
 ## 5. Local data (brief §3.5)
 
-SQLite, one file in the app's data directory, numbered migrations from the first table. The table list is in
-`PLAN.md` under P3; the driver is chosen there (`docs/STACK.md` §SQLite). Backups live outside SQLite in a
-content-addressed folder, `backups/<first two hex>/<sha256>`.
+SQLite, one file in the app's data directory, numbered migrations from the first table (`packages/db`: `migrate.ts`
+with a `user_version` cursor, `migrations.ts`). The driver is the built-in `node:sqlite` (D-P3-01); journaling is WAL
+with `synchronous=NORMAL` (D-P3-02). The append-only store is `event-store.ts`: a gap-free per-session `seq`, a
+per-row checksum over the canonical envelope, and `verifyIntegrity` (the kill-test detector). Secrets live only in the
+secure-storage service (`secrets.ts`), never in a table. Backups live outside SQLite in a content-addressed folder,
+`backups/<first two hex>/<sha256>`.
 
 ## 6. The shell as built (P1)
 

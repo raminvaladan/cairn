@@ -164,6 +164,33 @@ That floor is P3's call; P1 does not decide it.
 Choose `node:sqlite` if it passes 1–5 and is not experimental (no warning, no flag) on both runtimes; otherwise
 `better-sqlite3`. Record the measurements in this file and the decision in `docs/DECISIONS.md`.
 
+**P3 decision (2026-11-12): `node:sqlite`** (D-P3-01). It needs no native build and nothing in the installer, and
+`@types/node@22.20.5` already ships `sqlite.d.ts` (`DatabaseSync`, `StatementSync`, `SQLInputValue`/`SQLOutputValue`).
+P3 moves the CLI's declared floor to Node 24 (D-P3-07, `apps/cli` `engines.node >=24`), the same major as Electron
+45's Node, where `node:sqlite` is stable with no warning and no flag — the P1 probe already saw that in the packaged
+app (`3.53.4`, WAL). On this dev machine's Node 22.23.1 the module works but prints `ExperimentalWarning` (P1.4), so
+the proof scripts run with `--disable-warning=ExperimentalWarning`; `pnpm test` still shows it (honest), and it does
+not change any exit code. `better-sqlite3` was not installed.
+
+**Measurements** (this laptop, on mains, CPU load 23 %, other builds running; `pnpm test:perf`, 10,000 events):
+
+| Setting | append, one per transaction | append, one transaction | read 5,000 | verifyIntegrity 10,000 |
+|---|---|---|---|---|
+| `synchronous=NORMAL` (default, D-P3-02) | **3,351 ms (2,984/s)** | 288 ms (34,736/s) | 28.8 ms | 136 ms |
+| `synchronous=FULL` | 51,308 ms (195/s) | 344 ms (29,076/s) | 28.9 ms | 158 ms |
+
+The event store appends one event per transaction (an event is written before the UI shows it, §3.4), so FULL's
+per-commit fsync — ~5 ms each here — is the hot-path cost, 15× NORMAL. WAL with NORMAL never corrupts and never
+writes a torn event on a crash or a power cut (it can only lose the last in-flight transaction on a hard power loss,
+which the resumable log tolerates), so it is the default; `synchronous: "full"` is available per database.
+
+**Kill test (the §3.4/§7.5 proof, `pnpm test:kill`):** each cycle spawns a writer, SIGKILLs it mid-write, reopens
+and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every checksum valid. **NORMAL 25/25**
+(136–1,555 events committed before the kill) and **FULL 10/10** (6–65) — no corruption, no torn event.
+
+**Both runtimes (test 3):** the store runs under plain Node 22.23.1 here (dev and the proof scripts); under Electron
+45's Node 24.22.2 `node:sqlite` is proven by P1's packaged probe, and P5 exercises `@cairn/db` inside the core there.
+
 ## Licences
 
 - Every direct dependency above is MIT, Apache-2.0, ISC or OFL-1.1 (fonts). **None is GPL, AGPL or source-available.**

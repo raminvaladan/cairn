@@ -14,7 +14,9 @@
     "test": "vitest run",
     "build": "pnpm -r --if-present run build",
     "package": "pnpm build && pnpm --filter @cairn/desktop run package",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:kill": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/kill-proof.mjs",
+    "test:perf": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/perf.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

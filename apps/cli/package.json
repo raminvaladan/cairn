@@ -5,6 +5,9 @@
   "description": "cairn headless runner: one task, one session, exit code.",
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "dependencies": {
     "@cairn/core": "workspace:*"
   },

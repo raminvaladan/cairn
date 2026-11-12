@@ -263,3 +263,63 @@ build, 1280 × 820 window, private bytes after 60 s: renderer 131.2 MiB, main 73
 collected at idle (not yet proved with a heap snapshot), and the larger window and the frame's layers account for part
 of the rest. The budget stays as P1 set it; P7, which renders real transcripts, profiles the renderer with a heap
 snapshot and either brings it under or proposes a new number with the reason.
+
+## P3 — Data (2026-11-12)
+
+**D-P3-01. SQLite driver: the runtime's built-in `node:sqlite`.** Decided by the STACK §SQLite tests, not by reading
+docs. It needs no native build and adds nothing to the installer (`better-sqlite3` would need `@electron/rebuild`
+against Electron's ABI, asar-unpacking, and a per-platform binary), `@types/node@22.20.5` already ships its types, and
+P1 proved it stable with WAL in the packaged app. The one snag — it is experimental (a warning, never a flag) on this
+machine's Node 22.23.1 — is resolved by D-P3-07. `node:sqlite` exposes `DatabaseSync`/`StatementSync` with
+`run`/`get`/`all`, `exec`, `PRAGMA user_version` and `PRAGMA integrity_check`, which is everything the data layer uses.
+
+**D-P3-02. WAL with `synchronous=NORMAL` by default.** SQLite's recommended WAL setting: it never corrupts and never
+writes a torn event on a crash or a power cut, losing at most the last in-flight transaction on a hard power loss,
+which the resumable event log tolerates. The event store writes one event per transaction (an event is written before
+the UI shows it, §3.4), so FULL's fsync-per-commit is the hot path and measured ~15× slower here (195 vs 2,984
+appends/s, docs/STACK.md). `synchronous: "full"` is an `OpenOptions` flag for a caller that wants that last
+transaction durable too. The kill proof passes under both (`pnpm test:kill`: NORMAL 25/25, FULL 10/10).
+
+**D-P3-03. The event catalogue is Zod in `packages/protocol`, validated in two steps.** The P0 draft catalogue
+(ARCHITECTURE §4) becomes `packages/protocol/src/events.ts`: an `EventPayloads` map (type → payload schema), the
+`EventEnvelope`, and typed `StoredEvent`/`NewEvent` built from the map. Validation is two-step — envelope first
+(`payload` left `unknown`), then the payload for its `type` (`parseStoredEvent`) — because `z.discriminatedUnion`
+needs a literal tuple, which a 33-member catalogue built from a map cannot give at the type level; the two-step parse
+is as strict and keeps the schemas generated from one source. Schemas live in protocol (not db) so the renderer can
+hold event types without a Node dependency.
+
+**D-P3-04. JSONL export is the lossless event stream; the chat projection is separate and lossy.** The session is its
+event log, so `exportSessionEventsJsonl` writes one `StoredEvent` per line and `importSessionEventsJsonl` reads them
+back verbatim (ids, sequence and checksums preserved, each checksum re-verified on import); export → import → export
+is byte-identical, which is the round-trip the brief asks for. `exportSessionChatJsonl` is the human- and
+training-facing projection to chat messages (deltas coalesced, mechanics dropped); it is explicitly lossy and is not
+the round-trip format. Import recreates a placeholder `sessions` row from `session.created` so the foreign key holds.
+
+**D-P3-05. The secure-storage service takes an injected `Encryptor`; the `secrets` table holds only ciphertext.**
+`packages/db` never imports Electron (§3.1), so the production encryptor — Electron `safeStorage` (OS keychain /
+Windows DPAPI) — is injected by main in a later phase. P3 ships `createKeyfileEncryptor` (AES-256-GCM, key in a
+`0o600` file) as the headless/CLI fallback, honest that its protection is only the file's permissions, not a keychain.
+Provider keys never enter a table: `provider_accounts.secret_ref` is a name into this service, and a defence-in-depth
+guard (`assertNoSecret`) refuses a secret-shaped value written to `provider_accounts` or `models`. The proof plants a
+marker key, stores it, and finds its plaintext in no table.
+
+**D-P3-06. Backups are content-addressed at `backups/<first two hex>/<sha256>`, outside SQLite.** As ARCHITECTURE §5
+says. `BackupStore.put` writes to a temp file then renames (atomic, so a crash never leaves a wrongly-named blob) and
+de-duplicates by hash; the `backups` table records only metadata (path, hash, bytes, existed). The project's working
+files are never stored in the database (§3.5). Backup-on-write and rewind are wired in P6.
+
+**D-P3-07. The CLI's declared Node floor moves to 24.** `apps/cli` `engines.node` is `>=24.0.0`, the same major as
+Electron 45's Node, where `node:sqlite` is stable with no warning (the STACK §SQLite condition for choosing it). The
+dev and build toolchain still runs on this machine's Node 22.23.1 (the root `engines.node` stays `>=22.12.0`); there
+`node:sqlite` works with an experimental warning, suppressed in the proof scripts with
+`--disable-warning=ExperimentalWarning`. pnpm does not enforce engines (no `engine-strict`), so install is unaffected.
+
+**D-P3-08. ULID is Cairn's own, no dependency.** A page of code (`ulid.ts`): 48-bit time in the leading 10 Crockford
+base32 characters, 80 bits of randomness in the last 16, monotonic within a millisecond so event ids sort the same
+way `seq` does. Owning it keeps the one ordering property the event log leans on under test; clock and randomness are
+injectable, so the generator is deterministic in tests.
+
+**D-P3-09. Repositories cover every §3.5 table, with the create/read methods the next phases need first.** One
+repository per domain table (`event-store.ts` owns `events`), rows mapped to camelCase domain objects so no caller
+touches a column name. Each ships create and read now, plus the few mutators clearly needed (session result, check
+finish, lesson rate, tool-call status); more queries are added by the phase that needs them, not speculatively here.

@@ -1,0 +1,225 @@
+/**
+ * Numbered migrations (brief §3.5). Every table is created by a migration; the runner ({@link ./migrate}) applies
+ * them in order and records each. Migration 1 creates every table of §3.5 (plus `secrets`, the only place a key's
+ * ciphertext is kept); later migrations are additive. Never edit a shipped migration — add the next number.
+ */
+import type { CairnDatabase } from "./sqlite.js";
+
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  up(db: CairnDatabase): void;
+}
+
+/** Migration 1: every table of brief §3.5, from an empty file. */
+const initial: Migration = {
+  version: 1,
+  name: "initial schema",
+  up(db) {
+    db.exec(`
+      CREATE TABLE environments (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        runs_in     TEXT NOT NULL DEFAULT 'local',
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+
+      CREATE TABLE environment_folders (
+        id              TEXT PRIMARY KEY,
+        environment_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        path            TEXT NOT NULL,
+        worktree        INTEGER NOT NULL DEFAULT 0,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_environment_folders_env ON environment_folders(environment_id);
+
+      CREATE TABLE sessions (
+        id                 TEXT PRIMARY KEY,
+        environment_id     TEXT REFERENCES environments(id) ON DELETE SET NULL,
+        parent_session_id  TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        title              TEXT NOT NULL,
+        brief              TEXT,
+        result             TEXT,
+        mode               TEXT NOT NULL,
+        model_id           TEXT NOT NULL,
+        created_at         TEXT NOT NULL,
+        updated_at         TEXT NOT NULL
+      );
+      CREATE INDEX idx_sessions_parent ON sessions(parent_session_id);
+
+      CREATE TABLE events (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        seq         INTEGER NOT NULL,
+        type        TEXT NOT NULL,
+        v           INTEGER NOT NULL,
+        ts          TEXT NOT NULL,
+        turn_id     TEXT,
+        step_id     TEXT,
+        parent_id   TEXT,
+        payload     TEXT NOT NULL,
+        checksum    TEXT NOT NULL,
+        UNIQUE(session_id, seq)
+      );
+      CREATE INDEX idx_events_session_seq ON events(session_id, seq);
+
+      CREATE TABLE tool_calls (
+        id             TEXT PRIMARY KEY,
+        session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        call_id        TEXT NOT NULL,
+        tool           TEXT NOT NULL,
+        status         TEXT NOT NULL,
+        model_id       TEXT,
+        requested_seq  INTEGER,
+        result_seq     INTEGER,
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT NOT NULL,
+        UNIQUE(session_id, call_id)
+      );
+
+      CREATE TABLE backups (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        path        TEXT NOT NULL,
+        hash        TEXT NOT NULL,
+        bytes       INTEGER NOT NULL,
+        existed     INTEGER NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+      CREATE INDEX idx_backups_hash ON backups(hash);
+
+      CREATE TABLE checks (
+        id           TEXT PRIMARY KEY,
+        session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        kind         TEXT NOT NULL,
+        command      TEXT NOT NULL,
+        ok           INTEGER,
+        exit_code    INTEGER,
+        passed       INTEGER,
+        failed       INTEGER,
+        skipped      INTEGER,
+        duration_ms  INTEGER,
+        output_ref   TEXT,
+        created_at   TEXT NOT NULL
+      );
+      CREATE INDEX idx_checks_session ON checks(session_id);
+
+      CREATE TABLE proofs (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        card        TEXT NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+
+      CREATE TABLE task_lists (
+        id              TEXT PRIMARY KEY,
+        session_id      TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        items           TEXT NOT NULL,
+        in_progress_id  TEXT,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_task_lists_session ON task_lists(session_id);
+
+      CREATE TABLE provider_accounts (
+        id          TEXT PRIMARY KEY,
+        provider    TEXT NOT NULL,
+        label       TEXT NOT NULL,
+        base_url    TEXT,
+        secret_ref  TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+
+      CREATE TABLE models (
+        id                   TEXT PRIMARY KEY,
+        provider_account_id  TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+        model_key            TEXT NOT NULL,
+        display_name         TEXT NOT NULL,
+        passport             TEXT NOT NULL,
+        created_at           TEXT NOT NULL,
+        updated_at           TEXT NOT NULL,
+        UNIQUE(provider_account_id, model_key)
+      );
+
+      CREATE TABLE usage (
+        id             TEXT PRIMARY KEY,
+        session_id     TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        request_id     TEXT NOT NULL,
+        model_id       TEXT NOT NULL,
+        tokens_in      INTEGER NOT NULL,
+        tokens_out     INTEGER NOT NULL,
+        tokens_cached  INTEGER NOT NULL,
+        cost           REAL NOT NULL,
+        currency       TEXT NOT NULL,
+        estimated      INTEGER NOT NULL,
+        created_at     TEXT NOT NULL
+      );
+      CREATE INDEX idx_usage_session ON usage(session_id);
+      CREATE INDEX idx_usage_model ON usage(model_id);
+
+      CREATE TABLE lessons_applied (
+        id             TEXT PRIMARY KEY,
+        session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        lesson_number  TEXT NOT NULL,
+        step_id        TEXT,
+        trigger        TEXT NOT NULL,
+        helped         INTEGER,
+        created_at     TEXT NOT NULL
+      );
+      CREATE INDEX idx_lessons_applied_session ON lessons_applied(session_id);
+
+      CREATE TABLE ratings (
+        id           TEXT PRIMARY KEY,
+        session_id   TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+        target_type  TEXT NOT NULL,
+        target_id    TEXT NOT NULL,
+        rating       INTEGER NOT NULL,
+        note         TEXT,
+        created_at   TEXT NOT NULL
+      );
+
+      CREATE TABLE permission_rules (
+        id              TEXT PRIMARY KEY,
+        environment_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        tool            TEXT NOT NULL,
+        pattern         TEXT NOT NULL,
+        decision        TEXT NOT NULL,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_permission_rules_env ON permission_rules(environment_id);
+
+      CREATE TABLE settings (
+        key         TEXT PRIMARY KEY,
+        value       TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+
+      CREATE TABLE secrets (
+        name        TEXT PRIMARY KEY,
+        ciphertext  BLOB NOT NULL,
+        algo        TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+    `);
+  },
+};
+
+/** Migration 2: lookup indexes that P4–P8 lean on. Additive; proves a step-by-step migration from version 1. */
+const lookupIndexes: Migration = {
+  version: 2,
+  name: "lookup indexes",
+  up(db) {
+    db.exec(`
+      CREATE INDEX idx_events_type ON events(type);
+      CREATE INDEX idx_tool_calls_session ON tool_calls(session_id);
+      CREATE INDEX idx_proofs_session ON proofs(session_id);
+      CREATE INDEX idx_ratings_target ON ratings(target_type, target_id);
+      CREATE INDEX idx_sessions_env ON sessions(environment_id);
+    `);
+  },
+};
+
+/** Every migration, in order. The highest `version` is the current schema. */
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes];

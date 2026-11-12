@@ -274,3 +274,18 @@ anything is published.
     return node;
   }
   ```
+
+## P3.1 — node:sqlite `synchronous=FULL` fsyncs every commit: one-event-per-transaction appends run ~15× slower than NORMAL
+- kind: newer
+- rule: If an append-per-event SQLite store on `node:sqlite` is slow, check `PRAGMA synchronous`: FULL fsyncs on every commit; WAL+NORMAL is crash- and torn-write-safe and ~15× faster for one-row transactions.
+- applies_to: other: node:sqlite (Node's built-in SQLite), SQLite WAL mode
+- packages: node:sqlite on Node 22.23.1 and Electron 45's Node 24.22.2
+- assumed: FULL and NORMAL differ only in power-loss durability, not in throughput.
+- happened: 10,000 appends, one event per transaction — FULL 51,308 ms (195/s), NORMAL 3,351 ms (2,984/s). In one transaction the two are equal (FULL 344 ms, NORMAL 288 ms). Read of 5,000 events ~29 ms either way.
+- why: FULL calls fsync on the WAL at every commit (~5 ms/commit on this laptop's disk); NORMAL defers it. WAL keeps NORMAL crash-safe — no corruption, no torn write — losing at most the last transaction on a hard power loss, which a resumable event log tolerates.
+- fix: default the event store to WAL + `synchronous=NORMAL`; expose `synchronous: "full"` per database for callers that want the last transaction durable too.
+- check: `pnpm test:perf` prints both levels; `pnpm test:kill` reopens after a mid-write SIGKILL and finds `PRAGMA integrity_check` ok, the log gap-free and every checksum valid — 25/25 at NORMAL, 10/10 at FULL.
+- evidence: docs/STACK.md §SQLite measurements table; kill-proof output in docs/PROGRESS.md P3.
+- snippet: |
+  PRAGMA journal_mode = WAL;
+  PRAGMA synchronous  = NORMAL;  -- not FULL, for one-event-per-transaction appends

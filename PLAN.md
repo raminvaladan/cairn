@@ -58,33 +58,33 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P3 — Data
 
-- [ ] SQLite driver chosen by the STACK §SQLite tests; decision recorded
-- [ ] Numbered migrations from the first table
-- [ ] Table: environments (with `runs_in`)
-- [ ] Table: environment folders (with worktree flag)
-- [ ] Table: sessions (with `parent_session_id`, `brief`, `result`)
-- [ ] Table: events (append-only, `(session_id, seq)` unique)
-- [ ] Table: tool calls
-- [ ] Table: backups
-- [ ] Table: checks and proofs
-- [ ] Table: task lists
-- [ ] Table: models and provider accounts (no secrets)
-- [ ] Table: usage (tokens in, out, cached, cost, model, per request)
-- [ ] Table: lessons applied (lesson, session, step, helped)
-- [ ] Table: ratings
-- [ ] Table: permission rules
-- [ ] Table: settings
-- [ ] Each model-written message records its model
-- [ ] Append-only event store with ordering and integrity guarantees
-- [ ] Repositories
-- [ ] Secure-storage service for secrets
-- [ ] Settings service
-- [ ] JSONL export (one command)
-- [ ] Content-addressed backup store
-- [ ] Proof: migration from an empty file and from each earlier migration
-- [ ] Proof: kill at a random point during 10,000 event writes, repeated: no corrupt database, no torn event
-- [ ] Proof: export round-trips
-- [ ] Proof: no secret can be written to a table
+- [x] SQLite driver chosen by the STACK §SQLite tests; decision recorded (`node:sqlite`, D-P3-01; measurements in STACK §SQLite)
+- [x] Numbered migrations from the first table (`migrate.ts`, `migrations.ts`; `user_version` cursor + `_migrations` log)
+- [x] Table: environments (with `runs_in`)
+- [x] Table: environment folders (with worktree flag)
+- [x] Table: sessions (with `parent_session_id`, `brief`, `result`)
+- [x] Table: events (append-only, `(session_id, seq)` unique)
+- [x] Table: tool calls
+- [x] Table: backups
+- [x] Table: checks and proofs (`checks` and `proofs`)
+- [x] Table: task lists
+- [x] Table: models and provider accounts (no secrets)
+- [x] Table: usage (tokens in, out, cached, cost, model, per request)
+- [x] Table: lessons applied (lesson, session, step, helped)
+- [x] Table: ratings
+- [x] Table: permission rules
+- [x] Table: settings
+- [x] Each model-written message records its model (`modelId` in `message.model.*`, `thinking.delta`, `usage.recorded` payloads)
+- [x] Append-only event store with ordering and integrity guarantees (`event-store.ts`: gap-free `seq`, per-row checksum, `verifyIntegrity`)
+- [x] Repositories (`repositories.ts`, one per domain table; `event-store.ts` owns `events`)
+- [x] Secure-storage service for secrets (`secrets.ts`: `Encryptor` port, keyfile AES-256-GCM fallback; `safeStorage` injected by main in a later phase)
+- [x] Settings service (`settings.ts`)
+- [x] JSONL export (one command) (`export.ts`: lossless event JSONL + import; chat projection)
+- [x] Content-addressed backup store (`backups.ts`: `backups/<first two hex>/<sha256>`, atomic writes, dedup)
+- [x] Proof: migration from an empty file and from each earlier migration (`store.test.ts` "migrations": schema from v1→v2 equals from empty)
+- [x] Proof: kill at a random point during 10,000 event writes, repeated: no corrupt database, no torn event (`pnpm test:kill`; NORMAL 25/25, FULL 10/10)
+- [x] Proof: export round-trips (`store.test.ts` "JSONL export / import": export → import → export byte-identical)
+- [x] Proof: no secret can be written to a table (`services.test.ts` plants a marker key, finds it in no table; repo guard refuses secret-shaped values)
 
 ## P4 — Providers
 

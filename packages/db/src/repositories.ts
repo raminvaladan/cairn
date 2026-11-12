@@ -1,0 +1,837 @@
+/**
+ * Repositories (brief §3.5): typed create/read access to the domain tables. The event store ({@link ./event-store})
+ * owns `events`; these own the rest. Rows are mapped to camelCase domain objects so callers never touch SQL column
+ * names. `provider_accounts` and `models` have no column for a secret; writes to them pass through
+ * {@link assertNoSecret} so a key cannot be slipped into a table by mistake (brief §5.8).
+ *
+ * Each repository offers the create and read methods the later phases need first; more queries are added by the
+ * phase that needs them, not speculatively here.
+ */
+import { assertNoSecret } from "./guard.js";
+import type { CairnDatabase, Row } from "./sqlite.js";
+import { ulid as defaultUlid } from "./ulid.js";
+
+const bit = (b: boolean): number => (b ? 1 : 0);
+const bool = (n: unknown): boolean => Number(n) !== 0;
+const str = (v: unknown): string => v as string;
+const nstr = (v: unknown): string | null => (v == null ? null : (v as string));
+const num = (v: unknown): number => Number(v);
+const nnum = (v: unknown): number | null => (v == null ? null : Number(v));
+
+interface Ctx {
+  db: CairnDatabase;
+  ulid: () => string;
+  now: () => string;
+}
+
+// ─── Environments and folders ──────────────────────────────────────────────────────────────────────────────────
+
+export interface Environment {
+  id: string;
+  name: string;
+  runsIn: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnvironmentFolder {
+  id: string;
+  environmentId: string;
+  path: string;
+  worktree: boolean;
+  createdAt: string;
+}
+
+class EnvironmentsRepo {
+  constructor(private readonly c: Ctx) {}
+
+  create(input: { name: string; runsIn?: string }): Environment {
+    const id = this.c.ulid();
+    const now = this.c.now();
+    const runsIn = input.runsIn ?? "local";
+    this.c.db.run(
+      "INSERT INTO environments (id, name, runs_in, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      input.name,
+      runsIn,
+      now,
+      now,
+    );
+    return { id, name: input.name, runsIn, createdAt: now, updatedAt: now };
+  }
+
+  get(id: string): Environment | undefined {
+    const row = this.c.db.get<Row>("SELECT * FROM environments WHERE id = ?", id);
+    return row && mapEnvironment(row);
+  }
+
+  list(): Environment[] {
+    return this.c.db.all<Row>("SELECT * FROM environments ORDER BY created_at ASC").map(mapEnvironment);
+  }
+
+  addFolder(input: { environmentId: string; path: string; worktree?: boolean }): EnvironmentFolder {
+    const id = this.c.ulid();
+    const now = this.c.now();
+    const worktree = input.worktree ?? false;
+    this.c.db.run(
+      "INSERT INTO environment_folders (id, environment_id, path, worktree, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      input.environmentId,
+      input.path,
+      bit(worktree),
+      now,
+    );
+    return { id, environmentId: input.environmentId, path: input.path, worktree, createdAt: now };
+  }
+
+  folders(environmentId: string): EnvironmentFolder[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM environment_folders WHERE environment_id = ? ORDER BY created_at ASC", environmentId)
+      .map(mapFolder);
+  }
+}
+
+const mapEnvironment = (r: Row): Environment => ({
+  id: str(r["id"]),
+  name: str(r["name"]),
+  runsIn: str(r["runs_in"]),
+  createdAt: str(r["created_at"]),
+  updatedAt: str(r["updated_at"]),
+});
+
+const mapFolder = (r: Row): EnvironmentFolder => ({
+  id: str(r["id"]),
+  environmentId: str(r["environment_id"]),
+  path: str(r["path"]),
+  worktree: bool(r["worktree"]),
+  createdAt: str(r["created_at"]),
+});
+
+// ─── Sessions ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface Session {
+  id: string;
+  environmentId: string | null;
+  parentSessionId: string | null;
+  title: string;
+  brief: string | null;
+  result: string | null;
+  mode: string;
+  modelId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+class SessionsRepo {
+  constructor(private readonly c: Ctx) {}
+
+  create(input: {
+    title: string;
+    mode: string;
+    modelId: string;
+    environmentId?: string | null;
+    parentSessionId?: string | null;
+    brief?: string | null;
+  }): Session {
+    const id = this.c.ulid();
+    const now = this.c.now();
+    const row: Session = {
+      id,
+      environmentId: input.environmentId ?? null,
+      parentSessionId: input.parentSessionId ?? null,
+      title: input.title,
+      brief: input.brief ?? null,
+      result: null,
+      mode: input.mode,
+      modelId: input.modelId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.c.db.run(
+      `INSERT INTO sessions (id, environment_id, parent_session_id, title, brief, result, mode, model_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id,
+      row.environmentId,
+      row.parentSessionId,
+      row.title,
+      row.brief,
+      row.result,
+      row.mode,
+      row.modelId,
+      row.createdAt,
+      row.updatedAt,
+    );
+    return row;
+  }
+
+  get(id: string): Session | undefined {
+    const row = this.c.db.get<Row>("SELECT * FROM sessions WHERE id = ?", id);
+    return row && mapSession(row);
+  }
+
+  /** Children of a session (orchestration, brief §3.5). */
+  children(parentSessionId: string): Session[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM sessions WHERE parent_session_id = ? ORDER BY created_at ASC", parentSessionId)
+      .map(mapSession);
+  }
+
+  list(): Session[] {
+    return this.c.db.all<Row>("SELECT * FROM sessions ORDER BY created_at DESC").map(mapSession);
+  }
+
+  /** Update mutable fields (title, result, brief). Touches `updated_at`. */
+  update(id: string, patch: { title?: string; result?: string | null; brief?: string | null }): void {
+    const sets: string[] = [];
+    const params: (string | null)[] = [];
+    if (patch.title !== undefined) {
+      sets.push("title = ?");
+      params.push(patch.title);
+    }
+    if (patch.result !== undefined) {
+      sets.push("result = ?");
+      params.push(patch.result);
+    }
+    if (patch.brief !== undefined) {
+      sets.push("brief = ?");
+      params.push(patch.brief);
+    }
+    if (sets.length === 0) return;
+    sets.push("updated_at = ?");
+    params.push(this.c.now());
+    params.push(id);
+    this.c.db.run(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`, ...params);
+  }
+}
+
+const mapSession = (r: Row): Session => ({
+  id: str(r["id"]),
+  environmentId: nstr(r["environment_id"]),
+  parentSessionId: nstr(r["parent_session_id"]),
+  title: str(r["title"]),
+  brief: nstr(r["brief"]),
+  result: nstr(r["result"]),
+  mode: str(r["mode"]),
+  modelId: str(r["model_id"]),
+  createdAt: str(r["created_at"]),
+  updatedAt: str(r["updated_at"]),
+});
+
+// ─── Providers and models (no secrets) ─────────────────────────────────────────────────────────────────────────
+
+export interface ProviderAccount {
+  id: string;
+  provider: string;
+  label: string;
+  baseUrl: string | null;
+  secretRef: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Model {
+  id: string;
+  providerAccountId: string;
+  modelKey: string;
+  displayName: string;
+  passport: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+
+class ProvidersRepo {
+  constructor(private readonly c: Ctx) {}
+
+  createAccount(input: {
+    provider: string;
+    label: string;
+    baseUrl?: string | null;
+    secretRef?: string | null;
+  }): ProviderAccount {
+    // No column here is for a secret; refuse a value shaped like one, and `secretRef` is a name, not a key.
+    assertNoSecret("provider_accounts", { ...input, secretRef: undefined });
+    const id = this.c.ulid();
+    const now = this.c.now();
+    const row: ProviderAccount = {
+      id,
+      provider: input.provider,
+      label: input.label,
+      baseUrl: input.baseUrl ?? null,
+      secretRef: input.secretRef ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.c.db.run(
+      "INSERT INTO provider_accounts (id, provider, label, base_url, secret_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      row.provider,
+      row.label,
+      row.baseUrl,
+      row.secretRef,
+      row.createdAt,
+      row.updatedAt,
+    );
+    return row;
+  }
+
+  accounts(): ProviderAccount[] {
+    return this.c.db.all<Row>("SELECT * FROM provider_accounts ORDER BY created_at ASC").map(mapAccount);
+  }
+
+  getAccount(id: string): ProviderAccount | undefined {
+    const row = this.c.db.get<Row>("SELECT * FROM provider_accounts WHERE id = ?", id);
+    return row && mapAccount(row);
+  }
+
+  addModel(input: {
+    providerAccountId: string;
+    modelKey: string;
+    displayName: string;
+    passport: unknown;
+  }): Model {
+    assertNoSecret("models", input.passport);
+    const id = this.c.ulid();
+    const now = this.c.now();
+    this.c.db.run(
+      "INSERT INTO models (id, provider_account_id, model_key, display_name, passport, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      id,
+      input.providerAccountId,
+      input.modelKey,
+      input.displayName,
+      JSON.stringify(input.passport),
+      now,
+      now,
+    );
+    return { id, ...input, createdAt: now, updatedAt: now };
+  }
+
+  models(providerAccountId: string): Model[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM models WHERE provider_account_id = ? ORDER BY display_name ASC", providerAccountId)
+      .map(mapModel);
+  }
+}
+
+const mapAccount = (r: Row): ProviderAccount => ({
+  id: str(r["id"]),
+  provider: str(r["provider"]),
+  label: str(r["label"]),
+  baseUrl: nstr(r["base_url"]),
+  secretRef: nstr(r["secret_ref"]),
+  createdAt: str(r["created_at"]),
+  updatedAt: str(r["updated_at"]),
+});
+
+const mapModel = (r: Row): Model => ({
+  id: str(r["id"]),
+  providerAccountId: str(r["provider_account_id"]),
+  modelKey: str(r["model_key"]),
+  displayName: str(r["display_name"]),
+  passport: JSON.parse(str(r["passport"])) as unknown,
+  createdAt: str(r["created_at"]),
+  updatedAt: str(r["updated_at"]),
+});
+
+// ─── Usage (brief §4.4) ────────────────────────────────────────────────────────────────────────────────────────
+
+export interface UsageRecord {
+  id: string;
+  sessionId: string | null;
+  requestId: string;
+  modelId: string;
+  tokensIn: number;
+  tokensOut: number;
+  tokensCached: number;
+  cost: number;
+  currency: string;
+  estimated: boolean;
+  createdAt: string;
+}
+
+class UsageRepo {
+  constructor(private readonly c: Ctx) {}
+
+  record(input: Omit<UsageRecord, "id" | "createdAt">): UsageRecord {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    this.c.db.run(
+      `INSERT INTO usage (id, session_id, request_id, model_id, tokens_in, tokens_out, tokens_cached, cost, currency, estimated, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      input.sessionId,
+      input.requestId,
+      input.modelId,
+      input.tokensIn,
+      input.tokensOut,
+      input.tokensCached,
+      input.cost,
+      input.currency,
+      bit(input.estimated),
+      createdAt,
+    );
+    return { id, createdAt, ...input };
+  }
+
+  bySession(sessionId: string): UsageRecord[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM usage WHERE session_id = ? ORDER BY created_at ASC", sessionId)
+      .map(mapUsage);
+  }
+
+  /** Total cost and tokens for a session. */
+  sessionTotals(sessionId: string): { cost: number; tokensIn: number; tokensOut: number; tokensCached: number } {
+    const r = this.c.db.get<Row>(
+      `SELECT COALESCE(SUM(cost),0) AS cost, COALESCE(SUM(tokens_in),0) AS ti,
+              COALESCE(SUM(tokens_out),0) AS to2, COALESCE(SUM(tokens_cached),0) AS tc
+       FROM usage WHERE session_id = ?`,
+      sessionId,
+    );
+    return { cost: num(r?.["cost"]), tokensIn: num(r?.["ti"]), tokensOut: num(r?.["to2"]), tokensCached: num(r?.["tc"]) };
+  }
+}
+
+const mapUsage = (r: Row): UsageRecord => ({
+  id: str(r["id"]),
+  sessionId: nstr(r["session_id"]),
+  requestId: str(r["request_id"]),
+  modelId: str(r["model_id"]),
+  tokensIn: num(r["tokens_in"]),
+  tokensOut: num(r["tokens_out"]),
+  tokensCached: num(r["tokens_cached"]),
+  cost: num(r["cost"]),
+  currency: str(r["currency"]),
+  estimated: bool(r["estimated"]),
+  createdAt: str(r["created_at"]),
+});
+
+// ─── Permission rules, lessons, ratings, checks, proofs, task lists, backups, tool calls ───────────────────────
+
+export interface PermissionRule {
+  id: string;
+  environmentId: string;
+  tool: string;
+  pattern: string;
+  decision: string;
+  createdAt: string;
+}
+
+class PermissionRulesRepo {
+  constructor(private readonly c: Ctx) {}
+  create(input: { environmentId: string; tool: string; pattern: string; decision: "allow" | "deny" }): PermissionRule {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    this.c.db.run(
+      "INSERT INTO permission_rules (id, environment_id, tool, pattern, decision, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id,
+      input.environmentId,
+      input.tool,
+      input.pattern,
+      input.decision,
+      createdAt,
+    );
+    return { id, createdAt, ...input };
+  }
+  byEnvironment(environmentId: string): PermissionRule[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM permission_rules WHERE environment_id = ? ORDER BY created_at ASC", environmentId)
+      .map((r) => ({
+        id: str(r["id"]),
+        environmentId: str(r["environment_id"]),
+        tool: str(r["tool"]),
+        pattern: str(r["pattern"]),
+        decision: str(r["decision"]),
+        createdAt: str(r["created_at"]),
+      }));
+  }
+  delete(id: string): void {
+    this.c.db.run("DELETE FROM permission_rules WHERE id = ?", id);
+  }
+}
+
+export interface LessonApplied {
+  id: string;
+  sessionId: string;
+  lessonNumber: string;
+  stepId: string | null;
+  trigger: string;
+  helped: boolean | null;
+  createdAt: string;
+}
+
+class LessonsRepo {
+  constructor(private readonly c: Ctx) {}
+  record(input: { sessionId: string; lessonNumber: string; trigger: "preflight" | "error"; stepId?: string | null }): LessonApplied {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    const stepId = input.stepId ?? null;
+    this.c.db.run(
+      "INSERT INTO lessons_applied (id, session_id, lesson_number, step_id, trigger, helped, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      id,
+      input.sessionId,
+      input.lessonNumber,
+      stepId,
+      input.trigger,
+      null,
+      createdAt,
+    );
+    return { id, sessionId: input.sessionId, lessonNumber: input.lessonNumber, stepId, trigger: input.trigger, helped: null, createdAt };
+  }
+  rate(id: string, helped: boolean): void {
+    this.c.db.run("UPDATE lessons_applied SET helped = ? WHERE id = ?", bit(helped), id);
+  }
+  bySession(sessionId: string): LessonApplied[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM lessons_applied WHERE session_id = ? ORDER BY created_at ASC", sessionId)
+      .map((r) => ({
+        id: str(r["id"]),
+        sessionId: str(r["session_id"]),
+        lessonNumber: str(r["lesson_number"]),
+        stepId: nstr(r["step_id"]),
+        trigger: str(r["trigger"]),
+        helped: r["helped"] == null ? null : bool(r["helped"]),
+        createdAt: str(r["created_at"]),
+      }));
+  }
+}
+
+export interface Rating {
+  id: string;
+  sessionId: string | null;
+  targetType: string;
+  targetId: string;
+  rating: number;
+  note: string | null;
+  createdAt: string;
+}
+
+class RatingsRepo {
+  constructor(private readonly c: Ctx) {}
+  create(input: { targetType: string; targetId: string; rating: number; sessionId?: string | null; note?: string | null }): Rating {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    const row: Rating = {
+      id,
+      sessionId: input.sessionId ?? null,
+      targetType: input.targetType,
+      targetId: input.targetId,
+      rating: input.rating,
+      note: input.note ?? null,
+      createdAt,
+    };
+    this.c.db.run(
+      "INSERT INTO ratings (id, session_id, target_type, target_id, rating, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      row.sessionId,
+      row.targetType,
+      row.targetId,
+      row.rating,
+      row.note,
+      row.createdAt,
+    );
+    return row;
+  }
+  byTarget(targetType: string, targetId: string): Rating[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM ratings WHERE target_type = ? AND target_id = ? ORDER BY created_at ASC", targetType, targetId)
+      .map((r) => ({
+        id: str(r["id"]),
+        sessionId: nstr(r["session_id"]),
+        targetType: str(r["target_type"]),
+        targetId: str(r["target_id"]),
+        rating: num(r["rating"]),
+        note: nstr(r["note"]),
+        createdAt: str(r["created_at"]),
+      }));
+  }
+}
+
+export interface Check {
+  id: string;
+  sessionId: string;
+  kind: string;
+  command: string;
+  ok: boolean | null;
+  exitCode: number | null;
+  passed: number | null;
+  failed: number | null;
+  skipped: number | null;
+  durationMs: number | null;
+  outputRef: string | null;
+  createdAt: string;
+}
+
+class ChecksRepo {
+  constructor(private readonly c: Ctx) {}
+  start(input: { sessionId: string; kind: string; command: string }): Check {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    this.c.db.run(
+      "INSERT INTO checks (id, session_id, kind, command, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      input.sessionId,
+      input.kind,
+      input.command,
+      createdAt,
+    );
+    return { id, sessionId: input.sessionId, kind: input.kind, command: input.command, ok: null, exitCode: null, passed: null, failed: null, skipped: null, durationMs: null, outputRef: null, createdAt };
+  }
+  finish(id: string, result: { ok: boolean; exitCode: number; passed?: number; failed?: number; skipped?: number; durationMs: number; outputRef?: string | null }): void {
+    this.c.db.run(
+      "UPDATE checks SET ok = ?, exit_code = ?, passed = ?, failed = ?, skipped = ?, duration_ms = ?, output_ref = ? WHERE id = ?",
+      bit(result.ok),
+      result.exitCode,
+      result.passed ?? null,
+      result.failed ?? null,
+      result.skipped ?? null,
+      result.durationMs,
+      result.outputRef ?? null,
+      id,
+    );
+  }
+  bySession(sessionId: string): Check[] {
+    return this.c.db.all<Row>("SELECT * FROM checks WHERE session_id = ? ORDER BY created_at ASC", sessionId).map((r) => ({
+      id: str(r["id"]),
+      sessionId: str(r["session_id"]),
+      kind: str(r["kind"]),
+      command: str(r["command"]),
+      ok: r["ok"] == null ? null : bool(r["ok"]),
+      exitCode: nnum(r["exit_code"]),
+      passed: nnum(r["passed"]),
+      failed: nnum(r["failed"]),
+      skipped: nnum(r["skipped"]),
+      durationMs: nnum(r["duration_ms"]),
+      outputRef: nstr(r["output_ref"]),
+      createdAt: str(r["created_at"]),
+    }));
+  }
+}
+
+class ProofsRepo {
+  constructor(private readonly c: Ctx) {}
+  create(input: { sessionId: string; card: unknown }): { id: string; createdAt: string } {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    this.c.db.run("INSERT INTO proofs (id, session_id, card, created_at) VALUES (?, ?, ?, ?)", id, input.sessionId, JSON.stringify(input.card), createdAt);
+    return { id, createdAt };
+  }
+  bySession(sessionId: string): { id: string; card: unknown; createdAt: string }[] {
+    return this.c.db.all<Row>("SELECT * FROM proofs WHERE session_id = ? ORDER BY created_at ASC", sessionId).map((r) => ({
+      id: str(r["id"]),
+      card: JSON.parse(str(r["card"])) as unknown,
+      createdAt: str(r["created_at"]),
+    }));
+  }
+}
+
+export interface TaskListSnapshot {
+  id: string;
+  sessionId: string;
+  items: { id: string; text: string; state: string }[];
+  inProgressId: string | null;
+  createdAt: string;
+}
+
+class TaskListsRepo {
+  constructor(private readonly c: Ctx) {}
+  append(input: { sessionId: string; items: { id: string; text: string; state: string }[]; inProgressId?: string | null }): TaskListSnapshot {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    const inProgressId = input.inProgressId ?? null;
+    this.c.db.run(
+      "INSERT INTO task_lists (id, session_id, items, in_progress_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      input.sessionId,
+      JSON.stringify(input.items),
+      inProgressId,
+      createdAt,
+    );
+    return { id, sessionId: input.sessionId, items: input.items, inProgressId, createdAt };
+  }
+  latest(sessionId: string): TaskListSnapshot | undefined {
+    // `created_at` is millisecond-resolution, so two snapshots in the same millisecond tie; the ULID `id` is
+    // monotonic and breaks the tie toward the one written last.
+    const r = this.c.db.get<Row>(
+      "SELECT * FROM task_lists WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      sessionId,
+    );
+    if (!r) return undefined;
+    return {
+      id: str(r["id"]),
+      sessionId: str(r["session_id"]),
+      items: JSON.parse(str(r["items"])) as { id: string; text: string; state: string }[],
+      inProgressId: nstr(r["in_progress_id"]),
+      createdAt: str(r["created_at"]),
+    };
+  }
+}
+
+export interface BackupRecord {
+  id: string;
+  sessionId: string | null;
+  path: string;
+  hash: string;
+  bytes: number;
+  existed: boolean;
+  createdAt: string;
+}
+
+class BackupsRepo {
+  constructor(private readonly c: Ctx) {}
+  record(input: { path: string; hash: string; bytes: number; existed: boolean; sessionId?: string | null }): BackupRecord {
+    const id = this.c.ulid();
+    const createdAt = this.c.now();
+    const row: BackupRecord = {
+      id,
+      sessionId: input.sessionId ?? null,
+      path: input.path,
+      hash: input.hash,
+      bytes: input.bytes,
+      existed: input.existed,
+      createdAt,
+    };
+    this.c.db.run(
+      "INSERT INTO backups (id, session_id, path, hash, bytes, existed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      row.sessionId,
+      row.path,
+      row.hash,
+      row.bytes,
+      bit(row.existed),
+      row.createdAt,
+    );
+    return row;
+  }
+  bySession(sessionId: string): BackupRecord[] {
+    return this.c.db.all<Row>("SELECT * FROM backups WHERE session_id = ? ORDER BY created_at ASC", sessionId).map(mapBackup);
+  }
+  byHash(hash: string): BackupRecord[] {
+    return this.c.db.all<Row>("SELECT * FROM backups WHERE hash = ? ORDER BY created_at ASC", hash).map(mapBackup);
+  }
+}
+
+const mapBackup = (r: Row): BackupRecord => ({
+  id: str(r["id"]),
+  sessionId: nstr(r["session_id"]),
+  path: str(r["path"]),
+  hash: str(r["hash"]),
+  bytes: num(r["bytes"]),
+  existed: bool(r["existed"]),
+  createdAt: str(r["created_at"]),
+});
+
+export interface ToolCall {
+  id: string;
+  sessionId: string;
+  callId: string;
+  tool: string;
+  status: string;
+  modelId: string | null;
+  requestedSeq: number | null;
+  resultSeq: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+class ToolCallsRepo {
+  constructor(private readonly c: Ctx) {}
+  create(input: { sessionId: string; callId: string; tool: string; modelId?: string | null; requestedSeq?: number | null }): ToolCall {
+    const id = this.c.ulid();
+    const now = this.c.now();
+    const row: ToolCall = {
+      id,
+      sessionId: input.sessionId,
+      callId: input.callId,
+      tool: input.tool,
+      status: "requested",
+      modelId: input.modelId ?? null,
+      requestedSeq: input.requestedSeq ?? null,
+      resultSeq: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.c.db.run(
+      `INSERT INTO tool_calls (id, session_id, call_id, tool, status, model_id, requested_seq, result_seq, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id,
+      row.sessionId,
+      row.callId,
+      row.tool,
+      row.status,
+      row.modelId,
+      row.requestedSeq,
+      row.resultSeq,
+      row.createdAt,
+      row.updatedAt,
+    );
+    return row;
+  }
+  setStatus(sessionId: string, callId: string, status: string, resultSeq?: number): void {
+    this.c.db.run(
+      "UPDATE tool_calls SET status = ?, result_seq = COALESCE(?, result_seq), updated_at = ? WHERE session_id = ? AND call_id = ?",
+      status,
+      resultSeq ?? null,
+      this.c.now(),
+      sessionId,
+      callId,
+    );
+  }
+  get(sessionId: string, callId: string): ToolCall | undefined {
+    const r = this.c.db.get<Row>("SELECT * FROM tool_calls WHERE session_id = ? AND call_id = ?", sessionId, callId);
+    if (!r) return undefined;
+    return {
+      id: str(r["id"]),
+      sessionId: str(r["session_id"]),
+      callId: str(r["call_id"]),
+      tool: str(r["tool"]),
+      status: str(r["status"]),
+      modelId: nstr(r["model_id"]),
+      requestedSeq: nnum(r["requested_seq"]),
+      resultSeq: nnum(r["result_seq"]),
+      createdAt: str(r["created_at"]),
+      updatedAt: str(r["updated_at"]),
+    };
+  }
+}
+
+// ─── Aggregate ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface Repositories {
+  environments: EnvironmentsRepo;
+  sessions: SessionsRepo;
+  providers: ProvidersRepo;
+  usage: UsageRepo;
+  permissionRules: PermissionRulesRepo;
+  lessons: LessonsRepo;
+  ratings: RatingsRepo;
+  checks: ChecksRepo;
+  proofs: ProofsRepo;
+  taskLists: TaskListsRepo;
+  backups: BackupsRepo;
+  toolCalls: ToolCallsRepo;
+}
+
+/** Build every repository over one database. */
+export function createRepositories(
+  db: CairnDatabase,
+  options: { ulid?: () => string; now?: () => string } = {},
+): Repositories {
+  const c: Ctx = {
+    db,
+    ulid: options.ulid ?? defaultUlid,
+    now: options.now ?? (() => new Date().toISOString()),
+  };
+  return {
+    environments: new EnvironmentsRepo(c),
+    sessions: new SessionsRepo(c),
+    providers: new ProvidersRepo(c),
+    usage: new UsageRepo(c),
+    permissionRules: new PermissionRulesRepo(c),
+    lessons: new LessonsRepo(c),
+    ratings: new RatingsRepo(c),
+    checks: new ChecksRepo(c),
+    proofs: new ProofsRepo(c),
+    taskLists: new TaskListsRepo(c),
+    backups: new BackupsRepo(c),
+    toolCalls: new ToolCallsRepo(c),
+  };
+}

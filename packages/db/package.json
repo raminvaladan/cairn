@@ -1,11 +1,25 @@
 {
   "name": "@cairn/db",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "SQLite access, migrations, repositories, export.",
+  "description": "SQLite access, numbered migrations, the append-only event store, repositories, secure storage, settings, JSONL export and the content-addressed backup store. Node only, no Electron, no network.",
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
-    "@cairn/protocol": "workspace:*"
+    "@cairn/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
   }
 }

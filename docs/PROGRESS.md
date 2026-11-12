@@ -505,3 +505,121 @@ on remount dropped 37 frames; cache per text).
 | Package and P2 e2e on the near-final code (6 passed) | 14:29 | 14:36 |
 | Final gate, package, full e2e (21 passed) | 14:37 | 14:45 |
 | Memory attribution, DECISIONS, ARCHITECTURE, STACK, LESSONS, PROGRESS, commit | 14:45 | ~15:00 |
+
+---
+
+## P3 — Data (2026-11-12)
+
+### What was built
+
+- **`packages/protocol/src/events.ts`** (new): the session event catalogue of brief §3.4 as Zod schemas. An
+  `EventPayloads` map of 33 event types → payload schemas, the `EventEnvelope` (ULID `id`, `sessionId`, gap-free
+  `seq`, `type`, `v`, ISO-UTC `ts`, nullable `turnId`/`stepId`/`parentId`, `payload`, hex-sha256 `checksum`), typed
+  `StoredEvent`/`NewEvent` derived from the map, and the shared `Mode`/`Risk`/`CheckKind`/`Attachment`/`TaskItem`
+  scalars. Validation is two-step (`parseStoredEvent`): envelope, then the payload for its `type` (D-P3-03).
+- **`packages/db`** (built out from the scaffold): the whole data layer, Node only, no Electron, no network.
+  - `sqlite.ts` — the `node:sqlite` wrapper (D-P3-01): WAL + `synchronous=NORMAL` (D-P3-02), foreign keys on, a
+    non-re-entrant `transaction()`, `integrityCheck()`, `userVersion`.
+  - `migrate.ts` + `migrations.ts` — numbered migrations with a `user_version` cursor and a `_migrations` log; each
+    migration runs inside one transaction with its version bump. Migration 1 creates every §3.5 table (18 tables
+    including `secrets` and `_migrations`); migration 2 adds lookup indexes.
+  - `event-store.ts` — the append-only store: `append`/`appendMany` assign a gap-free `seq` and a checksum inside one
+    transaction; `read` (trusting), `verifyIntegrity` (recomputes every checksum, checks the sequence).
+  - `repositories.ts` — a repository per domain table (environments+folders, sessions, providers+models, usage,
+    permission rules, lessons, ratings, checks, proofs, task lists, backups, tool calls), rows mapped to camelCase.
+  - `secrets.ts` — the secure-storage service: an `Encryptor` port, a keyfile AES-256-GCM fallback, a ciphertext-only
+    `secrets` table (D-P3-05). `settings.ts` — the settings service. `backups.ts` — the content-addressed backup store
+    (D-P3-06). `export.ts` — lossless event JSONL export/import + a lossy chat projection (D-P3-04).
+  - `ulid.ts` (D-P3-08), `checksum.ts` (canonical JSON + sha256), `guard.ts` (the no-secret-in-a-table guard).
+  - `index.ts` — the public surface plus `openAndMigrate(path)`, the one call a host makes for a ready database.
+- **Proof harness** (`packages/db/scripts/`, committed, run by `pnpm test:kill` / `pnpm test:perf`): a child writer, a
+  SIGKILL/reopen/verify driver, and a throughput/read measurement, all against the built `@cairn/db`.
+- **Wiring**: `apps/cli` `engines.node` → `>=24.0.0` (D-P3-07); `@cairn/db` depends on `zod` and `@cairn/protocol`.
+
+### Checks (all on the final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | exit 0 (4 `tsc` projects: root incl. `packages/db`, desktop main, renderer, e2e) |
+| `pnpm lint` | exit 0, 0 warnings (the §3.1 boundary rules cover `packages/db`: it may import only `@cairn/protocol`) |
+| `pnpm test` | **12 files, 253 passed** (216 from P2 + **37 new**), 6.5 s. node:sqlite's `ExperimentalWarning` is printed (Node 22; P1.4) and changes no exit code |
+| `pnpm build` | exit 0: protocol, db, logging, core, cli (tsc) and desktop (electron-vite) built |
+| Proof — migration from empty and from each earlier migration | `store.test.ts`: from empty → version 2 with both `_migrations` rows; migrating v1→v2 yields a schema identical to from-empty (`sqlite_master` compared); a second run applies nothing |
+| Proof — kill during 10,000 writes, repeated | `pnpm test:kill`: each cycle SIGKILLs the writer mid-write, reopens, checks `PRAGMA integrity_check=ok` + gap-free + every checksum valid. **NORMAL 25/25** (136–1,555 events committed before the kill), **FULL 10/10** (6–65). No corruption, no torn event |
+| Proof — export round-trips | `store.test.ts`: export → import into a fresh database → export again is byte-identical; a tampered checksum is refused on import |
+| Proof — no secret can be written to a table | `services.test.ts`: a marker key stored through the secure-storage service is found (plaintext) in **no** table across every `sqlite_master` table and column (the `secrets` row holds ciphertext); the repo guard refuses a secret-shaped value in `provider_accounts`/`models` |
+| Throughput / read (`pnpm test:perf`, on mains, CPU 23 %) | append 10,000 one-per-transaction: NORMAL 3,351 ms (2,984/s), FULL 51,308 ms (195/s); in one transaction: 288 / 344 ms; read 5,000: ~29 ms; verifyIntegrity 10,000: ~140 ms. Full table in `docs/STACK.md` §SQLite |
+
+### Departures from the brief or the task
+
+- **Driver `node:sqlite`, not `better-sqlite3`** (D-P3-01), with the CLI's Node floor moved to 24 (D-P3-07): decided
+  by the STACK §SQLite tests, as the rule there requires.
+- **`synchronous=NORMAL` by default, not FULL** (D-P3-02): WAL's crash- and torn-write-safe setting, 15× faster for
+  the append-per-event hot path; FULL is a per-database option. The kill proof passes under both.
+- **JSONL export is the lossless event stream** (D-P3-04): the round-trip the brief names; a separate chat projection
+  is the lossy human/training view.
+- **The secure-storage encryptor is a port** (D-P3-05): the production `safeStorage` backend is injected by main in a
+  later phase (db never imports Electron); P3 ships a keyfile AES-256-GCM fallback for the CLI and tests.
+- **Event schemas live in `packages/protocol`** (D-P3-03), two-step validated, because `z.discriminatedUnion` needs a
+  literal tuple a 33-member catalogue built from a map cannot give at the type level.
+
+### Known gaps
+
+- **node:sqlite on this dev machine's Node 22.23.1 is experimental** (a warning, no flag). The shipped runtimes —
+  Electron 45's Node 24 and the CLI's Node 24 floor — are warning-free (P1 probe, P1.4). `pnpm test` prints the
+  warning; the proof scripts suppress just it with `--disable-warning=ExperimentalWarning`.
+- **The store under Electron's Node 24 is not re-exercised in P3**: P1 proved `node:sqlite` in the packaged utility
+  process; P5 is the first to run `@cairn/db` inside the core. P3's harness runs under plain Node 22.
+- **The production secret backend (`safeStorage`) is not wired yet** (D-P3-05): the seam exists; main injects it in a
+  later phase. The keyfile fallback's protection is OS file permissions, stated plainly in the code.
+- **Repositories ship create/read plus a few needed mutators, not every query** (D-P3-09): later phases add queries.
+- **The TS mapped-type event union does not narrow in a `switch`**: `StoredEvent` (built as `{[T in K]: …}[K]`)
+  reports `payload` as `never` in a `case`, so the chat projection reads the payload untyped and events are validated
+  by the two-step parse (D-P3-03). `search_lessons` found nothing (searched after debugging, not before — a slip
+  against BUILD-RULES, as in P2).
+
+### Open questions for Ramin (brief §2; P3 added none)
+
+P3 is infrastructure and invented no product answer. Still open and unchanged from P0–P2: public licence name (§2.1);
+whether `services/gateway` stays in this public repository; the Windows app id `dev.upfork.cairn`; the signing
+certificate; the interface theme switch and the app icon/wordmark; and the rest of §2.
+
+### UpFork lessons (preflight at the start, with the planned dependency list)
+
+`preflight` (task sentence + `zod`, `better-sqlite3`, `@types/better-sqlite3`) returned **0 applicable lessons**
+("No lesson on UpFork applies to these packages at these versions yet"). No build-time failure needed
+`search_lessons`; the one retro search (the TS narrowing surprise) found nothing (total 0).
+
+### Lessons recorded
+
+- **P3.1** `node:sqlite` `synchronous=FULL` fsyncs every commit, so one-event-per-transaction appends run ~15× slower
+  than NORMAL (195/s vs 2,984/s measured); WAL+NORMAL is crash- and torn-write-safe, so it is the default.
+
+### Handover for P4 (Providers)
+
+- Start from this commit. `pnpm install` is enough on this machine. The data layer is `@cairn/db`; the one entry is
+  `openAndMigrate(path, options?)` → `{ db, events, repos }`. Add a migration as the next number in `migrations.ts`
+  (never edit a shipped one); `migrate()` applies it.
+- **Providers and models have no secret column.** Store a key through `SecretStore` (a `secret_ref` name on the
+  `provider_accounts` row points to it), never in a table — the `assertNoSecret` guard enforces it. The P4 "planted
+  marker key" proof should also search logs and IPC, not only tables (P3 covers tables; `packages/logging` covers log
+  redaction).
+- **Usage** has a repository (`repos.usage.record`, `sessionTotals`) and a `usage.recorded` event; cost accounting
+  (§4.4) writes both. **Model passports** go in the `models.passport` JSON column (no secret).
+- **Events**: append through `events.append` / `appendMany`; the catalogue and payload schemas are in
+  `@cairn/protocol` (`EventPayloads`). A new event type is a new entry there plus a row in ARCHITECTURE §4; the store
+  stamps `v=1` (bump per type in `event-store.ts` when a payload changes).
+- **Secrets**: P4 should accept the real `safeStorage`-backed `Encryptor` from main over IPC in a later phase; for P4
+  tests the keyfile encryptor is enough. The secure-storage interface is `Encryptor` in `secrets.ts`.
+- **node:sqlite**: keep `--disable-warning=ExperimentalWarning` out of `pnpm test` (honest); use it in any new Node
+  script that parses stdout.
+
+### Stage times (2026-11-12, IST, approximate from command output)
+
+| Stage | Start | End |
+|---|---|---|
+| Recover brief, read BRIEF/BUILD-RULES/PROGRESS/STACK/ARCHITECTURE, preflight, probe node:sqlite | 15:25 | 15:40 |
+| Protocol event schemas; db modules (sqlite, migrate, migrations, event store, repos, secrets, settings, backups, export, ulid, checksum, guard) | 15:40 | 15:47 |
+| Typecheck/lint fixes (node:sqlite type names, TS narrowing); unit tests (37) | 15:47 | 15:50 |
+| Kill proof + perf harness; driver and synchronous decision from measurements | 15:50 | 15:56 |
+| Full gate (typecheck, lint, test 253, build); docs (PLAN, STACK, DECISIONS, ARCHITECTURE, LESSONS, PROGRESS) | 15:56 | 16:02 |

@@ -7,6 +7,9 @@
  */
 import { z } from "zod";
 
+// The session event catalogue (brief §3.4), built in P3 and written mostly in P5.
+export * from "./events.js";
+
 /** Bumped on any incompatible change. A peer that sees another number refuses the message. */
 export const PROTOCOL_VERSION = 1 as const;
 
