@@ -303,3 +303,49 @@ hoisted package), P1.4 (Electron 45's `node:sqlite` emits no experimental warnin
 | E2E debugging (NODE_PATH, crashed/navigating page objects, PowerShell exit codes, net-log check) | 10:50 | 11:19 |
 | Final gate, package, e2e (14/15: screenshot hang), capture fix, e2e again 15/15 | 11:19 | 11:34 |
 | STACK, LESSONS, PLAN, PROGRESS, commit, push | 11:34 | 11:37 |
+
+### P1 follow-up (2026-11-12): the intermittent 120 s e2e hang
+
+The orchestrator's run on `479d002` hit bare 120 s timeouts in three tests (renderer crash, navigation, `window.open`).
+
+**Which call hung (evidence).** Every wait without its own limit now runs in a named `test.step` with a timeout
+(`bounded()` in `tests/e2e/app.ts`) and prints start and end lines. `--repeat-each 8` of the three tests: **7 of 24
+failed, every one on the 30 s step around `_electron.launch`**, while the app itself was fully up (its main.log had
+"first ping answered" about 0.5 s after start). The Playwright protocol log of a failing launch shows why: the page
+target was attached and every command answered, `Page.getFrameTree` reported the initial empty document (`"url":""`),
+the navigation to `app://cairn/index.html` then loaded under a new loaderId, but **no `Page.frameNavigated` arrived**.
+Playwright 1.65 holds a page's initialisation until "the first non-initial navigation committed", which that event
+alone fulfils, so `_electron.launch` waited forever. Without `executablePath` Playwright injects a loader that holds
+Electron's `ready` until it has attached; with a packaged executable it cannot, so Cairn's first navigation can land
+inside the attach. **Cause: the test harness (Playwright's attach racing the window's first navigation), not the
+app.** The app answered every request; nothing was blocked; no leftover process or lock was involved (the new
+after-each check found none in the passing runs). `search_lessons` had nothing on it (LESSONS P1.5 now).
+
+**Fix (harness, by construction, no retries, no raised timeouts).** `tests/e2e/app.ts` no longer uses
+`_electron.launch`. It spawns the installed `Cairn.exe` with `--inspect=0 --remote-debugging-port=0`, reads both
+endpoints from stderr, waits for the app's own "first ping answered" log line (the first navigation is over), then
+attaches with `chromium.connectOverCDP`; main-process code runs over the Node inspector with the same
+`evaluate(({ BrowserWindow }, arg) => …)` shape. Quitting closes the inspector before waiting for exit (Node otherwise
+waits for the debugger to disconnect: every quit hit its 15 s limit until this was fixed, and the step said so).
+
+**No leftovers, no silent hangs.** After every shell test, `expectNoCairnProcesses()` checks for any process started
+from the installed `Cairn.exe`, waits up to 10 s, then kills them and **fails** the test naming the pids. Launch,
+attach, page lookup, every main-process evaluation and quit each have a named limit (15–30 s), so a hang now fails in
+at most 30 s and names its step.
+
+| Check (final code, 2026-11-12) | Result |
+|---|---|
+| Before the fix: three tests `--repeat-each 8` | 17 passed, **7 failed** (all on `electron.launch`) |
+| After: three tests `--repeat-each 15` (12:16) | **45 passed**, slowest 4.0 s, no step timeout, no leftover process |
+| `pnpm typecheck && pnpm lint && pnpm test && pnpm build` (12:19) | exit 0; **4 files, 88 tests passed** (88 since `e56ccaa` removed the gateway cases) |
+| `pnpm package` (12:20–12:24) | exit 0, 4 min 15 s; installer 112,632,935 B, portable 102,488,725 B |
+| `pnpm test:e2e` (12:24–12:26) | **15 passed** (2.3 min); no Cairn process left, install folder removed |
+
+Re-measured in that run (other builds running, on mains, CPU load 76 % at the idle sample, so the P1 baseline above
+stays the reference): idle private bytes 180,625,408 B (172.3 MiB, 5 processes), launch to usable 1,016 ms, all
+within D-P1-15. The earlier unexplained `page.screenshot` hang may share this cause (it happened in the same kind of
+launch) but was not reproduced; screenshots still go through `capturePage()`.
+
+**Handover changes for P2.** E2E tests get the app from `launch()` in `tests/e2e/app.ts`: `app.evaluate(fn, arg)`
+runs in main, `app.windowCount()`, `closeApp(app)`; do not go back to `_electron.launch` for the packaged build.
+Wrap any new wait that has no limit of its own in `bounded(name, ms, fn)`.

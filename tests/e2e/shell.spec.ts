@@ -4,13 +4,14 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { closeApp, corePid, inWindow, launch, logLines, logText, waitForLog, windowUrl, type Launched } from "./app.js";
+import { bounded, closeApp, corePid, expectNoCairnProcesses, inWindow, launch, logLines, logText, waitForLog, windowUrl, type Launched } from "./app.js";
 import { recordMetric } from "./metrics.js";
 
 let current: Launched | undefined;
 test.afterEach(async () => {
   if (current) await closeApp(current.app);
   current = undefined;
+  await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
 });
 
 test("the installed app launches and the ping round-trips renderer → main → core → back", async () => {
@@ -52,7 +53,7 @@ test("killing the core leaves the window alive; the core restarts and the ping w
   current = await launch();
   const { page, app } = current;
   const before = await corePid(page);
-  const windowsBefore = app.windows().length;
+  const windowsBefore = await app.windowCount();
 
   execFileSync("taskkill", ["/PID", String(before), "/F"], { stdio: "ignore" });
 
@@ -61,7 +62,7 @@ test("killing the core leaves the window alive; the core restarts and the ping w
   await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
   const after = await corePid(page);
   expect(after).not.toBe(before);
-  expect(app.windows()).toHaveLength(windowsBefore);
+  expect(await app.windowCount()).toBe(windowsBefore);
   expect(page.isClosed()).toBe(false);
   expect(await page.evaluate(() => window.cairn.ping())).toMatchObject({ ok: true, core: { pid: after } });
   expect(logLines(current.dataDir, "main").some((l) => l["msg"] === "core exited; restarting")).toBe(true);
@@ -70,8 +71,10 @@ test("killing the core leaves the window alive; the core restarts and the ping w
 test("a renderer crash does not take the core down", async () => {
   current = await launch();
   const { page, app } = current;
-  const before = await corePid(page);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer());
+  const before = await bounded("corePid", 15_000, () => corePid(page));
+  await bounded("forcefullyCrashRenderer", 15_000, () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer()),
+  );
   await waitForLog(current.dataDir, "main", (l) => l["msg"] === "renderer gone");
   // Playwright keeps its page object marked as crashed; read the reloaded page through main instead.
   const readPing = () =>
@@ -113,10 +116,10 @@ test.describe("the renderer cannot reach past its sandbox", () => {
   test("opening a window is blocked", async () => {
     current = await launch();
     const { page, app, dataDir } = current;
-    const opened = await page.evaluate(() => window.open("https://example.com/", "_blank") === null);
+    const opened = await bounded("page.evaluate window.open", 15_000, () => page.evaluate(() => window.open("https://example.com/", "_blank") === null));
     expect(opened).toBe(true);
     await waitForLog(dataDir, "main", (l) => l["msg"] === "blocked window.open");
-    expect(app.windows()).toHaveLength(1);
+    expect(await app.windowCount()).toBe(1);
   });
 
   test("the page cannot fetch a remote origin (CSP and request blocking)", async () => {

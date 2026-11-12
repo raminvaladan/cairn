@@ -119,3 +119,22 @@ anything is published.
   const db = new sqlite.DatabaseSync(file);
   db.prepare("PRAGMA journal_mode = WAL").get(); // { journal_mode: "wal" }
   ```
+
+## P1.5 — Playwright `_electron.launch` with `executablePath` hangs at random: the first navigation races its attach
+- kind: not-in-docs
+- rule: If `_electron.launch({ executablePath })` sometimes never returns though the app is up, spawn the app with --inspect=0 --remote-debugging-port=0, wait until its page is loaded, then connectOverCDP.
+- applies_to: @playwright/test@>=1.65 <2, electron@>=45 (a packaged app whose first window loads a local page at once)
+- packages: @playwright/test@1.65.0, playwright-core@1.65.0, electron@45.3.1
+- assumed: `_electron.launch` returns once the app's window has loaded, whatever the timing; a 120 s test timeout on three tests meant something in our app or tests blocked.
+- happened: 7 of 24 runs (`--repeat-each 8` of three tests) failed on a 30 s step around `electron.launch` while the app was fully up (main.log: "first ping answered" 467 ms after start). With `DEBUG=pw:protocol`: the page target was auto-attached, every command (`Page.enable`, `Page.getFrameTree`, …, `Runtime.runIfWaitingForDebugger`) was answered, `getFrameTree` returned the initial document with `"url":""`, then the navigation's own requests and `load` for a new loaderId arrived, but no `Page.frameNavigated`. Chromium logged `Message 6 rejected by interface blink.mojom.WidgetHost`. Passing runs show two `"commit" event fired` and `navigated to "app://cairn/index.html"` before launch returns.
+- why: in playwright-core 1.65 (`coreBundle.js` ~39445) a page's initialisation awaits `_firstNonInitialNavigationCommittedPromise`, fulfilled only by a non-initial `Page.frameNavigated` or a non-empty URL from `getFrameTree`. A navigation that commits between the attach and `Page.enable` gives neither. Without `executablePath`, Playwright injects `server/electron/loader.js`, which holds Electron's `ready` until `__playwright_run()` after attach, so the window cannot race; with a packaged executable there is no loader.
+- fix: the harness (`tests/e2e/app.ts`) spawns the installed exe with `--inspect=0 --remote-debugging-port=0`, reads both endpoints from stderr, waits for the app's own log line "first ping answered", then `chromium.connectOverCDP`; main-process code runs over the Node inspector (`Runtime.evaluate`, `includeCommandLineAPI`). Close the inspector before waiting for exit: with a client attached, Node waits at exit ("Waiting for the debugger to disconnect...") and every quit hit its 15 s limit until it was closed.
+- check: before: `--repeat-each 8` of the three tests → 7 failed, 17 passed. After: `--repeat-each 15` → 45 passed, slowest 4.0 s; full `pnpm test:e2e` 15 passed.
+- evidence: P1 follow-up, 2026-11-12 12:00–12:26 IST; logs repro1/repro2/repro3 and repeat15 in the session.
+- snippet:
+  ```ts
+  const child = spawn(exe, ["--inspect=0", "--remote-debugging-port=0", `--cairn-data-dir=${dir}`], { stdio: ["ignore", "pipe", "pipe"] });
+  const [node, devtools] = await Promise.all([line(child, /^Debugger listening on (ws:\/\/\S+)/), line(child, /^DevTools listening on (ws:\/\/\S+)/)]);
+  await waitForLog(dir, "main", (l) => l["msg"] === "first ping answered"); // the first navigation is over
+  const browser = await chromium.connectOverCDP(devtools);                   // getFrameTree now shows app://cairn/
+  ```
