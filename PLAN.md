@@ -1,0 +1,366 @@
+# Cairn — plan
+
+Living checklist of every tool, screen, table, guard and proof named in `docs/BRIEF.md`, grouped by the phase of
+brief §12 that builds it. Tick an item only when it is truly done and proven on the final code of its phase. An item
+moved to another phase is struck through here and added there, with a line in `docs/DECISIONS.md`.
+
+## P0 — Plan
+
+- [x] `docs/BRIEF.md`: unchanged copy of the brief
+- [x] `git init` on `main`, no remote
+- [x] `docs/STACK.md`: every package pinned from `npm view`, peers, licence, date; SQLite candidates and their tests
+- [x] `docs/ARCHITECTURE.md`: package map and import rules, process diagram, IPC rule, event catalogue draft
+- [x] `docs/THREAT-MODEL.md`: assets, actors, entry points, §5.6/§5.8/§5.9/§9.2 defences mapped to phase and test, residual risks
+- [x] `PLAN.md` (this file), `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/LESSONS.md`
+- [x] Root `package.json`, `pnpm-workspace.yaml`, `.gitignore`, `.editorconfig`, `.gitattributes`, `tsconfig.base.json` (strict, `noUncheckedIndexedAccess`), ESLint flat config
+- [x] One empty folder with a `package.json` per §3.1 package (8)
+- [x] Scripts `typecheck`, `lint`, `test`, `build` pass on the scaffold
+- [x] Lint: `packages/**` may not import Electron
+- [x] Lint: renderer may not import Node built-ins or `packages/core`
+- [x] Lint: the rest of the §3.1 "may import" table, and `import()`/`require()` with literal sources
+- [x] Proof: a wrong import in each guarded place fails `pnpm lint` with the rule name; removing it passes
+
+## P1 — Shell
+
+- [ ] Electron app: sandboxed, context-isolated renderer, no Node integration
+- [ ] Strict content security policy
+- [ ] Navigation and new windows locked
+- [ ] Typed preload bridge (`window.cairn`), no raw `ipcRenderer`
+- [ ] Core started as a utility process by main
+- [ ] Same core entry run by `apps/cli` under plain Node
+- [ ] Versioned Zod protocol in `packages/protocol`; round-trip ping across renderer, main, core
+- [ ] Invalid IPC message rejected and logged, never coerced
+- [ ] Stream batching across to the renderer (§3.3)
+- [ ] Structured local logging with secret redaction
+- [ ] Core crash and restart without closing the window
+- [ ] Packaging: installer and portable build from one script; signing switched on by one config value
+- [ ] `node:sqlite` probe in the packaged app's utility process (STACK §SQLite)
+- [ ] Lint: protocol stays runtime-neutral once it has files (already enforced; confirm with real files)
+- [ ] Proof: packaged app installs without admin rights, launches, pings core, survives core kill
+- [ ] Proof: renderer attempt to reach Node or navigate away fails in a test
+- [ ] Proof: installer size and idle memory of the bare shell measured; baseline of §7.4 written down
+
+## P2 — Design system
+
+- [ ] UpFork tokens, type and components brought in (read-only from `irinlayer/frontend`)
+- [ ] Light and dark themes, every component in both
+- [ ] Frame of §6.1 with mock data: left sidebar, centre session, right panel tabs (Changes, Browser, Context, Tasks, Output, Proof), composer with environment, model and mode pickers and context meter
+- [ ] Command palette shell
+- [ ] Primitives: virtualised transcript, collapsible step row, chips, themed menus, themed dialogs, toasts, diff block
+- [ ] Persian content renderer of §6.6: per-block direction, isolated inline code and Latin, LTR code blocks, mirrored tables and lists, Vazirmatn bundled, `ي`/`ك` shown as `ی`/`ک` in display only
+- [ ] Test page: mixed Persian, Latin, inline code, lists, tables, code blocks
+- [ ] Component gallery window
+- [ ] Fonts bundled, nothing fetched at runtime (§7.1)
+- [ ] Proof: gallery and frame screenshots at three window sizes, both themes, opened and checked
+- [ ] Proof: keyboard walk of the frame
+- [ ] Proof: contrast check (AA)
+- [ ] Proof: 5,000-row transcript scroll measured
+
+## P3 — Data
+
+- [ ] SQLite driver chosen by the STACK §SQLite tests; decision recorded
+- [ ] Numbered migrations from the first table
+- [ ] Table: environments (with `runs_in`)
+- [ ] Table: environment folders (with worktree flag)
+- [ ] Table: sessions (with `parent_session_id`, `brief`, `result`)
+- [ ] Table: events (append-only, `(session_id, seq)` unique)
+- [ ] Table: tool calls
+- [ ] Table: backups
+- [ ] Table: checks and proofs
+- [ ] Table: task lists
+- [ ] Table: models and provider accounts (no secrets)
+- [ ] Table: usage (tokens in, out, cached, cost, model, per request)
+- [ ] Table: lessons applied (lesson, session, step, helped)
+- [ ] Table: ratings
+- [ ] Table: permission rules
+- [ ] Table: settings
+- [ ] Each model-written message records its model
+- [ ] Append-only event store with ordering and integrity guarantees
+- [ ] Repositories
+- [ ] Secure-storage service for secrets
+- [ ] Settings service
+- [ ] JSONL export (one command)
+- [ ] Content-addressed backup store
+- [ ] Proof: migration from an empty file and from each earlier migration
+- [ ] Proof: kill at a random point during 10,000 event writes, repeated: no corrupt database, no torn event
+- [ ] Proof: export round-trips
+- [ ] Proof: no secret can be written to a table
+
+## P4 — Providers
+
+- [ ] Internal format: messages, tool definitions, tool calls, tool results, thinking, images, usage
+- [ ] OpenAI-compatible adapter: streaming, tools, usage (docs read and dated)
+- [ ] Anthropic adapter: streaming, tools, thinking, cache control, usage (docs read and dated)
+- [ ] Timeouts, bounded retries with backoff and jitter, resume path
+- [ ] Network settings: system proxy, manual HTTP(S) and SOCKS5 proxy, custom base address per account
+- [ ] "Test connection" with plain-word failures (DNS, refused, TLS, 401, 403 by region, 429, timeout)
+- [ ] Adding a key: validate, discover models, show tier and price, tick to add, recommend all
+- [ ] Keys to secure storage; travel only to that provider
+- [ ] Model passport schema and catalog with bundled snapshot
+- [ ] Capability probe for unknown models
+- [ ] Cost accounting per request
+- [ ] Cache-friendly context layout (stable prefix, slow parts, conversation)
+- [ ] Scripted fake provider
+- [ ] Proof: contract suite for both adapters on fixtures: plain text, streamed text, one tool call, parallel tool calls, invalid tool JSON, refusal, mid-stream disconnect, rate limit, quota exhausted, invalid key, context too long, empty response
+- [ ] Proof: throttled and dropped-connection runs recover
+- [ ] Proof: planted marker key appears in no log, table or IPC message
+
+## P5 — Core loop
+
+- [ ] Agent loop of §5.1 (assemble, call, gate, run, record, verify, repeat)
+- [ ] Immediate cancellation leaving a consistent log
+- [ ] Layered system prompt; policy part drafted for Ramin (§2.5)
+- [ ] Context manager: budget from passport, summarise, drop stale results, trim large output with read-more, pinning
+- [ ] Loop detection (repeated identical calls, edits that undo each other) with plain explanation
+- [ ] Step ceilings by tier
+- [ ] Resume after a crash from the event log
+- [ ] Origin marking of tool output in context (U1)
+- [ ] Tool: `task_list` (exactly one in progress; re-injected for lower tiers)
+- [ ] Tool: `ask_user`
+- [ ] `cairn run` headless with exit codes
+- [ ] Persian system-prompt paragraph when the user writes Persian; internal work stays English (§6.6)
+- [ ] Proof: scripted sessions replay identically
+- [ ] Proof: session killed mid-tool-call resumes correctly
+- [ ] Proof: scripted looping model is stopped
+- [ ] Proof: long scripted session stays inside a small budget with pinned items kept
+
+## P6 — Tools and guards
+
+- [ ] Tool: `read_file`
+- [ ] Tool: `list_dir`
+- [ ] Tool: `glob`
+- [ ] Tool: `grep` (ripgrep)
+- [ ] Tool: `edit_file` (exact replacement, fails loudly on non-unique match)
+- [ ] Tool: `write_file`
+- [ ] Tool: `run_command` (timeout, background, output capped and stored, process tree kill)
+- [ ] Tool: `fetch_url` (page text to the model)
+- [ ] Tool descriptions written for the weakest tier; shell named; part of cached prefix; filtered for small models
+- [ ] Guard G1: folder confinement
+- [ ] Guard G2: backup before every write
+- [ ] Guard G3: destructive command list
+- [ ] Permission engine; modes Manual, Accept edits, Plan, Bypass, Auto
+- [ ] Bypass entry shows what is switched off
+- [ ] Rules stored per environment
+- [ ] Permission question: one plain sentence, exact command or diff, risk colour
+- [ ] Credentials-file check before sending to a provider (U3)
+- [ ] Shell detected and told to the model
+- [ ] Proof: path-escape suite (`..`, symlinks, junctions, UNC, ADS, 8.3, case) plus fuzzing: zero escapes
+- [ ] Proof: every write has a backup; rewind restores bytes exactly
+- [ ] Proof: destructive list refuses its cases in all five modes
+- [ ] Proof: each mode asks exactly when §5.5 says
+
+## P7 — The session, live
+
+- [ ] Real core behind the P2 frame
+- [ ] Streaming transcript as a timeline (principle 4), collapsible step rows with state and duration
+- [ ] Tool rows
+- [ ] Permission questions in plain language
+- [ ] Task list under the latest message (§6.3)
+- [ ] Composer
+- [ ] Mode picker
+- [ ] Model picker (§6.4): Auto first, Mine group live; Cairn and Community present but empty; search; favourites; switch keeps conversation; auto-switch chip
+- [ ] Context meter with chips: share, drop, pin (principle 2)
+- [ ] Live speed and cost
+- [ ] Forecast labelled as estimate (principle 5)
+- [ ] Rewind to any step
+- [ ] Sessions sidebar with search and pinned
+- [ ] Opening a single folder through a default environment
+- [ ] Proof: packaged-app end-to-end test of a scripted session: edit, command, permission, rewind, model switch
+- [ ] Proof: §7.6 budgets measured (launch to usable window, 5,000-event scroll without dropped frames, idle CPU)
+- [ ] Proof: screenshots checked in both themes
+
+## P8 — Changes, checks, proof
+
+- [ ] Changes tab: diff per file
+- [ ] Revert per file and per hunk
+- [ ] Comment on a line sent back to the model
+- [ ] Detection of the project's checks, confirmed with the user once
+- [ ] Automatic verify loop feeding failures back
+- [ ] "Done" defined by a check before work starts
+- [ ] Proof card (principle 1): files, each check with real result and counts, build, screenshot; not-run shown as not run
+- [ ] Learning mode (principle 8)
+- [ ] Project home page (checks, branch, open work, recent sessions)
+- [ ] Queue, time remaining, notification when work ends, overnight board (principle 6)
+- [ ] Proof: on a TypeScript library, a Next.js app and a plain Node script, a scripted task that breaks a test is caught, fed back, fixed, and ends in a true card
+
+## U1 — UpFork: Cairn's API (UpFork repository, `feat/next`)
+
+- [ ] Desktop-client sign-in with PKCE
+- [ ] Entitlement tables and endpoints
+- [ ] Renewable-quota tables and endpoints
+- [ ] Configuration endpoint of §9.1 with its tables (catalog, feature switches, safe and destructive command lists, minimum app version)
+- [ ] Usage totals
+- [ ] Proof: UpFork's suite plus new endpoint tests; migrations present; nothing existing changes behaviour
+
+## P9 — UpFork inside Cairn
+
+- [ ] Sign-in through the system browser, loopback or `cairn://` with PKCE; tokens in secure storage
+- [ ] Sign-out revokes
+- [ ] Sign-in tolerant of slow and interrupted links, honours proxy, retries, plain errors (§7.8)
+- [ ] Works with own keys when upfork.dev is unreachable after first sign-in; background refresh never locks out
+- [ ] MCP client (tool names from `irinlayer/docs/mcp.md`, not assumed)
+- [ ] Knowledge engine: `preflight` at task start, `search_lessons` on error; compact rules for lower tiers; direct tools for strong models
+- [ ] Lessons are data (U5)
+- [ ] Provenance UI: "N lessons applied", which rule touched which change, helped / did not help (principle 3)
+- [ ] Feedback loop: helped confirms; solved error with no lesson becomes a draft the user can send
+- [ ] Install-before-writing: search UpFork products before building a component
+- [ ] Quota display and graceful state when spent
+- [ ] Remote configuration with bundled fallback (§7.1)
+- [ ] Proof: against a local UpFork, a scripted error with a lesson gets it and records it
+- [ ] Proof: with quota spent, and with UpFork unreachable, the session completes
+- [ ] Proof: nothing is sent to UpFork without a user action except the named calls
+- [ ] Proof: sign-in, then upfork.dev blocked: app opens and works with own keys (§7.8)
+
+## P10 — Browser pane
+
+- [ ] Pane on Electron's engine, partition per environment (B1)
+- [ ] No access to app internals, no app preload (B2, B3)
+- [ ] Permissions denied by default (B4)
+- [ ] Downloads asked (B5)
+- [ ] Model tools: open address, read page as text tree, click, type, console errors, network requests, screenshot
+- [ ] User sees and can use the same pane
+- [ ] Screenshot into the proof card
+- [ ] Proof: scripted session starts a sample app, opens it, reads a console error, fixes it, attaches a screenshot
+- [ ] Proof: isolation tests (bridge, files, cookies unreachable; permissions denied)
+
+## P11 — Environments and worktrees
+
+- [ ] Environments: create, edit, pick, search (name, runs in, folders, variables)
+- [ ] Variables through secure storage
+- [ ] Worktree tick per folder: creation, naming, reuse, clean-up
+- [ ] Guards scoped to the environment's folders
+- [ ] Proof: two sessions on two worktrees of one repository edit the same file independently
+- [ ] Proof: removing an environment leaves no orphan worktree
+- [ ] Proof: variables never in a log or the database in clear
+
+## P12 — Git and GitHub
+
+- [ ] Status, diff, stage, commit, branch, push from the app
+- [ ] Same as model tools behind the permission gate
+- [ ] GitHub sign-in by device flow, token in secure storage
+- [ ] Open, view and update a pull request
+- [ ] Branch and PR state on the project home
+- [ ] Push and open PR always ask except in Bypass
+- [ ] Rewritten-history push refused (G3)
+- [ ] Proof: local bare remote and recorded GitHub API: commit, push, PR end to end; rewritten-history push refused
+
+## P13 — Skills
+
+- [ ] `SKILL.md` loader (open format)
+- [ ] Bundled approved skills
+- [ ] Manual install with a clear warning
+- [ ] Selection by tier: one matching skill for lower tiers, list for strong models
+- [ ] Proof: an existing public-format skill loads unchanged
+- [ ] Proof: lower-tier scripted session receives exactly one matching skill
+- [ ] Proof: installed skill cannot widen permissions (U6)
+
+## P14 — Orchestration
+
+- [ ] Tool: `spawn_worker`; child sessions with written briefs
+- [ ] Results judged by checks, not reports
+- [ ] Three-way offer with honest forecasts (alone, one cheap model, orchestra)
+- [ ] Setting: always ask, automatic, never
+- [ ] Parent and children in the timeline
+- [ ] Cost split by model
+- [ ] Proof: scripted leader and two workers finish a three-part task
+- [ ] Proof: a worker that lies about success is caught by its check
+- [ ] Proof: forecast compared with real cost in the result
+
+## P15 — Gateway (`services/gateway`)
+
+- [ ] Authentication against UpFork
+- [ ] Limits per user and per pool
+- [ ] Key pools with encrypted storage (K1, K2)
+- [ ] Failover to the next key on quota or invalid key; invalid keys retired
+- [ ] Session stickiness to one key while it has budget
+- [ ] Tier fallback when a pool is empty, announced to the app
+- [ ] Metering (tokens, cost)
+- [ ] Three safety levels with report queue (R8)
+- [ ] Health endpoint
+- [ ] Stateless; scales behind a balancer
+- [ ] Proof: key running out mid-session replaced with no error at the client
+- [ ] Proof: invalid key retired
+- [ ] Proof: fallback announces itself
+- [ ] Proof: each safety level fires on its fixture and only on it
+- [ ] Proof: planted marker key nowhere in logs or responses (K3, K4, K5)
+- [ ] Proof: load test at a stated concurrency with its numbers
+
+## U2 — UpFork: admin group, plans, donations (UpFork repository)
+
+- [ ] Admin group "Cairn": Subscribers
+- [ ] Admin: Plans and limits
+- [ ] Admin: Usage
+- [ ] Admin: Provider keys (UpFork's and donated; health, remaining budget)
+- [ ] Admin: Models (catalog and passports)
+- [ ] Admin: Remote configuration
+- [ ] Admin: Safety reports (only the flagged part of a free-pool session visible)
+- [ ] Subscription plans with USDT payment on the existing payment system
+- [ ] Donation section for both user groups: validate key, list models, monthly cap, pause, revoke, plain warnings
+- [ ] Donor's page: tokens given, people helped
+- [ ] Proof: UpFork's suite plus new tests
+- [ ] Proof: each admin screen checked in both themes
+- [ ] Proof: donated key round-trips form → gateway pool → pause → revoke
+
+## P16 — Cairn and Community models in the app
+
+- [ ] Picker groups Cairn and Community with quota bars
+- [ ] Entitlement shown
+- [ ] Auto across all groups
+- [ ] Fallback chip
+- [ ] Low-pool warning before a large task
+- [ ] Free pool first-use terms screen (text is Ramin's, §2.5)
+- [ ] Proof: against a local gateway, a session survives key failover untouched
+- [ ] Proof: warning appears before, not during
+- [ ] Proof: signed-out user sees clearly why these groups are locked
+
+## P17 — Distribution
+
+- [ ] Installer and portable build finalised
+- [ ] Differential auto-update from UpFork's server with integrity checks (R6)
+- [ ] Minimum-version gate
+- [ ] First-run flow: add a key or sign in, pick a folder, first task
+- [ ] Connection diagnosis reachable from first run
+- [ ] Third-party licence notices
+- [ ] Software bill of materials
+- [ ] SHA-256 for the download page; SmartScreen guide; submission to Microsoft for malware analysis
+- [ ] Proof: install, update from previous build, roll back a bad update, uninstall cleanly, on a clean Windows user
+- [ ] Proof: first run with no network to anything but the chosen provider
+- [ ] Proof: size and memory against the P1 baseline
+
+## P18 — Hardening
+
+- [ ] Threat model walked line by line: a test or a written residual risk for each
+- [ ] Dependency audit
+- [ ] Every IPC message fuzzed against its schema (R2)
+- [ ] Soak of a very long session
+- [ ] §7 re-proved end to end: offline, throttled, proxied, killed mid-write
+- [ ] §7.1: no third-party fetch at runtime; offline start shows past sessions and says what is unreachable
+- [ ] §7.5: kill at any point, reopen shows the session to the last event, no corrupt database, no unmarked half-written file
+- [ ] §7.7: a provider refusing a region is reported truthfully
+- [ ] No telemetry (R9)
+- [ ] Accessibility pass: keyboard, focus, names, AA contrast, nothing by colour alone
+- [ ] Performance budgets enforced
+- [ ] Every open item here closed or handed to Ramin
+- [ ] Proof: full suite once by the phase and once by the orchestrator on the final commit
+- [ ] Proof: written security report
+
+## P19 — Polish and review build
+
+- [ ] Motion, empty states, error states, copy, both themes, Persian content on every screen
+- [ ] In-app help
+- [ ] README and user documentation
+- [ ] Review build for Ramin with a short guided journey
+- [ ] Proof: contact sheets of every screen in both themes, opened
+- [ ] Proof: guided journey run start to finish in the packaged build
+
+## P20 — Launch pieces (only on Ramin's word)
+
+- [ ] Download page and documentation on UpFork
+- [ ] Terms and privacy after Ramin approves the text
+- [ ] Release build signed if a certificate exists
+
+## P21 — Bench
+
+- [ ] Golden tasks run with `cairn run`
+- [ ] Each mechanism on and off, per tier: automatic lessons, verify loop, task-list re-injection, tool filtering, orchestration
+- [ ] Report: what helped, what did not, what it cost; no rounding toward the hoped answer

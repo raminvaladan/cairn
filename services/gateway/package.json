@@ -1,0 +1,10 @@
+{
+  "name": "@cairn/gateway",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Model gateway (brief §9). Deployed on UpFork server, not shipped in the app.",
+  "type": "module",
+  "dependencies": {
+    "@cairn/protocol": "workspace:*"
+  }
+}

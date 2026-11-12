@@ -1,0 +1,10 @@
+{
+  "name": "@cairn/tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Every tool the model can call, the guards, the permission engine.",
+  "type": "module",
+  "dependencies": {
+    "@cairn/protocol": "workspace:*"
+  }
+}

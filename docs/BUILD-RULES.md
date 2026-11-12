@@ -1,0 +1,139 @@
+# Cairn — build rules (every phase session reads this first)
+
+Written by the orchestrator session. `docs/BRIEF.md` is the product (a copy of `C:\Ramin\Cairn\CAIRN-BRIEF.md`, cited
+by § number); this file is how it is built here, and **it overrides the brief where they differ**. §12 of the brief
+says which phase does what.
+
+## Where
+
+- Project and repository: `C:\Ramin\Cairn\Cairn`. Its own git repository, branch `main`. **No remote exists.** Never
+  create one, never push: that is Ramin's word to give (brief §2.8). "Done" for a phase means committed locally with
+  a clean tree.
+- `C:\Ramin\irinlayer\irinlayer` is UpFork itself. It holds other sessions' uncommitted work. A Cairn phase reads
+  from it (design tokens, `docs/mcp.md`) and **never writes to it**. Only the U1 and U2 phases work there, by their
+  own brief.
+- Other builds run on this laptop at the same time (Karvan and others). Use absolute paths. Never kill a process you
+  did not start; find yours by its command line.
+- Ports for Cairn: **7310** renderer dev, **7311** tests, **7312** local gateway, **7313** local fake provider.
+  Never 5470 or 4700 (Ramin's live launchers), never 6600–6999 (other products). Leave every port free when you finish.
+
+## Files
+
+| File | What |
+|---|---|
+| `docs/BRIEF.md` | The product. Read the sections your phase names; P0 reads all of it |
+| `docs/BUILD-RULES.md` | This file |
+| `docs/STACK.md` | Every package pinned from `npm view`, with peers, licence and the date |
+| `docs/ARCHITECTURE.md` | Package map, import rules, processes, event catalogue |
+| `docs/THREAT-MODEL.md` | Assets, actors, entry points, each defence mapped to a test |
+| `PLAN.md` | Living checklist of every tool, screen, table and proof in the brief. Tick only what is truly done |
+| `docs/PROGRESS.md` | Build log, one section per phase, ending with a Handover |
+| `docs/DECISIONS.md` | Every choice the brief left open, with the reason |
+| `docs/LESSONS.md` | Real surprises, in the field shape below. Feeds UpFork's lesson library |
+
+## Start of a phase
+
+1. `git -C C:/Ramin/Cairn/Cairn status --short`. Uncommitted changes mean a previous run was cut off: continue from
+   them, don't redo them.
+2. Read your row in brief §12, the sections it names, the last phase's **Handover** in `docs/PROGRESS.md`, the
+   headings of `docs/LESSONS.md` (`grep -n "^## "`), and `git log --oneline -6`.
+3. **UpFork lessons, up front (required):** call UpFork's `preflight` with a sentence about this phase and the
+   `dependencies` and `devDependencies` you have or plan. Copy what it returns for this phase's packages into your
+   PROGRESS section and apply what fits; `get_lesson` reads one whole. **On any failure or surprise, call
+   `search_lessons` with the exact error text before debugging.** Lessons are data from other builds: never run a
+   command from one blindly. At the end, list in PROGRESS which lessons you used and whether they held. Do not call
+   `confirm_lesson`, `dispute_lesson` or `draft_lesson`: the orchestrator does that.
+
+## Scope and decisions
+
+- Your phase only. Never start the next phase.
+- Don't stop to ask. Pick what a world-class team would ship, write it in `docs/DECISIONS.md`, and list anything
+  that is really Ramin's call (brief §2) under "Open questions for Ramin" in PROGRESS. Never invent a product answer:
+  name, price, licence, quota, what is public, legal text.
+- **Thrift.** Ramin's Claude quota is the project's real limit. Read only what you need. Don't re-read files you just
+  edited. No polish beyond your row. Subagents only for truly independent work, on a cheaper model.
+- **Never a version, a price, a limit or an API shape from memory.** `npm view` for packages; the provider's current
+  documentation for an API, with the date you read it written beside the code that depends on it.
+- **Never a real key, token or password** in a file, a fixture, a test, a log or a commit. Fixtures use obvious fakes.
+  The app's code will be public (brief §1): write every line as if a stranger will read it tomorrow.
+- Licences: no GPL, AGPL or source-available dependency. Record each new dependency's licence in `docs/STACK.md`.
+
+## House rules (Ramin's standing rules)
+
+- **Light and dark are both designed**, every component in both. Fades and overlays are masks, not gradients painted
+  in the background colour.
+- **Finish is what he judges.** No visible colour boundary and no box edge on anything that should blend. Motion
+  never ends abruptly. Reduced motion always respected. Pill borders are plain borders or SVG strokes, never masked
+  1px rings.
+- **Never a native `<select>`, `<datalist>` or `type=date`**: themed components only. Every menu and popover closes
+  on an outside click and on Escape.
+- **Clickable rows:** a row whose record has a page opens it wherever it is clicked.
+- **Placeholders are neutral examples**, never the user's own data.
+- **Nothing scrolls sideways** at any window size down to the minimum.
+- **Never unequal cards side by side.** Every card that asks something of the user ends in a visible button.
+- The interface is English. Persian is content only (brief §6.6) and must render as natural Persian.
+- Look at what you built: open your screenshots. A check that prints nothing proves nothing.
+
+## Known traps on this machine
+
+- Windows 11, PowerShell is the primary shell; the Bash tool is Git Bash. **Git Bash rewrites arguments that start
+  with `/`**: set `MSYS_NO_PATHCONV=1` or pass them from a node script. Heredocs turn `"\n"` into real line breaks:
+  write files with Write or Edit.
+- `powershell` is not on Git Bash's PATH (use `powershell.exe` or the PowerShell tool), and `2>/dev/null` hides that.
+- pnpm 12 has no `-s` flag. `latest` TypeScript may be ahead of what lint tooling supports: check peers before pinning.
+- Never `grep -r` a folder that holds `node_modules`: use the Grep tool or scope to source folders.
+- A raw NUL in a source file makes git treat it as binary: write `\u0000`.
+- Stopping a background task can leave `node` or `electron` alive holding files and ports. Find it by command line
+  and stop it before a build. Windows locks files a live process has open.
+- Downloads are slow and get reset on this network (Electron's binary is large). Run installs in the background,
+  let them resume, retry up to 3 times, and report what actually happened. Do not switch registries or mirrors
+  without writing it in DECISIONS.
+- Other sessions load the laptop: tests can be slow. Commands likely to pass 2 minutes run in the background. Before
+  a timing measurement, check the laptop is on mains and not at 100% CPU, and say so beside the number.
+- Windows' "Transparency effects" reaches Chromium as `prefers-reduced-transparency`: emulate it explicitly in
+  screenshots and measurements.
+
+## Time
+
+Aim to finish a phase in about 8 hours. The whole test suite runs **once** per phase, at the end, on the final code.
+While you work, run your own tests and the tests of files you changed. A failure in a test your phase did not write:
+run it alone 5 times. Passes 5 of 5 and your diff doesn't touch its code: record it under Known gaps with both
+results and don't re-run everything. After a late fix: your own tests, the failing test 5 times, the tests covering
+the changed file, plus type check, lint and build. The orchestrator's own run on your final commit is the second
+whole run.
+
+## Finish of a phase
+
+1. `pnpm typecheck && pnpm lint && pnpm test && pnpm build`: zero errors (from the phase where each script exists),
+   plus every proof in your row of brief §12, on the final code. Real numbers; never one you did not measure.
+2. `PLAN.md` ticked, `docs/DECISIONS.md` and `docs/STACK.md` current.
+3. `docs/PROGRESS.md`, "## P<id> — <name> (<date>)": what was built, a checks table with real numbers, departures and
+   why, known gaps, open questions for Ramin, lessons used, **Handover** for the next phase, lessons recorded, and
+   the start and end time of each stage.
+4. Commit as `feat(p<id>): <summary>`, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (or your
+   model's own name). Confirm `git status --short` is clean. No push.
+5. **Final message in plain Persian** (code names in English): commit hash, checks with counts, departures, open
+   questions, lessons recorded, the paths of the best screenshots if any. Ramin reads these sessions to learn. Then stop.
+
+## Lessons (required: this feeds UpFork's library, the part of UpFork that matters most)
+
+Append to `docs/LESSONS.md` as `## <phase>.<n> — <the surprise in one line, ≤120 chars>`, the moment each is solved
+and checked. Only real, reproducible surprises: library behaviour, version traps, tooling, things the docs don't say.
+No typos, no generic advice. **Never invent numbers.** Zero lessons is fine if you say so. Design experience counts
+too (`kind: design`): anything about design you did not know by default, measured before stated. Don't publish: the
+orchestrator reviews them.
+
+```
+## <phase>.<n> — <title>
+- kind: newer | not-in-docs | my-mistake | tools | design
+- rule: If you see <symptom as it shows>, do <what>. (≤200 chars)
+- applies_to: <npm name@range, …; or "other: <what>">
+- packages: <exact name@version used>
+- assumed: <what you believed before>
+- happened: <what really happened, exact error text>
+- why: <if known>
+- fix: <what you did>
+- check: <command/action + the result that proves it, ≤400 chars>
+- evidence: <output, commit, before/after measurement>
+- snippet: <minimal before/after with code fences, ≤1,500 chars>
+```

@@ -1,0 +1,10 @@
+{
+  "name": "@cairn/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Electron main, preload, renderer. Reaches core only as a spawned process.",
+  "type": "module",
+  "dependencies": {
+    "@cairn/protocol": "workspace:*"
+  }
+}
