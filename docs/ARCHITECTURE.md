@@ -372,3 +372,36 @@ and only then given to listeners, which are never awaited.
 |---|---|
 | main or CLI → core | `session.run` (`dir`, `run`: a `SessionAction`, `onQuestion`: `wait` or `stop`), `session.cancel` |
 | core → main or CLI | `session.accepted`, `session.event` (one stored event, after it was written), `session.outcome` (`RunOutcome`) |
+
+## 10. Tools and guards (P6)
+
+### `packages/tools` (imports only `@cairn/protocol`, `zod`, `@vscode/ripgrep`; Node, no Electron, no db)
+
+| File | What |
+|---|---|
+| `tool.ts` | The tool interface, the registry and its code checks (P5), plus the P6 additions: `ToolServices` (confinement roots, cwd, `backup`, shell, `commandEnv`, `allowPrivateNetwork`), `ToolContext.services`/`onOutput`, `BackupTaken`, and the gate hook's `refuse` variant |
+| `confine.ts` | Guard 1: `Confiner` (`resolve`/`open`/`stat`), the single function every file tool goes through; canonical real paths, recheck at the open, `underRoot` for display |
+| `fs-tools.ts` | `read_file`, `list_dir`, `glob` (pure-Node walk), `write_file`, `edit_file`; `writeConfined` (Guard 2: backup, atomic temp+rename, EOL/BOM kept); `FILE_TOOLS`/`FILE_TOOL_NAMES` |
+| `grep.ts` | `grep` via ripgrep; `resolveRg` (override → bundled `rgPath` → PATH) |
+| `run-command.ts` | `run_command`; `killTree` (taskkill /T on Windows, process group elsewhere), `BackgroundProcesses`, `childEnvironment` (OS allowlist + `commandEnv`, no `CAIRN_*`) |
+| `fetch-url.ts` | `fetch_url`; `isPrivateAddress`, `htmlToText` |
+| `destructive.ts` | Guard 3: `DESTRUCTIVE_RULES` (data), `parseCommand`/`splitPipeline`/`tokenize` (one wrapper level unwrapped), `classifyCommand` (destructive + read-only) |
+| `secrets.ts` | The §5.8 credentials detection: `credentialName`, `credentialContent`, `looksLikeCredentials` |
+| `permission.ts` | `PermissionEngine` (the five modes, the credentials check, stored rules, the question sentences), `matchPattern`, `rulePatternFor` |
+| `shell.ts` | `detectShell`, `ShellInfo`, `shellLine` |
+| `loop-tools.ts` | `task_list`, `ask_user`, `read_output` (P5) |
+| `index.ts` | `createDefaultTools({ background })` (the file+command tools), `relevantToolNames` |
+
+### Wiring in `packages/core`
+
+- `session/agent.ts`: per call the `Agent` builds a `ToolServices` (roots = the session's folders, cwd = the first folder, `backup` → the injected `BackupStore`, the detected shell) and a gate — the injected one (tests) or a fresh `PermissionEngine` from the session's folders and stored rules. It writes the new events (below), stores a command's whole output in the backup store and sets `tool.result.outputRef`, coalesces a command's output into `tool.output.delta`, filters the tool definitions for a small model (`relevantToolNames`), and stores an "always" rule.
+- `session/rewind.ts`: `rewindToSeq` restores files from the log + backup store (Guard 2's other half).
+- `prompt/system.ts`: the environment block now names the shell (slow layer).
+- `server.ts`: each data directory's `Agent` is built with `createDefaultTools` and a `BackupStore` at `<dir>/backups`; one `BackgroundProcesses` per directory, ended on `close`.
+
+### Events P6 writes (catalogue §4, all already in the schema)
+
+`guard.refused` (confinement or destructive), `file.backup.taken` (before `file.changed`), `file.changed`,
+`permission.asked`/`permission.answered` (now from the real engine; an allow-by-rule is recorded too),
+`tool.output.delta` (a command's output, coalesced), and `tool.result.outputRef` (a command's whole output in the
+store). No new event types were needed — P3's catalogue already held them.

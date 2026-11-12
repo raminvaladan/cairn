@@ -8,12 +8,49 @@
  */
 import { z } from "zod";
 import type { Mode, Risk, ToolDefinition } from "@cairn/protocol";
+import type { ShellInfo } from "./shell.js";
 
 /** A task-list item (brief §6.3). */
 export interface TaskItem {
   id: string;
   text: string;
   state: "pending" | "in_progress" | "completed";
+}
+
+/**
+ * A copy of a file's bytes taken before a write (Guard 2, brief §5.6). The tool stores the bytes through
+ * {@link ToolServices.backup} and returns this; the loop writes `file.backup.taken` before `file.changed`, so the
+ * log always shows the backup first and rewind can restore the exact bytes (D-P3-06).
+ */
+export interface BackupTaken {
+  path: string;
+  /** Content address (SHA-256) the bytes are stored under; null for a brand-new file (nothing to restore). */
+  hash: string | null;
+  bytes: number;
+  /** The content was already in the store (de-duplicated). */
+  existed: boolean;
+}
+
+/**
+ * What the core injects into a tool (the P5 Handover's rule: confinement and backups need the database and the data
+ * directory, so the core passes them in through the context — `@cairn/tools` imports neither Electron nor the db).
+ */
+export interface ToolServices {
+  /** Guard 1 roots: the environment's folders. Confinement canonicalizes these; a file tool may touch nothing else. */
+  roots: readonly string[];
+  /** Working directory for `run_command` and for a relative path a tool is given. Always inside {@link roots}. */
+  cwd: string;
+  /** Guard 2: store a file's current bytes before it is overwritten or deleted. Returns its content address. */
+  backup(bytes: Uint8Array): { hash: string; bytes: number; existed: boolean };
+  /** The shell `run_command` uses on this machine, detected once and named to the model (brief §5.4). */
+  shell: ShellInfo;
+  /**
+   * Environment variables handed to a child of `run_command`. Empty by default: the app's own variables (which may
+   * hold secrets) are not passed to a child unless the person decided to (recorded in the session, brief §5.6).
+   */
+  commandEnv: Record<string, string>;
+  /** `fetch_url`: whether loopback and private addresses are allowed (the person decided and it was recorded). */
+  allowPrivateNetwork: boolean;
 }
 
 /**
@@ -44,6 +81,10 @@ export interface ToolContext {
   taskList: readonly TaskItem[];
   /** The whole recorded output of an earlier call in this session, or undefined (for `read_output`). */
   storedOutput(callId: string): string | undefined;
+  /** What the core injects for the file and command tools: confinement roots, the backup store, the shell. */
+  services: ToolServices;
+  /** Output as it is produced (`run_command`): the loop coalesces it into `tool.output.delta`. Optional. */
+  onOutput?(stream: "stdout" | "stderr", text: string): void;
 }
 
 export type ToolOutcome =
@@ -55,6 +96,12 @@ export type ToolOutcome =
       /** A new task list (only `task_list` returns one); the loop records it as `tasklist.changed`. */
       taskList?: TaskItem[];
       fileEffects?: FileEffect[];
+      /** Backups taken before a write (Guard 2); the loop records `file.backup.taken` for each, before `file.changed`. */
+      backups?: BackupTaken[];
+      /** A guard refused this call at run time (Guard 1 confinement); the loop records `guard.refused`. */
+      refusedGuard?: "confinement";
+      /** The whole output when it is larger than `output` (capped for the model); the loop stores it and sets `outputRef`. */
+      fullOutput?: string;
     }
   /** The tool needs the person: the loop records the question and waits (or stops, headless). */
   | { kind: "question"; question: string; options: string[] };
@@ -85,8 +132,10 @@ export interface GateRequest {
 
 export type GateDecision =
   | { decision: "allow" | "deny"; by: "mode" | "rule" | "user"; ruleId?: string; reason?: string }
+  /** A guard of §5.6 refuses, in every mode (Guard 3, destructive commands): the loop records `guard.refused`. */
+  | { refuse: { guard: "destructive"; reason: string } }
   /** The person must decide: the loop records `permission.asked` with these words and waits for the answer. */
-  | { ask: { sentence: string; detail: string; risk: Risk } };
+  | { ask: { sentence: string; detail: string; risk: Risk; remember?: boolean } };
 
 export interface PermissionGate {
   check(request: GateRequest): GateDecision | Promise<GateDecision>;

@@ -139,28 +139,28 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P6 — Tools and guards
 
-- [ ] Tool: `read_file`
-- [ ] Tool: `list_dir`
-- [ ] Tool: `glob`
-- [ ] Tool: `grep` (ripgrep)
-- [ ] Tool: `edit_file` (exact replacement, fails loudly on non-unique match)
-- [ ] Tool: `write_file`
-- [ ] Tool: `run_command` (timeout, background, output capped and stored, process tree kill)
-- [ ] Tool: `fetch_url` (page text to the model)
-- [ ] Tool descriptions written for the weakest tier; shell named; part of cached prefix; filtered for small models
-- [ ] Guard G1: folder confinement
-- [ ] Guard G2: backup before every write
-- [ ] Guard G3: destructive command list
-- [ ] Permission engine; modes Manual, Accept edits, Plan, Bypass, Auto
-- [ ] Bypass entry shows what is switched off
-- [ ] Rules stored per environment
-- [ ] Permission question: one plain sentence, exact command or diff, risk colour
-- [ ] Credentials-file check before sending to a provider (U3)
-- [ ] Shell detected and told to the model
-- [ ] Proof: path-escape suite (`..`, symlinks, junctions, UNC, ADS, 8.3, case) plus fuzzing: zero escapes
-- [ ] Proof: every write has a backup; rewind restores bytes exactly
-- [ ] Proof: destructive list refuses its cases in all five modes
-- [ ] Proof: each mode asks exactly when §5.5 says
+- [x] Tool: `read_file`
+- [x] Tool: `list_dir`
+- [x] Tool: `glob`
+- [x] Tool: `grep` (ripgrep)
+- [x] Tool: `edit_file` (exact replacement, fails loudly on non-unique match)
+- [x] Tool: `write_file`
+- [x] Tool: `run_command` (timeout, background, output capped and stored, process tree kill)
+- [x] Tool: `fetch_url` (page text to the model)
+- [x] Tool descriptions written for the weakest tier; shell named; part of cached prefix; filtered for small models
+- [x] Guard G1: folder confinement
+- [x] Guard G2: backup before every write
+- [x] Guard G3: destructive command list
+- [x] Permission engine; modes Manual, Accept edits, Plan, Bypass, Auto
+- [ ] Bypass entry shows what is switched off (the mode-entry screen is P7 UI; the engine already enforces Bypass)
+- [x] Rules stored per environment
+- [x] Permission question: one plain sentence, exact command or diff, risk colour
+- [x] Credentials-file check before sending to a provider (U3)
+- [x] Shell detected and told to the model
+- [x] Proof: path-escape suite (`..`, symlinks, junctions, UNC, ADS, 8.3, case) plus fuzzing: zero escapes
+- [x] Proof: every write has a backup; rewind restores bytes exactly
+- [x] Proof: destructive list refuses its cases in all five modes
+- [x] Proof: each mode asks exactly when §5.5 says
 
 ## P7 — The session, live
 

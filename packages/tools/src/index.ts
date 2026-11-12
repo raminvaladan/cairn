@@ -1,3 +1,48 @@
-/** `@cairn/tools`: the tools the model calls, and (from P6) the guards and the permission engine. Node only. */
+/** `@cairn/tools`: the tools the model calls, and the three guards and the permission engine (brief §5.4–§5.8). Node only. */
 export * from "./tool.js";
 export * from "./loop-tools.js";
+export * from "./shell.js";
+export * from "./confine.js";
+export * from "./fs-tools.js";
+export * from "./grep.js";
+export * from "./run-command.js";
+export * from "./fetch-url.js";
+export * from "./destructive.js";
+export * from "./secrets.js";
+export * from "./permission.js";
+
+import { fetchUrlTool } from "./fetch-url.js";
+import { FILE_TOOLS, FILE_TOOL_NAMES } from "./fs-tools.js";
+import { grepTool } from "./grep.js";
+import { BackgroundProcesses, makeRunCommandTool } from "./run-command.js";
+import type { Tool } from "./tool.js";
+
+export interface ToolSetOptions {
+  /** Running background commands, so the session can end them on cancel. One per agent. */
+  background: BackgroundProcesses;
+}
+
+/**
+ * The tools of the first release that are not the loop's own three (those are added by the loop): the file tools,
+ * `grep`, `run_command` and `fetch_url`. The loop registers these with the permission engine and the guards.
+ */
+export function createDefaultTools(options: ToolSetOptions): Tool<unknown>[] {
+  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool];
+}
+
+/** The file tools only (for the confinement structural test and for callers that want nothing else). */
+export { FILE_TOOLS, FILE_TOOL_NAMES };
+
+/**
+ * Which tools a model is shown (brief §5.4: "a small model is shown only the tools relevant to the task"). The choice
+ * is by **code**, from the model's tier and the session's first message, and is stable for the session (so it never
+ * breaks the prompt cache, D-P5): a strong or frontier model is shown every tool; a `fast` or `unknown` model is shown
+ * a core set, plus `fetch_url` only when the task mentions the web (D-P6). Returns the names to keep, sorted.
+ */
+export function relevantToolNames(allNames: readonly string[], context: { tier: "frontier" | "strong" | "fast" | "unknown"; firstMessage: string }): string[] {
+  if (context.tier === "frontier" || context.tier === "strong") return [...allNames].sort();
+  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output"]);
+  const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
+  if (mentionsWeb) core.add("fetch_url");
+  return allNames.filter((n) => core.has(n)).sort();
+}

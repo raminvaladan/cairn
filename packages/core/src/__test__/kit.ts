@@ -16,7 +16,8 @@ import { testPassport, type FakeProvider, type FakeScriptInput } from "@cairn/pr
 /** One scripted reply of the fake. */
 export type Turn = NonNullable<FakeScriptInput["turns"]>[number];
 import { EventPayloads, type ChatMessage, type ModelPassport, type StoredEvent } from "@cairn/protocol";
-import { defineTool, type PermissionGate, type Tool } from "@cairn/tools";
+import { BackgroundProcesses, createDefaultTools, defineTool, type PermissionGate, type Tool } from "@cairn/tools";
+import { BackupStore } from "@cairn/db";
 import { ProviderService } from "../providers.js";
 import { Agent, type AgentLimits, type AgentOptions } from "../session/agent.js";
 
@@ -110,7 +111,7 @@ export interface Kit {
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"] } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"] } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
@@ -126,7 +127,12 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   // Fast, bounded network settings for tests: short waits, few attempts.
   providers.setNetwork({ proxy: { mode: "none" }, timeouts: { connectMs: 2_000, firstByteMs: 10_000, idleMs: 5_000, totalMs: 30_000 }, maxAttempts: 2 });
   const files = new Map<string, string>();
-  const make = (): Agent => new Agent({ opened, providers, log, tools: testTools(files), gate: allowAll, os: "Windows", ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
+  // The real tools (file + command tools) with the real permission engine (no injected gate) and the P3 backup store,
+  // for integration proofs; or the in-memory test tools with an allow-all gate, for the loop proofs.
+  const realToolExtras = o.realTools
+    ? { tools: createDefaultTools({ background: new BackgroundProcesses() }), backups: new BackupStore(join(dir, "backups")) }
+    : { tools: testTools(files), gate: allowAll };
+  const make = (): Agent => new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
   return {
     dir,
     opened,

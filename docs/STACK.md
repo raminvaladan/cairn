@@ -157,7 +157,7 @@ final usage chunk, a literal streamed refusal. Not in today's Anthropic pages: a
 | `@playwright/test` | 1.65.0 | Apache-2.0 | — (engines `node >=20`) | **Installed in P1** (above) |
 | `tailwindcss`, `@tailwindcss/vite` | 4.3.5 | MIT | `vite ^5.2 \|\| ^6 \|\| ^7 \|\| ^8` | P2 |
 | `@modelcontextprotocol/sdk` | 1.32.2 | MIT | `zod ^3.25 \|\| ^4.0`, `@cfworker/json-schema ^4.1.1` (optional) | P9 |
-| `@vscode/ripgrep` | 1.18.0 | MIT | — | P6. Fetches its `rg` binary per platform at install (`@vscode/ripgrep-win32-x64` etc.); P6 records the download on this network |
+| `@vscode/ripgrep` | 1.18.0 | MIT | — | P6, direct dep of `@cairn/tools`. The `rg` binary ships as a **platform optional dependency** (`@vscode/ripgrep-win32-x64@1.18.0`, carrying ripgrep **15.0.0**), present at install (25 s on this network, no postinstall download, nothing fetched at run time, D-P6-10). `rgPath` resolves it; `glob` uses no ripgrep |
 | `@electron/rebuild` | 4.2.1 | MIT | — | P3, only if `better-sqlite3` wins |
 
 ### Component base (P2), from UpFork's own frontend

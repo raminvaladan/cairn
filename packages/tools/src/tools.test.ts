@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { LOOP_TOOLS, ToolRegistry, applyTaskList, defaultGate, defineTool, readOutputTool } from "./index.js";
+import { makeServices, toolCtx } from "./__test__/test-helpers.js";
 
 describe("the task list rule (brief §6.3), in code", () => {
   it("refuses two in progress, starts the first pending when none is, and accepts one", () => {
@@ -39,7 +40,7 @@ describe("the registry", () => {
   });
 
   it("read_output pages through a stored output", async () => {
-    const ctx = { sessionId: "s", callId: "c", signal: new AbortController().signal, taskList: [], storedOutput: (id: string) => (id === "x" ? "0123456789" : undefined) };
+    const ctx = toolCtx(makeServices(["."]), { storedOutput: (id: string) => (id === "x" ? "0123456789" : undefined) });
     expect(await readOutputTool.run({ callId: "x", offset: 4, limit: 3 }, ctx)).toMatchObject({ ok: true, output: expect.stringContaining("456\n[3 more characters") });
     expect(await readOutputTool.run({ callId: "y" }, ctx)).toMatchObject({ ok: false });
   });

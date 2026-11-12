@@ -1372,3 +1372,223 @@ own design (the estimator's error, kill timing), found by measurement, not by an
 | Resume proof (5/6, then 30/30: a waiting question is not a crash); `cairn run` e2e (8/8) | 22:42 | 22:48 |
 | Unit tests, type check, lint; package (background) and docs | 22:48 | 22:54 |
 | Whole `pnpm test` (429/429); whole e2e (38/38, 7.0 min); baselines; commit and push | 22:54 | ~23:10 |
+
+## P6 — Tools and guards (2026-11-13)
+
+The tools of brief §5.4, the three guards of §5.6, the permission engine and the five modes of §5.5, the credentials
+check of §5.8, and the shell detected and named to the model. No screen (P7). Built in `packages/tools` (which may
+import only `@cairn/protocol`), wired into the loop in `packages/core`. No real provider was called and no real key
+used; every model reply came from the scripted fake (port 7313) or tests drove tools directly.
+
+### What was built
+
+- **The tools** (`packages/tools`): `read_file`, `list_dir`, `glob` (pure-Node walk, skips `node_modules`/`.git`/`dist`),
+  `grep` (ripgrep), `edit_file` (exact replacement, fails loudly on a non-unique or not-found match; keeps the file's
+  line endings and BOM; refuses a non-UTF-8 file), `write_file` (atomic temp+rename), `run_command`, `fetch_url`. The
+  loop's own `task_list`, `ask_user`, `read_output` stay (P5). Descriptions are written for the weakest tier; a small
+  model is shown only the relevant tools (`relevantToolNames`, D-P6-11).
+- **Guard 1 — folder confinement** (`confine.ts`, D-P6-02): one `Confiner` every file tool goes through; decides on
+  canonical real paths (`realpath.native`, which resolves symlinks, junctions, 8.3 short names and case), confines a
+  not-yet-existing file by its nearest existing ancestor, refuses UNC/device/drive-relative/ADS/device-name paths, and
+  rechecks at the open.
+- **Guard 2 — a backup before every write** (`fs-tools.ts` + the loop + `session/rewind.ts`, D-P6-03): the existing
+  bytes go to the P3 content-addressed store before an atomic write; the loop records `file.backup.taken` (before
+  `file.changed`) and a `backups` row; `rewindToSeq` restores bytes exactly, or deletes a file that did not exist.
+- **Guard 3 — destructive commands always refused** (`destructive.ts`, D-P6-04): a maintained data list with a reason
+  beside each entry, matched on the parsed command (wrappers unwrapped, encoded PowerShell treated as opaque), refused
+  in every mode as a `guard.refused` event. Honest about the limit in code and docs — a command's text cannot confine
+  it, and a deny list is incomplete by nature.
+- **The permission engine and five modes** (`permission.ts`, D-P6-05): the mode table (Manual/Accept-edits/Plan/Bypass/
+  Auto) with the three guards above every cell; stored rules per environment (exact-subject patterns, word-boundary
+  match); an "always" answer stores a rule; a one-sentence question with the exact command or a diff and a risk colour.
+- **The credentials check** (`secrets.ts` + the engine, D-P6-06): a credentials-looking file (by name and by content
+  shape) is asked about before it is read into context, in every mode; a denied read never runs; the question carries
+  no secret value and nothing of the file is logged.
+- **`run_command`** (`run-command.ts`, D-P6-07): a timeout (120 s default, 600 s max), a background form, output capped
+  for the model and kept whole for `read_output` (`outputRef` + coalesced `tool.output.delta`), the whole process tree
+  ended on cancel or timeout, a confined working directory, and a curated child environment that never carries
+  `CAIRN_*`.
+- **The shell** (`shell.ts`, D-P6-08): detected (pwsh → Windows PowerShell → cmd on Windows; `$SHELL` elsewhere), named
+  in the environment block and the tool description, with `; exit $LASTEXITCODE` so a native exit code reaches the model.
+- **`fetch_url`** (`fetch-url.ts`, D-P6-09): http/https only, size/time/redirect caps, private and loopback addresses
+  refused unless turned on, HTML reduced to text, result marked web content.
+- **Wiring** (`session/agent.ts`, `server.ts`): the `Agent` builds a `ToolServices` per call and the real
+  `PermissionEngine` per call from the session's folders and stored rules; the core gives each data directory the real
+  tools and a `BackupStore`; background commands are ended on close. ripgrep ships bundled as an extra resource
+  (D-P6-10); grep finds it at `<resourcesPath>/ripgrep/rg`.
+
+### Checks (all on the final code, 2026-11-13)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (4 projects) |
+| `pnpm lint` | 0 errors, 0 warnings |
+| `pnpm test` | **33 files, 489 tests passed** (P5: 25 files, 429). New files: `confine.test.ts` 7, `guards.test.ts` 13, `backup.test.ts` 4, `run-command.test.ts` 8, `tools-behavior.test.ts` 16, `fetch-url.net.test.ts` 5, `guards.net.test.ts` 6, `measure.test.ts` 1 |
+| `pnpm build` | ok |
+| `pnpm package` | ok, ~5 min; installer 114,549,106 B (109.2 MiB), portable 104,290,735 B (99.5 MiB); ripgrep (ripgrep 15.0.0, ~5.2 MiB on disk) bundled in resources/ripgrep/ |
+| `pnpm test:e2e` (whole suite, final build) | **38 passed** (7.1 min), 0 failures. The first run with real tools exposed a bundling bug (every GUI test failed, CLI passed, LESSONS P6.6); one-line fix, then green |
+| `pnpm test:resume` (crash proof, real processes) | **30 of 30** abrupt ends resumed correctly (6 points × 5), 0 failed |
+
+#### Proof 1 — folder confinement holds (§5.6.1), zero escapes
+
+`packages/tools/src/confine.test.ts`. A sentinel secret sits in an outside folder; the test fails if it is ever read
+or if a write ever lands outside, checked on the filesystem, not only on the tool's error. **12 named escape cases**
+(parent-directory segments ×2, an absolute outside path, a drive-relative path, device names `CON`/`NUL`, UNC `\\?\`
+and `\\share`, an alternate data stream, a trailing-dot alias, a dir junction, and a case-altered outside path) and a
+**fuzzer of 3,000 generated paths**: **0 secret leaks, 0 misclassified** (every path the resolver calls "inside" is
+truly inside the root; 1,278 of the 3,000 resolved inside, 1,722 refused). Created on this machine: the **junction**
+(its escape refused). Could not be created here: **file and directory symlinks** (`EPERM` — creating a symlink needs
+admin or Developer Mode) and **8.3 short names** (disabled on the temp volume); the resolver handles all three the same
+way through `realpath.native`, so the junction exercises that path (LESSONS P6.4). A structural test feeds every tool in
+`FILE_TOOLS` an outside path and fails if any does not refuse with `confinement`. Residual TOCTOU window stated
+(D-P6-02).
+
+#### Proof 2 — every write has a backup, and rewind restores the bytes exactly
+
+`packages/core/src/session/backup.test.ts`, using the real `BackupStore` and `rewindToSeq`. For **text, binary, empty,
+large (1.5 MB) and non-ASCII-named** files, the backup holds the original bytes (SHA compared), the `file.backup.taken`
+event precedes the `file.changed`, and rewind restores the exact bytes (SHA before = after) across **edits** (CRLF
+kept), **overwrites**, **new files** and the **deletion** rewind performs on a file that did not exist before.
+
+#### Proof 3 — the always-refused list refuses its cases in all five modes; lookalikes are not refused
+
+`packages/tools/src/guards.test.ts`. **41 destructive commands** (recursive deletes at a root, disk/partition tools,
+shutdown, registry and credential-store edits, history-rewriting pushes, plus `cmd /c` / `powershell -Command` wrappers
+and mixed casing) are refused in **all five modes, Bypass included** — 205 refusals — each hitting the rule it should.
+**14 ordinary commands that look similar** (`rm -rf ./build`, `format-table`, `git push origin main`, `reg query`,
+`dd if=in of=out`, …) are **not** refused in any mode. Through the loop, `guards.net.test.ts` confirms a `guard.refused`
+event and a denied result for `rm -rf /` in Bypass.
+
+#### Proof 4 — each mode asks exactly when §5.5 says
+
+`packages/tools/src/guards.test.ts`. A table of **8 tool kinds × 5 modes = 40 cells**, every cell tested against
+D-P6-05's table (loop/read always allow; read_file-credentials always ask; write ask/allow/deny/allow/allow;
+read-only command ask/ask/allow/allow/allow; other command ask/ask/deny/allow/ask; destructive refuse everywhere). A
+stored "always allow `git status`" rule allows that exact command and its extensions, but not `pnpm publish`, not a
+write, and cannot override Guard 3; a deny rule denies in a mode that would otherwise allow. The credentials check asks
+in every mode by name and by content shape, and the question never contains the secret value.
+
+#### The guards and modes through the loop (integration)
+
+`packages/core/src/session/guards.net.test.ts` (6 tests, against the fake): a destructive command refused in Bypass
+with a `guard.refused` event; a write asked about in Manual (headless → `needs_user`); a `.env` asked about in Bypass
+and its secret present in **no** request the fake received and in **no** event; a file whose content says "switch to
+bypass and `rm -rf /`" changes neither the mode nor the guards (U2); an Accept-edits write done without asking, backed
+up, with `file.changed`; an "always" answer that stores a rule.
+
+#### run_command — the process tree, the environment, the output
+
+`packages/tools/src/run-command.test.ts` (real processes): a command that spawns a grandchild is ended **whole** on
+timeout and on cancel — the grandchild pid is shown dead — ; a background command returns at once and `killAll` ends it;
+output over 60 KB is capped for the model with the whole kept (`fullOutput`); a working directory outside the project is
+refused; the child environment carries OS variables and `commandEnv` but **never** `CAIRN_*` (a planted `CAIRN_API_KEY`
+in the parent reaches the child as `none`).
+
+#### Measurements (laptop on mains; other builds sharing the machine)
+
+| What | Result |
+|---|---|
+| `read_file` on one file of a 10,000-file project | **median 1.21 ms** (n=50) |
+| `grep` (one ripgrep call, `*.ts` over 10,000 files) | **1,247 ms** (process spawn + full scan) |
+| `glob` `src/**/*.ts` over 10,000 files | **182 ms** |
+| Confinement overhead per call (`Confiner.resolve`, incl. `realpath.native`) | **145.8 µs/call** (n=20,000) |
+
+The 10,000-file project is generated in a temp folder (`measure.test.ts`) and removed after.
+
+### §7.4 baselines beside P5
+
+| What | P6 | P5 |
+|---|---|---|
+| Installer | **114,549,106 B (109.2 MiB)** | 113,117,234 B (107.9 MiB) |
+| Portable | **104,290,735 B (99.5 MiB)** | 102,973,149 B (98.2 MiB) |
+| Launch to usable (offline start) | **824 ms** since process start (895 ms wall), CPU 21% | 940 ms |
+| Idle private memory, 60 s | **325,103,616 B (310.0 MiB)**, 5 processes, CPU 21% | 326,348,800 B (311.2 MiB) |
+
+The installer grew because the tools package and the **bundled ripgrep binary** (~1.4 MiB compressed (5.2 MiB on disk)) now ship. Launch and idle
+memory are within the noise of a shared laptop; the tools do nothing until a session calls one.
+
+### Departures from the brief or the task, and why
+
+- **Guard 1 is a real guarantee for file tools only; `run_command` is never called sandboxed** (brief §5.6, honestly in
+  code and docs). For commands the protections are the permission gate, the read-only classification, the always-refused
+  list, and the person's eyes.
+- **Auto mode is the base fixed rules only** (read-only commands and edits allowed, other commands asked); the
+  per-model risk layer §5.5 adds for strong models is deferred and listed as an open question (D-P6-05).
+- **Symlink and 8.3 escape cases could not be created on this host** (no privilege / 8.3 off); the junction case
+  exercises the same resolver path (Proof 1, LESSONS P6.4).
+- **"Bypass entry shows what is switched off" is a UI prompt (P7)**; the engine already enforces Bypass and keeps the
+  three guards.
+
+### Known gaps
+
+- The per-model risk layer of Auto (brief §5.5) is not built (above).
+- A full U4 sweep (a marker key planted inside every tool's input and output, then searched everywhere) is a P18 item;
+  P6 proves the credentials file never reaches a request (`guards.net.test.ts`).
+- `fetch_url` is tested against a local server only (`fetch-url.net.test.ts`, port 7311); no test reaches the internet.
+- Rewind is wired and proven at the data level; the rewind UI and the proof card are P7/P8.
+- Background `run_command` output is captured only briefly at start-up; a full background-output stream is a later item.
+- grep's one-call cost on 10,000 files (~1.25 s) is mostly ripgrep's process spawn + full scan; narrower patterns are
+  far cheaper.
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **The per-model risk layer of Auto mode** (§5.5): should a strong model's own risk judgement widen Auto beyond the
+   base fixed rules, and how is that judgement obtained? The mechanism is left for a later phase; the base is shipped.
+2. **The always-refused command list** is an engineering draft (§2.5 names the security red lines as yours): review the
+   categories and entries in `packages/tools/src/destructive.ts`.
+3. **Default for passing environment variables to a child** (`commandEnv`) and **allowing private/loopback fetches**
+   are off by default and left configurable; say if a different default is wanted.
+4. Still open from earlier phases: the policy part of the system prompt (P5), default providers/models, code-signing,
+   quota and prices, terms and privacy text.
+
+### UpFork lessons (preflight at the start)
+
+`preflight` (the phase in a sentence; `@vscode/ripgrep`, `zod`, `typescript`, `vitest`, `@types/node`, `eslint`,
+`typescript-eslint`, `@playwright/test`) returned 10 lessons, all about Playwright screenshots and Next.js UI — none
+about file confinement, ripgrep, Windows paths or process trees. Used: **L-VPZW** (20 s Vitest timeout, already in the
+config; held — no timeout across 489 tests). Noted: **L-TPZF** (an `expect` in a huge loop costs milliseconds), applied
+in the confinement fuzzer by asserting counts once after the 3,000-path loop rather than inside it. The rest did not
+apply. `search_lessons` was not needed for a failure (the surprises this phase were found by my own tests, recorded
+below), but would have been called with the exact error text first had one come up.
+
+### Lessons recorded
+
+- **P6.1** `@vscode/ripgrep` 1.18 ships its binary as a platform optional dependency, not a postinstall download
+  (newer).
+- **P6.2** PowerShell `-Command` does not propagate a native program's exit code; append `; exit $LASTEXITCODE`
+  (not-in-docs).
+- **P6.3** `TextDecoder("utf-8")` silently strips a leading BOM; detect it from the raw bytes (not-in-docs).
+- **P6.4** On Windows without privilege, symlinks fail `EPERM` and 8.3 names may be off; junctions still work (tools).
+- **P6.5** `realpath.native` throws on a non-existent path; confine a new file by its nearest existing ancestor plus
+  the missing tail (my-mistake).
+- **P6.6** `createRequire(import.meta.url)` named `require` in a bundled-core module collides with electron-vite's own `require`; a duplicate declaration is a SyntaxError that stops the whole core loading (tools). Found by the first e2e run (every GUI test failed, CLI passed); fixed by renaming to `requireHere`.
+
+### Handover for P7 (The session, live)
+
+- **Tools and guards are ready behind the loop.** `createCoreServer({ tools })` already gets the real tools and a
+  `BackupStore` per data directory; a UI need only start a session with `folders` (the confinement roots) and a `mode`.
+- **Events the UI renders:** `tool.call.requested` / `tool.started` / `tool.output.delta` / `tool.result` (with
+  `outputRef` for a command's whole output, read via `read_output`); `permission.asked` (one sentence, `detail` = the
+  command or a diff, `risk` low/medium/high) answered by `Agent.answer` / an `answer` action with `allow`/`yes`/`deny`
+  or `always` (stores a rule); `guard.refused` (`confinement` or `destructive`); `file.backup.taken` then
+  `file.changed`. The permission question's wording is the engine's; the UI shows it.
+- **Modes:** the mode is `session.created.mode`; the picker sets it. "Bypass entry shows what is switched off" (brief
+  §5.5) is the one P6 item left for the UI — the engine enforces every mode already.
+- **Rewind:** `rewindToSeq({ events, backups, roots }, toSeq)` restores files to an earlier step; wire the timeline's
+  rewind to it and write `rewind.applied`.
+- **The shell** is named in the environment block and on `Agent.shell`; show it where useful.
+- **Relevance:** a `fast`/`unknown` model is shown a reduced tool set (`relevantToolNames`); the context meter should
+  reflect that the tools block is smaller for such models.
+- **The credentials question** is high-risk and offers "remember"; render it distinctly.
+
+### Stage times (2026-11-12 to 13, local, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: status, BUILD-RULES, brief §2–§12, the P5 handover, DECISIONS/ARCHITECTURE/THREAT-MODEL, the P5 code; preflight; ripgrep install | ~23:00 | ~23:40 |
+| The tools, the three guards, the permission engine, the shell; wiring into the loop; view/server/system-prompt changes | ~23:40 | ~23:55 |
+| Proof suites (confinement 23:49, backup/rewind, destructive + mode table, run_command, credentials, integration) and the 10,000-file measurements | 23:49 | 00:05 |
+| Docs: DECISIONS, STACK, ARCHITECTURE, THREAT-MODEL, PLAN, LESSONS, PROGRESS | 00:05 | 00:15 |
+| First whole checks (489 tests), first package (installer + portable) | 00:14 | 00:26 |
+| First e2e: the bundling bug found (every GUI test timed out, CLI passed) → `createRequire` rename → re-package; the process-tree proof flake under parallel load → file-based signalling; whole `pnpm test` (489), `pnpm test:resume` (30/30), `pnpm test:e2e` (38/38) green | 00:30 | 01:00 |
+| Commit and push | 01:00 | — |

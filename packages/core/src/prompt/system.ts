@@ -25,8 +25,10 @@ export const PERSIAN_PARAGRAPH = `## Language
 The person is writing in Persian. Write your answers to them in Persian: use the half-space (zero-width non-joiner, U+200C) where Persian needs it (as in "می‌شود" and "فایل‌ها"), Persian punctuation (، ؛ ؟ « »), and keep technical terms, identifiers, file names, paths, commands and code in English, unchanged. Keep your internal work in English: your thinking, your notes, tool arguments and task-list steps.`;
 
 export interface EnvironmentFacts {
-  /** The operating system, said once (the shell is told in P6). */
+  /** The operating system, said once. */
   os: string;
+  /** The shell `run_command` runs in, named so the model writes commands for it (brief §5.4, P6). */
+  shell?: string;
   folders: readonly string[];
   mode: string;
   /** The session's start date (UTC, YYYY-MM-DD): fixed per session so it never breaks the cache. */
@@ -35,7 +37,8 @@ export interface EnvironmentFacts {
 
 export function environmentBlock(env: EnvironmentFacts): string {
   const folders = env.folders.length > 0 ? env.folders.map((f) => `- ${f}`).join("\n") : "- (no folder: answer from the conversation only)";
-  return `## Environment\n\nOperating system: ${env.os}\nSession started: ${env.date}\nPermission mode: ${env.mode}\nProject folders:\n${folders}`;
+  const shell = env.shell ? `\nShell (run_command runs here): ${env.shell}` : "";
+  return `## Environment\n\nOperating system: ${env.os}${shell}\nSession started: ${env.date}\nPermission mode: ${env.mode}\nProject folders:\n${folders}`;
 }
 
 export interface SystemLayers {

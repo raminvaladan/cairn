@@ -33,6 +33,8 @@ export interface ResultEntry {
   tool: string;
   ok: boolean;
   output: string;
+  /** Set when the whole output was stored outside the event (run_command, P6): the content address to read it from. */
+  outputRef?: string;
   code: string | undefined;
   seq: number;
   turnId: string | null;
@@ -145,6 +147,11 @@ export class SessionView {
     return this.calls.get(callId)?.result?.output;
   }
 
+  /** The content address of a call's whole output when it was stored outside the event (run_command, P6). */
+  outputRef(callId: string): string | undefined {
+    return this.calls.get(callId)?.result?.outputRef;
+  }
+
   apply(e: StoredEvent): void {
     if (e.seq !== this.lastSeq + 1) throw new Error(`Session log out of order: expected seq ${this.lastSeq + 1}, got ${e.seq}.`);
     this.lastSeq = e.seq;
@@ -221,7 +228,7 @@ export class SessionView {
       }
       case "tool.result": {
         const c = this.calls.get(e.payload.callId);
-        const entry: ResultEntry = { kind: "result", id: `r:${e.payload.callId}`, callId: e.payload.callId, tool: c?.tool ?? "unknown", ok: e.payload.ok, output: e.payload.output, code: e.payload.code, seq: e.seq, turnId: e.turnId };
+        const entry: ResultEntry = { kind: "result", id: `r:${e.payload.callId}`, callId: e.payload.callId, tool: c?.tool ?? "unknown", ok: e.payload.ok, output: e.payload.output, ...(e.payload.outputRef ? { outputRef: e.payload.outputRef } : {}), code: e.payload.code, seq: e.seq, turnId: e.turnId };
         this.entries.push(entry);
         if (c) {
           c.result = entry;

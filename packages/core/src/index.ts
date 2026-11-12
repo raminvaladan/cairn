@@ -5,6 +5,7 @@ export { pingCore, type CoreInfo } from "./client.js";
 export { CoreChild, CoreExitedError, cliMasterKeyHex, type Outgoing } from "./process.js";
 export { Agent, STEP_CEILINGS, DEFAULT_LIMITS, SessionBusyError, type AgentOptions, type AgentLimits, type RunOptions } from "./session/agent.js";
 export { SessionView, canonical } from "./session/view.js";
+export { rewindToSeq, type RewindInput, type RewindResult } from "./session/rewind.js";
 export * from "./context/manager.js";
 export { detectLoop, DEFAULT_LOOP_LIMITS, type LoopLimits, type LoopFinding } from "./context/loop-detector.js";
 export { estimateTokens, estimateRequest } from "./context/tokens.js";

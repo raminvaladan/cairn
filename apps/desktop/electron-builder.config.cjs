@@ -21,6 +21,16 @@ const { join, dirname } = require("node:path");
  * time" (cacheMode Bypass), with a 10-minute request timeout, so a stalled link held packaging for 10 minutes
  * (docs/LESSONS.md P2.3, D-P2-11). The installed copy was checksum-verified by Electron's own postinstall.
  */
+/**
+ * ripgrep ships bundled (brief §5.4, D-P6-10): the `rg` binary that `@vscode/ripgrep` installed is copied into the
+ * app's resources, so grep works in the installed app with nothing fetched at run time. `@vscode/ripgrep` is a
+ * dependency of `@cairn/tools`, so it is resolved from there (pnpm does not hoist it to apps/desktop). The grep tool
+ * finds it at `<resourcesPath>/ripgrep/rg(.exe)` (packages/tools/src/grep.ts).
+ */
+const RG_MAIN = require.resolve("@vscode/ripgrep", { paths: [join(__dirname, "..", "..", "packages", "tools")] });
+const RG_PATH = require(RG_MAIN).rgPath;
+const RG_NAME = process.platform === "win32" ? "rg.exe" : "rg";
+
 const ELECTRON_DIST = join(dirname(require.resolve("electron/package.json")), "dist");
 const ELECTRON_VERSION = require("electron/package.json").version;
 const distVersion = readFileSync(join(ELECTRON_DIST, "version"), "utf8").trim();
@@ -38,6 +48,8 @@ module.exports = {
   directories: { output: "release", buildResources: "build" },
   // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
   files: ["out/**/*", "package.json", "!**/*.map"],
+  // The ripgrep binary, outside the asar, so grep can execute it (brief §5.4, D-P6-10).
+  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }],
   asar: true,
   electronVersion: ELECTRON_VERSION,
   electronDist: ELECTRON_DIST,

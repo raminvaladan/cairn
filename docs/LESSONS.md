@@ -552,3 +552,87 @@ const plan = planCompaction(view, limits, (state) => Math.ceil(estimateRequest(b
 ```js
 const lastBefore = db.events.read(sessionId).at(-1)?.type; // "tool.started", not the trigger "tool.call.requested"
 ```
+
+## P6.1 — @vscode/ripgrep 1.18 ships its binary as a platform optional dependency, not a postinstall download
+- kind: newer
+- rule: If you add @vscode/ripgrep >=1.15, expect no postinstall download and no build-script approval: the rg binary comes from an optional dependency @vscode/ripgrep-<platform>; resolve it with `require("@vscode/ripgrep").rgPath`.
+- applies_to: @vscode/ripgrep@>=1.15
+- packages: @vscode/ripgrep@1.18.0, @vscode/ripgrep-win32-x64@1.18.0 (ripgrep 15.0.0)
+- assumed: older @vscode/ripgrep downloaded rg in a postinstall, which pnpm blocks until approved (like Electron, LESSONS P1.1), so I expected to approve a build and risk a slow fetch on this network.
+- happened: `pnpm add @vscode/ripgrep@1.18.0` installed in 25 s, added 2 packages, ran no build script, and the binary was already present at node_modules/.pnpm/@vscode+ripgrep-win32-x64@1.18.0/.../bin/rg.exe. `rgPath` resolved it; `rg --version` printed 15.0.0. Nothing was fetched at run time.
+- why: 1.18 moved the prebuilt binaries into per-platform optional dependencies published to npm, so the package install carries the binary instead of fetching it in a lifecycle script.
+- fix: Depend on @vscode/ripgrep, resolve `rgPath` at run time (with a CAIRN_RG_PATH override and a PATH fallback), and record the MIT licence. No onlyBuiltDependencies entry is needed.
+- check: `node -e "const {rgPath}=require('@vscode/ripgrep');console.log(require('fs').existsSync(rgPath))"` from packages/tools printed the rg.exe path and `true`; `rg --version` → ripgrep 15.0.0.
+- evidence: install log "Packages: +2 ... Done in 25.2s"; rgPath = ...@vscode+ripgrep-win32-x64@1.18.0/.../rg.exe, exists true.
+
+## P6.2 — PowerShell -Command does not propagate a native program's exit code; it exits 0/1
+- kind: not-in-docs
+- rule: If a command run through `powershell -Command "<cmd>"` reports exit code 1 (or 0) when the native tool really exited 3, append `; exit $LASTEXITCODE` so PowerShell's own exit code equals the last native command's.
+- applies_to: other: spawning a command through powershell.exe / pwsh -Command and reading its exit code
+- packages: PowerShell 7 (pwsh) and Windows PowerShell
+- assumed: `pwsh -NoProfile -Command "node -e \"process.exit(3)\""` would make the pwsh process exit 3, like `cmd /c` propagates errorlevel.
+- happened: the run_command proof asserted exitCode 3 and got 1: PowerShell sets its own exit code from the pipeline's success (0) or an error (1), not from a native program's exit code (which it keeps only in $LASTEXITCODE).
+- why: $LASTEXITCODE holds a native program's exit code, but the host process's exit code is PowerShell's own unless the script ends with an explicit `exit`.
+- fix: run the command as `-NoProfile -NonInteractive -Command "<cmd>; exit $LASTEXITCODE"`. cmd.exe needs nothing (its /c already propagates errorlevel).
+- check: the run_command exit-code test went from exitCode 1 (fail) to 3 (pass) once `; exit $LASTEXITCODE` was appended.
+- evidence: `node -e "process.exit(3)"` through pwsh: exitCode 1 before, 3 after; packages/tools/src/run-command.test.ts green.
+
+## P6.3 — TextDecoder("utf-8") silently strips a leading BOM, so a BOM must be detected from the raw bytes
+- kind: not-in-docs
+- rule: If you want to keep a file's UTF-8 BOM through an edit, test for it on the raw bytes (EF BB BF); do not rely on the decoded string starting with U+FEFF — TextDecoder removes it.
+- applies_to: other: Node TextDecoder / edit tools that preserve encoding
+- packages: Node 22.23.1 (built-in TextDecoder)
+- assumed: `new TextDecoder("utf-8",{fatal:true}).decode(bytes)` would keep a leading BOM as a U+FEFF character, so `text.startsWith("﻿")` would detect it.
+- happened: the decoded string had no BOM character (it was stripped), so the edit wrote the file back without its BOM; the proof read bytes[0]=0x68 ('h') instead of 0xEF.
+- why: the WHATWG TextDecoder for utf-8 strips a leading BOM by default (ignoreBOM is false).
+- fix: detect the BOM from the first three bytes (0xEF 0xBB 0xBF) of the original buffer and re-prepend U+FEFF when writing; the decoded text is already without it.
+- check: the "keeps a byte-order mark" test went red (104 vs 239) then green; the rewritten file's first byte is 0xEF and its text round-trips to "﻿hello there\n".
+- evidence: packages/tools/src/tools-behavior.test.ts "keeps a byte-order mark" passes.
+
+## P6.4 — On Windows without privilege, symlinks fail EPERM and 8.3 short names may be off; junctions still work
+- kind: tools
+- rule: If a confinement/path test must create reparse points on Windows, expect symlinkSync(...,'file'|'dir') to throw EPERM without admin or Developer Mode, and 8.3 short names to be unavailable on many volumes; use a 'junction' (no privilege needed) for the directory-link case and record the ones you could not create.
+- applies_to: other: Windows filesystem tests (symlinks, junctions, 8.3 names)
+- packages: Node 22.23.1 on Windows 11
+- assumed: a test could create a file symlink, a dir symlink and obtain an 8.3 short name to exercise every §5.6.1 escape case locally.
+- happened: symlinkSync for a file and a dir both threw "EPERM: operation not permitted, symlink ..."; the 8.3 short-name lookup returned nothing (8.3 disabled on the temp volume); only the junction (symlinkSync(target,path,'junction')) succeeded and was tested (escape refused).
+- why: creating a symlink needs SeCreateSymbolicLinkPrivilege (admin or Developer Mode); junctions need none; 8.3 name creation is controlled by fsutil 8dot3name and is often disabled.
+- fix: create what the host allows (junction), assert the escape is refused for it, and report in PROGRESS which cases could not be created and why — the resolver treats symlinks/8.3/junctions identically via realpath.native, so the junction case exercises the same code path.
+- check: confine.test.ts logged "created here: junction; could not create: symlink-file (EPERM...), symlink-dir (EPERM...), short-8.3 (8.3 short names are not available...)"; 12 cases tried, 0 secret leaks; 3000 fuzzed paths, 0 misclassified.
+- evidence: packages/tools/src/confine.test.ts stdout line; all 7 tests pass.
+
+## P6.5 — realpath.native throws on a non-existent path, so confining a new file needs the nearest existing ancestor plus the missing tail
+- kind: my-mistake
+- rule: To confine a path that does not exist yet, walk up to the nearest existing ancestor, canonicalize that with realpath.native, and re-append ALL the remaining (missing) segments — not just the ancestor, or you drop the filename and resolve to the folder.
+- applies_to: other: path-confinement for a to-be-created file on Windows
+- packages: Node 22.23.1
+- assumed: my ancestor walk returned the canonicalized ancestor when it found one, with an empty tail at the first step (the full path's parent exists), so write_file tried to write to the folder itself.
+- happened: write_file failed with "EPERM: operation not permitted, rename '...\\.tmp' -> '...\\project'" — the resolved real path was the project root, with the filename dropped, because the loop returned at the first existing ancestor without re-appending the segments below it.
+- why: at step one the ancestor was `project` (exists) and the tail I had collected was still empty (I appended the current segment only after the existence check).
+- fix: compute the tail as parts.slice(i) when ancestor = parts.slice(0,i) exists, so the missing segments are re-appended in one go.
+- check: the backup proof (new-file write) went from EPERM to green; write_file now creates `project/a.txt`, not `project`.
+- evidence: packages/core/src/session/backup.test.ts passes (4/4).
+
+## P6.6 — createRequire(import.meta.url) in a bundled-core module collides with electron-vite's injected require: duplicate declaration crashes the whole core
+- kind: tools
+- rule: In any packages/* module that electron-vite bundles into the core, never declare a top-level `const/var require = createRequire(import.meta.url)` — name it something else (requireHere). electron-vite injects its own top-level `require`, and two `require` declarations in the bundled scope is a SyntaxError that stops the core loading, so the GUI never becomes usable while the CLI (tsc build) is fine.
+- applies_to: other: electron-vite bundling of a workspace package that uses createRequire
+- packages: electron-vite (vite 8.3.8), Electron 45.3.1
+- assumed: `const require = createRequire(import.meta.url)` in grep.ts was fine; it worked under tsc (CLI) and every unit test.
+- happened: after P6, every e2e test that drives the packaged GUI timed out at the 20 s expect, while CLI e2e passed; the bundled apps/desktop/out/main/core.js had both electron-vite's `const require = __shims_module__.createRequire(import.meta.url)` and my `var require = createRequire(import.meta.url)` — two `require` declarations in one module scope, a SyntaxError, so the core utility process never loaded and main's "first ping" was never answered.
+- why: electron-vite concatenates modules into one core.js and adds a require shim for CJS interop; a module that also declares `require` at top level duplicates it in the shared scope.
+- fix: rename the local to `requireHere`; `node --check out/main/core.js` then parses and every GUI e2e passes again.
+- check: before: the first grep showed `const require = __shims_module__...` (line 15) and `var require = createRequire...` (line 4688). After the rename: only `var requireHere = createRequire(import.meta.url)`, `node --check apps/desktop/out/main/core.js` prints nothing (parses), e2e green.
+- evidence: e2e went from 31 GUI tests failing (CLI passing) to the full suite green after the one-line rename; `node --check` passes on the rebuilt bundle.
+
+## P6.7 — A real-process proof that captures a child pid via the shell's stdout flakes under the full parallel test suite; signal through a file instead
+- kind: tools
+- rule: When a test spawns a real process tree and needs the grandchild's pid, have the child write its pid to a file and poll the file with a generous deadline; do not read it from the command's stdout, whose delivery through PowerShell is delayed under a saturated machine and can arrive after the kill.
+- applies_to: other: Vitest tests that spawn real processes through a shell on Windows
+- packages: Node 22.23.1, PowerShell 7, Vitest 5.1.0
+- assumed: reading "CHILD:<pid>" from the command's stdout via onOutput was reliable; it passed every time the test ran alone.
+- happened: in the full `pnpm test` (many files in parallel, including one that generates 10,000 files), the process-tree-kill proof failed with the grandchild pid never captured (`expected 0 to be greater than 0`), because the sleeper's stdout line was not forwarded through pwsh before the timeout killed the tree; run alone, the same test passed 8/8.
+- why: under heavy parallel load the node parent's stdout, piped through pwsh, is not delivered to the parent process in time; the kill lands first and the buffered line is lost.
+- fix: the sleeper writes its grandchild pid to a file; the timeout test reads the file after the tree is killed, and the cancel/background tests poll the file (up to 10 s) before killing. No dependency on stdout timing.
+- check: `pnpm test` (all 33 files in parallel) passes run-command.test 8/8; it had failed 1/8 at that test twice before the change.
+- evidence: run-command.test.ts uses a pidfile; two full-suite runs failed on stdout capture, the full-suite run after the change is green.

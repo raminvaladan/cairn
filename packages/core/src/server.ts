@@ -10,9 +10,9 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
-import { SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
+import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
-import type { Tool } from "@cairn/tools";
+import { BackgroundProcesses, createDefaultTools, type Tool } from "@cairn/tools";
 import { ProviderService } from "./providers.js";
 import { Agent, SessionBusyError, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
@@ -121,10 +121,16 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   }
 
   const agents = new Map<string, Agent>();
+  const backgrounds = new Map<string, BackgroundProcesses>();
   function agent(dir: string): Agent {
     let a = agents.get(dir);
     if (!a) {
-      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
+      // Each data directory gets the backup store of P3 (Guard 2) and the file/command tools, unless a test host
+      // supplied its own tools. One BackgroundProcesses per directory so the core can end background commands on close.
+      const background = new BackgroundProcesses();
+      backgrounds.set(dir, background);
+      const tools = opts.tools ?? createDefaultTools({ background });
+      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, backups: new BackupStore(join(dir, "backups")), tools, ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
       agents.set(dir, a);
     }
     return a;
@@ -283,10 +289,12 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     close: () => {
       for (const w of proxyWaits.values()) clearTimeout(w.timer);
       proxyWaits.clear();
+      for (const [id, a] of running) a.cancel(id);
+      for (const bg of backgrounds.values()) bg.killAll();
+      backgrounds.clear();
       for (const { db } of databases.values()) db.close();
       databases.clear();
       secretStores.clear();
-      for (const [id, a] of running) a.cancel(id);
       running.clear();
       agents.clear();
       services.clear();

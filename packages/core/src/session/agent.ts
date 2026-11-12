@@ -17,9 +17,9 @@
  */
 import type { Logger } from "@cairn/logging";
 import type { ContentPart, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
-import { ulid as defaultUlid, type OpenedDatabase } from "@cairn/db";
+import { ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
-import { LOOP_TOOLS, ToolRegistry, defaultGate, type Origin, type PermissionGate, type Tool, type ToolOutcome } from "@cairn/tools";
+import { LOOP_TOOLS, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -29,6 +29,9 @@ import { SessionView, toolCalls, type CallState } from "./view.js";
 
 /** Added to every token estimate before it is compared with a budget. */
 export const ESTIMATE_MARGIN = 0.1;
+
+/** SHA-256 of zero bytes: the `hash` of a `file.backup.taken` for a file that did not exist (nothing to restore). */
+const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /** Model calls allowed in one turn, by the passport's tier (D-P5-07). A setting, not a law of nature. */
 export const STEP_CEILINGS: Record<ModelPassport["tier"], number> = { frontier: 200, strong: 120, fast: 50, unknown: 30 };
@@ -62,7 +65,12 @@ export interface AgentOptions {
   log: Logger;
   /** Tools besides the loop's own (P6's tools; test tools in tests). */
   tools?: readonly Tool<unknown>[];
+  /** When set, this gate decides every call (tests). When absent, a {@link PermissionEngine} is built per call from the session's mode, folders and stored rules. */
   gate?: PermissionGate;
+  /** Guard 2's store (content-addressed, D-P3-06): where a file's bytes are kept before a write and read back on rewind. */
+  backups?: BackupStore;
+  /** The shell commands run in (brief §5.4); detected once if not given. */
+  shell?: ShellInfo;
   /** Replaces the policy draft (brief §2.5): the mechanism works with any text. */
   policyText?: string;
   limits?: Partial<AgentLimits>;
@@ -110,7 +118,8 @@ export class Agent {
   readonly #o: AgentOptions;
   readonly #limits: AgentLimits;
   readonly #tools: ToolRegistry;
-  readonly #gate: PermissionGate;
+  readonly #gate: PermissionGate | undefined;
+  readonly #shell: ShellInfo;
   readonly #ulid: () => string;
   readonly #active = new Map<string, Run>();
 
@@ -118,8 +127,38 @@ export class Agent {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
     this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.tools ?? [])]);
-    this.#gate = options.gate ?? defaultGate;
+    this.#gate = options.gate;
+    this.#shell = options.shell ?? detectShell();
     this.#ulid = options.ulid ?? defaultUlid;
+  }
+
+  /** The shell commands run in (named to the model in the environment block). */
+  get shell(): ShellInfo {
+    return this.#shell;
+  }
+
+  /** The gate for a run: the injected one (tests), or a fresh engine from the session's folders and stored rules. */
+  #gateFor(run: Pick<Run, "view">): PermissionGate {
+    if (this.#gate) return this.#gate;
+    const created = run.view.created;
+    const rules = created ? this.#o.opened.repos.permissionRules.byEnvironment(created.environmentId).map((r) => ({ id: r.id, tool: r.tool, pattern: r.pattern, decision: r.decision as "allow" | "deny" })) : [];
+    return new PermissionEngine({ rules, roots: created?.folders ?? [] });
+  }
+
+  /** What the core injects into a tool: confinement roots, the backup store, the shell (P5 Handover). */
+  #servicesFor(run: Pick<Run, "view">): ToolServices {
+    const roots = run.view.created?.folders ?? [];
+    return {
+      roots,
+      cwd: roots[0] ?? process.cwd(),
+      backup: (bytes) => {
+        if (!this.#o.backups) throw new Error("No backup store is configured, so a write cannot be backed up (Guard 2).");
+        return this.#o.backups.put(bytes);
+      },
+      shell: this.#shell,
+      commandEnv: {},
+      allowPrivateNetwork: false,
+    };
   }
 
   get tools(): ToolRegistry {
@@ -345,9 +384,13 @@ export class Agent {
   #request(v: SessionView, passport: ModelPassport, modelKey: string) {
     const limits = this.contextLimits(passport);
     const created = v.created ?? { folders: [], mode: "manual", date: "" };
-    const layers = systemLayers({ policy: this.#o.policyText, env: { os: this.#o.os ?? osName(), folders: created.folders, mode: created.mode, date: created.date }, lang: v.lang });
-    const tools = this.#tools.definitions();
+    const layers = systemLayers({ policy: this.#o.policyText, env: { os: this.#o.os ?? osName(), shell: this.#shell.name, folders: created.folders, mode: created.mode, date: created.date }, lang: v.lang });
     const lowTier = passport.tier === "fast" || passport.tier === "unknown";
+    // A small model is shown only the tools relevant to the task (brief §5.4, D-P6): chosen by code from the first
+    // message, stable for the session so the cache holds. A strong model is shown every tool.
+    const firstMessage = v.entries.find((e) => e.kind === "user")?.text ?? "";
+    const keep = new Set(relevantToolNames(this.#tools.names, { tier: passport.tier, firstMessage }));
+    const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
     const build = (state = currentState(v)) =>
       layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder) }, { maxOutputTokens: limits.maxOutputTokens });
@@ -497,10 +540,19 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
+    const mode = (run.view.created?.mode ?? "manual") as Mode;
     if (call.permission?.decision !== "allow") {
-      const decision = await this.#gate.check({ callId: call.callId, tool, input, mode: (run.view.created?.mode ?? "manual") as Mode });
+      const decision = await this.#gateFor(run).check({ callId: call.callId, tool, input, mode });
+      // Guard 3 (and any guard the gate enforces): refused in every mode, recorded as `guard.refused`.
+      if ("refuse" in decision) {
+        this.#write(run, [
+          { type: "guard.refused", turnId, stepId, payload: { callId: call.callId, guard: decision.refuse.guard, reason: decision.refuse.reason } },
+          result(false, decision.refuse.reason, "denied"),
+        ]);
+        return "next";
+      }
       if ("ask" in decision) {
-        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode: (run.view.created?.mode ?? "manual") as Mode } }]);
+        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode } }]);
         return "next";
       }
       if (decision.decision === "deny") {
@@ -510,15 +562,21 @@ export class Agent {
         ]);
         return "next";
       }
+      if (decision.by === "rule") {
+        // An allow by a saved rule is recorded, like a person's allow, so the timeline shows why it ran.
+        this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision: "allow", by: "rule", remember: false, ...(decision.ruleId ? { ruleId: decision.ruleId } : {}) } }]);
+      }
     }
 
     this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId } }]);
     const started = performance.now();
     const signal = run.abort.signal;
+    const services = this.#servicesFor(run);
+    const emitOutput = this.#outputEmitter(run, turnId, stepId, call.callId);
     let outcome: ToolOutcome | "cancelled";
     try {
       outcome = await raceAbort(
-        tool.run(input, { sessionId: run.sessionId, callId: call.callId, signal, taskList: run.view.taskList, storedOutput: (id) => run.view.output(id) }),
+        tool.run(input, { sessionId: run.sessionId, callId: call.callId, signal, taskList: run.view.taskList, storedOutput: (id) => this.#storedOutput(run, id), services, onOutput: emitOutput.push }),
         signal,
       );
     } catch (error) {
@@ -530,6 +588,7 @@ export class Agent {
       }
     }
     const durationMs = Math.round((performance.now() - started) * 10) / 10;
+    emitOutput.flush();
     if (outcome === "cancelled") {
       this.#write(run, [result(false, "Cancelled while it was running; it may have partly run.", "cancelled", durationMs)]);
       return this.#close(run, "cancelled", "Cancelled by the person.");
@@ -540,16 +599,73 @@ export class Agent {
     }
     const max = this.#limits.maxResultChars;
     const output = outcome.output.length > max ? `${outcome.output.slice(0, max - 80)}\n[Output cut at ${max} characters when it was recorded.]` : outcome.output;
-    const events: NewEvent[] = [result(outcome.ok, output, outcome.ok ? undefined : "failed", durationMs)];
+
+    // Guard 2: a backup is recorded (event + index row) before the file.changed it protects.
+    const events: NewEvent[] = [];
+    for (const b of outcome.backups ?? []) {
+      if (b.hash === null) {
+        // A brand-new file: there is nothing to back up, but the write is still recorded so rewind can delete it.
+        events.push({ type: "file.backup.taken", turnId, stepId, payload: { path: b.path, hash: EMPTY_HASH, bytes: 0, existed: false } });
+      } else {
+        this.#o.opened.repos.backups.record({ path: b.path, hash: b.hash, bytes: b.bytes, existed: b.existed, sessionId: run.sessionId });
+        events.push({ type: "file.backup.taken", turnId, stepId, payload: { path: b.path, hash: b.hash, bytes: b.bytes, existed: b.existed } });
+      }
+    }
+    // Guard 1: a confinement refusal from a file tool is recorded as `guard.refused`.
+    if (outcome.refusedGuard === "confinement") {
+      events.push({ type: "guard.refused", turnId, stepId, payload: { callId: call.callId, guard: "confinement", reason: output.slice(0, 2000) } });
+    }
+    // The whole output of a command is stored outside the event; the result points to it (read_output reads it).
+    let outputRef: string | undefined;
+    if (outcome.fullOutput && this.#o.backups) {
+      outputRef = this.#o.backups.put(Buffer.from(outcome.fullOutput, "utf8")).hash;
+    }
+    const code = outcome.refusedGuard ? "denied" : outcome.ok ? undefined : "failed";
+    events.push({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: outcome.refusedGuard ? false : outcome.ok, output, durationMs, ...(outputRef ? { outputRef } : {}), ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}), ...(code ? { code } : {}) } });
     if (outcome.taskList) {
       const inProgress = outcome.taskList.find((t) => t.state === "in_progress");
       events.push({ type: "tasklist.changed", turnId, stepId, payload: { items: outcome.taskList, inProgressId: inProgress?.id ?? null } });
     }
     for (const f of outcome.fileEffects ?? []) events.push({ type: "file.changed", turnId, stepId, payload: f });
     const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
-    if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: output.length } });
+    if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: outputRef ? (outcome.fullOutput?.length ?? output.length) : output.length } });
     this.#write(run, events);
     return "next";
+  }
+
+  /** Resolve a stored output for `read_output`: the whole output from the backup store when it was kept there, else the event's. */
+  #storedOutput(run: Run, callId: string): string | undefined {
+    const ref = run.view.outputRef(callId);
+    if (ref && this.#o.backups) {
+      try {
+        return Buffer.from(this.#o.backups.get(ref)).toString("utf8");
+      } catch {
+        /* fall back to the capped output in the event */
+      }
+    }
+    return run.view.output(callId);
+  }
+
+  /** Coalesces a command's output into `tool.output.delta` events by size, not by time (like model text, D-P5-03). */
+  #outputEmitter(run: Run, turnId: string | null, stepId: string | null, callId: string) {
+    let buf = "";
+    let last: "stdout" | "stderr" = "stdout";
+    const flush = (): void => {
+      if (buf.length === 0) return;
+      this.#write(run, [{ type: "tool.output.delta", turnId, stepId, payload: { callId, stream: last, text: buf, truncated: false } }]);
+      buf = "";
+    };
+    return {
+      push: (stream: "stdout" | "stderr", text: string): void => {
+        if (stream !== last) {
+          flush();
+          last = stream;
+        }
+        buf += text;
+        if (buf.length >= this.#limits.coalesceChars) flush();
+      },
+      flush,
+    };
   }
 
   /** A call waits on the person: answered now if an answer came with the action, else wait (or stop, headless). */
@@ -583,10 +699,24 @@ export class Agent {
         { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output: `The person answered: ${text}`, durationMs: 0 } },
       ]);
     } else {
-      const decision = /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
-      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember: false } }]);
+      // "always" (or "always allow") allows and remembers: a rule is stored for this environment (brief §5.5).
+      const remember = /^\s*always(\s+allow)?\s*$/i.test(text);
+      const decision = remember || /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
+      let ruleId: string | undefined;
+      if (decision === "allow" && remember) ruleId = this.#rememberRule(run, call);
+      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(ruleId ? { ruleId } : {}) } }]);
     }
     return "next";
+  }
+
+  /** Store an "always allow this here" rule for the session's environment, from the call's tool and input (brief §5.5). */
+  #rememberRule(run: Run, call: CallState): string | undefined {
+    const created = run.view.created;
+    const tool = this.#tools.get(call.tool);
+    if (!created || !tool) return undefined;
+    const pattern = rulePatternFor(tool, call.input);
+    if (pattern === undefined) return undefined;
+    return this.#o.opened.repos.permissionRules.create({ environmentId: created.environmentId, tool: call.tool, pattern, decision: "allow" }).id;
   }
 
   /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
