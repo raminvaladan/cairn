@@ -328,5 +328,18 @@ anything is published.
 - happened: the second launch (same data dir) matched the first launch's "first ping answered" in ~4 ms, then `browserType.connectOverCDP` timed out after 30 s because the new app's DevTools endpoint was not ready yet.
 - why: the main log file is appended across launches in a reused data directory, so old lines satisfy the predicate.
 - fix: `tests/e2e/app.ts` `launch()` now requires the matched line's `ts` to be >= the launch start time (`isAfter`).
-- check: the secure-storage spec (two launches, one data dir) passes with the freshness check; without it, it timed out on `connectOverCDP`.
+- check: the secure-storage spec (two launches, one data dir) passes with the freshness check.
 - evidence: tests/e2e/app.ts launch() and the spec's two "first ping answered" steps.
+- note: this hardens readiness, but it was NOT the real cause of the intermittent `connectOverCDP` timeout — that was P3.5 (a stale DevTools target id), found later with evidence. Both fixes are kept.
+
+## P3.5 — Electron's "DevTools listening on" ws URL can carry a stale browser target id on a reused profile; attach via the HTTP endpoint
+- kind: tools
+- rule: Do not pass Electron's printed `DevTools listening on ws://127.0.0.1:PORT/devtools/browser/<GUID>` straight to `connectOverCDP`. On a reused Chromium profile the live browser's target id can differ from the printed one, so the socket opens but the CDP session never establishes and it hangs the full timeout, even though `GET http://127.0.0.1:PORT/json/version` returns 200. Pass the HTTP endpoint (`http://127.0.0.1:PORT`) so Playwright reads the browser's CURRENT `webSocketDebuggerUrl`, and clear the reused profile's `SingletonLock`/`DevToolsActivePort` before launch.
+- applies_to: other: Playwright connectOverCDP against a packaged Electron app with a reused userData directory
+- packages: @playwright/test 1.65.0, electron 45.3.1
+- assumed: the ws URL printed on startup always matches the live browser, so connectOverCDP to it is reliable.
+- happened: ~1 in 7 of the reused-directory second launches, `browserType.connectOverCDP: Timeout 30000ms exceeded`. Diagnostics at the failure: the child was alive (`exitCode=null`), `GET /json/version` on the captured port returned **200**, and the data dir held `DevToolsActivePort`/`lockfile` — so the endpoint was live but the printed ws target id did not match it.
+- why: with a reused profile Chromium can reuse the port (via the stale `DevToolsActivePort`) while generating a fresh browser target id after printing the startup line, so the printed GUID is stale; `connectOverCDP` to a non-existent target path waits forever.
+- fix: `launch()` deletes the stale `Singleton*`/`DevToolsActivePort`/`lockfile` from a reused data dir, waits for `GET /json/version` to answer 200, then `connectOverCDP("http://127.0.0.1:PORT")` (not the printed ws URL).
+- check: the full `pnpm test:e2e` green, `secure-storage.spec.ts --repeat-each=25` green, and a 25-cycle relaunch loop on one data directory green; before the fix the full suite failed ~1 in 7 on the second launch.
+- evidence: the failing run's diagnostics (`exitCode=null`, `/json/version -> 200`, `DevToolsActivePort`), tests/e2e/app.ts `launch()`.

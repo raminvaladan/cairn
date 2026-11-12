@@ -707,3 +707,27 @@ expected to track P2's.
 
 No renderer or P2 design file was touched. The new protocol messages (`diag.secret.*`) are diagnostics not reachable
 from the renderer, like `diag.sqlite`; the renderer's `window.cairn` surface is unchanged.
+
+### P3 follow-up (e2e flake): the intermittent `connectOverCDP` timeout
+
+The secure-storage spec — and any reused-data-directory relaunch — failed ~1 in 7 in the full suite with
+`browserType.connectOverCDP: Timeout 30000ms exceeded` on the second launch. Found with evidence (the
+`CAIRN_E2E_DEBUG` diagnostics added to `tests/e2e/app.ts`): at the failure the app process was **alive**
+(`exitCode=null`), its DevTools HTTP endpoint answered **200**, and it had logged `first ping answered`, yet
+Playwright's CDP socket closed `1006` and `connectOverCDP` then hung the whole timeout instead of failing. So the
+endpoint was live; the attach was the problem. Three harness fixes, none of them "raise the timeout":
+
+- **P3.5a — attach via the HTTP endpoint.** The `DevTools listening on ws://…/devtools/browser/<GUID>` line can carry
+  a stale target id on a reused Chromium profile. `launch()` now passes `http://127.0.0.1:<port>` to `connectOverCDP`,
+  so Playwright reads the browser's current `webSocketDebuggerUrl` from `/json/version`; and it clears the reused
+  profile's stale `Singleton*`/`DevToolsActivePort`/`lockfile` before spawning.
+- **P3.5b — retry the attach.** Under load a reused profile transiently drops the first CDP connection (1006) while
+  staying alive; `connectOverCDP` does not recover. The attach now retries up to five times with a 10 s per-attempt
+  timeout, re-checking `/json/version` liveness each time. The endpoint is always this launch's own.
+- **P3.4 — fresh-only readiness.** The readiness wait matches a `first ping answered` line only if its `ts` is at or
+  after this launch's start, since the main log is shared across relaunches on one directory.
+
+**Proof (on the final harness):** full `pnpm test:e2e` green **twice** under a 40-cycle relaunch stress (23 passed
+each), and `secure-storage.spec.ts --repeat-each=25` green — **0** `connectOverCDP` timeouts, under the exact
+full-suite load that had reproduced the failure three times. A standalone 25/30-cycle relaunch loop on one data
+directory (`relaunch.spec.ts`) is also green. Lessons P3.4 (corrected) and P3.5 record the causes with the evidence.

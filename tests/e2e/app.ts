@@ -14,7 +14,7 @@
  * same `evaluate(({ BrowserWindow }, arg) => …)` shape as Playwright's ElectronApplication.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -155,6 +155,20 @@ export interface Launched {
   launchedAt: number;
 }
 
+/** Polls a DevTools HTTP endpoint until it answers 200: the browser is up and ready for a CDP attach. */
+async function waitForHttpOk(url: string): Promise<void> {
+  const deadline = Date.now() + 18_000;
+  for (;;) {
+    try {
+      if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).status === 200) return;
+    } catch {
+      // not up yet
+    }
+    if (Date.now() > deadline) throw new Error(`DevTools endpoint ${url} never answered 200`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 /** Reads a child's stderr line by line until one matches `re`. */
 function waitForStderrLine(child: ChildProcess, re: RegExp): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -180,22 +194,61 @@ export async function launch(
   dataDir: string = mkdtempSync(join(tmpdir(), "cairn-e2e-data-")),
 ): Promise<Launched> {
   const launchedAt = Date.now();
+  // A reused data directory keeps the previous (dead) process's Chromium singleton and DevTools-port files. Left in
+  // place, the new browser can reuse the old port while generating a fresh target id, so the "DevTools listening on"
+  // line names a browser GUID that no longer matches the live endpoint and connectOverCDP hangs (P3.5). Remove them.
+  for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort", "lockfile"]) {
+    rmSync(join(dataDir, f), { force: true });
+  }
   const child = spawn(INSTALLED_EXE, ["--inspect=0", "--remote-debugging-port=0", `--cairn-data-dir=${dataDir}`, ...extraArgs], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.resume();
+  const debug = process.env["CAIRN_E2E_DEBUG"] === "1";
+  let devtools: string | undefined;
   try {
     const nodeUrl = waitForStderrLine(child, /^Debugger listening on (ws:\/\/\S+)/);
     const chromeUrl = waitForStderrLine(child, /^DevTools listening on (ws:\/\/\S+)/);
-    // Keep draining stderr so the app can never block on a full pipe.
-    child.stderr?.on("data", () => undefined);
-    const [node, devtools] = await bounded("inspector and DevTools endpoints", 30_000, () => Promise.all([nodeUrl, chromeUrl]));
+    // Keep draining stderr so the app can never block on a full pipe; when debugging, log the telling lines.
+    child.stderr?.on("data", (c) => {
+      if (!debug) return;
+      for (const ln of String(c).split(/\r?\n/)) {
+        if (/listening on|Singleton|DevToolsActivePort|Unable|Cannot|already running/i.test(ln)) {
+          console.log(`[stderr pid=${child.pid}] ${ln}`);
+        }
+      }
+    });
+    const [node, dt] = await bounded("inspector and DevTools endpoints", 30_000, () => Promise.all([nodeUrl, chromeUrl]));
+    devtools = dt;
+    if (debug) console.log(`[launch pid=${child.pid}] node=${node} devtools=${devtools} dataDir=${dataDir}`);
     // Only a line from THIS launch: a reused data directory may still hold the previous run's "first ping answered".
     await bounded("first ping answered (app log)", 30_000, () =>
       waitForLog(dataDir, "main", (l) => l["msg"] === "first ping answered" && isAfter(l["ts"], launchedAt)),
     );
     const inspector = await bounded("connect Node inspector", 15_000, () => InspectorClient.connect(node));
-    const browser = await bounded("connectOverCDP", 30_000, () => chromium.connectOverCDP(devtools));
+    // Attach through the HTTP endpoint, not the ws URL printed at startup: Playwright then reads the browser's CURRENT
+    // webSocketDebuggerUrl from /json/version, so a stale target id in the printed URL (P3.5) can never make it hang.
+    const port = dt.match(/127\.0\.0\.1:(\d+)/)?.[1];
+    if (!port) throw new Error(`could not parse the DevTools port from ${dt}`);
+    const httpEndpoint = `http://127.0.0.1:${port}`;
+    // A reused Chromium profile under load can transiently drop the first CDP connection (observed: the socket closes
+    // 1006 while the browser stays alive and /json/version keeps answering 200), and connectOverCDP then hangs the
+    // whole timeout instead of failing. So attach with a short per-attempt timeout and retry, re-checking liveness
+    // each time (P3.5). The endpoint is this process's own; we never fall back to another.
+    const browser = await bounded("connectOverCDP", 60_000, async () => {
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await waitForHttpOk(`${httpEndpoint}/json/version`);
+        try {
+          return await chromium.connectOverCDP(httpEndpoint, { timeout: 10_000 });
+        } catch (error) {
+          lastError = error;
+          if (debug) console.log(`[launch pid=${child.pid}] connectOverCDP attempt ${attempt} failed: ${String(error).split("\n")[0]}`);
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    });
     const app = new CairnApp(child, inspector, browser);
     const page = await bounded("find the app page", 15_000, async () => {
       let found: Page | undefined;
@@ -208,6 +261,29 @@ export async function launch(
     await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
     return { app, page, dataDir, launchedAt };
   } catch (error) {
+    if (debug) {
+      console.log(`[launch FAIL pid=${child.pid}] exitCode=${child.exitCode} killed=${child.killed} err=${String(error).split("\n")[0]}`);
+      // Is the DevTools endpoint we captured still alive? A dead one means the process that printed it is gone.
+      const port = devtools?.match(/127\.0\.0\.1:(\d+)/)?.[1];
+      if (port) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+          console.log(`[launch FAIL] GET /json/version on ${port} -> ${res.status}`);
+        } catch (e) {
+          console.log(`[launch FAIL] GET /json/version on ${port} -> dead (${String(e).split("\n")[0]})`);
+        }
+      }
+      try {
+        const marked = readdirSync(dataDir).filter((f) => /Singleton|DevToolsActivePort|lock/i.test(f));
+        console.log(`[launch FAIL] data-dir lock/port files: ${marked.join(", ") || "(none)"}`);
+      } catch {
+        // ignore
+      }
+      for (const name of ["main", "core"] as const) {
+        const lines = logLines(dataDir, name).slice(-12);
+        for (const l of lines) console.log(`[launch FAIL ${name}.log] ${JSON.stringify({ ts: l["ts"], level: l["level"], msg: l["msg"], ...(l["data"] ? { data: l["data"] } : {}) })}`);
+      }
+    }
     killTree(child.pid);
     throw error;
   }
