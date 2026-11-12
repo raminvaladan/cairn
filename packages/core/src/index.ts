@@ -2,4 +2,14 @@ export { createCoreServer, type CoreServer, type CoreServerOptions } from "./ser
 export { probeSqlite } from "./sqlite-probe.js";
 export { CORE_VERSION } from "./version.js";
 export { pingCore, type CoreInfo } from "./client.js";
-export { PROTOCOL_VERSION } from "@cairn/protocol";
+export { CoreChild, CoreExitedError, cliMasterKeyHex, type Outgoing } from "./process.js";
+export { Agent, STEP_CEILINGS, DEFAULT_LIMITS, SessionBusyError, type AgentOptions, type AgentLimits, type RunOptions } from "./session/agent.js";
+export { SessionView, canonical } from "./session/view.js";
+export * from "./context/manager.js";
+export { detectLoop, DEFAULT_LOOP_LIMITS, type LoopLimits, type LoopFinding } from "./context/loop-detector.js";
+export { estimateTokens, estimateRequest } from "./context/tokens.js";
+export { BASE_PROMPT, PERSIAN_PARAGRAPH, systemLayers, detectLang, taskListReminder } from "./prompt/system.js";
+export { POLICY_DRAFT, POLICY_DRAFT_STATUS } from "./prompt/policy.draft.js";
+export { ProviderService } from "./providers.js";
+export { PROTOCOL_VERSION, type RunOutcome, type SessionAction, type StoredEvent, type AccountView, type CoreToMain } from "@cairn/protocol";
+export { defineTool, type Tool, type ToolOutcome, type PermissionGate } from "@cairn/tools";

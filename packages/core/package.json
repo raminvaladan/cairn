@@ -26,5 +26,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "zod": "4.6.7"
   }
 }

@@ -98,7 +98,11 @@ export function createKeyfileEncryptor(keyPath: string, io: KeyIo = defaultKeyIo
   return createAesGcmEncryptor(loadOrCreateKey(keyPath, io));
 }
 
-function loadOrCreateKey(keyPath: string, io: KeyIo): Buffer {
+/**
+ * The 32-byte key in a key file, made on first use (D-P3-11). Exported for the headless CLI, which hands it to its core
+ * the way main hands the app's `safeStorage`-protected key (P5).
+ */
+export function loadOrCreateKey(keyPath: string, io: KeyIo = defaultKeyIo): Buffer {
   const existing = io.read(keyPath);
   if (existing) {
     if (existing.length !== 32) throw new Error(`secrets: key file ${keyPath} is not 32 bytes`);

@@ -12,7 +12,9 @@ import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, ty
 import type { Logger } from "@cairn/logging";
 import { SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
+import type { Tool } from "@cairn/tools";
 import { ProviderService } from "./providers.js";
+import { Agent, SessionBusyError, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { CORE_VERSION } from "./version.js";
 
@@ -24,6 +26,10 @@ export interface CoreServerOptions {
   systemProxy?: SystemProxyResolver;
   /** How long to wait for main to resolve a proxy before going direct. */
   proxyResolveTimeoutMs?: number;
+  /** Tools besides the loop's own: P6's tools, or test-only tools in a test host (P5). */
+  tools?: readonly Tool<unknown>[];
+  /** Overrides of the loop's limits (tests). */
+  agentLimits?: Partial<AgentLimits>;
 }
 
 export interface CoreServer {
@@ -36,6 +42,8 @@ export interface CoreServer {
   close(): void;
   /** The provider service of a data directory (for P5 and the tests). */
   providers(dir: string): ProviderService;
+  /** The agent of a data directory (P5). */
+  agent(dir: string): Agent;
 }
 
 /** Thrown when a stored key is needed before main has given the master key. */
@@ -112,6 +120,18 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     return service;
   }
 
+  const agents = new Map<string, Agent>();
+  function agent(dir: string): Agent {
+    let a = agents.get(dir);
+    if (!a) {
+      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, ...(opts.tools ? { tools: opts.tools } : {}), ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
+      agents.set(dir, a);
+    }
+    return a;
+  }
+  /** Which data directory each running session belongs to, so a cancel finds it. */
+  const running = new Map<string, Agent>();
+
   /** The stored theme choice; a missing or unreadable value is "system" (the default, brief §6.7 / D-P2b-04). */
   function readTheme(dir: string): ThemeChoice {
     const stored = ThemeChoice.safeParse(new SettingsService(database(dir).db).get(THEME_KEY));
@@ -159,6 +179,41 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     const v = PROTOCOL_VERSION;
     try {
       switch (msg.kind) {
+        case "session.run": {
+          // Runs until the turn ends; events go out as they are written, then the outcome. Not awaited by the caller
+          // of handle() in the entry, so a cancel can arrive while it runs.
+          const a = agent(msg.dir);
+          let sessionId = "";
+          try {
+            const done = await a.run(msg.run, {
+              onQuestion: msg.onQuestion,
+              onAccepted: (id) => {
+                sessionId = id;
+                running.set(id, a);
+                send({ v, kind: "session.accepted", replyTo: msg.id, sessionId: id });
+              },
+              onEvent: (event) => send({ v, kind: "session.event", replyTo: msg.id, event }),
+            });
+            send({ v, kind: "session.outcome", replyTo: msg.id, sessionId: done.sessionId, outcome: done.outcome });
+          } catch (error) {
+            if (error instanceof SessionBusyError || (error instanceof Error && /^(No such session|Nothing in this session|No such model|This session)/.test(error.message))) {
+              opts.log.warn("session run refused", { reason: error.message });
+              send({ v, kind: "error", replyTo: msg.id, code: "internal", message: error.message.slice(0, 500) });
+              return;
+            }
+            throw error;
+          } finally {
+            if (sessionId) running.delete(sessionId);
+          }
+          return;
+        }
+        case "session.cancel": {
+          const a = running.get(msg.sessionId);
+          const cancelled = a?.cancel(msg.sessionId) ?? false;
+          opts.log.info("session cancel", { sessionId: msg.sessionId, cancelled });
+          send({ v, kind: "ok", replyTo: msg.id });
+          return;
+        }
         case "ping":
           send({ v, kind: "pong", replyTo: msg.id, sentAt: msg.sentAt, core: info });
           return;
@@ -223,6 +278,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     info,
     handle,
     providers,
+    agent,
     hello: () => send({ v: PROTOCOL_VERSION, kind: "hello", core: info }),
     close: () => {
       for (const w of proxyWaits.values()) clearTimeout(w.timer);
@@ -230,6 +286,9 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       for (const { db } of databases.values()) db.close();
       databases.clear();
       secretStores.clear();
+      for (const [id, a] of running) a.cancel(id);
+      running.clear();
+      agents.clear();
       services.clear();
     },
   };

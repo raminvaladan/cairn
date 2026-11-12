@@ -1,11 +1,22 @@
 {
   "name": "@cairn/tools",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Every tool the model can call, the guards, the permission engine.",
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
-    "@cairn/protocol": "workspace:*"
+    "@cairn/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
   }
 }

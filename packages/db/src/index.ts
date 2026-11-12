@@ -29,6 +29,7 @@ export {
   SecretStore,
   createAesGcmEncryptor,
   createKeyfileEncryptor,
+  loadOrCreateKey,
   type Encryptor,
   type KeyIo,
 } from "./secrets.js";

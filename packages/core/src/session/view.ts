@@ -1,0 +1,285 @@
+/**
+ * The session as its log says it is (brief §3.4). Every piece of state the loop acts on — the conversation, the open
+ * turn, calls without a result, a waiting question, the task list, pins, compactions, trims — is rebuilt here from the
+ * events, one at a time, and from nothing else. The loop applies each event right after writing it, and resuming after
+ * a crash is reading the log into a fresh view: the same code path, so a resumed session cannot see a different state.
+ */
+import type { ContentPart, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { TaskItem } from "@cairn/tools";
+import { sha256Hex } from "@cairn/db";
+
+export interface UserEntry {
+  kind: "user";
+  id: string;
+  seq: number;
+  text: string;
+  lang: string;
+  turnId: string | null;
+}
+export interface AssistantEntry {
+  kind: "assistant";
+  id: string;
+  messageId: string;
+  seq: number;
+  turnId: string | null;
+  content: ContentPart[];
+  stopReason: string;
+  modelId: string;
+}
+export interface ResultEntry {
+  kind: "result";
+  id: string;
+  callId: string;
+  tool: string;
+  ok: boolean;
+  output: string;
+  code: string | undefined;
+  seq: number;
+  turnId: string | null;
+}
+export type Entry = UserEntry | AssistantEntry | ResultEntry;
+
+export interface CallState {
+  callId: string;
+  tool: string;
+  input: unknown;
+  turnId: string | null;
+  stepId: string | null;
+  requestedEventId: string;
+  started: boolean;
+  result?: ResultEntry;
+  permission?: { asked: boolean; decision?: "allow" | "deny" };
+  question?: { question: string; options: string[]; answered: boolean };
+}
+
+export interface OpenTurn {
+  turnId: string;
+  trigger: string;
+  startedSeq: number;
+  /** Model calls made in this turn (completed or failed messages). */
+  steps: number;
+  /** Set when the loop detector fired but the turn was not closed yet (a crash in between). */
+  stopping?: { reason: "loop_detected"; detail: string };
+}
+
+export interface Summary {
+  id: string;
+  text: string;
+  /** Entries with a lower `seq` than this are summarised (unless pinned, which are shown in full beside it). */
+  coversBeforeSeq: number;
+}
+
+/** One tool result as the loop detector sees it. */
+export interface ToolHistoryItem {
+  callId: string;
+  tool: string;
+  /** Tool name and canonical input: two calls with the same key are identical calls. */
+  key: string;
+  outputHash: string;
+  turnId: string | null;
+}
+
+export interface FileStep {
+  callId: string;
+  path: string;
+  before: string | null;
+  after: string;
+  turnId: string | null;
+}
+
+export class SessionView {
+  sessionId = "";
+  lastSeq = -1;
+  created: { title: string; folders: string[]; mode: string; modelId: string; environmentId: string; date: string } | undefined;
+  /** The model row id the session uses now (after any switch). */
+  modelId = "";
+  readonly entries: Entry[] = [];
+  readonly calls = new Map<string, CallState>();
+  /** Call ids in the order they were requested. */
+  readonly callOrder: string[] = [];
+  /** A tool call's step id (a ULID, the envelope's `stepId`) → its call id (the provider's). */
+  readonly stepToCall = new Map<string, string>();
+  openTurn: OpenTurn | undefined;
+  /** The message being streamed: deltas written, not completed or abandoned yet. */
+  partial: { messageId: string; text: string; turnId: string | null } | undefined;
+  taskList: TaskItem[] = [];
+  readonly pins = new Set<string>();
+  /** Items the person dropped, and tool results dropped as stale (`r:<callId>`). */
+  readonly dropped = new Set<string>();
+  summary: Summary | undefined;
+  /** callId → characters shown to the model. */
+  readonly trims = new Map<string, number>();
+  readonly toolHistory: ToolHistoryItem[] = [];
+  readonly fileSteps: FileStep[] = [];
+  lang = "en";
+  lastText: string | undefined;
+  /** How many events of each type: cheap facts for tests and the meter. */
+  readonly counts = new Map<string, number>();
+  turns = 0;
+
+  static from(events: readonly StoredEvent[]): SessionView {
+    const view = new SessionView();
+    for (const e of events) view.apply(e);
+    return view;
+  }
+
+  /** Calls of the open turn that have no result yet, in order. */
+  pendingCalls(): CallState[] {
+    const turnId = this.openTurn?.turnId;
+    if (!turnId) return [];
+    const out: CallState[] = [];
+    for (const id of this.callOrder) {
+      const c = this.calls.get(id);
+      if (c && c.turnId === turnId && !c.result) out.push(c);
+    }
+    return out;
+  }
+
+  /** The last conversation entry of the open turn, if any. */
+  lastEntryOfOpenTurn(): Entry | undefined {
+    const last = this.entries.at(-1);
+    return last && this.openTurn && last.turnId === this.openTurn.turnId ? last : undefined;
+  }
+
+  output(callId: string): string | undefined {
+    return this.calls.get(callId)?.result?.output;
+  }
+
+  apply(e: StoredEvent): void {
+    if (e.seq !== this.lastSeq + 1) throw new Error(`Session log out of order: expected seq ${this.lastSeq + 1}, got ${e.seq}.`);
+    this.lastSeq = e.seq;
+    this.sessionId = e.sessionId;
+    this.counts.set(e.type, (this.counts.get(e.type) ?? 0) + 1);
+    switch (e.type) {
+      case "session.created":
+        this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10) };
+        this.modelId = e.payload.modelId;
+        return;
+      case "model.switched":
+        this.modelId = e.payload.to;
+        return;
+      case "turn.started":
+        this.openTurn = { turnId: e.turnId ?? e.id, trigger: e.payload.trigger, startedSeq: e.seq, steps: 0 };
+        this.turns++;
+        return;
+      case "turn.ended":
+        this.openTurn = undefined;
+        this.partial = undefined;
+        return;
+      case "message.user":
+        this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId });
+        this.lang = e.payload.lang;
+        return;
+      case "message.model.delta":
+        if (!this.partial || this.partial.messageId !== e.stepId) this.partial = { messageId: e.stepId ?? "", text: "", turnId: e.turnId };
+        this.partial.text += e.payload.text;
+        return;
+      case "message.model.completed": {
+        const content = e.payload.content ?? [];
+        this.entries.push({ kind: "assistant", id: `a:${e.payload.messageId}`, messageId: e.payload.messageId, seq: e.seq, turnId: e.turnId, content, stopReason: e.payload.stopReason, modelId: e.payload.modelId });
+        this.partial = undefined;
+        if (this.openTurn) this.openTurn.steps++;
+        const text = content.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
+        if (text) this.lastText = text;
+        return;
+      }
+      case "message.model.abandoned":
+        if (this.partial?.messageId === e.payload.messageId) this.partial = undefined;
+        if (e.payload.reason === "failed" && this.openTurn) this.openTurn.steps++;
+        return;
+      case "tool.call.requested": {
+        const call: CallState = { callId: e.payload.callId, tool: e.payload.tool, input: e.payload.input, turnId: e.turnId, stepId: e.stepId, requestedEventId: e.id, started: false };
+        this.calls.set(call.callId, call);
+        this.callOrder.push(call.callId);
+        if (e.stepId) this.stepToCall.set(e.stepId, call.callId);
+        return;
+      }
+      case "permission.asked": {
+        const c = this.calls.get(e.payload.callId);
+        if (c) c.permission = { asked: true };
+        return;
+      }
+      case "permission.answered": {
+        const c = this.calls.get(e.payload.callId);
+        if (c) c.permission = { asked: c.permission?.asked ?? false, decision: e.payload.decision };
+        return;
+      }
+      case "question.asked": {
+        const c = this.calls.get(e.payload.callId);
+        if (c) c.question = { question: e.payload.question, options: e.payload.options, answered: false };
+        return;
+      }
+      case "question.answered": {
+        const c = this.calls.get(e.payload.callId);
+        if (c?.question) c.question.answered = true;
+        return;
+      }
+      case "tool.started": {
+        const c = this.calls.get(e.payload.callId);
+        if (c) c.started = true;
+        return;
+      }
+      case "tool.result": {
+        const c = this.calls.get(e.payload.callId);
+        const entry: ResultEntry = { kind: "result", id: `r:${e.payload.callId}`, callId: e.payload.callId, tool: c?.tool ?? "unknown", ok: e.payload.ok, output: e.payload.output, code: e.payload.code, seq: e.seq, turnId: e.turnId };
+        this.entries.push(entry);
+        if (c) {
+          c.result = entry;
+          this.toolHistory.push({ callId: c.callId, tool: c.tool, key: `${c.tool} ${canonical(c.input)}`, outputHash: sha256Hex(`${e.payload.ok ? 1 : 0}\u0000${e.payload.output}`), turnId: e.turnId });
+        }
+        return;
+      }
+      case "file.changed":
+        this.fileSteps.push({ callId: this.stepToCall.get(e.stepId ?? "") ?? "", path: e.payload.path, before: e.payload.beforeHash, after: e.payload.afterHash, turnId: e.turnId });
+        return;
+      case "tasklist.changed":
+        this.taskList = e.payload.items;
+        return;
+      case "context.item.pinned":
+        this.pins.add(e.payload.itemId);
+        return;
+      case "context.item.unpinned":
+        this.pins.delete(e.payload.itemId);
+        return;
+      case "context.item.dropped":
+        this.dropped.add(e.payload.itemId);
+        return;
+      case "context.trimmed":
+        this.trims.set(e.payload.callId, e.payload.shownChars);
+        return;
+      case "context.compacted":
+        if (e.payload.step === "summarise" && e.payload.summary !== undefined && e.payload.summaryItemId) {
+          // The summarised items are named (pinned ones too: they are summarised and also shown in full); the summary
+          // covers everything up to the last of them, and the previous summary with it.
+          const named = new Set(e.payload.summarised);
+          let cover = this.summary?.coversBeforeSeq ?? 0;
+          for (const entry of this.entries) if (named.has(entry.id)) cover = Math.max(cover, entry.seq + 1);
+          this.summary = { id: e.payload.summaryItemId, text: e.payload.summary, coversBeforeSeq: cover };
+        }
+        for (const id of e.payload.dropped) this.dropped.add(id);
+        return;
+      case "loop.detected":
+        if (this.openTurn) this.openTurn.stopping = { reason: "loop_detected", detail: e.payload.explanation };
+        return;
+      default:
+        return;
+    }
+  }
+}
+
+/** JSON with sorted keys, so two inputs that differ only in key order are the same call. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+export function toolCalls(entry: AssistantEntry): ToolCallPart[] {
+  return entry.content.filter((p): p is ToolCallPart => p.type === "tool_call");
+}

@@ -1,0 +1,657 @@
+/**
+ * The agent loop (brief §5.1): assemble context → call the model → for each tool call, pass the permission gate, run
+ * it, record the result → repeat until the model stops, the person stops it, or a limit is reached.
+ *
+ * The loop is driven by the log. Each pass reads the session's {@link SessionView} — rebuilt from events and nothing
+ * else — and does the one thing that state calls for: finish what an interrupted run left open, answer a waiting
+ * call, run the next pending call, or make the next model call. So resuming after a crash is not a separate path: a
+ * fresh view of the same log leads to the same next step. Every step is written to the log before anything else sees
+ * it (listeners are told after the write and never awaited), and nothing in the loop waits on a window.
+ *
+ * What code decides here, not the prompt (brief §5.2): the step ceiling, the context budget, the loop detector, the
+ * task list's single step in progress, and refusing an unknown tool or malformed arguments.
+ *
+ * The rule for a call interrupted by a crash (D-P5-04): a call with `tool.started` and no `tool.result` is never run
+ * again. It gets a result that says it was interrupted and may have partly run, and the model is asked again with it.
+ * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
+ */
+import type { Logger } from "@cairn/logging";
+import type { ContentPart, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import { ulid as defaultUlid, type OpenedDatabase } from "@cairn/db";
+import { layoutContext } from "@cairn/providers";
+import { LOOP_TOOLS, ToolRegistry, defaultGate, type Origin, type PermissionGate, type Tool, type ToolOutcome } from "@cairn/tools";
+import type { ProviderService } from "../providers.js";
+import { buildMessages, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
+import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
+import { estimateRequest } from "../context/tokens.js";
+import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
+import { SessionView, toolCalls, type CallState } from "./view.js";
+
+/** Added to every token estimate before it is compared with a budget. */
+export const ESTIMATE_MARGIN = 0.1;
+
+/** Model calls allowed in one turn, by the passport's tier (D-P5-07). A setting, not a law of nature. */
+export const STEP_CEILINGS: Record<ModelPassport["tier"], number> = { frontier: 200, strong: 120, fast: 50, unknown: 30 };
+
+export interface AgentLimits {
+  /** Overrides the tier's ceiling. */
+  stepCeiling?: number;
+  /** Overrides the budget derived from the passport (tokens for the whole request). */
+  contextBudget?: number;
+  /** Largest output asked of a model per call (capped by the passport's own maximum). */
+  maxOutputTokens: number;
+  /** Model text is written to the log in pieces of at least this many characters (deterministic, D-P5-03). */
+  coalesceChars: number;
+  /** The most characters of one tool result kept in its event. */
+  maxResultChars: number;
+  loop: LoopLimits;
+  context: Partial<Omit<ContextLimits, "budget">>;
+}
+
+export const DEFAULT_LIMITS: AgentLimits = {
+  maxOutputTokens: 8_192,
+  coalesceChars: 64,
+  maxResultChars: 1_000_000,
+  loop: DEFAULT_LOOP_LIMITS,
+  context: {},
+};
+
+export interface AgentOptions {
+  opened: OpenedDatabase;
+  providers: ProviderService;
+  log: Logger;
+  /** Tools besides the loop's own (P6's tools; test tools in tests). */
+  tools?: readonly Tool<unknown>[];
+  gate?: PermissionGate;
+  /** Replaces the policy draft (brief §2.5): the mechanism works with any text. */
+  policyText?: string;
+  limits?: Partial<AgentLimits>;
+  /** How the operating system is named to the model. */
+  os?: string;
+  ulid?: () => string;
+  /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
+  onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
+}
+
+export interface RunOptions {
+  /** `wait`: an `ask_user` question (or a permission question) waits for {@link Agent.answer}; `stop`: the run ends with `needs_user`. */
+  onQuestion: "wait" | "stop";
+  /** Told about every event after it is written. Never awaited; an error in it is logged and ignored. */
+  onEvent?: (event: StoredEvent) => void;
+  /** Told the session id as soon as it exists (before the first model call). */
+  onAccepted?: (sessionId: string) => void;
+}
+
+export class SessionBusyError extends Error {
+  constructor() {
+    super("This session is already running. Wait for it to finish or cancel it.");
+    this.name = "SessionBusyError";
+  }
+}
+
+interface Run {
+  sessionId: string;
+  view: SessionView;
+  abort: AbortController;
+  opts: RunOptions;
+  /** An answer given before the loop reached the waiting call (the `answer` action). */
+  answer?: string | undefined;
+  /** Resolves a waiting call when {@link Agent.answer} is called. */
+  waiting?: ((text: string) => void) | undefined;
+  promise?: Promise<RunOutcome> | undefined;
+
+}
+
+type Next = "next" | RunOutcome;
+
+const ENVIRONMENT_NAME = "This computer";
+
+export class Agent {
+  readonly #o: AgentOptions;
+  readonly #limits: AgentLimits;
+  readonly #tools: ToolRegistry;
+  readonly #gate: PermissionGate;
+  readonly #ulid: () => string;
+  readonly #active = new Map<string, Run>();
+
+  constructor(options: AgentOptions) {
+    this.#o = options;
+    this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.tools ?? [])]);
+    this.#gate = options.gate ?? defaultGate;
+    this.#ulid = options.ulid ?? defaultUlid;
+  }
+
+  get tools(): ToolRegistry {
+    return this.#tools;
+  }
+
+  /** The session's state, read from its log. */
+  view(sessionId: string): SessionView {
+    return this.#active.get(sessionId)?.view ?? SessionView.from(this.#o.opened.events.read(sessionId));
+  }
+
+  isRunning(sessionId: string): boolean {
+    return this.#active.has(sessionId);
+  }
+
+  /** Stops the session's run now: whatever it is waiting on (the model, a tool, the person) is abandoned. */
+  cancel(sessionId: string): boolean {
+    const run = this.#active.get(sessionId);
+    if (!run) return false;
+    run.abort.abort();
+    return true;
+  }
+
+  /** Answers a run that is waiting on the person (`onQuestion: "wait"`). False when nothing waits. */
+  answer(sessionId: string, text: string): boolean {
+    const run = this.#active.get(sessionId);
+    if (!run?.waiting) return false;
+    const resolve = run.waiting;
+    run.waiting = undefined;
+    resolve(text);
+    return true;
+  }
+
+  /** Pin, unpin or drop a context item (brief §5.3): written to the log like everything else. */
+  touchItem(sessionId: string, itemId: string, action: "pinned" | "unpinned" | "dropped", by: "user" | "model" = "user"): void {
+    const run = this.#active.get(sessionId);
+    const view = run?.view ?? this.view(sessionId);
+    const known = view.entries.some((e) => e.id === itemId) || view.summary?.id === itemId;
+    if (!known) throw new Error(`There is no context item "${itemId}" in this session.`);
+    this.#write({ sessionId, view, opts: run?.opts ?? { onQuestion: "stop" } }, [{ type: `context.item.${action}`, payload: { itemId, by } }]);
+  }
+
+  /** Runs one action on a session until the turn ends, a limit stops it, it fails, it is cancelled or it needs the person. */
+  async run(action: SessionAction, opts: RunOptions): Promise<{ sessionId: string; outcome: RunOutcome }> {
+    if (action.action === "answer") {
+      const active = this.#active.get(action.sessionId);
+      if (active?.waiting && active.promise) {
+        this.answer(action.sessionId, action.text);
+        return { sessionId: action.sessionId, outcome: await active.promise };
+      }
+    }
+    const sessionId = action.action === "start" ? this.#create(action) : action.sessionId;
+    if (this.#active.has(sessionId)) throw new SessionBusyError();
+    const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts };
+    if (run.view.lastSeq < 0) throw new Error("No such session.");
+    this.#active.set(sessionId, run);
+    try {
+      opts.onAccepted?.(sessionId);
+      // The events that opened the session were written before its id was known to anyone: told now, in order.
+      if (action.action === "start") for (const e of this.#o.opened.events.read(sessionId)) this.#emit(run, e);
+      if (action.action !== "start") {
+        const early = this.#begin(run, action);
+        if (early) return { sessionId, outcome: early };
+      }
+      run.promise = this.#drive(run);
+      return { sessionId, outcome: await run.promise };
+    } finally {
+      this.#active.delete(sessionId);
+    }
+  }
+
+  // ─── Starting a run ──────────────────────────────────────────────────────────────────────────────────────────
+
+  #create(action: Extract<SessionAction, { action: "start" }>): string {
+    const { repos } = this.#o.opened;
+    const model = this.#o.providers.modelFor(action.model.accountId, action.model.modelKey);
+    const env = repos.environments.list().find((e) => e.name === ENVIRONMENT_NAME) ?? repos.environments.create({ name: ENVIRONMENT_NAME });
+    const session = repos.sessions.create({ title: action.title, mode: action.mode, modelId: model.id, environmentId: env.id });
+    const turnId = this.#ulid();
+    const view = new SessionView();
+    this.#write({ sessionId: session.id, view, opts: { onQuestion: "stop" } }, [
+      { type: "session.created", payload: { environmentId: env.id, folders: action.folders, title: action.title, mode: action.mode, modelId: model.id } },
+      { type: "turn.started", turnId, payload: { trigger: "user" } },
+      { type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } },
+    ]);
+    return session.id;
+  }
+
+  /** Writes what an action means before the loop runs; returns an outcome when there is nothing to run. */
+  #begin(run: Run, action: Exclude<SessionAction, { action: "start" }>): RunOutcome | undefined {
+    const v = run.view;
+    const open = v.openTurn;
+    const resumed = (): void => {
+      // A call that is only waiting for the person (ask_user) was not cut off by anything.
+      const interrupted = v.partial !== undefined || v.pendingCalls().some((c) => c.started && !c.question);
+      this.#write(run, [{ type: "session.resumed", payload: { lastSeq: v.lastSeq, reason: interrupted ? "crash" : "restart" } }]);
+    };
+    switch (action.action) {
+      case "resume":
+        if (!open) return { status: "done", reason: "nothing_open", steps: 0, ...(v.lastText ? { lastText: v.lastText } : {}) };
+        resumed();
+        return undefined;
+      case "answer": {
+        const waiting = v.pendingCalls().find((c) => (c.question && !c.question.answered) || (c.permission?.asked && c.permission.decision === undefined));
+        if (!open || !waiting) throw new Error("Nothing in this session is waiting for an answer.");
+        // Nothing was cut off: the turn was only waiting, so the answer is all that is written.
+        run.answer = action.text;
+        return undefined;
+      }
+      case "send":
+      case "continue": {
+        if (open) {
+          // A turn left open (a crash, or a headless run that stopped for a question) is finished first.
+          resumed();
+          return undefined;
+        }
+        const turnId = this.#ulid();
+        const events: NewEvent[] = [];
+        if (action.action === "continue" && action.switchTo) {
+          const to = this.#o.providers.modelFor(action.switchTo.accountId, action.switchTo.modelKey);
+          if (to.id !== v.modelId) events.push({ type: "model.switched", payload: { from: v.modelId, to: to.id, by: "user", reason: action.reason ?? "Switched by the person." } });
+        }
+        events.push({ type: "turn.started", turnId, payload: { trigger: action.action === "send" ? "user" : "continue" } });
+        if (action.action === "send") events.push({ type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } });
+        else if (v.entries.at(-1)?.kind === "assistant") events.push({ type: "message.user", turnId, payload: { text: "Continue.", attachments: [], lang: v.lang } });
+        this.#write(run, events);
+        return undefined;
+      }
+    }
+  }
+
+  // ─── Writing ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Appends events (after any written by someone else, such as usage), applies them to the view, then tells listeners. */
+  #write(run: Pick<Run, "sessionId" | "view" | "opts">, events: NewEvent[]): StoredEvent[] {
+    this.#sync(run);
+    const stored = events.length > 0 ? this.#o.opened.events.appendMany(run.sessionId, events) : [];
+    for (const e of stored) {
+      run.view.apply(e);
+      this.#emit(run, e);
+    }
+    return stored;
+  }
+
+  /** Reads events another writer appended (the provider service records `usage.recorded` itself). */
+  #sync(run: Pick<Run, "sessionId" | "view" | "opts">): void {
+    const last = this.#o.opened.events.lastSeq(run.sessionId);
+    if (last <= run.view.lastSeq) return;
+    for (const e of this.#o.opened.events.read(run.sessionId, { fromSeq: run.view.lastSeq + 1 })) {
+      run.view.apply(e);
+      this.#emit(run, e);
+    }
+  }
+
+  #emit(run: Pick<Run, "opts">, e: StoredEvent): void {
+    try {
+      run.opts.onEvent?.(e);
+    } catch (error) {
+      this.#o.log.warn("an event listener threw; ignored", { type: e.type, error });
+    }
+  }
+
+  // ─── The loop ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async #drive(run: Run): Promise<RunOutcome> {
+    for (;;) {
+      this.#sync(run);
+      const v = run.view;
+      const turn = v.openTurn;
+      if (!turn) return { status: "done", reason: "stop", steps: 0, ...(v.lastText ? { lastText: v.lastText } : {}) };
+      if (run.abort.signal.aborted) return this.#close(run, "cancelled", "Cancelled by the person.");
+      if (turn.stopping) return this.#close(run, turn.stopping.reason, turn.stopping.detail);
+      if (v.partial) {
+        // A model message cut by a crash: it is not part of the conversation, and the model is asked again.
+        this.#write(run, [{ type: "message.model.abandoned", turnId: turn.turnId, stepId: v.partial.messageId, payload: { messageId: v.partial.messageId, reason: "crash" } }]);
+        continue;
+      }
+      const pending = v.pendingCalls()[0];
+      if (pending) {
+        const next = await this.#handleCall(run, pending);
+        if (next !== "next") return next;
+        const finding = detectLoop(v, this.#limits.loop);
+        if (finding) {
+          this.#write(run, [{ type: "loop.detected", turnId: turn.turnId, payload: finding }]);
+          return this.#close(run, "loop_detected", finding.explanation);
+        }
+        continue;
+      }
+      const last = v.lastEntryOfOpenTurn();
+      if (last?.kind === "assistant" && toolCalls(last).length === 0) return this.#close(run, "stop");
+      const model = this.#o.providers.modelById(v.modelId);
+      const ceiling = this.#limits.stepCeiling ?? STEP_CEILINGS[model.passport.tier];
+      if (turn.steps >= ceiling) {
+        return this.#close(
+          run,
+          "step_ceiling",
+          `Stopped after ${turn.steps} model steps, the limit for one turn with a ${model.passport.tier === "unknown" ? "model of unknown capability" : `${model.passport.tier}-tier model`}. The work so far is kept; continue to let it go on, or switch to a stronger model.`,
+        );
+      }
+      const outcome = await this.#modelStep(run, model);
+      if (outcome) return outcome;
+    }
+  }
+
+  #originOf = (tool: string): Origin => this.#tools.get(tool)?.origin ?? "app";
+
+  /** The context limits for a model: the budget from its passport unless overridden (D-P5-05). */
+  contextLimits(passport: ModelPassport): ContextLimits & { maxOutputTokens: number } {
+    const maxOutputTokens = Math.min(passport.maxOutputTokens, this.#limits.maxOutputTokens);
+    const budget = this.#limits.contextBudget ?? Math.max(1_000, Math.floor((passport.contextWindow - maxOutputTokens) * 0.9));
+    return {
+      budget,
+      maxOutputTokens,
+      lowWater: 0.6,
+      keepRecent: 4,
+      trimChars: Math.min(16_000, Math.max(1_500, Math.floor(budget * 4 * 0.15))),
+      staleMinChars: 200,
+      summaryMaxChars: Math.max(1_200, Math.floor(budget * 4 * 0.2)),
+      ...this.#limits.context,
+    };
+  }
+
+  #request(v: SessionView, passport: ModelPassport, modelKey: string) {
+    const limits = this.contextLimits(passport);
+    const created = v.created ?? { folders: [], mode: "manual", date: "" };
+    const layers = systemLayers({ policy: this.#o.policyText, env: { os: this.#o.os ?? osName(), folders: created.folders, mode: created.mode, date: created.date }, lang: v.lang });
+    const tools = this.#tools.definitions();
+    const lowTier = passport.tier === "fast" || passport.tier === "unknown";
+    const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
+    const build = (state = currentState(v)) =>
+      layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder) }, { maxOutputTokens: limits.maxOutputTokens });
+    return { limits, build };
+  }
+
+  async #modelStep(run: Run, model: ReturnType<ProviderService["modelById"]>): Promise<RunOutcome | undefined> {
+    const v = run.view;
+    const turnId = v.openTurn?.turnId ?? null;
+    const { limits, build } = this.#request(v, model.passport, model.modelKey);
+    // Budgets are compared with the estimate plus a margin for its error (D-P5-05): measured against the fake's
+    // usage it runs a few per cent low on English and code, and is not calibrated against a real tokenizer.
+    const plan = planCompaction(v, limits, (state) => Math.ceil(estimateRequest(build(state)) * (1 + ESTIMATE_MARGIN)), this.#ulid);
+    if (plan.events.length > 0) this.#write(run, plan.events.map((e) => ({ ...e, turnId })));
+    if (plan.full) {
+      return this.#close(
+        run,
+        "context_full",
+        `Stopped: even after summarising, this step needs about ${plan.tokensAfter} tokens and the budget for this model is ${limits.budget}. Unpin something large, or switch to a model with a larger context.`,
+      );
+    }
+    const { model: _key, ...request } = build();
+    void _key;
+    this.#o.onRequest?.({ sessionId: run.sessionId, estimatedTokens: estimateRequest(request), budget: limits.budget, messages: request.messages.length });
+
+    let messageId = this.#ulid();
+    let text = "";
+    let thinking = "";
+    let shown = "";
+    const flush = (force: boolean): void => {
+      const events: NewEvent[] = [];
+      if (thinking && (force || thinking.length >= this.#limits.coalesceChars)) {
+        events.push({ type: "thinking.delta", turnId, stepId: messageId, payload: { text: thinking, modelId: model.id, redacted: false } });
+        thinking = "";
+      }
+      if (text && (force || text.length >= this.#limits.coalesceChars)) {
+        events.push({ type: "message.model.delta", turnId, stepId: messageId, payload: { text, modelId: model.id } });
+        shown += text;
+        text = "";
+      }
+      if (events.length > 0) this.#write(run, events);
+    };
+
+    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: run.abort.signal });
+    for await (const ev of stream) {
+      switch (ev.type) {
+        case "text":
+        case "refusal":
+          text += ev.delta;
+          flush(false);
+          break;
+        case "thinking":
+          thinking += ev.delta;
+          flush(false);
+          break;
+        case "tool_call":
+          flush(true);
+          break;
+        case "retry":
+          flush(true);
+          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: ev.failure.message, retryable: true } }]);
+          break;
+        case "resumed":
+          if (ev.mode === "restart") {
+            flush(true);
+            if (shown) this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "restart", attempt: ev.attempt } }]);
+            messageId = this.#ulid();
+            shown = "";
+          }
+          break;
+        case "done": {
+          flush(true);
+          // Call ids must be unique in the session (results are matched by them); a model that repeats one gets a
+          // suffixed id, stored in the message itself so the conversation sent back stays consistent.
+          const used = new Set(v.calls.keys());
+          const content: ContentPart[] = ev.result.message.content.map((p) => {
+            if (p.type !== "tool_call") return p;
+            let id = p.id;
+            for (let n = 2; used.has(id); n++) id = `${p.id}_${n}`;
+            used.add(id);
+            return id === p.id ? p : { ...p, id };
+          });
+          if (ev.result.refusal && !content.some((p) => p.type === "text")) content.push({ type: "text", text: ev.result.refusal });
+          this.#write(run, [
+            { type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: ev.result.stopReason, content } },
+            ...this.#callEvents(content, turnId, model.id),
+          ]);
+          return undefined;
+        }
+        case "failed": {
+          flush(true);
+          if (ev.failure.kind === "cancelled") {
+            // What the person saw stays in the conversation, marked as cut; anything unfinished is not.
+            const kept = (shown + text).trim();
+            if (kept) this.#write(run, [{ type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: "cancelled", content: [{ type: "text", text: shown + text }] } }]);
+            return this.#close(run, "cancelled", "Cancelled by the person.");
+          }
+          // Written even when nothing was shown: it is what counts the failed call as a step of the turn.
+          this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "failed" } }]);
+          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: ev.failure.message, retryable: false } }]);
+          return this.#close(run, "error", failureWords(ev.failure), ev.failure);
+        }
+      }
+    }
+    // The stream ended with neither done nor failed: the runner promises it never does.
+    return this.#close(run, "error", "The model call ended without a result.");
+  }
+
+  /** `tool.call.requested` for each call; calls that code refuses get their result in the same write. */
+  #callEvents(content: readonly ContentPart[], turnId: string | null, modelId: string): NewEvent[] {
+    const events: NewEvent[] = [];
+    for (const part of content) {
+      if (part.type !== "tool_call") continue;
+      const call = part as ToolCallPart;
+      const stepId = this.#ulid();
+      const input = call.inputError !== undefined ? { invalidJson: (call.rawInput ?? "").slice(0, 20_000) } : call.input;
+      events.push({ type: "tool.call.requested", turnId, stepId, payload: { callId: call.id, tool: call.name, input, modelId } });
+      const check = this.#tools.validate(call);
+      if (!check.ok) events.push({ type: "tool.result", turnId, stepId, payload: { callId: call.id, ok: false, output: check.message, durationMs: 0, code: check.code } });
+    }
+    return events;
+  }
+
+  async #handleCall(run: Run, call: CallState): Promise<Next> {
+    const turnId = call.turnId;
+    const stepId = call.stepId;
+    const result = (ok: boolean, output: string, code?: NonNullable<Extract<NewEvent, { type: "tool.result" }>["payload"]["code"]>, durationMs = 0): NewEvent => ({
+      type: "tool.result",
+      turnId,
+      stepId,
+      payload: { callId: call.callId, ok, output, durationMs, ...(code ? { code } : {}) },
+    });
+
+    if (call.question && !call.question.answered) return this.#awaitAnswer(run, call, "question");
+    if (call.permission?.asked && call.permission.decision === undefined) return this.#awaitAnswer(run, call, "permission");
+    if (call.permission?.decision === "deny") {
+      this.#write(run, [result(false, `The person did not allow ${call.tool}, so it was not run.`, "denied")]);
+      return "next";
+    }
+    if (call.started) {
+      this.#write(run, [result(false, `This call was interrupted: Cairn stopped while it was running, so it may have partly run. It was not run again. Check its effects before relying on them, or call it again if it is safe to.`, "interrupted")]);
+      return "next";
+    }
+    const check = this.#tools.validate({ name: call.tool, input: call.input });
+    if (!check.ok) {
+      this.#write(run, [result(false, check.message, check.code)]);
+      return "next";
+    }
+    const { tool, input } = check;
+    if (call.permission?.decision !== "allow") {
+      const decision = await this.#gate.check({ callId: call.callId, tool, input, mode: (run.view.created?.mode ?? "manual") as Mode });
+      if ("ask" in decision) {
+        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode: (run.view.created?.mode ?? "manual") as Mode } }]);
+        return "next";
+      }
+      if (decision.decision === "deny") {
+        this.#write(run, [
+          { type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision: "deny", by: decision.by, remember: false, ...(decision.ruleId ? { ruleId: decision.ruleId } : {}) } },
+          result(false, `Not allowed: ${decision.reason ?? `${call.tool} is not allowed in this mode.`}`, "denied"),
+        ]);
+        return "next";
+      }
+    }
+
+    this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId } }]);
+    const started = performance.now();
+    const signal = run.abort.signal;
+    let outcome: ToolOutcome | "cancelled";
+    try {
+      outcome = await raceAbort(
+        tool.run(input, { sessionId: run.sessionId, callId: call.callId, signal, taskList: run.view.taskList, storedOutput: (id) => run.view.output(id) }),
+        signal,
+      );
+    } catch (error) {
+      if (signal.aborted) outcome = "cancelled";
+      else {
+        const message = error instanceof Error ? error.message : String(error);
+        this.#write(run, [result(false, `${call.tool} failed: ${message}`, "failed", performance.now() - started)]);
+        return "next";
+      }
+    }
+    const durationMs = Math.round((performance.now() - started) * 10) / 10;
+    if (outcome === "cancelled") {
+      this.#write(run, [result(false, "Cancelled while it was running; it may have partly run.", "cancelled", durationMs)]);
+      return this.#close(run, "cancelled", "Cancelled by the person.");
+    }
+    if (outcome.kind === "question") {
+      this.#write(run, [{ type: "question.asked", turnId, stepId, payload: { callId: call.callId, question: outcome.question, options: outcome.options } }]);
+      return "next";
+    }
+    const max = this.#limits.maxResultChars;
+    const output = outcome.output.length > max ? `${outcome.output.slice(0, max - 80)}\n[Output cut at ${max} characters when it was recorded.]` : outcome.output;
+    const events: NewEvent[] = [result(outcome.ok, output, outcome.ok ? undefined : "failed", durationMs)];
+    if (outcome.taskList) {
+      const inProgress = outcome.taskList.find((t) => t.state === "in_progress");
+      events.push({ type: "tasklist.changed", turnId, stepId, payload: { items: outcome.taskList, inProgressId: inProgress?.id ?? null } });
+    }
+    for (const f of outcome.fileEffects ?? []) events.push({ type: "file.changed", turnId, stepId, payload: f });
+    const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
+    if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: output.length } });
+    this.#write(run, events);
+    return "next";
+  }
+
+  /** A call waits on the person: answered now if an answer came with the action, else wait (or stop, headless). */
+  async #awaitAnswer(run: Run, call: CallState, kind: "question" | "permission"): Promise<Next> {
+    let text = run.answer;
+    run.answer = undefined;
+    if (text === undefined) {
+      if (run.opts.onQuestion === "stop") {
+        const q = call.question;
+        return {
+          status: "needs_user",
+          reason: kind,
+          detail: kind === "question" ? "The model asked a question and is waiting for the answer." : `Cairn needs permission to run ${call.tool}.`,
+          ...(q ? { question: { callId: call.callId, question: q.question, options: q.options } } : {}),
+          steps: run.view.openTurn?.steps ?? 0,
+        };
+      }
+      const answered = await new Promise<string | undefined>((resolve) => {
+        run.waiting = resolve;
+        run.abort.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      });
+      run.waiting = undefined;
+      if (answered === undefined) return this.#close(run, "cancelled", "Cancelled by the person.");
+      text = answered;
+    }
+    const turnId = call.turnId;
+    const stepId = call.stepId;
+    if (kind === "question") {
+      this.#write(run, [
+        { type: "question.answered", turnId, stepId, payload: { callId: call.callId, text, by: "user" } },
+        { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output: `The person answered: ${text}`, durationMs: 0 } },
+      ]);
+    } else {
+      const decision = /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
+      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember: false } }]);
+    }
+    return "next";
+  }
+
+  /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
+  #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full", detail?: string, failure?: ProviderFailure): RunOutcome {
+    const v = run.view;
+    const turn = v.openTurn;
+    const steps = turn?.steps ?? 0;
+    if (turn) {
+      const events: NewEvent[] = [];
+      if (v.partial) events.push({ type: "message.model.abandoned", turnId: turn.turnId, stepId: v.partial.messageId, payload: { messageId: v.partial.messageId, reason: "failed" } });
+      for (const c of v.pendingCalls()) {
+        if (c.question && !c.question.answered) events.push({ type: "question.answered", turnId: c.turnId, stepId: c.stepId, payload: { callId: c.callId, text: "", by: "cancelled" } });
+        const words = c.started ? "Cancelled while it was running; it may have partly run." : `Not run: the turn stopped (${reasonWords(reason)}).`;
+        events.push({ type: "tool.result", turnId: c.turnId, stepId: c.stepId, payload: { callId: c.callId, ok: false, output: words, durationMs: 0, code: "cancelled" } });
+      }
+      events.push({ type: "turn.ended", turnId: turn.turnId, payload: { reason, steps, ...(detail ? { detail } : {}) } });
+      this.#write(run, events);
+    }
+    const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" ? "failed" : "stopped";
+    return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };
+  }
+}
+
+function reasonWords(reason: string): string {
+  switch (reason) {
+    case "cancelled":
+      return "cancelled by the person";
+    case "step_ceiling":
+      return "the step limit was reached";
+    case "loop_detected":
+      return "the model was going in circles";
+    case "context_full":
+      return "the context is full";
+    default:
+      return "an error";
+  }
+}
+
+function failureWords(f: ProviderFailure): string {
+  return `The model call failed: ${f.message} Nothing is lost: you can retry, switch to another model and continue, or continue later.`;
+}
+
+function osName(): string {
+  return process.platform === "win32" ? "Windows" : process.platform === "darwin" ? "macOS" : "Linux";
+}
+
+/** Resolves with the promise, or with "cancelled" the moment the signal aborts (a tool that ignores it is abandoned). */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | "cancelled"> {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.resolve("cancelled");
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve("cancelled");
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        if (signal.aborted) resolve("cancelled");
+        else reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}

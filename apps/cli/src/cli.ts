@@ -5,10 +5,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { PROTOCOL_VERSION, pingCore } from "@cairn/core";
+import { RUN_USAGE, parseRunArgs, runCommand } from "./run.js";
 
 const USAGE = `Usage: cairn <command> [--log-dir <dir>] [--json]
 
 Commands:
+  run       Run one session with no window: cairn run "<task>" (cairn run --help for its options and exit codes).
   ping      Start the core headless, send it a ping, print its version and process id.
   version   Print the CLI's protocol version.
 `;
@@ -29,6 +31,11 @@ function defaultLogDir(): string {
   return join(base, "Cairn", "logs", "cli");
 }
 
+/** The CLI's own data directory (D-P5-10): its database and its key file, apart from the app's. */
+function defaultDataDir(): string {
+  return process.env["CAIRN_DATA_DIR"] ?? join(defaultLogDir(), "..", "..", "cli");
+}
+
 function parseArgs(argv: string[]): Args | string {
   const args: Args = { command: undefined, logDir: process.env["CAIRN_LOG_DIR"] ?? defaultLogDir(), json: false };
   for (let i = 0; i < argv.length; i++) {
@@ -47,6 +54,19 @@ function parseArgs(argv: string[]): Args | string {
 }
 
 export async function main(): Promise<number> {
+  if (process.argv[2] === "run") {
+    const rest = process.argv.slice(3);
+    if (rest.includes("--help") || rest.includes("-h")) {
+      process.stdout.write(RUN_USAGE);
+      return 0;
+    }
+    const run = parseRunArgs(rest, { dataDir: defaultDataDir(), logDir: process.env["CAIRN_LOG_DIR"] ?? defaultLogDir(), cwd: process.cwd() });
+    if (typeof run === "string") {
+      process.stderr.write(`${run}\n\n${RUN_USAGE}`);
+      return 2;
+    }
+    return runCommand(run);
+  }
   const args = parseArgs(process.argv.slice(2));
   if (typeof args === "string") {
     process.stderr.write(`${args}\n\n${USAGE}`);

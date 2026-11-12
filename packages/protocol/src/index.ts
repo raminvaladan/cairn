@@ -11,7 +11,8 @@ import { z } from "zod";
 export * from "./events.js";
 // The internal model format, the model passport, network settings and the catalog (P4).
 export * from "./model.js";
-import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings } from "./model.js";
+import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
+import { EventEnvelope, Mode } from "./events.js";
 
 /** Bumped on any incompatible change. A peer that sees another number refuses the message. */
 export const PROTOCOL_VERSION = 1 as const;
@@ -101,7 +102,48 @@ export const CoreThemeSet = z.strictObject({
   theme: ThemeChoice,
 });
 
+// ─── Sessions (P5): the agent loop, driven by the CLI now and by the window in P7 ─────────────────────────────────
+
+const sessionId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+const modelRef = z.strictObject({ accountId, modelKey: z.string().min(1).max(200) });
+
+/**
+ * What to do with a session. `start` opens one and runs its first turn; `send` is a new message; `continue` goes on
+ * with no new message (after a limit, a failure, a cancel), optionally on another model; `answer` answers the
+ * pending `ask_user` question; `resume` reopens a session after the core stopped and finishes what was open.
+ */
+export const SessionAction = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("start"),
+    title: z.string().min(1).max(400),
+    model: modelRef,
+    folders: z.array(z.string().min(1).max(4096)).max(64),
+    mode: Mode,
+    text: z.string().min(1).max(1_000_000),
+  }),
+  z.strictObject({ action: z.literal("send"), sessionId, text: z.string().min(1).max(1_000_000) }),
+  z.strictObject({ action: z.literal("continue"), sessionId, switchTo: modelRef.optional(), reason: z.string().max(2000).optional() }),
+  z.strictObject({ action: z.literal("answer"), sessionId, text: z.string().max(100_000) }),
+  z.strictObject({ action: z.literal("resume"), sessionId }),
+]);
+export type SessionAction = z.infer<typeof SessionAction>;
+
+/** Run a session action. The core answers `session.accepted`, streams `session.event`s, then one `session.outcome`. */
+export const CoreSessionRun = z.strictObject({
+  v,
+  kind: z.literal("session.run"),
+  id,
+  dir,
+  run: SessionAction,
+  /** `wait`: an `ask_user` question waits for `answer` in this run; `stop`: the run ends with `needs_user` (headless). */
+  onQuestion: z.enum(["wait", "stop"]),
+});
+/** Stop the session's running turn now. Its run's outcome then says `cancelled`. */
+export const CoreSessionCancel = z.strictObject({ v, kind: z.literal("session.cancel"), id, sessionId });
+
 export const MainToCore = z.discriminatedUnion("kind", [
+  CoreSessionRun,
+  CoreSessionCancel,
   CorePing,
   CoreProbeSqlite,
   CoreUnlock,
@@ -199,7 +241,31 @@ export const CoreError = z.strictObject({
   message: z.string().max(500),
 });
 
+/** How a run of a session ended (P5). `stopped`: a limit (step ceiling, loop detector, context full). */
+export const RunOutcome = z.strictObject({
+  status: z.enum(["done", "stopped", "failed", "cancelled", "needs_user"]),
+  /** The turn's end reason (`stop`, `step_ceiling`, `loop_detected`, `context_full`, `error`, `cancelled`) or `question`. */
+  reason: z.string().max(64),
+  /** The plain explanation for anything but `done`. */
+  detail: z.string().max(4000).optional(),
+  question: z.strictObject({ callId: z.string().max(64), question: z.string().max(4000), options: z.array(z.string().max(400)).max(10) }).optional(),
+  failure: ProviderFailure.optional(),
+  /** Model calls in the turn. */
+  steps: z.number().int().nonnegative(),
+  /** The model's last text in the turn, for a headless caller to print. */
+  lastText: z.string().max(1_000_000).optional(),
+});
+export type RunOutcome = z.infer<typeof RunOutcome>;
+
+export const CoreSessionAccepted = z.strictObject({ v, kind: z.literal("session.accepted"), replyTo: id, sessionId });
+/** One event, sent after it was written to the log (brief §3.4). The receiver parses its payload by type. */
+export const CoreSessionEvent = z.strictObject({ v, kind: z.literal("session.event"), replyTo: id, event: EventEnvelope });
+export const CoreSessionOutcome = z.strictObject({ v, kind: z.literal("session.outcome"), replyTo: id, sessionId, outcome: RunOutcome });
+
 export const CoreToMain = z.discriminatedUnion("kind", [
+  CoreSessionAccepted,
+  CoreSessionEvent,
+  CoreSessionOutcome,
   CoreHello,
   CorePong,
   CoreProbeSqliteResult,

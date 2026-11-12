@@ -17,7 +17,8 @@
     "test:e2e": "playwright test",
     "test:kill": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/kill-proof.mjs",
     "test:perf": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/perf.mjs",
-    "test:backup": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/backup-proof.mjs"
+    "test:backup": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/backup-proof.mjs",
+    "test:resume": "pnpm --filter @cairn/protocol --filter @cairn/logging --filter @cairn/db --filter @cairn/providers --filter @cairn/tools --filter @cairn/core run build && node --disable-warning=ExperimentalWarning packages/core/scripts/resume-proof.mjs"
   },
   "devDependencies": {
     "@cairn/core": "workspace:*",

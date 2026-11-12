@@ -1,0 +1,187 @@
+/**
+ * Test kit for the agent loop: a data directory, a provider account on the fake provider (port 7313), the agent, and
+ * test-only tools (instant, slow, failing, large output, an in-memory editor). Never part of the build (tsconfig
+ * excludes `__test__`): these tools exist only in tests and in the resume proof's host.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { createLogger } from "@cairn/logging";
+import { SecretStore, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
+import { Catalog } from "@cairn/providers";
+import { testPassport, type FakeProvider, type FakeScriptInput } from "@cairn/providers/fake";
+
+/** One scripted reply of the fake. */
+export type Turn = NonNullable<FakeScriptInput["turns"]>[number];
+import { EventPayloads, type ChatMessage, type ModelPassport, type StoredEvent } from "@cairn/protocol";
+import { defineTool, type PermissionGate, type Tool } from "@cairn/tools";
+import { ProviderService } from "../providers.js";
+import { Agent, type AgentLimits, type AgentOptions } from "../session/agent.js";
+
+export const KEY = "PLACEHOLDER.p5.loop.key.not.real";
+export const allowAll: PermissionGate = { check: () => ({ decision: "allow", by: "mode" }) };
+
+const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/** Test-only tools. `files` is the in-memory project the editor changes. */
+export function testTools(files = new Map<string, string>()): Tool<unknown>[] {
+  return [
+    defineTool({
+      name: "echo",
+      description: "Returns its text at once.",
+      input: z.strictObject({ text: z.string() }),
+      kind: "read",
+      origin: "file",
+      run: (input) => Promise.resolve({ kind: "result", ok: true, output: `echo: ${input.text}` }),
+    }),
+    defineTool({
+      name: "slow",
+      description: "Waits, then returns.",
+      input: z.strictObject({ ms: z.number().int().nonnegative() }),
+      kind: "read",
+      origin: "command",
+      run: (input, ctx) =>
+        new Promise((resolve, reject) => {
+          const t = setTimeout(() => resolve({ kind: "result", ok: true, output: `waited ${input.ms} ms` }), input.ms);
+          ctx.signal.addEventListener("abort", () => {
+            clearTimeout(t);
+            reject(new Error("aborted"));
+          });
+        }),
+    }),
+    defineTool({
+      name: "fail",
+      description: "Always throws.",
+      input: z.strictObject({}),
+      kind: "read",
+      origin: "command",
+      run: () => Promise.reject(new Error("the test tool failed on purpose")),
+    }),
+    defineTool({
+      name: "big",
+      description: "Returns a long output.",
+      input: z.strictObject({ chars: z.number().int().positive(), tag: z.string().optional() }),
+      kind: "read",
+      origin: "command",
+      run: (input) => {
+        const line = `${input.tag ?? "line"} lorem ipsum dolor sit amet, consectetur adipiscing elit\n`;
+        let out = "";
+        let n = 0;
+        while (out.length < input.chars) out += `${String(n++).padStart(5, "0")} ${line}`;
+        return Promise.resolve({ kind: "result", ok: true, output: out.slice(0, input.chars) });
+      },
+    }),
+    defineTool({
+      name: "edit",
+      description: "Replaces old with new in a file.",
+      input: z.strictObject({ path: z.string(), old: z.string(), new: z.string() }),
+      kind: "write",
+      origin: "file",
+      run: (input) => {
+        const before = files.get(input.path) ?? "";
+        if (!before.includes(input.old)) return Promise.resolve({ kind: "result", ok: false, output: "old text not found" });
+        const after = before.replace(input.old, input.new);
+        files.set(input.path, after);
+        return Promise.resolve({ kind: "result", ok: true, output: "edited", fileEffects: [{ path: input.path, beforeHash: sha(before), afterHash: sha(after), added: 1, removed: 1 }] });
+      },
+    }),
+    defineTool({
+      name: "hang",
+      description: "Never returns and ignores cancellation (a stuck tool).",
+      input: z.strictObject({}),
+      kind: "read",
+      origin: "command",
+      run: () => new Promise(() => undefined),
+    }),
+  ];
+}
+
+export interface Kit {
+  dir: string;
+  opened: OpenedDatabase;
+  providers: ProviderService;
+  agent: Agent;
+  accountId: string;
+  files: Map<string, string>;
+  /** Another agent over the same database: what a restarted core is. */
+  restart(): Agent;
+  close(): void;
+}
+
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"] } = {}): Promise<Kit> {
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
+  const opened = openAndMigrate(join(dir, "cairn.db"));
+  const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
+  const log = createLogger({ name: "core", src: "core", echo: () => {} });
+  const providers = new ProviderService({ opened, secrets: () => secrets, catalog: Catalog.bundled(), systemProxy: async () => ({ kind: "direct" }), log });
+  const models = o.models ?? ["fake-model"];
+  fake.load({ acceptKeys: [KEY], models: models.map((id) => ({ id })) });
+  const added = await providers.add({ provider: "custom", format: "openai", label: "Fake", baseUrl: fake.baseUrl, apiKey: KEY });
+  if (!added.ok) throw new Error(`could not add the fake account: ${added.report.summary}`);
+  const accountId = added.account.id;
+  for (const m of models) opened.repos.providers.updatePassport(accountId, m, testPassport("openai", { modelKey: m, displayName: m, contextWindow: 200_000, maxOutputTokens: 4_096, tier: "strong", ...o.passport }));
+  providers.setModels(accountId, models);
+  // Fast, bounded network settings for tests: short waits, few attempts.
+  providers.setNetwork({ proxy: { mode: "none" }, timeouts: { connectMs: 2_000, firstByteMs: 10_000, idleMs: 5_000, totalMs: 30_000 }, maxAttempts: 2 });
+  const files = new Map<string, string>();
+  const make = (): Agent => new Agent({ opened, providers, log, tools: testTools(files), gate: allowAll, os: "Windows", ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
+  return {
+    dir,
+    opened,
+    providers,
+    agent: make(),
+    accountId,
+    files,
+    restart: make,
+    close: () => {
+      opened.db.close();
+      if (!o.dir) rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+let callNo = 0;
+/** A scripted model reply that calls tools. */
+export const calls = (...list: { name: string; args: unknown; id?: string }[]): Turn => ({
+  reply: { kind: "tool_calls" as const, calls: list.map((c) => ({ name: c.name, arguments: typeof c.args === "string" ? c.args : JSON.stringify(c.args), id: c.id ?? `call_${++callNo}` })) },
+});
+export const say = (text: string): Turn => ({ reply: { kind: "text" as const, text } });
+export const resetCallIds = (): void => {
+  callNo = 0;
+};
+
+/** The chat request bodies the fake received since its last load, parsed (OpenAI format). */
+export function bodies(fake: FakeProvider): { model: string; messages: { role: string; content: unknown; tool_calls?: unknown; tool_call_id?: string }[] }[] {
+  return fake.requests.filter((r) => r.path.endsWith("/chat/completions")).map((r) => JSON.parse(r.body) as never);
+}
+
+/**
+ * A conversation a provider would accept: starts with the person, every tool call is answered by a result before the
+ * next model message, and no result answers a call that was not made.
+ */
+export function assertValidConversation(messages: readonly ChatMessage[]): void {
+  if (messages[0]?.role !== "user") throw new Error("the conversation does not start with the person");
+  let open = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      if (open.size > 0) throw new Error(`model message before results of ${[...open].join(", ")}`);
+      open = new Set(m.content.filter((p) => p.type === "tool_call").map((p) => (p as { id: string }).id));
+    } else {
+      for (const p of m.content) {
+        if (p.type !== "tool_result") continue;
+        if (!open.delete(p.toolCallId)) throw new Error(`a result for ${p.toolCallId}, which was not called or was answered twice`);
+      }
+    }
+  }
+}
+
+export function types(events: readonly StoredEvent[]): string[] {
+  return events.map((e) => e.type);
+}
+
+/** Every stored event parses against the catalogue (envelope and payload). */
+export function allValid(events: readonly StoredEvent[]): boolean {
+  return events.every((e) => EventPayloads[e.type].safeParse(e.payload).success);
+}

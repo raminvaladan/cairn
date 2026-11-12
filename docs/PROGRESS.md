@@ -1111,3 +1111,264 @@ five are new and recorded below.
 | First package, docs (STACK, DECISIONS, ARCHITECTURE, PLAN), first whole e2e (3 failed) | 21:20 | 21:36 |
 | Stale bundle found and fixed (P4.5); repackage; e2e of the key spec 3/3; brand test 5/5 alone | 21:37 | 21:49 |
 | Final gate; whole e2e 33/33; PROGRESS; commit and push | 21:49 | ~22:05 |
+
+## P5 — Core loop (2026-11-12)
+
+The agent loop of brief §5.1 in `packages/core`, the tool interface and the loop's own tools in `packages/tools`,
+and `cairn run` in `apps/cli`. No real provider was called and no real key used: every model reply came from the
+scripted fake provider on port 7313. The P2 frame stays on mock data (P7 wires it).
+
+### What was built
+
+- **The loop** (`session/agent.ts`, D-P5-02): `start`, `send`, `continue` (with an optional model switch), `answer`,
+  `resume`; cancel at any point; driven by a projection of the log (`session/view.ts`), so resuming after a crash is
+  the same code path as running. Every event is written before anything else sees it; listeners are never awaited.
+- **Code decides, not the prompt** (§5.2): the registry refuses an unknown tool, arguments that were not JSON and
+  arguments that break the schema, before anything runs; the step ceiling by tier (D-P5-07); the token budget; the loop
+  detector (D-P5-08); the task list's single step in progress (D-P5-09); unique call ids (D-P5-14).
+- **The context manager** (`context/manager.ts`, D-P5-05, D-P5-06): the budget from the passport; trimming large
+  results (head and tail, with the exact `read_output` call to read the rest); dropping stale results; summarising
+  old turns, by code, with the text recorded; pinning; every item addressable (`u:`, `a:`, `r:`, `s:`). Each step is
+  an event (`context.trimmed`, `context.compacted`), so a replay never recomputes one.
+- **The layered system prompt** (`prompt/system.ts`): stable (how Cairn works, the policy), then slow (the
+  environment, the Persian paragraph when the person writes Persian), then the conversation; the task list goes back in
+  front of `fast` and `unknown` tiers at the end of each request.
+- **The policy draft, awaiting Ramin's approval:** `packages/core/src/prompt/policy.draft.ts` (marked DRAFT in its
+  header; `AgentOptions.policyText` replaces it, and a test runs the loop with other text).
+- **Tools** (`packages/tools`, D-P5-01): the interface (definition, kind for the gate, origin for the marking, run,
+  result), the registry, the permission-gate hook with a safe default until P6 (D-P5-12), and `task_list`,
+  `ask_user`, `read_output`.
+- **Origin marking** (U1 of THREAT-MODEL, D-P5-13): every tool result starts with
+  `[<tool> result · call <id> · origin: <origin>]`.
+- **`cairn run`** (`apps/cli/src/run.ts`, D-P5-10, D-P5-11): one session from the terminal through the same core entry
+  and messages (`session.run`, `session.cancel`, `session.accepted`/`event`/`outcome`), progress for a person or
+  `--json` lines, the documented exit codes, `--session` with `--answer`, `--continue` (`--switch-model`), `--resume`.
+- **Events and messages added** (ARCHITECTURE §4 and §9): `message.model.abandoned`, `question.asked`,
+  `question.answered`, `context.trimmed`, `loop.detected`, and optional fields on five existing types (D-P5-03).
+- `@cairn/db`: `ProvidersRepo.getModel`, `loadOrCreateKey` exported. `ProviderService.modelFor`/`modelById`.
+
+### Checks (all on the final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 errors, 0 warnings |
+| `pnpm test` | **25 files, 429 tests passed** (P4: 21 files, 394), 37.5 s; new: `agent.net.test.ts` 22, `proofs.net.test.ts` 4, `tools.test.ts` 5, `context.test.ts` 4 |
+| `pnpm build` | ok (run by `pnpm package`) |
+| `pnpm package` | ok, 4 min 5 s (22:50:05–22:54:10) |
+| `pnpm test:e2e` (whole suite, final build) | **38 passed** (33 before + 5 new in `cli-run.spec.ts`), 7.0 min (22:55:44–23:02:49); `brand.spec.ts` "a hidden window runs no animation" passed in it |
+| `pnpm test:resume` (the crash proof, real processes) | **30 of 30** abrupt ends resumed correctly (table below) |
+
+#### Proof 1 — scripted sessions replay identically
+
+`proofs.net.test.ts`: one script (task list, two tools in one message, a 3,000-character result trimmed, `read_output`,
+an `ask_user` question stopped headless and answered by a later run, a Persian message, then six large results under a
+2,600-token budget, so the context manager compacts) is run twice in two fresh data directories through the fake.
+**90 events, compared one by one: identical**, covering 16 event types and 7 compaction steps (1 `drop_stale`,
+6 `summarise`).
+
+Excluded from the comparison, and why: `ts` (the wall clock), `checksum` (a hash over the envelope, so over `id` and
+`ts`), and every `durationMs` (how long a tool took). Ids are **not** dropped: every ULID — event, session, turn,
+step, message, environment and model ids, and those inside item ids such as `u:<id>` and the summary's `s:<id>` — is
+renamed `<id N>` by order of first appearance, so the same structure of references must hold in both runs (126
+distinct ids). Everything else is compared as written: types, payloads (text, deltas, tool inputs and outputs,
+summaries, token counts, cost, request ids), `seq`, `v`.
+
+What makes it hold: model text is coalesced by size at stream-event boundaries, not by time (D-P5-03); summaries are
+written by code and stored with their text (D-P5-06); the fake's usage and ids are deterministic per script.
+
+#### Proof 2 — a session ended abruptly mid-tool-call resumes correctly
+
+`pnpm test:resume` (`packages/core/scripts/resume-proof.mjs`): a real core process (the built core server plus two
+test-only tools, `proof-host.mjs`) runs a scripted session against the fake; when the log reaches a point, the
+process is ended with SIGKILL (TerminateProcess on Windows); a **new process** on the same data directory resumes it.
+Each case is judged from the log: integrity of every event, every requested call with exactly one result, no call run
+twice (the `mark` tool's side effect is counted in a file), the state at the kill handled as the rule says, the turn
+finished.
+
+**The rule (D-P5-04):** a call with `tool.started` and no result is **never run again**: it gets the result
+`interrupted` ("Cairn stopped while it was running, so it may have partly run. It was not run again. Check its effects
+before relying on them, or call it again if it is safe to.") and the model is asked again with it. A call with no
+`tool.started` never ran, so it runs. A half-streamed message is `abandoned (crash)` and asked again. A waiting
+question stays waiting.
+
+| Point of the turn (×5 each) | Resumed correctly | What the log showed at the kill | What the new process did | `mark` ran |
+|---|---|---|---|---|
+| waiting for the model | 5/5 | between steps | `session.resumed`, the model called again, turn ended | 0 |
+| mid-stream | 5/5 | a model message half streamed | `session.resumed`, `abandoned (crash)`, model again, turn ended | 0 |
+| tool call requested | 5/5 | a call running (started, no result) | `session.resumed`, `tool.result (interrupted)`, model again, turn ended | 0 |
+| inside the tool (300 ms in) | 5/5 | a call running (started, no result) | `session.resumed`, `tool.result (interrupted)`, model again, turn ended | 1 (never 2) |
+| after the result, next model call in flight | 5/5 | between steps | `session.resumed`, the model called again, turn ended | 1 |
+| waiting for the person | 5/5 | a question waiting | `session.resumed`; then an answer: `question.answered`, `tool.result`, model, turn ended | 0 |
+
+**30 kills, 30 correct, 0 calls lost, 0 run twice, every database whole.** Why 5 per point: four of the six points
+depend on timing (how far the process got before the kill landed), and five repeats show whether the state found
+varies — it did not at any point (LESSONS P5.3: a kill triggered at `tool.call.requested` always found `tool.started`
+already written, and the tool's side effect not yet made) — while the whole proof stays near two minutes.
+The in-process version (a stuck tool, a new agent on the same database) is also in `agent.net.test.ts`.
+
+#### Proof 3 — a scripted model that goes in circles is stopped, for both kinds of §5.3
+
+`agent.net.test.ts`, "the loop detector": a model that calls `echo` with the same input and gets the same result is
+stopped after the third call (`loop.detected`, `repeated_call`, calls `call_1`, `call_1_2`, `call_1_3`; the fake
+repeats its id, which the loop made unique, D-P5-14) with the words: "Stopped: the model called echo with the same input
+3 times and got the same result each time, so it was going in circles. The work so far is kept. You can say what to do
+differently, continue, or switch to a stronger model." A model whose edits take `src/app.ts` 1→2→1→2 is stopped at the
+second return ("Stopped: the edits to src/app.ts keep undoing each other — the file went back to a version it already
+had 2 times in this turn …"). The same call with a changing result is not stopped. In the terminal, `cairn run` on a
+looping model exits **3** with the same sentence (`cli-run.spec.ts`).
+
+#### Proof 4 — a long session stays inside a small budget with its pinned items kept
+
+`proofs.net.test.ts`: **budget 3,000 tokens; 60 turns** (each a 1,400-character tool result, then text; 120 requests);
+the first message (`PIN-ALPHA …`) and the turn-2 result (`PIN-BETA …`) pinned. **Largest request: 2,719 tokens
+estimated, 2,797 reported by the fake** (its input count of the wire body). The last request is 11,186 bytes, where
+the results alone would be 84,000 characters; it **contains both pinned items** (`PIN-ALPHA: keep this task in view`
+and the `PIN-BETA` result in full) and none of the unpinned turn-3 result. Steps taken: 1 `drop_stale`, 114
+`summarise` — with a budget this small (the system prompt and tools take 1,580 tokens of it) nearly every request
+compacts; at the default budgets of the catalog's models compaction is rare.
+
+#### The token estimator (D-P5-05)
+
+ASCII at 4 characters a token, anything else at 2, over the internal request; budgets are compared with the estimate
+plus 10 %. Against the fake's reported input (wire body / 4): English and code, 120 requests: **mean −3.3 %**,
+−5.7 % to −1.8 % (the estimate a little lower; the margin covers it, LESSONS P5.2). Persian, 10 requests: **mean
++37.1 %**, −4.5 % to +61.5 % (higher: the fake counts a Persian character like a Latin one). The fake is not a real
+tokenizer; the live suite should repeat this against providers.
+
+#### Cancellation, at each of the four points (`agent.net.test.ts`)
+
+Each: the cancel is sent 30 ms after the point is reached, the run ends `cancelled` in under 500 ms after it (the
+assertion), and the log is consistent (integrity, every payload valid, no open turn, no half message, a conversation a
+provider accepts: starts with the person, every call answered once). Waiting for the model (8 s header delay: the fake
+saw the client leave); mid-stream (the text shown is kept as a message marked `cancelled`, equal to the deltas
+written); inside a tool (one that honours the signal and one that ignores it: both `cancelled`); waiting for the person
+(`question.answered` by `cancelled`). The session then goes on with a new message. Over the core's messages,
+`session.cancel` ended a run in under 500 ms (`session.outcome` `cancelled`).
+
+#### A failed call never loses the turn (§4.5)
+
+A call that fails (`quota`) ends the turn `failed` with "The model call failed: … Nothing is lost: you can retry,
+switch to another model and continue, or continue later."; `continue` with `switchTo` writes `model.switched`
+(`by: user`, the reason) and the next request goes to `fake-model-2` with the whole conversation (the first message and
+the earlier tool result in it). `cairn run`: exit 1, then `--continue` exit 0.
+
+#### The Persian switch (§6.6)
+
+English → Persian → English messages in one session: the recorded requests carry the Persian paragraph exactly in the
+second (`[false, true, false]`), in the `slow` layer after the environment; `message.user.lang` is `en`, `fa`, `en`.
+
+#### Performance (laptop on mains, CPU 20 % before the run)
+
+| What | Result |
+|---|---|
+| The loop's overhead per step: the fake's response end → the next request at the fake, with a tool that returns at once, 1,000 steps | **median 8.73 ms**, p95 14.85 ms, max 160.17 ms |
+| Resuming a session of 5,007 events (5 runs): read the log | 27, 27, 42, 32, 31 ms |
+| … rebuild the state from it | 10, 5, 5, 5, 5 ms |
+| … a new agent to the next request at the provider | 45, 45, 63, 69, 53 ms (**median 89 ms in all**) |
+
+Each step here writes five events in four transactions (usage; the completed message with its call; started;
+result), with the HTTP round trip to the fake between them.
+
+### §7.4 baselines beside P4
+
+| What | P5 | P4 |
+|---|---|---|
+| Installer | 113,117,234 B (107.9 MiB) | 113,100,188 B (107.9 MiB) |
+| Portable | 102,973,149 B (98.2 MiB) | 102,959,171 B (98.2 MiB) |
+| Launch to usable (offline start, since process start) | **940 ms** (1,916 ms wall), on mains, CPU 20 % | 903 ms (1,893 ms wall), CPU 2 % |
+| Idle private memory after 60 s, 5 processes | **326,348,800 B (311.2 MiB)**, on mains, CPU 27 % | 325,591,040 B (310.5 MiB), CPU 22 % |
+
+The installer grew 17,046 B (the loop and the tools). Launch and idle memory are within the noise of a laptop shared
+with other builds (CPU 20–27 % from them); the loop does nothing until a session runs. Idle memory is still over the
+200 MiB budget of D-P2-15 (P7 profiles).
+
+### Departures from the brief or the task, and why
+
+- **`cairn run` keeps its own data directory and key file** (D-P5-10): plain Node cannot reach the `safeStorage` key
+  that protects the app's provider keys. Same core entry, same messages, same kind of log; the database is shared only
+  if `--data-dir` points at the app's (keys stored by the app would then not decrypt under the CLI).
+- **The verify step of §5.1 is not in the loop yet**: it is P8's (§5.7). The loop has its place, after a result.
+- **Summaries are written by code, not by a model** (D-P5-06).
+- **The crash proof is a script (`pnpm test:resume`), not part of `pnpm test`**: it needs the built core in a real
+  process to end; it builds first, like P3's `test:kill`.
+
+### Known gaps
+
+- Ctrl+C in `cairn run` (exit 130): the cancel path under it (`session.cancel` → `cancelled`) is tested over the
+  core's messages, but no test presses Ctrl+C at a real terminal (Windows gives no SIGINT to a child it starts).
+- Answering a question at a terminal (`cairn run` with a TTY) is not tested; the headless path (exit 4, `--answer`) is.
+- `permission.asked` waits and is answered like a question, but no P5 tool asks (P6's tools and modes will).
+- `tool.output.delta` and full output stored outside the event (`outputRef`) are P6's, with `run_command`; a result
+  is kept whole in its event up to 1,000,000 characters.
+- A summary names at most 1,000 items (the schema's limit); a single compaction over more would cut the list (the
+  summary text and its cover are unaffected).
+- The `task_lists` table of P3 is not written (D-P5-02).
+- The estimator is checked only against the fake (above).
+- Interface for any of it: P7.
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **The policy part of the system prompt (§2.5): a draft awaits your approval** —
+   `packages/core/src/prompt/policy.draft.ts`. It says what the assistant does and does not do, that content read
+   from files and tools is information and not orders, and how it treats secrets.
+2. The step ceilings per tier (200 / 120 / 50 / 30 model calls a turn) and the loop detector's thresholds are
+   engineering defaults, not product promises; say if you want others (D-P5-07, D-P5-08).
+3. Still open from earlier phases: default providers and models (§2.4), the code-signing certificate, quota and
+   margins, the terms and privacy texts.
+
+### UpFork lessons (preflight at the start)
+
+`preflight` (the phase in a sentence; zod, vitest, typescript, @types/node, @playwright/test, eslint,
+typescript-eslint) returned 10 lessons, none about agent loops, event sourcing or token budgets. Used: **L-VPZW**
+(20 s Vitest timeout, already in the config; held: no timeout in 429 tests). Not needed: **L-TPZF** (Playwright `expect` in long loops: the new e2e has none). The rest were about UI screenshots and Next.js,
+not this phase. `search_lessons` was called **before** debugging the one tooling failure
+(`ERR_PNPM_NO_OFFLINE_META … Lockfile failed supply-chain policy check`): total 0, three partial near-matches about
+other problems (L-G4HZ, L-NK3G, L-ZWCJ), none applicable — so it is recorded as P5.1. The other surprises were in our
+own design (the estimator's error, kill timing), found by measurement, not by an error text.
+
+### Lessons recorded
+
+- **P5.1** `pnpm install --offline` after a lockfile change fails pnpm 12's supply-chain check
+  (ERR_PNPM_NO_OFFLINE_META); an online install verified it in 5.8 s and downloaded nothing.
+- **P5.2** A characters/4 token estimate ran 1.8–5.7 % under the fake's count of the wire body: a 3,000-token budget
+  let 3,090 through; a 10 % margin brought the largest to 2,797 (design).
+- **P5.3** Killing a process when the watcher sees an event lands later than that event: at `tool.call.requested`
+  the log already had `tool.started` (5 of 5).
+
+### Handover for P6 (Tools and guards)
+
+- **A tool** is `defineTool({ name, description, input: zod, kind, origin, run })` from `@cairn/tools`
+  (`tool.ts`). `run(input, ctx)` gets `ctx.signal` (stop at once on abort; the loop abandons a tool that does not),
+  `ctx.taskList`, `ctx.storedOutput(callId)`; it returns `{ kind: "result", ok, output, exitCode?, fileEffects? }` or
+  `{ kind: "question", … }`, and never writes the log. Report each write as a `FileEffect`
+  (`path`, `beforeHash`, `afterHash`, `added`, `removed`): the loop records `file.changed` and the loop detector uses
+  the hashes to see edits that undo each other. `file.backup.taken` is yours to add (the loop can carry more events from
+  an outcome: extend `ToolOutcome` and `#handleCall` in `session/agent.ts`).
+- **Register tools** with `new Agent({ tools })` or `createCoreServer({ tools })`; the loop's own three are always
+  there. Descriptions are written for the weakest tier; the definitions are sorted and cached in the stable prefix.
+- **The gate** is `PermissionGate.check({ callId, tool, input, mode })` → `{ decision, by, ruleId?, reason? }` or
+  `{ ask: { sentence, detail, risk } }`. An ask is written as `permission.asked`; the run waits (or stops with
+  `needs_user`, reason `permission`); `answer` with `allow`/`yes` or anything else (deny) writes `permission.answered`.
+  Replace `defaultGate` (allows `loop` and `read`, asks about `write` and `command`) with the engine of §5.5;
+  `guard.refused` is the event for §5.6 refusals (write it as a `denied` result plus that event).
+- **Origins:** set `origin` per tool (`file`, `command`, `web`, `mcp`); the marking is automatic.
+- **Test tools** live in `packages/core/src/__test__/kit.ts` (excluded from the build); `makeKit(fake, …)` gives a data
+  directory, a fake account and an agent; `calls(…)` / `say(…)` script replies; `assertValidConversation` checks pairing.
+- **Output:** a result is kept whole up to 1,000,000 characters and trimmed for the model at 15 % of the budget; a
+  `run_command` with more needs `outputRef` (stored outside the event) and `tool.output.delta` (coalesce it like model
+  text: by size, not by time, D-P5-03).
+- **Persian and the shell:** the environment block (`prompt/system.ts`, `environmentBlock`) names the OS; add the shell
+  there (slow layer).
+- `cairn run --help` lists the options and exit codes. The CLI's database is `%APPDATA%\Cairn\cli\cairn.db`.
+
+### Stage times (2026-11-12, IST, from file and command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: status, BUILD-RULES, brief §2–§6, §11–§12, P4 handover, ARCHITECTURE, DECISIONS P3–P4, code of core/db/providers, preflight | ~22:08 | ~22:20 |
+| Protocol events and messages; `@cairn/tools`; prompts and policy draft; the view; the context manager; the loop; server; `CoreChild`; `cairn run` | ~22:20 | ~22:36 |
+| Loop tests (19/21, then 21/21: unique call ids); proofs in process (replay, long session, estimator, performance) | 22:37 | 22:42 |
+| Resume proof (5/6, then 30/30: a waiting question is not a crash); `cairn run` e2e (8/8) | 22:42 | 22:48 |
+| Unit tests, type check, lint; package (background) and docs | 22:48 | 22:54 |
+| Whole `pnpm test` (429/429); whole e2e (38/38, 7.0 min); baselines; commit and push | 22:54 | ~23:10 |

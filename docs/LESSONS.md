@@ -503,3 +503,52 @@ main: {
   build: { externalizeDeps: false, … },
 },
 ```
+
+## P5.1 — `pnpm install --offline` after a lockfile change fails pnpm 12's supply-chain check: ERR_PNPM_NO_OFFLINE_META
+- kind: tools
+- rule: If `pnpm install --offline` fails with ERR_PNPM_NO_OFFLINE_META right after a new dependency, run the install online once: the lockfile check needs registry metadata that the offline cache does not hold.
+- applies_to: other: pnpm 12 with supply-chain lockfile verification
+- packages: pnpm@12.8.1
+- assumed: Adding a workspace dependency already in the store (`zod@4.6.7`) to another package needed no network, so `--offline` would link it.
+- happened: The first `--offline` run (lockfile unchanged in the store's view) said "Lockfile passes supply-chain policies (verified 1h ago) … Already up to date". After the lockfile gained 3 lines, `--offline` printed `✗ Lockfile failed supply-chain policy check (565 entries in 1.7s)` and `ERR_PNPM_NO_OFFLINE_META: Failed to resolve @babel/compat-data in package mirror …\metadata-full\…`.
+- why: The verification re-checks every lockfile entry against full registry metadata once the lockfile changed, and that metadata is not in the offline mirror.
+- fix: `pnpm install` online: `✓ Lockfile passes supply-chain policies (565 entries in 5.8s) … Already up to date`.
+- check: `ls packages/core/node_modules` lists `zod@` after the online install.
+- evidence: both outputs above, 2026-11-12 22:31–22:32.
+- snippet:
+```sh
+pnpm install --offline   # ✗ ERR_PNPM_NO_OFFLINE_META after the lockfile changed
+pnpm install             # ✓ verified in 5.8 s, nothing downloaded
+```
+
+## P5.2 — A characters/4 token estimate ran 2–6 % under the provider's count of the wire body: a 3,000-token budget let 3,090 through
+- kind: design
+- rule: If a context budget is checked with a characters-based token estimate of the internal request, add a margin (Cairn: 10 %) and measure the estimate against the provider's reported input on a long run.
+- applies_to: other: token budgets estimated from characters
+- packages: @cairn/core@0.1.0 (P5), the fake provider of @cairn/providers@0.1.0
+- assumed: Estimating the internal request (system, tools, messages as JSON) at 4 characters a token is as large as the wire body, so a request estimated at 3,000 is at most 3,000 for the provider.
+- happened: Over 120 requests of the long-session proof the estimate was 1.7–5.7 % below the fake's reported input (wire body / 4); the largest request was estimated at exactly the 3,000 budget and reported as 3,090.
+- why: The wire format is longer than the internal one: role wrappers, `tool_calls` arguments as escaped JSON strings, the adapter's field names.
+- fix: Budgets are compared with the estimate × 1.1 (`ESTIMATE_MARGIN`, D-P5-05).
+- check: The same proof after the change: largest estimated 2,719, largest reported 2,797, budget 3,000; 4/4 proofs pass.
+- evidence: `[P5] long session …` lines before (3,000 / 3,090) and after (2,719 / 2,797), 2026-11-12.
+- snippet:
+```ts
+const plan = planCompaction(view, limits, (state) => Math.ceil(estimateRequest(build(state)) * (1 + ESTIMATE_MARGIN)), ulid);
+```
+
+## P5.3 — Killing a process "when the watcher sees event X" lands later than X: at `tool.call.requested` the log already had `tool.started`
+- kind: tools
+- rule: If a crash test kills a process when an event arrives over IPC, read the log after the kill to see where it really stopped, and report that state, not the trigger's name.
+- applies_to: other: crash and resume tests driven by events streamed from a child process
+- packages: node@22.23.1 (child_process IPC, SIGKILL on Windows)
+- assumed: Killing the core the moment the driver received `tool.call.requested` would stop it between the request and `tool.started`, a different state from "inside the tool".
+- happened: 5 of 5 kills triggered at `tool.call.requested` found `tool.started` as the last event in the log (and in every one the tool had not yet written its side effect); the state was the same as for the kills triggered 300 ms into the tool.
+- why: The core writes `tool.started` in the same tick as it sends the earlier event over IPC; the message reaches the driver and its kill reaches the process only after that.
+- fix: The proof records the log's last event and its state for every kill (`lastBefore`, `state`) and judges the resume by that state.
+- check: `pnpm test:resume`: `tool call requested: 5/5; log at the end: a call running (started, no result)`.
+- evidence: the resume proof's rows, 2026-11-12.
+- snippet:
+```js
+const lastBefore = db.events.read(sessionId).at(-1)?.type; // "tool.started", not the trigger "tool.call.requested"
+```

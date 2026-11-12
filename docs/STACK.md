@@ -261,4 +261,6 @@ and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every c
   inside electron-builder), MIT-or-CC0 1. **No GPL, AGPL or source-available licence.** All of the unusual ones are
   build tools. What ships in the app is Electron itself plus the bundles, whose third-party code is only `react`,
   `react-dom`, `scheduler` (MIT) and `zod` (MIT).
+- **P5 (2026-11-12):** no new package. `zod` 4.6.7 (MIT, already pinned) is now also a direct dependency of
+  `@cairn/tools` and a dev dependency of `@cairn/core` (its test kit). No GPL, AGPL or source-available licence added.
 - P17 produces the full SBOM and the third-party notices for the shipped app; P18 audits it.

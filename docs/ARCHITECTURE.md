@@ -122,11 +122,12 @@ most events. Keep this table and those schemas in step.
 | `session.created` | A session is opened | `environmentId`, `folders[]`, `title`, `mode`, `modelId`, `parentSessionId?`, `brief?` |
 | `session.resumed` | Core reopens a session after a crash or restart | `lastSeq`, `reason` (`crash`, `restart`, `user`) |
 | `session.ended` | The session is closed or archived | `result` (`done`, `stopped`, `failed`), `summary?` |
-| `turn.started` | The loop begins a turn | `trigger` (`user`, `check_failed`, `resume`, `worker_result`) |
-| `turn.ended` | The model stops, the user stops it, or a limit is hit | `reason` (`stop`, `cancelled`, `step_ceiling`, `loop_detected`, `error`), `steps` |
+| `turn.started` | The loop begins a turn | `trigger` (`user`, `check_failed`, `resume`, `worker_result`, `continue` P5) |
+| `turn.ended` | The model stops, the user stops it, or a limit is hit | `reason` (`stop`, `cancelled`, `step_ceiling`, `loop_detected`, `error`, `context_full` P5), `steps`, `detail?` (the plain explanation, P5) |
 | `message.user` | User sends a message | `text`, `attachments[]` (references, never file contents), `lang` |
 | `message.model.delta` | Model text arrives, **coalesced** (not per token) | `text`, `modelId` |
-| `message.model.completed` | A model message ends | `messageId`, `modelId`, `stopReason` |
+| `message.model.completed` | A model message ends | `messageId`, `modelId`, `stopReason` (`cancelled` when the person cut it), `content?` (the whole message in the internal format, P5) |
+| `message.model.abandoned` | A streamed message will not complete (P5) | `messageId`, `reason` (`restart`, `crash`, `failed`), `attempt?` |
 | `thinking.delta` | Thinking text arrives, coalesced | `text`, `modelId`, `redacted` (bool) |
 | `tool.call.requested` | The model asks for a tool | `callId`, `tool`, `input` (secrets redacted), `modelId` |
 | `permission.asked` | The gate needs the user | `callId`, `sentence` (plain), `detail` (command or diff), `risk` (`low`, `medium`, `high`), `mode` |
@@ -134,13 +135,16 @@ most events. Keep this table and those schemas in step.
 | `guard.refused` | A guard of §5.6 refuses | `callId`, `guard` (`confinement`, `destructive`), `reason` |
 | `tool.started` | The tool begins running | `callId`, `pid?` |
 | `tool.output.delta` | Command output, coalesced | `callId`, `stream` (`stdout`, `stderr`), `text`, `truncated` |
-| `tool.result` | The tool finishes | `callId`, `ok`, `output` (capped), `outputRef?` (stored full output), `exitCode?`, `durationMs` |
+| `tool.result` | The tool finishes | `callId`, `ok`, `output` (capped), `outputRef?` (stored full output), `exitCode?`, `durationMs`, `code?` (`unknown_tool`, `invalid_input`, `denied`, `cancelled`, `interrupted`, `failed`, P5) |
+| `question.asked` / `question.answered` | `ask_user` waits for the person (P5) | `callId`, `question`, `options[]` / `callId`, `text`, `by` (`user`, `cancelled`) |
 | `file.backup.taken` | Before every write | `path`, `hash` (content address), `bytes`, `existed` (bool) |
 | `file.changed` | After a write | `path`, `beforeHash`, `afterHash`, `added`, `removed` |
 | `check.started` | A detected check begins | `checkId`, `kind` (`typecheck`, `lint`, `test`, `build`), `command` |
 | `check.result` | A check finishes | `checkId`, `ok`, `exitCode`, `counts` (`passed`, `failed`, `skipped`), `durationMs`, `outputRef` |
 | `tasklist.changed` | The task-list tool updates the list | `items[]` (`id`, `text`, `state`), `inProgressId` |
-| `context.compacted` | The context manager summarises or drops items | `dropped[]`, `summarised[]`, `tokensBefore`, `tokensAfter` |
+| `context.compacted` | The context manager summarises or drops items | `dropped[]`, `summarised[]`, `tokensBefore`, `tokensAfter`, `step?` (`drop_stale`, `summarise`), `summary?`, `summaryItemId?` (P5) |
+| `context.trimmed` | A large result is shown trimmed (P5) | `itemId`, `callId`, `shownChars`, `totalChars` |
+| `loop.detected` | The loop detector stops a turn (P5) | `kind` (`repeated_call`, `undoing_edits`), `explanation`, `callIds[]` |
 | `context.item.pinned` / `.unpinned` / `.dropped` | User or model touches a chip | `itemId`, `by` |
 | `model.switched` | Model changes mid-session | `from`, `to`, `by` (`user`, `auto`, `fallback`), `reason` |
 | `usage.recorded` | After each model request | `requestId`, `modelId`, `tokensIn`, `tokensOut`, `tokensCached`, `cost`, `currency`, `estimated` (bool) |
@@ -321,3 +325,50 @@ The master key travels once per core process (`secure.unlock`, right after `hell
 
 No event type was added: cost uses the P3 `usage.recorded` event. Migration 4 adds `provider_accounts.format`,
 `models.enabled` and an index on `usage(created_at)`.
+
+## 9. The core loop (P5)
+
+### `packages/core` (imports protocol, logging, db, providers, tools)
+
+| File | What |
+|---|---|
+| `session/agent.ts` | `Agent`: runs a session action (`start`, `send`, `continue` with an optional model switch, `answer`, `resume`) until the turn ends; cancel; answer; pin, unpin and drop items. The loop of §5.1, driven by the log (D-P5-02) |
+| `session/view.ts` | `SessionView`: the session's state rebuilt from its events, one at a time (conversation, open turn, calls without a result, waiting question, task list, pins, summary, trims, the loop detector's history) |
+| `context/manager.ts` | Renders the conversation from the view (origin marks, trims, stubs, the summary with pinned items), plans compaction (drop stale results, then summarise), lists addressable items |
+| `context/loop-detector.ts`, `context/tokens.ts` | The two kinds of going in circles; the token estimator |
+| `prompt/system.ts`, `prompt/policy.draft.ts` | The layered system prompt; the policy part, a draft awaiting Ramin (brief §2.5) |
+| `process.ts` | `CoreChild`: the core as a child process under plain Node (used by `cairn run` and the resume proof); the CLI's key file |
+| `scripts/proof-host.mjs`, `scripts/resume-proof.mjs` | The crash proof: the built core with two test-only tools, ended abruptly at six points of a turn |
+
+`packages/tools`: `tool.ts` (the interface, the registry and its checks, the permission-gate hook and its default),
+`loop-tools.ts` (`task_list`, `ask_user`, `read_output`). `apps/cli`: `run.ts` (`cairn run`).
+
+### One pass of the loop
+
+```
+view = SessionView(log)                     every decision below reads only this
+  open turn?            no  → done
+  cancelled?            yes → close: partial abandoned, unfinished calls get "cancelled", turn.ended
+  loop.detected open?   yes → close (a crash between the finding and the end)
+  partial message?      yes → message.model.abandoned (crash), next pass
+  first call w/o result:
+     question waiting   → answer given? question.answered + tool.result : wait (or stop: needs_user)
+     permission waiting → answer given? permission.answered : wait (or stop)
+     started earlier    → tool.result (interrupted)          never run twice (D-P5-04)
+     else               → registry check → gate → tool.started → run (races the cancel) → tool.result
+                          (+ tasklist.changed, file.changed, context.trimmed) → loop detector
+  last model message without calls → turn.ended (stop)
+  steps ≥ ceiling       → turn.ended (step_ceiling)
+  else model step: plan compaction (context.compacted …) → request (stable | slow | tools | conversation [+ task list])
+                   → stream: deltas (≥ 64 chars) … → message.model.completed + tool.call.requested (+ refusals)
+```
+
+Every event is appended (after any written by the provider service, such as `usage.recorded`), applied to the view,
+and only then given to listeners, which are never awaited.
+
+### Messages added (in `@cairn/protocol`, parsed where they enter)
+
+| Direction | Kinds |
+|---|---|
+| main or CLI → core | `session.run` (`dir`, `run`: a `SessionAction`, `onQuestion`: `wait` or `stop`), `session.cancel` |
+| core → main or CLI | `session.accepted`, `session.event` (one stored event, after it was written), `session.outcome` (`RunOutcome`) |

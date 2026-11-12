@@ -160,6 +160,18 @@ export class ProviderService {
     return { ...row, passport: ModelPassportSchema.parse(row.passport) };
   }
 
+  /** A model of an account with its passport (P5: what a session is started on). */
+  modelFor(accountId: string, modelKey: string): Model & { passport: ModelPassport } {
+    return this.model(accountId, modelKey);
+  }
+
+  /** A model by its row id, the id a session records (P5). */
+  modelById(id: string): Model & { passport: ModelPassport } {
+    const row = this.repos.providers.getModel(id);
+    if (!row) throw new Error("This session's model is no longer configured. Add its key again, or continue on another model.");
+    return { ...row, passport: ModelPassportSchema.parse(row.passport) };
+  }
+
   /** Runs the capability probe on a model the catalog does not know, and stores what it found. */
   async probe(accountId: string, modelKey: string, signal?: AbortSignal): Promise<{ passport: ModelPassport; finding: string }> {
     const { account, endpoint } = this.endpoint(accountId);

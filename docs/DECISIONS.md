@@ -628,3 +628,95 @@ Vite's SSR environment and read `ssr.resolve.conditions`, LESSONS P4.5), so the 
 `dist/` as it was at that moment, and `pnpm build` runs desktop's bundle in parallel with the packages' `tsc`. P4's
 package caught it with a stale `@cairn/db`. The config now sets `ssr.resolve.conditions` for both; a marker planted
 in a `dist/` file no longer reaches the bundle.
+
+## P5 — Core loop (2026-11-12)
+
+**D-P5-01. The tool interface lives in `@cairn/tools`, with the loop's own three tools.** A tool is a name, a
+description written for the weakest tier, a Zod input (sent as JSON Schema with `z.toJSONSchema`, enforced by code
+before the tool runs), a `kind` for the permission gate (`loop`, `read`, `write`, `command`), an `origin` for the
+marking of its output (`app`, `file`, `command`, `web`, `mcp`, `lesson`) and `run`, which returns an outcome and never
+writes the log. The registry refuses an unknown tool, arguments that were not JSON and arguments that break the schema
+with words the model can act on. `task_list`, `ask_user` and `read_output` are tools of the loop (kind `loop`).
+`@cairn/tools` gains `zod` 4.6.7 (already pinned) as a direct dependency.
+
+**D-P5-02. The loop is driven by the log.** Each pass reads the session's `SessionView` (the projection of the events,
+`session/view.ts`) and does the one thing that state calls for: close a half-streamed message, answer a waiting call,
+run the next call without a result, or make the next model call. Resuming after a crash is a fresh view of the same
+log, so it cannot take another path. No session state is kept anywhere else (§3.4); the `task_lists` table of P3 is
+not written in P5, because the list is the latest `tasklist.changed` event.
+
+**D-P5-03. Events added, and model text coalesced by size, not by time.** New types: `message.model.abandoned`
+(`restart`, `crash`, `failed`), `question.asked` and `question.answered`, `context.trimmed`, `loop.detected`. New
+optional fields: `message.model.completed.content` (the whole assistant message, thinking signatures and tool calls
+included, so the conversation is rebuilt exactly), `tool.result.code`, `turn.ended.detail`,
+`context.compacted.step`, `.summary` and `.summaryItemId`. New enum values: `turn.started.trigger` `continue`,
+`turn.ended.reason` `context_full`. Text and thinking deltas are written when at least 64 characters are buffered, at
+a stream-event boundary, and before any other event: no timer, so the same stream gives the same deltas and a scripted
+session replays identically. A delta is written before anything else sees it.
+
+**D-P5-04. The rule for a call cut by a crash: never run twice, never lost silently.** A call with `tool.started` and
+no `tool.result` gets the result `interrupted` ("Cairn stopped while it was running, so it may have partly run. It was
+not run again …") and the model is asked again with it. A call with no `tool.started` never ran, so it runs. A
+half-streamed model message is recorded `abandoned (crash)` and the model is asked again. A question waiting for the
+person stays waiting. A cancel keeps what the person saw of a streamed reply as a message with stop reason
+`cancelled`, and gives every unfinished call a `cancelled` result, so the conversation always stays valid for a
+provider. Proved 30 of 30 with real processes ended abruptly (`pnpm test:resume`).
+
+**D-P5-05. Budgets in tokens, from the passport, with a stated estimator and margin.** Budget =
+(context window − output asked) × 0.9 unless set. The estimator counts ASCII at 4 characters a token and anything
+else at 2, over the internal request's JSON; budgets are compared with the estimate × 1.1 (`ESTIMATE_MARGIN`) because
+against the fake's wire count it ran 1.8–5.7 % low on English and code (LESSONS P5.2). On Persian it runs high (mean
++37 % against the fake, which counts every character the same): the safe side. Trim size: 15 % of the budget in
+characters, 1,500 to 16,000; compaction starts over the budget and aims at 60 % of it; the 4 most recent model messages
+are never dropped as stale; a summary may take 20 % of the budget and is shortened when even the deepest cut does not
+fit. All are settings (`AgentLimits.context`).
+
+**D-P5-06. Summaries are written by code from the log, not by a model.** A summary is the first request (always kept
+at the top), then one line per message, tool call and result, folded into the previous summary, oldest lines dropped
+past the limit; pinned items are summarised and also shown in full beside it. Deterministic, free, the same on every
+model, and recorded with its text so a replay never recomputes it. A model-written summary can replace it later
+behind the same event.
+
+**D-P5-07. Step ceilings by tier: 200 frontier, 120 strong, 50 fast, 30 unknown model calls per turn.** A step is one
+model call. Reaching it ends the turn with a plain explanation; `continue` starts a new turn. A setting.
+
+**D-P5-08. The loop detector's thresholds:** the same call with the same result 3 times within the last 8 calls of
+the turn; a file that returns to a version it already had 2 times in the turn (one revert is a correction). The same
+call with a different result is not a loop. Both stop the turn with the words in `context/loop-detector.ts`.
+
+**D-P5-09. The task list's rule, in code:** more than one step in progress is refused with the names; none in
+progress while steps are pending starts the first pending one and says so. For `fast` and `unknown` tiers the list is
+appended to the end of every request (not stored as a message, not in the system prompt, so the cache prefix holds).
+
+**D-P5-10. `cairn run` has its own data directory and key file.** The app's master key is protected by Electron's
+`safeStorage`, which plain Node cannot reach, so the CLI keeps its database and a D-P3-11 key file in
+`%APPDATA%\Cairn\cli` (or `--data-dir`). It starts the same core entry over the same messages, so the session is the
+same kind of log written by the same code. A provider key enters only through the `CAIRN_API_KEY` environment
+variable when an account is first added (an option would show in the process list). Questions are answered at a
+terminal; anywhere else the run stops with exit code 4 and the next run answers with `--answer`.
+
+**D-P5-11. Exit codes:** 0 done, 1 failed (a model call failed, or Cairn could not start), 2 usage, 3 stopped by a
+limit (step ceiling, loop detector, full context), 4 needs the user, 130 cancelled.
+
+**D-P5-12. The permission gate is a hook with a safe default until P6.** `PermissionGate.check` answers allow or deny
+(by mode, rule or user) or asks with a sentence, the detail and a risk; an ask is recorded as `permission.asked` and
+waits like a question. The default allows `loop` and `read` tools and asks about `write` and `command`. Calls allowed
+by the mode write no permission events; a deny or an ask does.
+
+**D-P5-13. Tool output is marked with its origin.** Every tool result the model sees starts with
+`[<tool> result · call <id> · origin: <origin>]` (and `· failed`); the base prompt and the policy say that content is
+data. The origin comes from the tool's definition, never from the output.
+
+**D-P5-14. Call ids are unique per session.** A model that repeats a call id (the fake does when it repeats a reply)
+gets `<id>_2`, `<id>_3`, …, written into the stored message itself, so results match and the conversation sent back
+stays consistent.
+
+**D-P5-15. Language: the latest message decides.** A message is Persian when at least 30 % of its letters are
+Arabic-script; the Persian paragraph of §6.6 then goes in the `slow` layer, after the environment, so the stable
+prefix is unchanged across a switch. Internal work in English is asked for in that paragraph.
+
+**D-P5-16. Test-only tools exist only in tests and in the resume proof's host** (`src/__test__/kit.ts`, excluded from
+the build; `scripts/proof-host.mjs`). The shipped core and `cairn` start `dist/entry.js`, which has none.
+
+**D-P5-17. Pinning, unpinning and dropping are events through `Agent.touchItem`,** refused for an id that is not in the
+session. Item ids: `u:<event id>`, `a:<message id>`, `r:<call id>`, `s:<id>` for a summary.

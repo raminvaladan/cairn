@@ -120,22 +120,22 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P5 — Core loop
 
-- [ ] Agent loop of §5.1 (assemble, call, gate, run, record, verify, repeat)
-- [ ] Immediate cancellation leaving a consistent log
-- [ ] Layered system prompt; policy part drafted for Ramin (§2.5)
-- [ ] Context manager: budget from passport, summarise, drop stale results, trim large output with read-more, pinning
-- [ ] Loop detection (repeated identical calls, edits that undo each other) with plain explanation
-- [ ] Step ceilings by tier
-- [ ] Resume after a crash from the event log
-- [ ] Origin marking of tool output in context (U1)
-- [ ] Tool: `task_list` (exactly one in progress; re-injected for lower tiers)
-- [ ] Tool: `ask_user`
-- [ ] `cairn run` headless with exit codes
-- [ ] Persian system-prompt paragraph when the user writes Persian; internal work stays English (§6.6)
-- [ ] Proof: scripted sessions replay identically
-- [ ] Proof: session killed mid-tool-call resumes correctly
-- [ ] Proof: scripted looping model is stopped
-- [ ] Proof: long scripted session stays inside a small budget with pinned items kept
+- [x] Agent loop of §5.1 (assemble, call, gate, run, record, repeat). The verify step (§5.7) is P8's; the loop has its place (after a result) but no checks yet
+- [x] Immediate cancellation leaving a consistent log
+- [x] Layered system prompt; policy part drafted for Ramin (§2.5)
+- [x] Context manager: budget from passport, summarise, drop stale results, trim large output with read-more, pinning
+- [x] Loop detection (repeated identical calls, edits that undo each other) with plain explanation
+- [x] Step ceilings by tier
+- [x] Resume after a crash from the event log
+- [x] Origin marking of tool output in context (U1)
+- [x] Tool: `task_list` (exactly one in progress; re-injected for lower tiers)
+- [x] Tool: `ask_user`
+- [x] `cairn run` headless with exit codes
+- [x] Persian system-prompt paragraph when the user writes Persian; internal work stays English (§6.6)
+- [x] Proof: scripted sessions replay identically
+- [x] Proof: session killed mid-tool-call resumes correctly
+- [x] Proof: scripted looping model is stopped
+- [x] Proof: long scripted session stays inside a small budget with pinned items kept
 
 ## P6 — Tools and guards
 

@@ -11,6 +11,7 @@
  * {@link parseStoredEvent} does both and returns a fully-typed {@link StoredEvent}.
  */
 import { z } from "zod";
+import { ContentPart } from "./model.js";
 
 // ─── Shared scalars ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -75,11 +76,15 @@ export const EventPayloads = {
     summary: z.string().max(10_000).optional(),
   }),
   "turn.started": z.strictObject({
-    trigger: z.enum(["user", "check_failed", "resume", "worker_result"]),
+    /** `continue`: the person asked to go on (after a limit, a failure or a model switch) with no new message (P5). */
+    trigger: z.enum(["user", "check_failed", "resume", "worker_result", "continue"]),
   }),
   "turn.ended": z.strictObject({
-    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error"]),
+    /** `context_full`: the pinned items alone no longer fit the budget (P5). */
+    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error", "context_full"]),
     steps: z.number().int().nonnegative(),
+    /** The plain explanation shown to the person when the turn did not simply finish (P5). */
+    detail: z.string().max(4000).optional(),
   }),
   "message.user": z.strictObject({
     text: z.string().max(1_000_000),
@@ -94,6 +99,18 @@ export const EventPayloads = {
     messageId: Ulid,
     modelId: z.string().max(200),
     stopReason: z.string().max(64),
+    /**
+     * The whole assistant message in the internal format (text, thinking with its signature, tool calls), so the
+     * conversation is rebuilt exactly from the log; deltas are what was shown while it streamed (P5, D-P5-03).
+     */
+    content: z.array(ContentPart).max(512).optional(),
+  }),
+  /** A model message that will not be completed: its deltas are not part of the conversation (P5). */
+  "message.model.abandoned": z.strictObject({
+    messageId: Ulid,
+    /** `restart`: the provider call was retried from the start; `crash`: the core stopped mid-stream; `failed`: the call failed. */
+    reason: z.enum(["restart", "crash", "failed"]),
+    attempt: z.number().int().positive().optional(),
   }),
   "thinking.delta": z.strictObject({
     text: z.string().max(1_000_000),
@@ -143,6 +160,19 @@ export const EventPayloads = {
     outputRef: Sha256.optional(),
     exitCode: z.number().int().optional(),
     durationMs: z.number().nonnegative(),
+    /** Why the call did not run normally (P5): refused by code before running, or cut off by a cancel or a crash. */
+    code: z.enum(["unknown_tool", "invalid_input", "denied", "cancelled", "interrupted", "failed"]).optional(),
+  }),
+  /** `ask_user`: the model asks the person a question; the turn waits (P5). */
+  "question.asked": z.strictObject({
+    callId: z.string().min(1).max(64),
+    question: z.string().max(4000),
+    options: z.array(z.string().max(400)).max(10),
+  }),
+  "question.answered": z.strictObject({
+    callId: z.string().min(1).max(64),
+    text: z.string().max(100_000),
+    by: z.enum(["user", "cancelled"]),
   }),
   "file.backup.taken": z.strictObject({
     path: z.string().max(4096),
@@ -183,6 +213,25 @@ export const EventPayloads = {
     summarised: z.array(z.string().max(200)).max(1000),
     tokensBefore: z.number().int().nonnegative(),
     tokensAfter: z.number().int().nonnegative(),
+    /** Which step of the context manager this was (P5): stale tool results dropped, or old turns summarised. */
+    step: z.enum(["drop_stale", "summarise"]).optional(),
+    /** The summary that replaces the summarised items, written here so a replay never recomputes it (P5). */
+    summary: z.string().max(200_000).optional(),
+    /** The id of the summary item, addressable like any other context item. */
+    summaryItemId: z.string().max(200).optional(),
+  }),
+  /** A large tool result is shown to the model trimmed; the rest stays readable with `read_output` (P5). */
+  "context.trimmed": z.strictObject({
+    itemId: z.string().min(1).max(200),
+    callId: z.string().min(1).max(64),
+    shownChars: z.number().int().nonnegative(),
+    totalChars: z.number().int().nonnegative(),
+  }),
+  /** The loop detector stopped the turn (brief §5.3), with the plain explanation shown to the person (P5). */
+  "loop.detected": z.strictObject({
+    kind: z.enum(["repeated_call", "undoing_edits"]),
+    explanation: z.string().max(4000),
+    callIds: z.array(z.string().max(64)).max(64),
   }),
   "context.item.pinned": z.strictObject({
     itemId: z.string().min(1).max(200),

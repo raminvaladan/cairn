@@ -355,6 +355,12 @@ class ProvidersRepo {
       .all<Row>("SELECT * FROM models WHERE provider_account_id = ? ORDER BY display_name ASC", providerAccountId)
       .map(mapModel);
   }
+
+  /** One model row by its id (a session records the row id as its model, P5). */
+  getModel(id: string): Model | undefined {
+    const row = this.c.db.get<Row>("SELECT * FROM models WHERE id = ?", id);
+    return row && mapModel(row);
+  }
 }
 
 const mapAccount = (r: Row): ProviderAccount => ({
