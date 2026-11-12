@@ -877,3 +877,237 @@ other searches (colour-scheme emulation, the uninstall registry entry) found not
 | Looking at the built app (scratch CDP script), lesson P2b.1; e2e spec; first package | 19:31 | 19:41 |
 | Ramin's widened motion brief: eight motions, D-P2b-09/10, gallery 18 px row; package and P2b e2e; two fixes (P2b.3, registry match) | 19:41 | 19:56 |
 | Final gate, package, whole e2e suite, bridge-surface test 5×, docs | 19:57 | 20:15 |
+
+---
+
+## P4 — Providers (2026-11-12)
+
+The provider layer of brief §4: one internal format and two adapters, a transport built for slow and broken links,
+network settings with a real connection test, adding a key with model discovery, the catalog and passports, the
+capability probe, cost accounting, a cache-friendly layout, and the scripted fake provider. **No real provider was
+called and no real key was used**: everything ran against fixtures written from the providers' documentation and
+local servers on ports 7311–7313.
+
+### What was built
+
+- **Internal format and passport** (`packages/protocol/src/model.ts`, D-P4-01): content parts (text, image, thinking
+  with signature or redacted data, tool call with `rawInput`/`inputError` for invalid JSON, tool result), the layered
+  system prompt, usage (with cache reads, cache writes and an `estimated` flag), the stop reasons, the eleven typed
+  failure kinds, the passport (tools with `forced`, thinking style, prompt-cache style, prices, tier, roles, quirks,
+  resume style, wire details), network settings, the connection report and the catalog snapshot.
+- **Transport** (`packages/providers/src/transport.ts`, D-P4-03): direct, HTTP CONNECT or SOCKS5, then TLS, then
+  HTTP/1.1, on Node's own sockets; connect, first-byte, idle and total timeouts; cancel destroys the socket at once;
+  each phase timed for the connection test; socket errors mapped to plain words with only their code kept.
+- **Two adapters** (`anthropic.ts`, `openai.ts`, D-P4-15, D-P4-16): streaming (incremental SSE parser), tools
+  (including parallel and invalid JSON), thinking (adaptive / budget / effort, from the passport), refusals, usage
+  normalised for cost, cache breakpoints, errors mapped from status, type and code; model listing (Anthropic paginated).
+- **Runner** (`runner.ts`, D-P4-06, D-P4-09): delivers output as it arrives, retries within bounds with equal-jitter
+  backoff and `Retry-After`, resumes by prefill where the passport allows (a refused prefill falls back to one restart)
+  or restarts, keeps what arrived at every step, and ends in `done` or `failed` — never a lost turn.
+- **Network settings and the connection test** (`network.ts`, D-P4-04, D-P4-05): system proxy (Chromium's answer,
+  asked for by the core through main), none, or a manual HTTP or SOCKS5 proxy; per-account base address; the test
+  reports each step and says in words what failed.
+- **Adding a key** (`discovery.ts`, `packages/core/src/providers.ts`, D-P4-10): validate, list every model, join the
+  catalog, store only when it worked; tick models; recommend all. **Capability probe** for unknown models (D-P4-17).
+- **Catalog** (`catalog.ts`, `catalog-snapshot.ts`, D-P4-14): five labelled example passports with prices read today,
+  a conservative passport for unknown models, the seam for the runtime catalog (not called).
+- **Cost** (`cost.ts`, `ProviderService.recordUsage`, `UsageRepo.totalsByModel`, D-P4-11) and the **cache-friendly
+  layout** (`layout.ts`, D-P4-13).
+- **The key path finished** (D-P4-07, D-P4-08): the master key goes to each core once (`secure.unlock`); the
+  `diag.secret.*` messages and the `--cairn-secret-set/get` options are gone; keys enter only through
+  `window.cairn.providers.add` → `providers.add`, and the bridge has no way to read one back.
+- **Migration 4**: `provider_accounts.format`, `models.enabled`, `usage(created_at)` index.
+- **The scripted fake provider** (`packages/providers/src/fake/`, D-P4-18), two local test proxies, the contract
+  fixtures (`packages/providers/fixtures/`, written by `build.mjs`), and the measurement script
+  (`packages/providers/scripts/measure-stream.mjs`).
+
+### Checks (all on the final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (21:49) |
+| `pnpm lint` | 0 errors, 0 warnings |
+| `pnpm test` | **21 files, 394 tests passed** (P2b: 289): 15 unit files, and 6 `net` files with 81 tests run one at a time on ports 7311–7313 |
+| `pnpm build` | ok |
+| `pnpm package` | ok, 5 min 10 s (21:40:09–21:45:19) |
+| `pnpm test:e2e` (whole suite, final build) | **33 passed** (31 before + 2 new), 7.2 min (21:51:16–21:58:28) |
+| Contract suite, both adapters | **24/24 cases** + 4 cache-layout tests (`contract.net.test.ts`), table below |
+| Recovery (throttle, stall, drop, resume, bounds, cancel) | **21/21** (`recovery.net.test.ts`), numbers below |
+| Network settings and connection test | **18/18** (`network.net.test.ts`): direct, HTTP CONNECT, SOCKS5, system-proxy rules, HTTPS directly and through both tunnels, and DNS / refused / TLS / 401 / 403 region / 429 / timeout / proxy down / proxy refuses |
+| Discovery and capability probe | **10/10** (`discovery.net.test.ts`) |
+| Cost and usage | **3/3** (`packages/core/src/providers.net.test.ts`): per attempt, estimated labelled, unpriced not zero, totals per session / model / month |
+| Key proof (in-process, all three hops) | **passed** (`tests/key-leak.net.test.ts`): 64 messages recorded, the key in exactly 4 (two `providers.add` requests, renderer→main and main→core); 0 hits in 2 log files, 18 tables (every column, blobs as text and hex), the raw `cairn.db*` files, both exports; 10 of 12 provider requests carried it (in a header) |
+| Key proof (packaged app) | **3/3** (`tests/e2e/secure-storage.spec.ts`): add in the window, restart, test passes on the stored key, nothing returned to the page holds it, 0 files hold it; system proxy via `--proxy-server` reaches a local proxy; the old `--cairn-secret-*` options store nothing and are absent from the built main |
+
+#### The contract suite (fixtures written from the docs; served over HTTP by the fake on 7313)
+
+| Case | Anthropic | OpenAI-compatible |
+|---|---|---|
+| plain text (whole) | done, "Hello!", 12 in / 6 out | done, "Hello! How can I assist you today?", 19 in / 10 out |
+| streamed text | done, deltas "Hello", "!" | done, deltas "Hello", " there" |
+| one tool call | tool_use, `get_weather({"location":"San Francisco, CA"})`, text kept | tool_use, `get_weather({"location":"Paris, France"})` |
+| parallel tool calls | tool_use, get_weather + get_time, ids distinct | the same |
+| tool call with invalid JSON | call kept, `input {}`, `rawInput` kept, `inputError` set | the same |
+| refusal | stopReason refusal, `stop_details.explanation` | stopReason refusal, `delta.refusal` text |
+| mid-stream disconnect | failed `network` (ECONNRESET), kept "Hello" | failed `network`, kept "Hello" |
+| rate limit | failed `rate_limited`, HTTP 429, wait 2,000 ms | the same |
+| quota exhausted | failed `quota` (429, `enforced_spend_limit_reached`) | failed `quota` (429, `credit_balance_exhausted`) |
+| invalid key | failed `auth` (401), no key fragment in the words | failed `auth` (401), the provider's "sk-abc***" removed |
+| context too long | failed `context_too_long` (400 "prompt is too long") | failed `context_too_long` (400 `context_length_exceeded`) |
+| empty response | done, no content, stopReason end | the same |
+
+Cache layout: for both adapters two consecutive requests share every byte except the closing `]}` of the first; a
+changed lesson breaks the prefix only after the stable part; Anthropic uses at most 4 breakpoints; through the fake,
+the second request reads at least half its input from the "cache".
+
+#### Recovery numbers (local fake on 7313; laptop on mains)
+
+| Run | Anthropic | OpenAI-compatible |
+|---|---|---|
+| Throttled 4,096 B/s, 64-byte pieces, 43 text events | complete in 1,703 ms | complete in 3,197 ms |
+| Stall 4,000 ms after event 5, idle timeout 1,500 ms | `timeout`(idle) → restart → done, 1,566 ms | the same, 1,567 ms |
+| Drop (socket destroyed) after event 8 | 40 chars kept → `network` → restart → done, 2 attempts | 56 chars kept → the same |
+| Drop on every attempt | `failed` after 4 attempts, partial kept, waits 38 / 75 / 150 ms (equal jitter) | the same |
+| 429, Retry-After 1 s / 120 s | waited 1,000 ms then done / failed at once with 120,000 ms | the same |
+| Prefill resume (passport `prefill`), cut after 24 chars | continued, final text exact (62 chars); a refused prefill falls back to restart | format has no continuation → restart |
+| Cancel after the first delta | `failed`(cancelled) in 5.1 ms; the server saw the client leave; no timer left | 1.7 ms; the same |
+| First token, fake in its own process, 5 runs | 15.3, 4.8, 4.9, 7.4, 3.6 ms (median 4.9) | 6.2, 3.9, 3.9, 4.8, 3.6 ms (median 3.9) |
+| Client overhead per chunk, 1,000 chunks | median 41 µs | median 26 µs |
+
+(First-token and per-chunk numbers are from `scripts/measure-stream.mjs` with the fake in a separate process,
+D-P4-20; in one process the same code measured 40–57 ms, the shared thread's cost, not the client's.)
+
+### §7.4 baselines beside P2b
+
+| What | P4 | P2b |
+|---|---|---|
+| Installer | 113,100,188 B (107.9 MiB) | 107.8 MiB |
+| Portable | 102,959,171 B (98.2 MiB) | 98.2 MiB |
+| Launch to usable (offline start, since process start) | **903 ms** (1,893 ms wall), on mains, CPU 2 % | 1,231 ms |
+| Idle private memory after 60 s, 5 processes | **325,591,040 B (310.5 MiB)**, on mains, CPU 22 % | 304.9 MiB |
+
+The installer grew about 26 KB (the provider layer). Launch to usable is lower than P2b's, at 2 % CPU against P2b's
+38 %: a quieter laptop, not a faster app. Idle memory is 5.6 MiB above P2b, measured at 22 % CPU from other builds;
+still over the 200 MiB budget of D-P2-15 (P7 profiles).
+
+### Departures from the brief or the task, and why
+
+- **The add-a-key dialog and the model picker stay the P2 shells.** The task allowed it ("unless your proof needs one
+  wired"): the proofs drive the real bridge (`window.cairn.providers.*`) in the packaged app, which is the path the
+  dialog will call. Tier, price, catalog match and the recommendation already reach the window.
+- **"HTTP(S) proxy" is an HTTP proxy that tunnels http and https** (D-P4-05). TLS to the proxy itself and proxy logins
+  are not built.
+- **The IPC half of the key proof runs in one process** with the real code of all three hops (D-P4-19): a packaged
+  build deliberately has no option to record its messages, because such a recording would itself write the key.
+- **Timings come from a separate-process measurement script** (D-P4-20), not from a test: in one process the numbers
+  measured the shared thread, not the client.
+- **Root `package.json` gained `workspace:*` links** to five packages, so `tests/` and the e2e suite can import them.
+
+### Known gaps
+
+- TLS to an `HTTPS` proxy, proxy logins (407, SOCKS5 user/password): not supported; the connection test names them.
+- Reasoning text that some OpenAI-compatible servers stream in a non-standard field is not read (not in today's
+  docs). Thinking does not travel back in the OpenAI format.
+- The probe, the connection test and adding a key have no screen yet; network settings have no screen yet.
+- Haiku 5.5's tiered price above 100,000 prompt tokens is a quirk in words, not applied to cost.
+- The runtime catalog source is a seam only.
+- A proxy that sends bytes before the client speaks is refused as a protocol error rather than tolerated (LESSONS P4.3).
+
+### What stays unproved until a real key is used (hand-over item, not a failure)
+
+Every fixture is written from documentation, not captured. A small opt-in live suite with a spending cap (brief §11,
+run by the orchestrator) should check, per provider:
+
+1. The OpenAI error body `{ "error": { message, type, param, code } }` (the docs name the fields; no literal example).
+2. OpenAI's context-overflow answer: status and `code` (`context_length_exceeded` is the de-facto convention; today's
+   docs do not show it).
+3. OpenAI's final `include_usage` chunk and a streamed `delta.refusal`, as literally sent.
+4. Anthropic's exact "prompt is too long" message and its billing answers (402 `billing_error`, the spend-limit 400
+   and 429), and a real `refusal` stream with `stop_details`.
+5. That `anthropic-version: 2026-10-21` is accepted and that a top-level `cache_control` plus the per-layer
+   breakpoints is accepted together (4-slot limit) and produces cache reads on the second turn.
+6. That `GET /v1/models` with `x-api-key` lists what the docs show, with `max_input_tokens`/`max_tokens` filled in.
+7. Real prompt-cache hits: `cache_read_input_tokens` / `cached_tokens` above zero on the second request of a session
+   (the fake proves the bytes are identical; only a provider proves its cache uses them).
+8. A real 403 for a refused region (both providers), and its wording.
+9. A real stall and drop over a real long-distance link (the local tests prove the mechanism, not the network).
+10. Prices and limits in the example catalog against the providers' own billing (they were read from pricing pages).
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **Default providers and models, and their prices in the catalog** (§2.4). Five labelled example entries ship
+   (Anthropic: Opus 5.5, Sonnet 5.5, Haiku 5.5; OpenAI: GPT-6 Astra, GPT-6.1 Sol), prices as read on 2026-11-12.
+2. Still open from earlier phases: the code-signing certificate, quota and margins, the policy, terms and privacy texts.
+
+
+### Known gaps (continued): tests
+
+- `brand.spec.ts` "a hidden window runs no animation…" (P2b, not touched by this phase) failed once in the first whole
+  e2e run (21:25, `Timeout 15000ms exceeded while waiting on the predicate` on `visibility` → "hidden") while the
+  laptop was loaded; alone it passed **5 of 5** (`--repeat-each=5`, 2.4 min), and it passed in the final whole run.
+
+### UpFork lessons (preflight at the start)
+
+`preflight` (task sentence; zod, electron, vitest, typescript, @playwright/test, @types/node) returned 9 lessons, none
+about HTTP, streams, proxies or provider APIs. Used: **L-VPZW** (the 20 s Vitest timeout, already in the config; held).
+Not needing it: L-TPZF (no per-step `expect` loops this phase). `search_lessons` was **not** called before debugging the
+four transport surprises and the bundle one — a departure from BUILD-RULES: each was diagnosed from its own error
+first. The searches were run afterwards with the exact texts (`ERR_TLS_CERT_ALTNAME_INVALID tls.connect socket tunnel`;
+`electron-vite resolve.conditions main bundle stale dist workspace package`; `http.request createConnection paused
+socket proxy CONNECT response never arrives`): **total 0** each, only partial near-matches about other problems
+(L-W1X5, L-TF5T, L-GKRE, L-0PWP, L-W3KH), none applicable. So nothing in the library would have shortened them; all
+five are new and recorded below.
+
+### Lessons recorded
+
+- **P4.1** A test server that calls `socket.destroy()` right after `res.write()` sends nothing: the "drop after N
+  events" lost all N (20 runs: 0 events every time; awaited writes: 4 every time).
+- **P4.2** `race(iterator.next(), …)` that rejects early leaves the `next()` promise unhandled; Vitest reported it on
+  every cancel.
+- **P4.3** A socket `pause()`d after a proxy handshake stays paused under Node's HTTP client: the response never
+  arrives.
+- **P4.4** `tls.connect({ socket })` over a tunnel checks the certificate against the wrong name unless `host` is
+  passed (ERR_TLS_CERT_ALTNAME_INVALID).
+- **P4.5** electron-vite's main build ignores top-level `resolve.conditions`: the packaged core bundled a stale `dist/`
+  of a workspace package (a correction of D-P1-04, recorded as D-P4-21).
+
+### Handover for P5 (Core loop)
+
+- **Calling a model:** `server.providers(dir).chat({ accountId, modelKey, request, sessionId, signal })` in the core.
+  It is an async generator of `StreamEvent`s: `text`, `thinking`, `refusal`, `tool_call` (arguments complete; check
+  `inputError`), `retry` (with `kept`: what that attempt delivered), `resumed` (`prefill`: append; `restart`: replace
+  what you showed — keep the earlier partial in the log), then exactly one `done` (`result.message`, `stopReason`,
+  `usage`, `attempts`) or `failed` (`failure` with `kind` and plain `message`, `partial`, `attempts`). It never throws
+  for a provider failure. Usage and cost are already recorded (table + `usage.recorded` event) — do not record again.
+- **Building a request:** `layoutContext(modelKey, { stable, slow, tools, conversation }, { maxOutputTokens, … })`
+  keeps the cache-friendly order; put rules in `stable`, project map and lessons in `slow`. Ask for thinking with
+  `reasoning: { effort }` or `{ budgetTokens }`; the passport decides how it is sent.
+- **Passports:** stored per model in `models.passport` (validate with `ModelPassport` from `@cairn/protocol`); set
+  context budget, step ceiling and tool exposure from `contextWindow`, `maxOutputTokens`, `tier`, `tools`. A model with
+  `source: "conservative"` should be probed (`providers(dir).probe(accountId, modelKey)`) before tools are relied on.
+- **Tests with no network and no tokens:** `import { FakeProvider, testPassport } from "@cairn/providers/fake"`;
+  `const fake = new FakeProvider({ script }); await fake.start(7313)`; point an account's base address at
+  `fake.baseUrl`. A script is `{ acceptKeys, models, turns: [{ reply, delivery?, chunkChars? }], whenExhausted }`;
+  a reply is `text` (with optional `thinking`), `tool_calls` (raw `arguments` text — invalid JSON allowed), `refusal`,
+  `empty`, `error` (`auth`, `rate_limited` + `retryAfterSeconds`, `quota`, `context_too_long`, `overloaded`, `server`,
+  `region`) or `fixture` (a file from `packages/providers/fixtures/`); delivery is `headersDelayMs`, `eventDelayMs`,
+  `bytesPerSecond` + `sliceBytes`, `stall: { afterEvents, ms }`, `dropAfterEvents`, `endAfterEvents`. `fake.requests`
+  (since the last `load`) and `fake.history` record every request (body, `keyAccepted`, timings, `clientAborted`).
+  Name a test that binds a port `*.net.test.ts` (D-P4-12). Outside tests:
+  `node packages/providers/dist/fake/cli.js --script s.json --port 7313`.
+- **Keys:** never pass one anywhere but `providers.add`. The master key is the supervisor's to send (`setMasterKey`).
+- **Network:** settings via `settings.network.get/set`; the system proxy needs main (the core asks it). Under the CLI
+  the environment's proxy variables apply (`envProxyResolver`); `apps/cli` does not call providers yet.
+
+### Stage times (2026-11-12, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: status, BUILD-RULES, brief §2–§4, §7, §11–§12, handovers, PLAN, DECISIONS, preflight; docs read in the background | 20:27 | ~20:38 |
+| Protocol model; transport, SSE, errors, runner, network, catalog, cost; fake provider and proxies | ~20:30 | ~20:47 |
+| Adapters from the docs; renderer of the fake; snapshot; discovery and probe; protocol IPC; core service and server; supervisor, main, preload | ~20:47 | ~20:56 |
+| Fixtures; contract suite (P4.1); recovery (P4.2, timing split); network and TLS (P4.3, P4.4) | ~20:57 | ~21:12 |
+| Unit, discovery, core and key-proof tests; migration 4; supervisor and IPC tests; lint | ~21:12 | ~21:19 |
+| First package, docs (STACK, DECISIONS, ARCHITECTURE, PLAN), first whole e2e (3 failed) | 21:20 | 21:36 |
+| Stale bundle found and fixed (P4.5); repackage; e2e of the key spec 3/3; brand test 5/5 alone | 21:37 | 21:49 |
+| Final gate; whole e2e 33/33; PROGRESS; commit and push | 21:49 | ~22:05 |

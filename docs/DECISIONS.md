@@ -503,3 +503,128 @@ of all eight at 18 px; `artifacts/p2b/motion-18px-*.png` is each caught mid-moti
 are reachable as session states: running (working), "Explain the retry queue" (thinking), "Upgrade Vite…" (waiting),
 "Broken links in the guides" (reconnecting → loading), "Migrate the invoice table" (failed), the done sessions, and "New
 session" (empty). The real states arrive with P5–P7, which map their events onto these motions.
+
+## P4 (2026-11-12)
+
+**D-P4-01. The internal format, the passport, the network settings and the catalog are schemas in `@cairn/protocol`
+(`model.ts`).** Brief §3.1 puts "the internal message format … the model passport" there; P5 and the renderer read the
+same types. Content parts: text, image, thinking (with its signature, or redacted data), tool call (parsed `input`,
+plus `rawInput` and `inputError` when the model sent invalid JSON — kept, not dropped), tool result. The system prompt
+is a list of blocks, each `stable` or `slow` (brief §4.4), not a message.
+
+**D-P4-02. Adapters are pure translators; the runner and the transport do every I/O.** An adapter builds a request and
+reads a response (stream or whole) into one small event vocabulary; it never sends anything. So the same adapter is
+driven by fixtures, the fake provider and, later, a real provider, and the contract suite tests the meaning of each
+response once per format.
+
+**D-P4-03. The transport is Cairn's own, on `node:net`, `node:tls`, `node:http` — not `fetch`, not a library.** Node's
+`fetch` cannot use an HTTP proxy without undici's dispatcher, and cannot use SOCKS5 at all; a proxy library would also
+hide which phase failed. Ours dials directly, through an HTTP CONNECT tunnel, or through SOCKS5 (domain names resolved
+by the proxy, so a filtered local DNS does not matter), then TLS, then HTTP/1.1, reporting each phase's time. It has a
+connect, a first-byte, an idle-between-chunks and a total timeout, and destroys the socket at once on cancel. About
+330 lines, no dependency, and it is what the connection test's steps are made of. Lessons P4.3 and P4.4 came out of it.
+An extra trusted certificate (`ca`) can be passed for TLS (used by the HTTPS tests; later, a corporate TLS proxy's).
+
+**D-P4-04. The system proxy is Chromium's answer, asked for by the core through main.** Windows' proxy settings (PAC
+included) are read correctly only by Chromium, in main (`session.defaultSession.resolveProxy(url)`); the core runs in a
+utility process with no Electron import. So the core sends `net.proxy.resolve {id, url}` and main answers
+`net.proxy.resolved {replyTo, rules}`; the core parses the rule list (`PROXY h:p; SOCKS5 h:p; DIRECT`) and waits at most
+5 s before going direct and logging it. Under the CLI: `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`. **No
+change to the hardened shell was needed:** provider requests are Node sockets in the core, not requests of Chromium's
+session, so the session's block-all `webRequest` rule and the CSP stay as they were. Proved in the packaged app by an
+e2e that starts it with `--proxy-server` and sees the requests at a local proxy.
+
+**D-P4-05. "Manual HTTP(S) proxy" means an HTTP proxy that tunnels both http and https with CONNECT.** TLS to the
+proxy itself (an `HTTPS` proxy entry) and proxy logins (HTTP 407, SOCKS5 user/password) are not supported yet: the
+connection test says so in plain words when it meets one. A proxy password would be a secret, so it would go to
+secure storage like a key; that is a later, small addition, listed as a known gap.
+
+**D-P4-06. Failure policy (brief §4.5).** Defaults for a slow link: connect 15 s, first byte 120 s (a thinking model
+can be slow to start), idle between chunks 60 s, total 15 min; 4 attempts. Backoff is exponential with equal jitter
+(half fixed, half random) from 500 ms to an 8 s ceiling. A provider's `Retry-After` is honoured as given up to 60 s;
+longer than that, the call fails at once with the wait, so the person decides instead of the app waiting silently.
+Retried: network, timeout, provider fault (5xx, 529, overloaded), rate limit. Not retried: wrong key, quota, context
+too long, refused, bad request, not found, cancelled. All numbers are settings (`NetworkSettings`), stored by the core.
+
+**D-P4-07. The master key reaches the core once per core process.** P3 sent `keyHex` on every `diag.secret.*` message.
+Now main loads the `safeStorage`-protected key at start and the supervisor posts `secure.unlock {keyHex}` right after
+each core's `hello` (a restarted core gets it again, once), before the core is marked ready, so no request that needs
+it can arrive first. No other message has a field for it. The core keeps the encryptor in memory; until it is unlocked,
+anything that needs a stored key fails with plain words. The `diag.secret.set/get` messages are gone.
+
+**D-P4-08. No command-line option reads or writes a stored value.** P3's `--cairn-secret-set=` / `--cairn-secret-get=`
+are removed from main; a key enters only through the typed `providers.add` message from the window. The P3 e2e proof
+(round trip across a restart, plaintext in no file) now goes through that message against the local fake provider. An
+e2e passes the old options and finds nothing stored, and checks the built main bundle has no such string.
+
+**D-P4-09. Resume is set by the passport: `prefill` or `restart`.** Anthropic's docs (read 2026-11-12): "Prefilling is
+not supported on Claude 4.6 and later models", so every current catalog entry says `restart`; the prefill path exists
+for models that take it, never with thinking on, and a 400 on the continuation falls back to one plain restart.
+Chat Completions has no documented continuation: always restart. Either way what arrived is kept: the `retry` event
+carries it, the attempt record keeps it, and a final failure returns it as `partial`.
+
+**D-P4-10. Adding a key stores nothing until the key is proved.** The connection test (a real authenticated model
+listing, which spends no token) runs first; only then are the account, the key (in `secrets`, under a random name
+`provider.<uuid>.apiKey`, recorded as the account's `secret_ref`) and every discovered model (unticked) written.
+Migration 4 adds `provider_accounts.format`, `models.enabled` and an index on `usage.created_at`. Ticking is a second
+message, so the person can choose after seeing tier and price; the reply carries the recommendation to add all.
+
+**D-P4-11. Cost.** Adapters normalise usage so `inputTokens` is all input processed, with the cache-read and
+cache-written parts beside it (Anthropic reports input after the last breakpoint, so the adapter adds the two cache
+counts back). Cost = fresh × input + cached × cached-price + written × write-price + output × output-price, from the
+passport. Every attempt that delivered anything records a usage row and, in a session, a `usage.recorded` event. A cut
+attempt's usage is labelled `estimated` (output counted from what arrived). A model with no known price records cost 0
+with currency `unpriced`, so a total never shows it as free. The model id recorded is the `models` row id. Totals per
+session, per model and per time window: `UsageRepo.totalsByModel`.
+
+**D-P4-12. Tests that bind ports are named `*.net.test.ts` and run one file at a time** (a second Vitest project,
+`fileParallelism: false`), so ports 7311–7313 are never fought over; the unit project stays parallel.
+
+**D-P4-13. Cache-friendly bytes.** Both adapters serialise with a fixed key order and `messages` last, and the layout
+sorts tools by name, so two requests of one session share every byte up to where the conversation changed (tested).
+Anthropic: a top-level `cache_control` (the documented automatic breakpoint on the last cacheable block) plus one at
+the end of the tools and of each system layer — 4 at most, the documented limit. OpenAI caches identical prefixes
+itself.
+
+**D-P4-14. The catalog snapshot is a TypeScript module of the `CatalogSnapshot` shape, every entry `example: true`.**
+Five models of two providers, each price, limit and quirk read on 2026-11-12 from the provider's own pages, with the
+URL. Which providers and models ship by default, and the prices shown, are Ramin's (brief §2.4). The runtime source
+(`CatalogSource`) is the seam for UpFork's configuration endpoint; P4 calls nothing.
+
+**D-P4-15. Anthropic: `x-api-key`, `anthropic-version: 2026-10-21`, no `temperature`.** Every example in the docs uses
+`x-api-key` (Bearer is also accepted). The current version removes the sampling parameters (a 400 if sent). Thinking:
+`adaptive` with `output_config.effort`, or `enabled` with a budget, or the field left out (models whose thinking is
+always on reject "disabled"). Forced tool choice is sent only where the passport says the model accepts it.
+
+**D-P4-16. OpenAI-compatible: the widest door.** `system` role (not `developer`, which compatible servers may not
+know); the output-limit field from the passport (`max_completion_tokens` for OpenAI's own, `max_tokens` for an unknown
+server); `stream_options.include_usage`; thinking is not sent back. Reasoning text that some compatible servers stream
+in a non-standard field is not read: it is not in today's docs (known gap).
+
+**D-P4-17. Unknown models: a conservative passport, then the probe.** 16k context, 4k output (unless the listing said
+more), tools unknown, no price, restart on drop. `ProviderService.probe` sends one small request with one tool and
+records whether a well-formed call came back (`tools.supported` yes/no, `source: "probed"`); a failed request leaves
+the passport as it was. Calling it from the picker is P5's or the picker's wiring.
+
+**D-P4-18. The fake provider is a real local server**, HTTP or HTTPS, speaking both formats, driven by a JSON script
+(`FakeScript`): replies in the internal vocabulary or raw fixtures, accepted keys, listed models, and delivery controls
+(header delay, per-event delay, byte-rate throttle, stall, drop, early clean end). Its usage numbers are deterministic
+and its cached-token count is the byte prefix shared with the previous request, as a provider's cache behaves. It is
+also the e2e's provider. Exported as `@cairn/providers/fake`, with a CLI.
+
+**D-P4-19. The key proof runs in two halves.** `tests/key-leak.net.test.ts` wires the real code of all three hops (main's
+handlers, the supervisor, the core server) in one process and records every message; a packaged build has no IPC
+trace option, deliberately (one that wrote messages to disk would itself write the key). The packaged half
+(`tests/e2e/secure-storage.spec.ts`) covers the real window, preload and utility process, the files on disk and what
+the page receives.
+
+**D-P4-20. First-token and per-chunk timings are measured with the fake in its own process**
+(`packages/providers/scripts/measure-stream.mjs`): in one process its write loop shares a thread with the client, which
+measured 40–57 ms to a first token that the same code receives in about 4 ms across processes.
+
+**D-P4-21. Correction of D-P1-04: the app's main and preload bundles now really build workspace packages from
+source.** D-P1-04 said electron-vite resolves the `source` condition; for main and preload it did not (they build as
+Vite's SSR environment and read `ssr.resolve.conditions`, LESSONS P4.5), so the packaged core bundled each package's
+`dist/` as it was at that moment, and `pnpm build` runs desktop's bundle in parallel with the packages' `tsc`. P4's
+package caught it with a stale `@cairn/db`. The config now sets `ssr.resolve.conditions` for both; a marker planted
+in a `dist/` file no longer reaches the bundle.

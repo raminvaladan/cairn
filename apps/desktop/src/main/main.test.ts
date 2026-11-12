@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger, type Logger } from "@cairn/logging";
 import { PROTOCOL_VERSION, type MainToCore } from "@cairn/protocol";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { legacyDataDir, resolveDataDir, type DataDirFs } from "./data-dir.js";
 import { WINDOW_BACKGROUND, dimmed, scrimProgress, titleBarOverlay } from "./theme.js";
 
@@ -280,3 +280,83 @@ class ThemeCore extends FakeCore {
     }
   }
 }
+
+describe("core supervisor: secure storage and the system proxy (P4)", () => {
+  it("gives each core the master key once, right after its hello, and in no other message", async () => {
+    const children: FakeCore[] = [];
+    const sup = new CoreSupervisor({ fork: () => (children.push(new FakeCore(2000 + children.length)), children.at(-1) as FakeCore), log: memoryLogger(), baseBackoffMs: 1 });
+    const key = "ab".repeat(32);
+    sup.setMasterKey(key); // before the core is up: held until its hello
+    sup.start();
+    expect(children[0]?.received).toEqual([]);
+    children[0]?.hello();
+    expect(children[0]?.received.map((m) => m.kind)).toEqual(["secure.unlock"]);
+    await sup.ping();
+    expect(children[0]?.received.map((m) => m.kind)).toEqual(["secure.unlock", "ping"]);
+    // A restarted core gets it once too.
+    children[0]?.crash();
+    await new Promise((r) => setTimeout(r, 20));
+    children[1]?.hello();
+    expect(children[1]?.received.map((m) => m.kind)).toEqual(["secure.unlock"]);
+    const all = children.flatMap((c) => c.received).map((m) => JSON.stringify(m));
+    expect(all.filter((m) => m.includes(key))).toHaveLength(2);
+    expect(all.filter((m) => m.includes(key)).every((m) => m.includes('"secure.unlock"'))).toBe(true);
+    sup.stop();
+  });
+
+  it("answers the core's system-proxy question with Chromium's rules, and DIRECT when it cannot", async () => {
+    const child = new FakeCore(3000);
+    const urls: string[] = [];
+    const sup = new CoreSupervisor({
+      fork: () => child,
+      log: memoryLogger(),
+      resolveProxy: async (url) => {
+        urls.push(url);
+        if (url.includes("broken")) throw new Error("no");
+        return "PROXY 127.0.0.1:7312";
+      },
+    });
+    sup.start();
+    child.hello();
+    sup.receive({ v: 1, kind: "net.proxy.resolve", id: "q1", url: "https://api.example.com/v1" });
+    sup.receive({ v: 1, kind: "net.proxy.resolve", id: "q2", url: "https://broken.example.com/v1" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(urls).toEqual(["https://api.example.com/v1", "https://broken.example.com/v1"]);
+    expect(child.received.filter((m) => m.kind === "net.proxy.resolved")).toEqual([
+      { v: 1, kind: "net.proxy.resolved", replyTo: "q1", rules: "PROXY 127.0.0.1:7312" },
+      { v: 1, kind: "net.proxy.resolved", replyTo: "q2", rules: "DIRECT" },
+    ]);
+    sup.stop();
+  });
+});
+
+describe("renderer→main boundary: provider handlers (P4)", () => {
+  const KEY = "PLACEHOLDER.ipc.key.not.real";
+  const backend = {
+    list: async () => [],
+    add: async () => ({ ok: false as const, report: { ok: false, summary: "no", steps: [] } }),
+    test: async () => ({ ok: true, summary: "ok", steps: [] }),
+    setModels: async () => {},
+    remove: async () => {},
+    getNetwork: async () => ({ proxy: { mode: "system" as const }, timeouts: { connectMs: 1, firstByteMs: 1, idleMs: 1, totalMs: 1 }, maxAttempts: 1 }),
+    setNetwork: async (s: never) => s,
+  };
+
+  it("rejects a malformed add without logging any value it carried", async () => {
+    const log = memoryLogger();
+    const handlers = createProviderHandlers(backend, log);
+    const reply = await handlers["cairn:providers-add"]?.({ v: 1, input: { provider: "BAD PROVIDER", format: "openai", label: "x", baseUrl: "", apiKey: KEY } });
+    expect(reply).toEqual({ v: 1, ok: false, error: "Request rejected: it does not match the protocol." });
+    expect(JSON.stringify(log.lines)).not.toContain(KEY);
+    expect(log.lines.at(-1)).toMatchObject({ msg: "rejected invalid message", data: { boundary: "renderer→main", channel: "cairn:providers-add" } });
+  });
+
+  it("a core failure reaches the window as plain words, and a reply that breaks its schema is not sent", async () => {
+    const log = memoryLogger();
+    const handlers = createProviderHandlers({ ...backend, test: async () => Promise.reject(new Error("The core is restarting.")), list: async () => [{ id: "a", apiKey: KEY }] as never }, log);
+    expect(await handlers["cairn:providers-test"]?.({ v: 1, accountId: "a" })).toEqual({ v: 1, ok: false, error: "The core is restarting." });
+    const leaked = await handlers["cairn:providers-list"]?.({ v: 1 });
+    expect(JSON.stringify(leaked)).not.toContain(KEY);
+    expect(leaked).toMatchObject({ ok: false });
+  });
+});

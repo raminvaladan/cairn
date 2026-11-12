@@ -1,0 +1,20 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "stop_reason \"refusal\" with stop_details, delivered as a normal 200 (stop-reasons page; stop_details shape from the Messages reference).",
+  "docs": [
+    "https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons",
+    "https://platform.claude.com/docs/en/api/messages"
+  ],
+  "status": 200,
+  "headers": {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache"
+  },
+  "events": [
+    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_01RefusalExample000000000\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-opus-5-5\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":40,\"output_tokens\":1}}}",
+    "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null,\"stop_details\":{\"type\":\"refusal\",\"category\":\"cyber\",\"explanation\":\"This request was declined because it conflicts with Anthropic's Usage Policy.\"}},\"usage\":{\"output_tokens\":1}}",
+    "event: message_stop\ndata: {\"type\":\"message_stop\"}"
+  ]
+}

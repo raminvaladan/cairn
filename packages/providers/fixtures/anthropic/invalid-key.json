@@ -1,0 +1,22 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "401 authentication_error in the documented error body shape.",
+  "docs": [
+    "https://platform.claude.com/docs/en/api/errors"
+  ],
+  "status": 401,
+  "headers": {
+    "content-type": "application/json",
+    "request-id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  },
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "authentication_error",
+      "message": "invalid x-api-key"
+    },
+    "request_id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  }
+}

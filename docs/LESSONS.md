@@ -400,3 +400,106 @@ anything is published.
   spawn(INSTALLED_EXE, ["--inspect=0", `--cairn-data-dir=${dir}`]);
   // Runtime.evaluate in main: win.hide(); win.webContents.executeJavaScript("document.visibilityState")
   ```
+
+## P4.1 — A test server that calls `socket.destroy()` right after `res.write()` sends nothing: the "drop after N events" lost all N
+- kind: not-in-docs
+- rule: If a fake server must cut a stream after N events, await each `res.write(chunk, cb)` callback before `res.socket.destroy()`; an unawaited write is discarded by destroy.
+- applies_to: other: Node `node:http` servers simulating a mid-stream disconnect (Node 22.23, Node 24 in Electron 45)
+- packages: node@22.23.1 (Vitest), Cairn fake provider (`packages/providers/src/fake/server.ts`)
+- assumed: `res.write()` puts the bytes on the wire, so destroying the socket afterwards cuts the stream after what was written.
+- happened: The contract case "mid-stream disconnect" (drop after 4 SSE events) reached the client with no event at all: `expected [] to deeply equal [ { type: 'text', text: 'Hello' } ]`, for both adapters.
+- why: `write()` only queues the chunk in the stream's buffer; `socket.destroy()` drops whatever is still queued instead of flushing it.
+- fix: The fake provider awaits every write's callback (`await new Promise(r => res.write(bytes, r))`) before the next step, so a drop happens after bytes really left.
+- check: Scratch script, 20 runs each, server writes 4 SSE events then `res.socket.destroy()`: plain writes → `0,0,0,…` events received every run; awaited writes → `4,4,4,…` every run. Contract suite then 28/28.
+- evidence: `node drop.mjs plain` → "events received per run: 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0"; `node drop.mjs await` → "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4" (Node 22.23.1, 2026-11-12).
+- snippet:
+```js
+// before: the client receives nothing
+res.write(`data: ${event}\n\n`);
+res.socket.destroy();
+// after: the client receives every event written before the cut
+await new Promise((r) => res.write(`data: ${event}\n\n`, r));
+res.socket.destroy();
+```
+
+## P4.2 — `race(iterator.next(), …)` that rejects early leaves the `next()` promise unhandled: Vitest reports it on every cancel
+- kind: my-mistake
+- rule: If a helper takes a promise and may reject before awaiting it (already failed, already cancelled), attach `promise.catch(() => {})` first; the caller created it and it will reject too.
+- applies_to: vitest@5.1.0 (reports "Unhandled Rejection"), node@>=22
+- packages: vitest@5.1.0, node@22.23.1
+- assumed: Returning `Promise.reject(failure)` when the call had already failed was enough; the argument promise "belonged" to the caller.
+- happened: Every cancel test passed but Vitest printed `Vitest caught 2 unhandled errors during the test run … ProviderError: Stopped.` from `AbortSignal.onAbort`: the stream loop resumed after the abort, called `race(iterator.next(), …)`, the race returned early, and the `next()` promise of the destroyed socket rejected later with no handler.
+- why: Arguments are evaluated before the call, so `iterator.next()` existed (and was doomed) before `race` looked at the failure flag.
+- fix: `race` attaches a no-op `catch` to the promise it was given before returning the early rejection (`packages/providers/src/transport.ts`).
+- check: `npx vitest run packages/providers/src/recovery.net.test.ts` → before: "Tests 20 passed (20) / Errors 2 errors"; after: "Tests 20 passed (20)" and no error block.
+- evidence: Vitest output before and after, 2026-11-12.
+- snippet:
+```ts
+race<T>(promise: Promise<T>): Promise<T> {
+  if (this.failure) {
+    promise.catch(() => {}); // it will reject too: handle it, or it is "unhandled"
+    return Promise.reject(this.failure);
+  }
+  …
+}
+```
+
+## P4.3 — A socket `pause()`d after a proxy handshake stays paused under Node's HTTP client: the response never arrives
+- kind: not-in-docs
+- rule: If an HTTP request over a hand-made tunnel (CONNECT, SOCKS) times out waiting for headers, do not `pause()` the socket after the handshake; hand it over flowing, in the same tick.
+- applies_to: other: node `http.request({ createConnection })` over a tunnelled `net.Socket` (Node 22.23; Electron 45's Node 24)
+- packages: node@22.23.1
+- assumed: Node's HTTP client would resume the socket when it attached its own `data` listener, as adding a `data` listener does for a stream that was never paused.
+- happened: Through the local HTTP CONNECT proxy: tunnel opened (`proxy 2.6 ms`, `connect 3.7 ms`), then `ProviderError: The provider did not start answering within 1.5 s. {"code":"first_byte"}`; the proxy had logged the target, the provider had answered.
+- why: After an explicit `pause()`, `readableFlowing` is `false`, and a new `data` listener does not resume a stream in that state (only one whose `readableFlowing` is `null`).
+- fix: The handshake reader removes its listeners and leaves the socket flowing; TLS (which takes the handle at once) or the HTTP client (on `nextTick`) attaches before any I/O callback, and bytes a proxy sends after its reply are refused as a protocol error.
+- check: Same request through the same proxy after the fix: `proxy 2.6`, `connect 3.3`, `http 8.6`, `status 200 {"object":"list",…}`; network.net.test.ts went from 7 failed / 7 passed to 14 passed.
+- evidence: scratch output before/after, 2026-11-12.
+- snippet:
+```ts
+// before: hangs until the first-byte timeout
+cleanup(); socket.pause(); resolve(status);
+const req = http.request({ createConnection: () => socket, … });
+// after: the HTTP client's data listener reads the response
+cleanup(); resolve(status);
+const req = http.request({ createConnection: () => socket, … });
+```
+
+## P4.4 — `tls.connect({ socket })` over a tunnel checks the certificate against the wrong name unless `host` is passed: ERR_TLS_CERT_ALTNAME_INVALID
+- kind: not-in-docs
+- rule: If TLS over an existing socket (a CONNECT or SOCKS tunnel) fails with ERR_TLS_CERT_ALTNAME_INVALID for a valid certificate, pass the target as `host` to `tls.connect` (and `servername` only for DNS names).
+- applies_to: other: node `tls.connect({ socket })` (Node 22.23; Electron 45's Node 24)
+- packages: node@22.23.1, openssl from Git for Windows (test certificate)
+- assumed: The certificate is checked against the server name in use; for an IP address (no SNI allowed) against that IP.
+- happened: A certificate made for `subjectAltName=IP:127.0.0.1`, trusted through `ca`, failed directly and through both tunnels: `expected 'ERR_TLS_CERT_ALTNAME_INVALID' to be 'ok'`. An untrusted-certificate test beside it passed, which hid that the name check itself was wrong.
+- why: With `socket` given and neither `servername` nor `host`, `checkServerIdentity` is called with Node's default host, not the tunnel's target; SNI must not carry an IP, so for an IP target nothing named it.
+- fix: `tlsConnect({ socket: raw, host, ...(isDnsName ? { servername: host } : {}), ca })` in `packages/providers/src/transport.ts`.
+- check: `npx vitest run packages/providers/src/network.net.test.ts` → before: 3 failed / 15 passed (all trusted-TLS cases); after: 18 passed (HTTPS direct, through HTTP CONNECT, through SOCKS5, plus the untrusted case still failing at the TLS step).
+- evidence: test output before and after, 2026-11-12.
+- snippet:
+```ts
+// before: valid certificate rejected (checked against the default host)
+tls.connect({ socket, ...(isIp ? {} : { servername: host }), ca });
+// after
+tls.connect({ socket, host, ...(isIp ? {} : { servername: host }), ca });
+```
+
+## P4.5 — electron-vite's main build ignores top-level `resolve.conditions`: the packaged core bundled a stale `dist/` of a workspace package
+- kind: not-in-docs
+- rule: If an electron-vite main or preload bundle holds old code of a workspace package, set `ssr: { resolve: { conditions, externalConditions: conditions } }` there too; `resolve.conditions` alone does not reach that build.
+- applies_to: electron-vite@6.0.0, vite@8.3.8
+- packages: electron-vite@6.0.0, vite@8.3.8, pnpm@12.8.1
+- assumed: `resolve: { conditions: ["source", …] }` in the `main` section made every `@cairn/*` import resolve to its TypeScript source (D-P1-04 said so), so the bundle could never hold an outdated `dist/`.
+- happened: The packaged core answered an add-a-key request with a message its own schema rejected: `core produced an invalid message; not sent … outcome.account.models.0.enabled: invalid_type`. Its bundle had the new core code but `@cairn/db`'s P3 code (no `enabled`, no `format`). `pnpm build` had run desktop's `electron-vite build` (out/main/core.js at 21:20:14) in parallel with db's `tsc` (dist written 21:20:17): desktop does not depend on db, so pnpm does not order them.
+- why: Main and preload build as Vite's SSR environment, where module resolution reads `ssr.resolve.conditions`; the top-level option applies to the client build. Without it, the package's `default` export (`dist/`) was used. Earlier phases passed only because their `dist/` happened to be current.
+- fix: `ssr: { resolve: { conditions, externalConditions: conditions } }` in the `main` and `preload` sections of `apps/desktop/electron.vite.config.ts`.
+- check: A marker line planted in `packages/db/dist/repositories.js`, then `electron-vite build`: before the fix `grep -c resolved-from-dist out/main/core.js` → 1; after → 0, and the bundle has the source's `r["enabled"]` → 1.
+- evidence: file times and the core log above (2026-11-12); marker test before/after.
+- snippet:
+```ts
+main: {
+  resolve: { conditions },                                        // not enough for main/preload
+  ssr: { resolve: { conditions, externalConditions: conditions } }, // workspace packages from source
+  build: { externalizeDeps: false, … },
+},
+```

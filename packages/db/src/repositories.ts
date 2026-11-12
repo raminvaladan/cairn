@@ -230,6 +230,8 @@ const mapSession = (r: Row): Session => ({
 export interface ProviderAccount {
   id: string;
   provider: string;
+  /** The wire format the account speaks (`openai` or `anthropic`). */
+  format: string;
   label: string;
   baseUrl: string | null;
   secretRef: string | null;
@@ -243,6 +245,8 @@ export interface Model {
   modelKey: string;
   displayName: string;
   passport: unknown;
+  /** Ticked by the person to be offered in the picker (brief §4.3). */
+  enabled: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -252,6 +256,7 @@ class ProvidersRepo {
 
   createAccount(input: {
     provider: string;
+    format?: string;
     label: string;
     baseUrl?: string | null;
     secretRef?: string | null;
@@ -263,6 +268,7 @@ class ProvidersRepo {
     const row: ProviderAccount = {
       id,
       provider: input.provider,
+      format: input.format ?? "openai",
       label: input.label,
       baseUrl: input.baseUrl ?? null,
       secretRef: input.secretRef ?? null,
@@ -270,9 +276,10 @@ class ProvidersRepo {
       updatedAt: now,
     };
     this.c.write(
-      "INSERT INTO provider_accounts (id, provider, label, base_url, secret_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO provider_accounts (id, provider, format, label, base_url, secret_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       row.id,
       row.provider,
+      row.format,
       row.label,
       row.baseUrl,
       row.secretRef,
@@ -296,21 +303,51 @@ class ProvidersRepo {
     modelKey: string;
     displayName: string;
     passport: unknown;
+    enabled?: boolean;
   }): Model {
     // The passport is public metadata (brief §4.2); the shared write guard refuses a secret-shaped value in it.
     const id = this.c.ulid();
     const now = this.c.now();
+    const enabled = input.enabled ?? true;
     this.c.write(
-      "INSERT INTO models (id, provider_account_id, model_key, display_name, passport, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO models (id, provider_account_id, model_key, display_name, passport, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       input.providerAccountId,
       input.modelKey,
       input.displayName,
       JSON.stringify(input.passport),
+      bit(enabled),
       now,
       now,
     );
-    return { id, ...input, createdAt: now, updatedAt: now };
+    return { id, providerAccountId: input.providerAccountId, modelKey: input.modelKey, displayName: input.displayName, passport: input.passport, enabled, createdAt: now, updatedAt: now };
+  }
+
+  /** Ticks exactly `modelKeys` of an account (the rest are kept, unticked). */
+  setEnabledModels(providerAccountId: string, modelKeys: readonly string[]): void {
+    const now = this.c.now();
+    this.c.db.transaction(() => {
+      this.c.write("UPDATE models SET enabled = 0, updated_at = ? WHERE provider_account_id = ?", now, providerAccountId);
+      for (const key of modelKeys) {
+        this.c.write("UPDATE models SET enabled = 1, updated_at = ? WHERE provider_account_id = ? AND model_key = ?", now, providerAccountId, key);
+      }
+    });
+  }
+
+  /** Replaces a model's passport (after the capability probe). */
+  updatePassport(providerAccountId: string, modelKey: string, passport: unknown): void {
+    this.c.write(
+      "UPDATE models SET passport = ?, updated_at = ? WHERE provider_account_id = ? AND model_key = ?",
+      JSON.stringify(passport),
+      this.c.now(),
+      providerAccountId,
+      modelKey,
+    );
+  }
+
+  /** Removes an account and (by the foreign key) its models. The caller deletes its stored key. */
+  deleteAccount(id: string): void {
+    this.c.write("DELETE FROM provider_accounts WHERE id = ?", id);
   }
 
   models(providerAccountId: string): Model[] {
@@ -323,6 +360,7 @@ class ProvidersRepo {
 const mapAccount = (r: Row): ProviderAccount => ({
   id: str(r["id"]),
   provider: str(r["provider"]),
+  format: str(r["format"]),
   label: str(r["label"]),
   baseUrl: nstr(r["base_url"]),
   secretRef: nstr(r["secret_ref"]),
@@ -336,6 +374,7 @@ const mapModel = (r: Row): Model => ({
   modelKey: str(r["model_key"]),
   displayName: str(r["display_name"]),
   passport: JSON.parse(str(r["passport"])) as unknown,
+  enabled: num(r["enabled"]) === 1,
   createdAt: str(r["created_at"]),
   updatedAt: str(r["updated_at"]),
 });
@@ -396,6 +435,56 @@ class UsageRepo {
     );
     return { cost: num(r?.["cost"]), tokensIn: num(r?.["ti"]), tokensOut: num(r?.["to2"]), tokensCached: num(r?.["tc"]) };
   }
+
+  /**
+   * Totals per model (brief §4.4: "this session, this month, by model"), optionally for one session and for a time
+   * window `[since, until)` of ISO timestamps. `estimated` counts the rows whose tokens were estimated.
+   */
+  totalsByModel(filter: { sessionId?: string; since?: string; until?: string } = {}): UsageTotals[] {
+    const where: string[] = [];
+    const params: string[] = [];
+    if (filter.sessionId !== undefined) {
+      where.push("session_id = ?");
+      params.push(filter.sessionId);
+    }
+    if (filter.since !== undefined) {
+      where.push("created_at >= ?");
+      params.push(filter.since);
+    }
+    if (filter.until !== undefined) {
+      where.push("created_at < ?");
+      params.push(filter.until);
+    }
+    return this.c.db
+      .all<Row>(
+        `SELECT model_id, currency, COUNT(*) AS n, SUM(cost) AS cost, SUM(tokens_in) AS ti, SUM(tokens_out) AS to2,
+                SUM(tokens_cached) AS tc, SUM(estimated) AS est
+         FROM usage ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         GROUP BY model_id, currency ORDER BY model_id ASC`,
+        ...params,
+      )
+      .map((r) => ({
+        modelId: str(r["model_id"]),
+        currency: str(r["currency"]),
+        requests: num(r["n"]),
+        cost: num(r["cost"]),
+        tokensIn: num(r["ti"]),
+        tokensOut: num(r["to2"]),
+        tokensCached: num(r["tc"]),
+        estimatedRequests: num(r["est"]),
+      }));
+  }
+}
+
+export interface UsageTotals {
+  modelId: string;
+  currency: string;
+  requests: number;
+  cost: number;
+  tokensIn: number;
+  tokensOut: number;
+  tokensCached: number;
+  estimatedRequests: number;
 }
 
 const mapUsage = (r: Row): UsageRecord => ({

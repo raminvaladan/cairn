@@ -15,6 +15,7 @@ export {
   type ProviderAccount,
   type Model,
   type UsageRecord,
+  type UsageTotals,
   type PermissionRule,
   type LessonApplied,
   type Rating,

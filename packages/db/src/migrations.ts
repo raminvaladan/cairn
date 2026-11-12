@@ -242,5 +242,22 @@ const appendOnlyEvents: Migration = {
   },
 };
 
+/**
+ * Migration 4 (P4): what adding a key needs. An account records its wire format (a custom provider speaks either);
+ * discovered models are all stored, and `enabled` says which ones the person ticked (brief §4.3). Usage gets an index
+ * by time, for "this month, by model" (brief §4.4). Additive: existing rows keep working with the defaults.
+ */
+const providerAccountsP4: Migration = {
+  version: 4,
+  name: "provider format, enabled models, usage by time",
+  up(db) {
+    db.exec(`
+      ALTER TABLE provider_accounts ADD COLUMN format TEXT NOT NULL DEFAULT 'openai';
+      ALTER TABLE models ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+      CREATE INDEX idx_usage_created ON usage(created_at);
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4];

@@ -1,0 +1,22 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "NOT in today's docs: the code context_length_exceeded is the de-facto convention of OpenAI-compatible servers. Unproved until a real key is used.",
+  "docs": [
+    "https://developers.openai.com/api/docs/guides/error-codes"
+  ],
+  "status": 400,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req_abc123"
+  },
+  "body": {
+    "error": {
+      "message": "This model's maximum context length is 1050000 tokens. However, your messages resulted in 1100000 tokens.",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": "context_length_exceeded"
+    }
+  }
+}

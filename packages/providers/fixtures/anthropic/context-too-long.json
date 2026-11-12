@@ -1,0 +1,23 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "The docs give only the phrase \"prompt is too long\" with 400 invalid_request_error.",
+  "docs": [
+    "https://platform.claude.com/docs/en/build-with-claude/context-windows",
+    "https://platform.claude.com/docs/en/api/errors"
+  ],
+  "status": 400,
+  "headers": {
+    "content-type": "application/json",
+    "request-id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  },
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "invalid_request_error",
+      "message": "prompt is too long: 1050000 tokens > 1000000 maximum"
+    },
+    "request_id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  }
+}

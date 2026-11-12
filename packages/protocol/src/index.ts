@@ -9,6 +9,9 @@ import { z } from "zod";
 
 // The session event catalogue (brief §3.4), built in P3 and written mostly in P5.
 export * from "./events.js";
+// The internal model format, the model passport, network settings and the catalog (P4).
+export * from "./model.js";
+import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings } from "./model.js";
 
 /** Bumped on any incompatible change. A peer that sees another number refuses the message. */
 export const PROTOCOL_VERSION = 1 as const;
@@ -39,28 +42,46 @@ export const CoreProbeSqlite = z.strictObject({ v, kind: z.literal("diag.sqlite"
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
- * Secure-storage round-trip (P3, brief §3.5/§4.3). Main holds the master key (protected at rest by Electron
- * `safeStorage`) and hands it to the core as `keyHex`; the core encrypts the value with it and stores only ciphertext
- * in the `secrets` table (`@cairn/db`). Diagnostic and **not reachable from the renderer**; the renderer never sees a
- * key. `keyHex` and `value` are secret-bearing — no handler logs them.
+ * The master key of secure storage (P4, D-P4-07). Main protects a 32-byte key with Electron `safeStorage` and gives it
+ * to each core process **once**, right after the core's hello; the core keeps it in memory and builds the encryptor
+ * of the `secrets` table from it. No later message carries it. Never logged.
  */
-export const CoreSecretSet = z.strictObject({
-  v,
-  kind: z.literal("diag.secret.set"),
-  id,
-  dir: z.string().min(1).max(1024),
-  keyHex: hex64,
-  name: z.string().min(1).max(256),
-  value: z.string().max(100_000),
+export const CoreUnlock = z.strictObject({ v, kind: z.literal("secure.unlock"), id, keyHex: hex64 });
+
+const dir = z.string().min(1).max(1024);
+const accountId = z.string().min(1).max(64);
+
+/**
+ * What the person submits to add a key (brief §4.3). `apiKey` crosses renderer → main → core exactly once, in this
+ * message, and is never sent back: the core stores it encrypted and only ever puts it in a request to that provider.
+ */
+export const AddAccountInput = z.strictObject({
+  /** A catalog provider id (`openai`, `anthropic`) or `custom`. */
+  provider: z.string().regex(/^[a-z0-9-]{1,64}$/),
+  format: ApiFormat,
+  label: z.string().min(1).max(100),
+  /** The provider's base address including its version path; empty means the catalog's default. */
+  baseUrl: z.string().max(500),
+  apiKey: z.string().min(1).max(4096),
 });
-export const CoreSecretGet = z.strictObject({
+export type AddAccountInput = z.infer<typeof AddAccountInput>;
+
+export const CoreProvidersList = z.strictObject({ v, kind: z.literal("providers.list"), id, dir });
+export const CoreProvidersAdd = z.strictObject({ v, kind: z.literal("providers.add"), id, dir, input: AddAccountInput });
+export const CoreProvidersTest = z.strictObject({ v, kind: z.literal("providers.test"), id, dir, accountId });
+export const CoreProvidersSetModels = z.strictObject({
   v,
-  kind: z.literal("diag.secret.get"),
+  kind: z.literal("providers.models.set"),
   id,
-  dir: z.string().min(1).max(1024),
-  keyHex: hex64,
-  name: z.string().min(1).max(256),
+  dir,
+  accountId,
+  modelKeys: z.array(z.string().min(1).max(200)).max(1000),
 });
+export const CoreProvidersRemove = z.strictObject({ v, kind: z.literal("providers.remove"), id, dir, accountId });
+export const CoreNetworkGet = z.strictObject({ v, kind: z.literal("settings.network.get"), id, dir });
+export const CoreNetworkSet = z.strictObject({ v, kind: z.literal("settings.network.set"), id, dir, settings: NetworkSettings });
+/** Main's answer to the core's {@link CoreProxyResolve}: Chromium's proxy rules for that URL (`"PROXY h:p; DIRECT"`). */
+export const CoreProxyResolved = z.strictObject({ v, kind: z.literal("net.proxy.resolved"), replyTo: id, rules: z.string().max(2000) });
 
 /**
  * The interface theme the person chose (P2b): follow Windows, or always light, or always dark. Stored by the core in
@@ -80,7 +101,21 @@ export const CoreThemeSet = z.strictObject({
   theme: ThemeChoice,
 });
 
-export const MainToCore = z.discriminatedUnion("kind", [CorePing, CoreProbeSqlite, CoreSecretSet, CoreSecretGet, CoreThemeGet, CoreThemeSet]);
+export const MainToCore = z.discriminatedUnion("kind", [
+  CorePing,
+  CoreProbeSqlite,
+  CoreUnlock,
+  CoreThemeGet,
+  CoreThemeSet,
+  CoreProvidersList,
+  CoreProvidersAdd,
+  CoreProvidersTest,
+  CoreProvidersSetModels,
+  CoreProvidersRemove,
+  CoreNetworkGet,
+  CoreNetworkSet,
+  CoreProxyResolved,
+]);
 export type MainToCore = z.infer<typeof MainToCore>;
 
 // ─── core → main ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -111,14 +146,46 @@ export const CoreProbeSqliteResult = z.strictObject({
   replyTo: id,
   result: SqliteProbeResult,
 });
-/** Reply to a secure-storage round-trip. `value` (when present) is the decrypted secret; no handler logs it. */
-export const CoreSecretResult = z.strictObject({
-  v,
-  kind: z.literal("diag.secret.result"),
-  replyTo: id,
-  found: z.boolean(),
-  value: z.string().max(100_000).optional(),
+/** A request done, with nothing to return. */
+export const CoreOk = z.strictObject({ v, kind: z.literal("ok"), replyTo: id });
+
+/** A model as the renderer may see it: public passport facts, never a key. */
+export const ModelView = z.strictObject({
+  modelKey: z.string().max(200),
+  displayName: z.string().max(200),
+  tier: ModelPassport.shape.tier,
+  contextWindow: z.number().int().positive(),
+  prices: ModelPrices.nullable(),
+  inCatalog: z.boolean(),
+  example: z.boolean(),
+  enabled: z.boolean(),
 });
+export type ModelView = z.infer<typeof ModelView>;
+
+/** A provider account as the renderer may see it: whether a key is stored, never the key. */
+export const AccountView = z.strictObject({
+  id: accountId,
+  provider: z.string().max(64),
+  format: ApiFormat,
+  label: z.string().max(100),
+  baseUrl: z.string().max(500),
+  hasKey: z.boolean(),
+  models: z.array(ModelView),
+});
+export type AccountView = z.infer<typeof AccountView>;
+
+export const AddAccountOutcome = z.discriminatedUnion("ok", [
+  z.strictObject({ ok: z.literal(true), account: AccountView, recommendation: z.string().max(300), report: ConnectionReport }),
+  z.strictObject({ ok: z.literal(false), report: ConnectionReport }),
+]);
+export type AddAccountOutcome = z.infer<typeof AddAccountOutcome>;
+
+export const CoreProvidersListResult = z.strictObject({ v, kind: z.literal("providers.list.result"), replyTo: id, accounts: z.array(AccountView) });
+export const CoreProvidersAddResult = z.strictObject({ v, kind: z.literal("providers.add.result"), replyTo: id, outcome: AddAccountOutcome });
+export const CoreProvidersTestResult = z.strictObject({ v, kind: z.literal("providers.test.result"), replyTo: id, report: ConnectionReport });
+export const CoreNetworkResult = z.strictObject({ v, kind: z.literal("settings.network.result"), replyTo: id, settings: NetworkSettings });
+/** The core asks main for the system proxy of a URL (only main can ask Chromium, which reads Windows' settings and PAC). */
+export const CoreProxyResolve = z.strictObject({ v, kind: z.literal("net.proxy.resolve"), id, url: z.string().max(2000) });
 
 /** Reply to a theme read or write: the choice now stored. */
 export const CoreThemeResult = z.strictObject({ v, kind: z.literal("settings.theme.result"), replyTo: id, theme: ThemeChoice });
@@ -136,8 +203,13 @@ export const CoreToMain = z.discriminatedUnion("kind", [
   CoreHello,
   CorePong,
   CoreProbeSqliteResult,
-  CoreSecretResult,
   CoreThemeResult,
+  CoreOk,
+  CoreProvidersListResult,
+  CoreProvidersAddResult,
+  CoreProvidersTestResult,
+  CoreNetworkResult,
+  CoreProxyResolve,
   CoreError,
 ]);
 export type CoreToMain = z.infer<typeof CoreToMain>;
@@ -155,6 +227,13 @@ export const Channel = {
   themeChanged: "cairn:theme-changed",
   /** Renderer → main: a modal scrim is shown or hidden, so main dims or restores the caption buttons' backdrop. */
   setScrim: "cairn:set-scrim",
+  providersList: "cairn:providers-list",
+  providersAdd: "cairn:providers-add",
+  providersTest: "cairn:providers-test",
+  providersSetModels: "cairn:providers-set-models",
+  providersRemove: "cairn:providers-remove",
+  networkGet: "cairn:network-get",
+  networkSet: "cairn:network-set",
   /** Preload → main only: the preload rejected a message and main writes it to the log. */
   reportRejection: "cairn:report-rejection",
 } as const;
@@ -208,6 +287,30 @@ export type ThemeRequest = z.infer<typeof ThemeRequest>;
 export const ScrimRequest = z.strictObject({ v, shown: z.boolean() });
 export type ScrimRequest = z.infer<typeof ScrimRequest>;
 
+/** A request with nothing in it but the protocol version. */
+export const EmptyRequest = z.strictObject({ v });
+/** A schema as the boundaries use it, so a package without its own Zod (desktop) can name one. */
+export type Parser<T> = { safeParse(value: unknown): z.ZodSafeParseResult<T> };
+
+/** Renderer requests about providers (brief §4.3). Only `add` carries a key, once. */
+export const ProvidersAddRequest = z.strictObject({ v, input: AddAccountInput });
+export const ProvidersAccountRequest = z.strictObject({ v, accountId });
+export const ProvidersSetModelsRequest = z.strictObject({ v, accountId, modelKeys: z.array(z.string().min(1).max(200)).max(1000) });
+export const NetworkSetRequest = z.strictObject({ v, settings: NetworkSettings });
+
+/** What main answers a provider request with: the result, or plain words when the core could not do it. */
+const failed = z.strictObject({ v, ok: z.literal(false), error: z.string().max(500) });
+export const ProvidersListReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), accounts: z.array(AccountView) }), failed]);
+export const ProvidersAddReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), outcome: AddAccountOutcome }), failed]);
+export const ProvidersTestReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), report: ConnectionReport }), failed]);
+export const DoneReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true) }), failed]);
+export const NetworkReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), settings: NetworkSettings }), failed]);
+export type ProvidersListReply = z.infer<typeof ProvidersListReply>;
+export type ProvidersAddReply = z.infer<typeof ProvidersAddReply>;
+export type ProvidersTestReply = z.infer<typeof ProvidersTestReply>;
+export type DoneReply = z.infer<typeof DoneReply>;
+export type NetworkReply = z.infer<typeof NetworkReply>;
+
 /** The typed surface the preload exposes as `window.cairn`. Nothing else crosses into the renderer. */
 export interface CairnBridge {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -221,6 +324,19 @@ export interface CairnBridge {
   onTheme(listener: (state: ThemeState) => void): () => void;
   /** Tells main a modal scrim is shown or hidden (fire and forget). */
   setScrim(shown: boolean): void;
+  /** Provider accounts (brief §4.3). The key goes in `add` once and never comes back. */
+  providers: {
+    list(): Promise<ProvidersListReply>;
+    add(input: AddAccountInput): Promise<ProvidersAddReply>;
+    test(accountId: string): Promise<ProvidersTestReply>;
+    setModels(accountId: string, modelKeys: string[]): Promise<DoneReply>;
+    remove(accountId: string): Promise<DoneReply>;
+  };
+  /** Network settings (brief §7.2). */
+  network: {
+    get(): Promise<NetworkReply>;
+    set(settings: NetworkSettings): Promise<NetworkReply>;
+  };
 }
 
 /** A Zod issue list reduced to what may go in a log: paths and codes, never the values (they may hold secrets). */

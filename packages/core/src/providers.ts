@@ -1,0 +1,247 @@
+/**
+ * The core's provider service (brief §4): provider accounts and their keys, network settings, the connection test,
+ * adding a key with model discovery and the capability probe, and model calls with cost accounting.
+ *
+ * Where a key is: encrypted in the `secrets` table (D-P3-10), decrypted in memory only to build a request's header,
+ * and sent only to that account's own base address (brief §4.3). It is never logged (the logger also redacts by
+ * shape), never written to a domain table (the write guard refuses it), never put in a reply to main, and never in
+ * an event. The renderer can ask whether a key exists and which models it unlocked — not what it is.
+ */
+import { randomUUID } from "node:crypto";
+import type { Logger } from "@cairn/logging";
+import {
+  ModelPassport as ModelPassportSchema,
+  NetworkSettings,
+  type AccountView,
+  type AddAccountInput,
+  type AddAccountOutcome,
+  type ChatRequest,
+  type ConnectionReport,
+  type ModelPassport,
+  type ModelView,
+} from "@cairn/protocol";
+import { SettingsService, type Model, type OpenedDatabase, type ProviderAccount, type SecretStore } from "@cairn/db";
+import {
+  DEFAULT_NETWORK,
+  adapterFor,
+  costOf,
+  discoverModels,
+  probeCapabilities,
+  resolveRoute,
+  runChat,
+  testConnection,
+  type AttemptRecord,
+  type Catalog,
+  type Endpoint,
+  type StreamEvent,
+  type SystemProxyResolver,
+} from "@cairn/providers";
+
+export const NETWORK_KEY = "network.settings";
+/** Marks a usage row whose model has no known price: its cost is unknown, not zero (brief §4.4). */
+export const UNPRICED = "unpriced";
+
+export interface ProviderServiceOptions {
+  opened: OpenedDatabase;
+  /** The secret store, or a throw when secure storage is locked (no master key yet). */
+  secrets: () => SecretStore;
+  catalog: Catalog;
+  systemProxy: SystemProxyResolver;
+  log: Logger;
+}
+
+/** The name a key is stored under: random, so it says nothing, and recorded on the account as `secret_ref`. */
+const newSecretName = (): string => `provider.${randomUUID()}.apiKey`;
+const secretName = (account: ProviderAccount): string => account.secretRef ?? "";
+
+export class ProviderService {
+  constructor(private readonly o: ProviderServiceOptions) {}
+
+  private get repos() {
+    return this.o.opened.repos;
+  }
+
+  network(): NetworkSettings {
+    const stored = NetworkSettings.safeParse(new SettingsService(this.o.opened.db).get(NETWORK_KEY));
+    return stored.success ? stored.data : DEFAULT_NETWORK;
+  }
+
+  setNetwork(settings: NetworkSettings): NetworkSettings {
+    new SettingsService(this.o.opened.db).set(NETWORK_KEY, settings);
+    this.o.log.info("network settings stored", { proxy: settings.proxy.mode, timeouts: settings.timeouts, maxAttempts: settings.maxAttempts });
+    return this.network();
+  }
+
+  list(): AccountView[] {
+    let secrets: SecretStore | undefined;
+    try {
+      secrets = this.o.secrets();
+    } catch {
+      secrets = undefined;
+    }
+    return this.repos.providers.accounts().map((a) => this.view(a, a.secretRef !== null && (secrets?.has(secretName(a)) ?? false)));
+  }
+
+  private view(account: ProviderAccount, hasKey: boolean): AccountView {
+    return {
+      id: account.id,
+      provider: account.provider,
+      format: account.format === "anthropic" ? "anthropic" : "openai",
+      label: account.label,
+      baseUrl: account.baseUrl ?? "",
+      hasKey,
+      models: this.repos.providers.models(account.id).map(modelView),
+    };
+  }
+
+  /** Validates the key, discovers its models and, only when it works, stores the account and the key. */
+  async add(input: AddAccountInput, signal?: AbortSignal): Promise<AddAccountOutcome> {
+    const baseUrl = (input.baseUrl.trim() || this.o.catalog.provider(input.provider)?.defaultBaseUrl || "").replace(/\/+$/, "");
+    if (!/^https?:\/\/[^\s/]+/i.test(baseUrl)) {
+      return { ok: false, report: { ok: false, summary: "Enter the provider's base address, starting with https://.", steps: [] } };
+    }
+    const settings = this.network();
+    const adapter = adapterFor(input.format);
+    const endpoint: Endpoint = { baseUrl, apiKey: input.apiKey };
+    const route = await resolveRoute(baseUrl, settings.proxy, this.o.systemProxy);
+    const host = new URL(baseUrl).host;
+    const discovery = await discoverModels({ adapter, endpoint, route, timeouts: settings.timeouts, catalog: this.o.catalog, provider: input.provider, ...(signal ? { signal } : {}) });
+    if (!discovery.report.ok) {
+      this.o.log.warn("provider key not added: the test failed", { provider: input.provider, host, kind: discovery.report.failure?.kind, code: discovery.report.failure?.code });
+      return { ok: false, report: discovery.report };
+    }
+    const ref = newSecretName();
+    this.o.secrets().set(ref, input.apiKey);
+    const account = this.repos.providers.createAccount({ provider: input.provider, format: input.format, label: input.label, baseUrl, secretRef: ref });
+    for (const m of discovery.models) {
+      this.repos.providers.addModel({ providerAccountId: account.id, modelKey: m.passport.modelKey, displayName: m.passport.displayName, passport: m.passport, enabled: false });
+    }
+    this.o.log.info("provider account added", { accountId: account.id, provider: input.provider, format: input.format, host, models: discovery.models.length });
+    return { ok: true, account: this.view(account, true), recommendation: discovery.recommendation, report: discovery.report };
+  }
+
+  /** The stored key and base address of an account, for one request. */
+  private endpoint(accountId: string): { account: ProviderAccount; endpoint: Endpoint } {
+    const account = this.repos.providers.getAccount(accountId);
+    if (!account) throw new Error("No such provider account.");
+    const apiKey = account.secretRef ? this.o.secrets().get(secretName(account)) : undefined;
+    if (apiKey === undefined) throw new Error("This account has no stored key.");
+    return { account, endpoint: { baseUrl: account.baseUrl ?? "", apiKey } };
+  }
+
+  async test(accountId: string, signal?: AbortSignal): Promise<ConnectionReport> {
+    const { account, endpoint } = this.endpoint(accountId);
+    const settings = this.network();
+    const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
+    const report = await testConnection({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
+    this.o.log.info("connection test", { accountId, ok: report.ok, route: route.kind, kind: report.failure?.kind, code: report.failure?.code, steps: report.steps.map((s) => `${s.step}:${s.ok ? "ok" : "fail"}:${s.ms}`) });
+    return report;
+  }
+
+  setModels(accountId: string, modelKeys: readonly string[]): void {
+    this.repos.providers.setEnabledModels(accountId, modelKeys);
+    this.o.log.info("models ticked", { accountId, count: modelKeys.length });
+  }
+
+  remove(accountId: string): void {
+    const account = this.repos.providers.getAccount(accountId);
+    try {
+      if (account?.secretRef) this.o.secrets().delete(account.secretRef);
+    } catch {
+      // Locked storage: the row goes anyway; the orphaned ciphertext is useless without the account.
+    }
+    this.repos.providers.deleteAccount(accountId);
+    this.o.log.info("provider account removed", { accountId });
+  }
+
+  private model(accountId: string, modelKey: string): Model & { passport: ModelPassport } {
+    const row = this.repos.providers.models(accountId).find((m) => m.modelKey === modelKey);
+    if (!row) throw new Error("No such model on this account.");
+    return { ...row, passport: ModelPassportSchema.parse(row.passport) };
+  }
+
+  /** Runs the capability probe on a model the catalog does not know, and stores what it found. */
+  async probe(accountId: string, modelKey: string, signal?: AbortSignal): Promise<{ passport: ModelPassport; finding: string }> {
+    const { account, endpoint } = this.endpoint(accountId);
+    const { passport } = this.model(accountId, modelKey);
+    const settings = this.network();
+    const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
+    const outcome = await probeCapabilities({
+      adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"),
+      endpoint,
+      passport,
+      route,
+      timeouts: settings.timeouts,
+      retry: { maxAttempts: 2, baseDelayMs: 500, maxDelayMs: 2_000, maxRetryAfterMs: 10_000 },
+      ...(signal ? { signal } : {}),
+    });
+    this.repos.providers.updatePassport(accountId, modelKey, outcome.passport);
+    this.o.log.info("capability probe", { accountId, modelKey, tools: outcome.passport.tools.supported, finding: outcome.finding });
+    return outcome;
+  }
+
+  /**
+   * One model call (P5 drives it): streams events, and records each attempt's usage and cost — in the usage table and,
+   * for a session, as a `usage.recorded` event (brief §4.4). The model id recorded is the `models` row id.
+   */
+  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean }): AsyncGenerator<StreamEvent> {
+    const { account, endpoint } = this.endpoint(opts.accountId);
+    const model = this.model(opts.accountId, opts.modelKey);
+    const settings = this.network();
+    const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
+    const events = runChat({
+      adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"),
+      endpoint,
+      passport: model.passport,
+      request: { ...opts.request, model: opts.modelKey },
+      route,
+      timeouts: settings.timeouts,
+      retry: { maxAttempts: settings.maxAttempts, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 },
+      ...(opts.stream !== undefined ? { stream: opts.stream } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    for await (const event of events) {
+      if (event.type === "done" || event.type === "failed") {
+        const attempts = event.type === "done" ? event.result.attempts : event.attempts;
+        for (const a of attempts) if (a.usage) this.recordUsage(opts.sessionId, a.requestId, model, a.usage);
+      }
+      yield event;
+    }
+  }
+
+  recordUsage(sessionId: string | undefined, requestId: string | undefined, model: { id: string; passport: ModelPassport }, usage: NonNullable<AttemptRecord["usage"]>): void {
+    const cost = costOf(usage, model.passport.prices);
+    const row = {
+      sessionId: sessionId ?? null,
+      requestId: (requestId ?? `local-${Date.now().toString(36)}`).slice(0, 128),
+      modelId: model.id,
+      tokensIn: usage.inputTokens,
+      tokensOut: usage.outputTokens,
+      tokensCached: usage.cachedInputTokens,
+      cost: cost?.amount ?? 0,
+      currency: cost ? cost.currency : UNPRICED,
+      estimated: usage.estimated,
+    };
+    this.repos.usage.record(row);
+    if (sessionId) {
+      this.o.opened.events.append(sessionId, {
+        type: "usage.recorded",
+        payload: { requestId: row.requestId, modelId: row.modelId, tokensIn: row.tokensIn, tokensOut: row.tokensOut, tokensCached: row.tokensCached, cost: row.cost, currency: row.currency, estimated: row.estimated },
+      });
+    }
+  }
+}
+
+function modelView(m: Model): ModelView {
+  const p = ModelPassportSchema.safeParse(m.passport);
+  return {
+    modelKey: m.modelKey,
+    displayName: m.displayName,
+    tier: p.success ? p.data.tier : "unknown",
+    contextWindow: p.success ? p.data.contextWindow : 1,
+    prices: p.success ? p.data.prices : null,
+    inCatalog: p.success ? p.data.source === "catalog" : false,
+    example: p.success ? p.data.example === true : false,
+    enabled: m.enabled,
+  };
+}

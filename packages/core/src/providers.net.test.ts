@@ -1,0 +1,118 @@
+/**
+ * The core's provider service with a real database and the fake provider (7313): adding a key stores it encrypted and
+ * the account without it; every request records tokens and cost in the usage table and as an event; totals per
+ * session and per model are queryable; an estimate is labelled; an unknown price is not zero.
+ */
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createLogger } from "@cairn/logging";
+import { PROTOCOL_VERSION, type CoreToMain } from "@cairn/protocol";
+import { FakeProvider } from "@cairn/providers/fake";
+import { createCoreServer } from "./server.js";
+import { UNPRICED } from "./providers.js";
+
+const KEY = "PLACEHOLDER.core.key.not.real";
+const fake = new FakeProvider({ script: {} });
+let dir = "";
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "cairn-core-providers-"));
+  await fake.start(7313);
+});
+const open: { close(): void }[] = [];
+afterAll(async () => {
+  await fake.stop();
+  for (const s of open) s.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function core(withKey = true) {
+  const sent: CoreToMain[] = [];
+  const server = createCoreServer({ runtime: "node", send: (m) => sent.push(m), log: createLogger({ name: "core", src: "core", echo: () => {} }), systemProxy: async () => ({ kind: "direct" }) });
+  open.push(server);
+  const ready = withKey ? server.handle({ v: PROTOCOL_VERSION, kind: "secure.unlock", id: "u1", keyHex: randomBytes(32).toString("hex") }) : Promise.resolve();
+  return { server, sent, ready };
+}
+
+describe("provider service", () => {
+  it("refuses to store a key before secure storage is unlocked, in plain words", async () => {
+    fake.load({ acceptKeys: [KEY], models: [{ id: "m1" }] });
+    const { server, sent } = core(false);
+    await server.handle({ v: 1, kind: "providers.add", id: "a1", dir, input: { provider: "custom", format: "openai", label: "Local", baseUrl: fake.baseUrl, apiKey: KEY } });
+    expect(sent.at(-1)).toMatchObject({ kind: "error", replyTo: "a1", message: expect.stringMatching(/Secure storage is not available/) });
+    server.close();
+  });
+
+  it("adds a key, ticks models, records usage and cost per request, and sums them per session and model", async () => {
+    fake.load({
+      acceptKeys: [KEY],
+      models: [{ id: "claude-haiku-5-5" }, { id: "local-small" }],
+      turns: [
+        { reply: { kind: "text", text: "Answer one." } },
+        // A drop then a restart: two attempts, both with usage (the cut one estimated).
+        { reply: { kind: "text", text: "Answer two is longer than one." }, delivery: { dropAfterEvents: 5 } },
+        { reply: { kind: "text", text: "Answer two is longer than one." } },
+      ],
+    });
+    const { server, sent, ready } = core();
+    await ready;
+    await server.handle({ v: 1, kind: "providers.add", id: "a2", dir, input: { provider: "anthropic", format: "anthropic", label: "Mine", baseUrl: fake.baseUrl, apiKey: KEY } });
+    const added = sent.at(-1);
+    expect(added?.kind).toBe("providers.add.result");
+    if (added?.kind !== "providers.add.result" || !added.outcome.ok) throw new Error("not added");
+    const account = added.outcome.account;
+    expect(account).toMatchObject({ hasKey: true, format: "anthropic" });
+    expect(account.models.map((m) => [m.modelKey, m.inCatalog, m.enabled])).toEqual([
+      ["claude-haiku-5-5", true, false],
+      ["local-small", false, false],
+    ]);
+    await server.handle({ v: 1, kind: "providers.models.set", id: "s1", dir, accountId: account.id, modelKeys: ["claude-haiku-5-5", "local-small"] });
+
+    const service = server.providers(dir);
+    const { repos } = (service as unknown as { o: { opened: import("@cairn/db").OpenedDatabase } }).o.opened;
+    const session = repos.sessions.create({ title: "t", mode: "manual", modelId: "claude-haiku-5-5" });
+    const request = { system: [{ text: "Be brief.", layer: "stable" as const }], tools: [], messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "Hi" }] }], maxOutputTokens: 64 };
+    for (let i = 0; i < 2; i++) {
+      for await (const e of service.chat({ accountId: account.id, modelKey: "claude-haiku-5-5", request, sessionId: session.id })) void e;
+    }
+    // An unknown model: its cost is unknown, never zero dollars.
+    fake.load({ acceptKeys: [KEY], turns: [{ reply: { kind: "text", text: "From the local model." } }] });
+    for await (const e of service.chat({ accountId: account.id, modelKey: "local-small", request, sessionId: session.id })) void e;
+
+    const rows = repos.usage.bySession(session.id);
+    expect(rows).toHaveLength(4); // one, the cut attempt, the retry, the local model
+    expect(rows.map((r) => r.estimated)).toEqual([false, true, false, false]);
+    expect(rows.slice(0, 3).every((r) => r.currency === "USD" && r.cost > 0)).toBe(true);
+    expect(rows[3]).toMatchObject({ currency: UNPRICED, cost: 0 });
+    const events = (service as unknown as { o: { opened: import("@cairn/db").OpenedDatabase } }).o.opened.events.read(session.id).filter((e) => e.type === "usage.recorded");
+    expect(events).toHaveLength(4);
+    const totals = repos.usage.totalsByModel({ sessionId: session.id });
+    expect(totals.map((t) => [t.currency, t.requests, t.estimatedRequests])).toEqual(
+      expect.arrayContaining([
+        ["USD", 3, 1],
+        [UNPRICED, 1, 0],
+      ]),
+    );
+    const usd = totals.find((t) => t.currency === "USD");
+    expect(usd?.cost).toBeCloseTo(rows.slice(0, 3).reduce((n, r) => n + r.cost, 0), 9);
+    // This month, by model: the same rows fall in a window that holds now, none in one that ended yesterday.
+    const now = new Date();
+    expect(repos.usage.totalsByModel({ since: new Date(now.getFullYear(), now.getMonth(), 1).toISOString() }).reduce((n, t) => n + t.requests, 0)).toBe(4);
+    expect(repos.usage.totalsByModel({ until: new Date(Date.now() - 86_400_000).toISOString() })).toEqual([]);
+    server.close();
+  });
+
+  it("network settings persist across a restart of the core", async () => {
+    const first = core();
+    await first.ready;
+    const settings = { proxy: { mode: "manual" as const, scheme: "socks5" as const, host: "127.0.0.1", port: 10808 }, timeouts: { connectMs: 9_000, firstByteMs: 90_000, idleMs: 45_000, totalMs: 600_000 }, maxAttempts: 3 };
+    await first.server.handle({ v: 1, kind: "settings.network.set", id: "n1", dir, settings });
+    first.server.close();
+    const second = core();
+    await second.server.handle({ v: 1, kind: "settings.network.get", id: "n2", dir });
+    expect(second.sent.at(-1)).toEqual({ v: 1, kind: "settings.network.result", replyTo: "n2", settings });
+    second.server.close();
+  });
+});

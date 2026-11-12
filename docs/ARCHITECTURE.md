@@ -276,3 +276,48 @@ colours (D-P2b-05).
 - Lint proves source imports. P1 proves at run time, in the packaged app, that the renderer cannot reach Node.
 - `apps/desktop/electron.vite.config.ts` names `packages/core/src/entry.ts` by path to build the utility-process entry.
   That is a build input, not an import, so lint does not see it; it is the one place desktop touches core’s files.
+
+## 8. Providers (P4)
+
+### `packages/providers` (Node only; imports only `@cairn/protocol` and `zod`)
+
+| File | What |
+|---|---|
+| `transport.ts` | One HTTP/1.1 call: direct, HTTP CONNECT tunnel or SOCKS5, then TLS; connect / first-byte / idle / total timeouts; cancel destroys the socket (D-P4-03) |
+| `sse.ts` | Incremental server-sent-events parser |
+| `adapter.ts` | The adapter interface and the event vocabulary adapters read responses into |
+| `anthropic.ts`, `openai.ts` | The two adapters: requests, streams, whole responses, errors, model listings, continuation |
+| `runner.ts` | One model call to the end: assembling, retries with backoff and jitter, resume (prefill or restart), usage per attempt; ends in `done` or `failed`, never throws |
+| `network.ts` | Defaults, routes (system / none / manual), Chromium rule parsing, the environment's proxy, the connection test |
+| `discovery.ts` | Adding a key: validate, list (paginated), join the catalog; the capability probe |
+| `catalog.ts`, `catalog-snapshot.ts` | Passports from the bundled snapshot (labelled examples), the conservative passport, the runtime-source seam |
+| `cost.ts`, `layout.ts` | Cost from usage and passport; the cache-friendly context layout |
+| `fake/` | The scripted fake provider (HTTP/HTTPS, both formats), the test proxies, a test passport, a CLI |
+| `fixtures/` | The contract suite's recorded responses, written from the docs (`build.mjs` writes them) |
+
+### Where a call goes
+
+```
+renderer ── window.cairn.providers.add({…, apiKey}) ──▶ preload (parse) ──▶ main (parse, ipc.ts)
+   main ── providers.add {input.apiKey} ──▶ core (parse) ── ProviderService.add
+   core: route = system ? (net.proxy.resolve ──▶ main ── session.resolveProxy ──▶ net.proxy.resolved) : manual | none
+   core ── HTTPS (direct | CONNECT | SOCKS5) ──▶ the provider's own base address, key in its auth header only
+   core: key ─▶ secrets (AES-256-GCM under the master key); account, models (unticked) ─▶ tables, no key column
+   core ──▶ providers.add.result {account view: hasKey, models} ──▶ main ──▶ preload ──▶ renderer   (no key)
+```
+
+The master key travels once per core process (`secure.unlock`, right after `hello`, D-P4-07). Model calls
+(`ProviderService.chat`, driven by P5) record usage and cost per attempt in `usage` and, in a session, as
+`usage.recorded` events.
+
+### Messages added (all in `@cairn/protocol`, parsed where they enter)
+
+| Direction | Kinds |
+|---|---|
+| main → core | `secure.unlock`, `providers.list`, `providers.add`, `providers.test`, `providers.models.set`, `providers.remove`, `settings.network.get`, `settings.network.set`, `net.proxy.resolved` |
+| core → main | `ok`, `providers.list.result`, `providers.add.result`, `providers.test.result`, `settings.network.result`, `net.proxy.resolve` |
+| renderer ↔ main | channels `cairn:providers-list/add/test/set-models/remove`, `cairn:network-get/set`; bridge `window.cairn.providers.*`, `window.cairn.network.*` |
+| removed | `diag.secret.set`, `diag.secret.get`, `diag.secret.result` |
+
+No event type was added: cost uses the P3 `usage.recorded` event. Migration 4 adds `provider_accounts.format`,
+`models.enabled` and an index on `usage(created_at)`.

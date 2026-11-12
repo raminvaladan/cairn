@@ -33,7 +33,10 @@ function cspMeta(): Plugin {
 
 export default defineConfig({
   main: {
+    // Main and preload build as Vite's SSR environment, where the top-level `resolve.conditions` does not apply: without
+    // `ssr.resolve`, workspace packages resolved to their `dist/` and a stale one was bundled (LESSONS P4.5).
     resolve: { conditions },
+    ssr: { resolve: { conditions, externalConditions: conditions } },
     build: {
       externalizeDeps: false,
       outDir: "out/main",
@@ -48,6 +51,7 @@ export default defineConfig({
   },
   preload: {
     resolve: { conditions },
+    ssr: { resolve: { conditions, externalConditions: conditions } },
     build: {
       externalizeDeps: false,
       outDir: "out/preload",

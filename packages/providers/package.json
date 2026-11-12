@@ -1,11 +1,30 @@
 {
   "name": "@cairn/providers",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "OpenAI-compatible and Anthropic adapters, model discovery, catalog, cost, scripted fake provider.",
+  "description": "OpenAI-compatible and Anthropic adapters, model discovery, catalog, cost, scripted fake provider. Node only, no Electron.",
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./fake": {
+      "source": "./src/fake/index.ts",
+      "types": "./dist/fake/index.d.ts",
+      "default": "./dist/fake/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
-    "@cairn/protocol": "workspace:*"
+    "@cairn/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
   }
 }

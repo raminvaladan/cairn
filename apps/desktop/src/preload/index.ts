@@ -13,7 +13,18 @@ import {
   ScrimRequest,
   ThemeRequest,
   ThemeState,
+  DoneReply,
+  NetworkReply,
+  NetworkSetRequest,
+  ProvidersAccountRequest,
+  ProvidersAddReply,
+  ProvidersAddRequest,
+  ProvidersListReply,
+  ProvidersSetModelsRequest,
+  ProvidersTestReply,
+  EmptyRequest,
   issueSummary,
+  type Parser,
   type CairnBridge,
   type PreloadRejection,
 } from "@cairn/protocol";
@@ -101,7 +112,38 @@ const bridge: CairnBridge = {
     }
     ipcRenderer.send(Channel.setScrim, parsed.data);
   },
+
+  providers: Object.freeze({
+    list: () => call(Channel.providersList, EmptyRequest, { v: PROTOCOL_VERSION }, ProvidersListReply),
+    // The key leaves the page here, once. Nothing the bridge returns can hold it (no reply schema has a field for it).
+    add: (input) => call(Channel.providersAdd, ProvidersAddRequest, { v: PROTOCOL_VERSION, input }, ProvidersAddReply),
+    test: (accountId) => call(Channel.providersTest, ProvidersAccountRequest, { v: PROTOCOL_VERSION, accountId }, ProvidersTestReply),
+    setModels: (accountId, modelKeys) => call(Channel.providersSetModels, ProvidersSetModelsRequest, { v: PROTOCOL_VERSION, accountId, modelKeys }, DoneReply),
+    remove: (accountId) => call(Channel.providersRemove, ProvidersAccountRequest, { v: PROTOCOL_VERSION, accountId }, DoneReply),
+  }),
+  network: Object.freeze({
+    get: () => call(Channel.networkGet, EmptyRequest, { v: PROTOCOL_VERSION }, NetworkReply),
+    set: (settings) => call(Channel.networkSet, NetworkSetRequest, { v: PROTOCOL_VERSION, settings }, NetworkReply),
+  }),
 };
+
+/**
+ * One round trip with both ends checked: the request is parsed before it leaves (a rejection reports only issue paths
+ * and codes, never values — `add` carries a key), and main's reply is parsed before the page sees it.
+ */
+async function call<I, T>(channel: string, request: Parser<I>, payload: unknown, reply: Parser<T>): Promise<T> {
+  const parsed = request.safeParse(payload);
+  if (!parsed.success) {
+    reject("renderer→preload", issueSummary(parsed.error));
+    throw new Error("Request rejected: it does not match the protocol.");
+  }
+  const answer = reply.safeParse(await ipcRenderer.invoke(channel, parsed.data));
+  if (!answer.success) {
+    reject("main→preload", issueSummary(answer.error));
+    throw new Error("Main answered with an invalid message.");
+  }
+  return answer.data;
+}
 
 function checkedTheme(raw: unknown): ThemeState {
   const reply = ThemeState.safeParse(raw);

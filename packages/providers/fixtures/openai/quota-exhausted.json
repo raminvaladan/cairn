@@ -1,0 +1,22 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "Code credit_balance_exhausted with type insufficient_quota (error-codes guide).",
+  "docs": [
+    "https://developers.openai.com/api/docs/guides/error-codes"
+  ],
+  "status": 429,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req_abc123"
+  },
+  "body": {
+    "error": {
+      "message": "Your organization has no prepaid credits remaining.",
+      "type": "insufficient_quota",
+      "param": null,
+      "code": "credit_balance_exhausted"
+    }
+  }
+}

@@ -1,11 +1,18 @@
 /**
  * The core's message handler, independent of how messages arrive (Electron utility-process port or Node IPC).
  * Every message from main is parsed here, where it enters the core; an invalid one is rejected and logged.
+ *
+ * Secure storage: main gives the master key once, in `secure.unlock` right after the hello (D-P4-07); the core keeps
+ * it in memory for its lifetime and no later message carries it. Until then, anything that needs a stored key is
+ * refused with plain words.
  */
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 import { SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
+import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
+import { ProviderService } from "./providers.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { CORE_VERSION } from "./version.js";
 
@@ -13,6 +20,10 @@ export interface CoreServerOptions {
   runtime: CoreInfo["runtime"];
   send: (message: CoreToMain) => void;
   log: Logger;
+  /** How the system proxy is found. Default: ask main (in the app) or read the environment (under the CLI). */
+  systemProxy?: SystemProxyResolver;
+  /** How long to wait for main to resolve a proxy before going direct. */
+  proxyResolveTimeoutMs?: number;
 }
 
 export interface CoreServer {
@@ -23,6 +34,16 @@ export interface CoreServer {
   hello(): void;
   /** Closes every database the core opened. */
   close(): void;
+  /** The provider service of a data directory (for P5 and the tests). */
+  providers(dir: string): ProviderService;
+}
+
+/** Thrown when a stored key is needed before main has given the master key. */
+export class SecureStorageLockedError extends Error {
+  constructor() {
+    super("Secure storage is not available yet, so no key can be stored or used. Restart Cairn; if it persists, the system's key store may be unavailable.");
+    this.name = "SecureStorageLockedError";
+  }
 }
 
 export function createCoreServer(opts: CoreServerOptions): CoreServer {
@@ -33,8 +54,9 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     nodeVersion: process.versions.node,
   };
 
-  // One database per data directory, opened (and migrated) on first use and kept open: the settings service and the
-  // secure storage share it. `@cairn/db` lives in the core because Electron's main must not import it (brief §3.1).
+  // One database per data directory, opened (and migrated) on first use and kept open: the settings service, the
+  // secure storage and the provider service share it. `@cairn/db` lives in the core because Electron's main must not
+  // import it (brief §3.1).
   const databases = new Map<string, OpenedDatabase>();
   function database(dir: string): OpenedDatabase {
     let opened = databases.get(dir);
@@ -47,19 +69,47 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     return opened;
   }
 
-  // Secure storage: main protects a 32-byte master key with `safeStorage` and sends it as `keyHex`; the core builds
-  // an AES-256-GCM encryptor over it and keeps only ciphertext in the `secrets` table.
+  // The master key, given once by main; the encryptor over it is built once.
+  let encryptor: ReturnType<typeof createAesGcmEncryptor> | undefined;
   const secretStores = new Map<string, SecretStore>();
-  function secretStore(dir: string, keyHex: string): SecretStore {
+  function secretStore(dir: string): SecretStore {
+    if (!encryptor) throw new SecureStorageLockedError();
     let store = secretStores.get(dir);
     if (!store) {
       const { db } = database(dir);
-      store = new SecretStore(db, createAesGcmEncryptor(Buffer.from(keyHex, "hex")));
+      store = new SecretStore(db, encryptor);
       secretStores.set(dir, store);
       const count = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM secrets")?.["n"] ?? -1;
       opts.log.info("secret store opened", { secretRows: count });
     }
     return store;
+  }
+
+  // The system proxy: in the app only main can ask Chromium (which reads Windows' settings and PAC), so the core asks
+  // main and waits a bounded time; under the CLI, the environment's variables.
+  const proxyWaits = new Map<string, { resolve: (route: Route) => void; timer: NodeJS.Timeout }>();
+  const askMain: SystemProxyResolver = (url) =>
+    new Promise((resolve) => {
+      const id = randomUUID().replace(/-/g, "");
+      const timer = setTimeout(() => {
+        proxyWaits.delete(id);
+        opts.log.warn("system proxy not resolved in time; going direct", { host: safeHost(url) });
+        resolve({ kind: "direct" });
+      }, opts.proxyResolveTimeoutMs ?? 5_000);
+      proxyWaits.set(id, { resolve, timer });
+      send({ v: PROTOCOL_VERSION, kind: "net.proxy.resolve", id, url });
+    });
+  const systemProxy = opts.systemProxy ?? (opts.runtime === "electron" ? askMain : envProxyResolver(process.env));
+  const catalog = Catalog.bundled();
+
+  const services = new Map<string, ProviderService>();
+  function providers(dir: string): ProviderService {
+    let service = services.get(dir);
+    if (!service) {
+      service = new ProviderService({ opened: database(dir), secrets: () => secretStore(dir), catalog, systemProxy, log: opts.log });
+      services.set(dir, service);
+    }
+    return service;
   }
 
   /** The stored theme choice; a missing or unreadable value is "system" (the default, brief §6.7 / D-P2b-04). */
@@ -97,67 +147,104 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       return;
     }
     const msg = parsed.data;
+    if (msg.kind === "net.proxy.resolved") {
+      const wait = proxyWaits.get(msg.replyTo);
+      if (wait) {
+        proxyWaits.delete(msg.replyTo);
+        clearTimeout(wait.timer);
+        wait.resolve(parseProxyRules(msg.rules));
+      }
+      return;
+    }
+    const v = PROTOCOL_VERSION;
     try {
       switch (msg.kind) {
         case "ping":
-          send({ v: PROTOCOL_VERSION, kind: "pong", replyTo: msg.id, sentAt: msg.sentAt, core: info });
+          send({ v, kind: "pong", replyTo: msg.id, sentAt: msg.sentAt, core: info });
           return;
         case "diag.sqlite": {
           const result = await probeSqlite(msg.dir);
           opts.log.info("sqlite probe", result);
-          send({ v: PROTOCOL_VERSION, kind: "diag.sqlite.result", replyTo: msg.id, result });
+          send({ v, kind: "diag.sqlite.result", replyTo: msg.id, result });
           return;
         }
-        case "diag.secret.set": {
-          // Never log the key or the value.
-          secretStore(msg.dir, msg.keyHex).set(msg.name, msg.value);
-          opts.log.info("secret stored");
-          send({ v: PROTOCOL_VERSION, kind: "diag.secret.result", replyTo: msg.id, found: true });
+        case "secure.unlock": {
+          // Given once per core process. A second one (main restarted its own state) replaces it; never logged.
+          encryptor = createAesGcmEncryptor(Buffer.from(msg.keyHex, "hex"));
+          secretStores.clear();
+          opts.log.info("secure storage unlocked");
+          send({ v, kind: "ok", replyTo: msg.id });
           return;
         }
-        case "settings.theme.get": {
-          send({ v: PROTOCOL_VERSION, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
+        case "settings.theme.get":
+          send({ v, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
           return;
-        }
-        case "settings.theme.set": {
+        case "settings.theme.set":
           new SettingsService(database(msg.dir).db).set(THEME_KEY, msg.theme);
           opts.log.info("theme choice stored", { theme: msg.theme });
-          send({ v: PROTOCOL_VERSION, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
+          send({ v, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
+          return;
+        case "providers.list":
+          send({ v, kind: "providers.list.result", replyTo: msg.id, accounts: providers(msg.dir).list() });
+          return;
+        case "providers.add": {
+          // `msg.input.apiKey` is the key: it goes to the provider's own address and into secure storage, nowhere else.
+          const outcome = await providers(msg.dir).add(msg.input);
+          send({ v, kind: "providers.add.result", replyTo: msg.id, outcome });
           return;
         }
-        case "diag.secret.get": {
-          const value = secretStore(msg.dir, msg.keyHex).get(msg.name);
-          opts.log.info("secret read", { found: value !== undefined });
-          send({
-            v: PROTOCOL_VERSION,
-            kind: "diag.secret.result",
-            replyTo: msg.id,
-            found: value !== undefined,
-            ...(value !== undefined ? { value } : {}),
-          });
+        case "providers.test":
+          send({ v, kind: "providers.test.result", replyTo: msg.id, report: await providers(msg.dir).test(msg.accountId) });
           return;
-        }
+        case "providers.models.set":
+          providers(msg.dir).setModels(msg.accountId, msg.modelKeys);
+          send({ v, kind: "ok", replyTo: msg.id });
+          return;
+        case "providers.remove":
+          providers(msg.dir).remove(msg.accountId);
+          send({ v, kind: "ok", replyTo: msg.id });
+          return;
+        case "settings.network.get":
+          send({ v, kind: "settings.network.result", replyTo: msg.id, settings: providers(msg.dir).network() });
+          return;
+        case "settings.network.set":
+          send({ v, kind: "settings.network.result", replyTo: msg.id, settings: providers(msg.dir).setNetwork(msg.settings) });
+          return;
       }
     } catch (error) {
+      // The error object goes to the log (redacted by @cairn/logging); main gets only plain words.
       opts.log.error("request failed", { kind: msg.kind, error });
-      send({ v: PROTOCOL_VERSION, kind: "error", replyTo: msg.id, code: "internal", message: "The core could not handle the request." });
+      const message = error instanceof SecureStorageLockedError ? error.message : "The core could not handle the request.";
+      send({ v, kind: "error", replyTo: msg.id, code: "internal", message });
     }
   }
 
   return {
     info,
     handle,
+    providers,
     hello: () => send({ v: PROTOCOL_VERSION, kind: "hello", core: info }),
     close: () => {
+      for (const w of proxyWaits.values()) clearTimeout(w.timer);
+      proxyWaits.clear();
       for (const { db } of databases.values()) db.close();
       databases.clear();
       secretStores.clear();
+      services.clear();
     },
   };
 }
 
 /** The settings key of the interface theme. */
 export const THEME_KEY = "appearance.theme";
+
+function safeHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "(unreadable)";
+  }
+}
 
 /** The id of a rejected message, only if it is itself a valid id, so an error reply can name it. */
 function readId(raw: unknown): string | undefined {

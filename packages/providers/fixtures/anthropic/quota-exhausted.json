@@ -1,0 +1,25 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "verbatim",
+  "note": "The errors page's tier spend-cap 429 (no retry-after).",
+  "docs": [
+    "https://platform.claude.com/docs/en/api/errors"
+  ],
+  "status": 429,
+  "headers": {
+    "content-type": "application/json",
+    "request-id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  },
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "rate_limit_error",
+      "message": "You have reached your API usage limits: your organization has crossed its monthly API usage threshold, set based on your organization's API tier. You will regain access on 2026-09-01 at 00:00 UTC.",
+      "details": {
+        "error_code": "enforced_spend_limit_reached"
+      }
+    },
+    "request_id": "req_011CSHoEeqs5C35K2UUqR7Fy"
+  }
+}

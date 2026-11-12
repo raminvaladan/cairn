@@ -51,10 +51,20 @@ describe("migrations", () => {
   it("brings an empty database to the latest version and records each migration", () => {
     const db = open();
     const result = migrate(db);
-    expect(result).toEqual({ from: 0, to: latestVersion(), applied: [1, 2, 3] });
+    expect(result).toEqual({ from: 0, to: latestVersion(), applied: [1, 2, 3, 4] });
     expect(db.userVersion).toBe(latestVersion());
     const applied = db.all<Row>("SELECT version FROM _migrations ORDER BY version").map((r) => Number(r["version"]));
-    expect(applied).toEqual([1, 2, 3]);
+    expect(applied).toEqual([1, 2, 3, 4]);
+  });
+
+  it("migration 4 upgrades a version-3 database with rows in it: accounts get a format, models stay enabled", () => {
+    const db = open();
+    migrate(db, { to: 3 });
+    db.run("INSERT INTO provider_accounts (id, provider, label, base_url, secret_ref, created_at, updated_at) VALUES ('a', 'openai', 'Old', NULL, NULL, 't', 't')");
+    db.run("INSERT INTO models (id, provider_account_id, model_key, display_name, passport, created_at, updated_at) VALUES ('m', 'a', 'k', 'K', '{}', 't', 't')");
+    expect(migrate(db).applied).toEqual([4]);
+    expect(db.get<Row>("SELECT format FROM provider_accounts WHERE id = 'a'")?.["format"]).toBe("openai");
+    expect(db.get<Row>("SELECT enabled FROM models WHERE id = 'm'")?.["enabled"]).toBe(1);
   });
 
   it("creates every table of brief §3.5", () => {

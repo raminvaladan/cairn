@@ -95,6 +95,53 @@ electron-builder's own `win.icon` and `nsis.installerIcon` / `uninstallerIcon` /
 (26.18.0, read from its `scheme.json` on 2026-11-12). The motion is plain CSS (no `motion` package). Ramin's artwork in
 `assets/brand/source/` is his own, made for Cairn Code.
 
+## P4 (2026-11-12): no new npm dependency
+
+The provider layer is built on Node's own `node:net`, `node:tls`, `node:http` and `node:dns` (D-P4-03); its schemas use
+`zod` 4.6.7, already pinned (now also a direct dependency of `@cairn/providers`, MIT). No HTTP client, SSE library,
+proxy agent or provider SDK was installed, so no licence question arises. The root `package.json` gained
+`workspace:*` links to `@cairn/core`, `db`, `logging`, `protocol` and `providers` (local folders, nothing downloaded) so
+the root `tests/` (the key proof) and the e2e suite can import them.
+
+Test-time only, not a dependency: the `openssl` that ships with Git for Windows (`C:/Program Files/Git/usr/bin/
+openssl.exe`, Apache-2.0) makes a throwaway self-signed certificate for the HTTPS tests in `network.net.test.ts`; the
+tests skip, saying so, where it is absent. No key or certificate is committed.
+
+### Provider documentation the adapters and fixtures were written from (all read 2026-11-12)
+
+Nothing was taken from memory and no live API was called (no key). Each adapter cites these at the top of its file;
+each fixture in `packages/providers/fixtures/` lists the pages it came from and says whether its body is copied as
+printed (`verbatim`) or built from the documented field names (`constructed`).
+
+| Provider | Page | Used for |
+|---|---|---|
+| Anthropic | https://platform.claude.com/docs/en/api/overview | Headers (`x-api-key`, `anthropic-version`), request-id |
+| Anthropic | https://platform.claude.com/docs/en/api/versioning | `anthropic-version: 2026-10-21`; it removes `temperature`, `top_p`, `top_k` |
+| Anthropic | https://platform.claude.com/docs/en/api/messages | Body fields, content blocks, `tool_choice`, `thinking`, top-level `cache_control`, usage fields, `stop_details` |
+| Anthropic | https://platform.claude.com/docs/en/build-with-claude/streaming | Event order; the text and tool_use streams (verbatim fixtures); mid-stream `error` |
+| Anthropic | https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons | `stop_reason` values incl. `refusal`, `pause_turn`, `model_context_window_exceeded` |
+| Anthropic | https://platform.claude.com/docs/en/api/errors | Status → type table (402 billing, 529 overloaded, …), error body, spend-cap 429, prefill 400, forced-tool 400, thinking rules |
+| Anthropic | https://platform.claude.com/docs/en/api/rate-limits | `retry-after`, `anthropic-ratelimit-*` |
+| Anthropic | https://platform.claude.com/docs/en/build-with-claude/prompt-caching | Breakpoints (≤ 4), automatic top-level breakpoint, TTLs, minimum lengths |
+| Anthropic | https://platform.claude.com/docs/en/build-with-claude/working-with-messages | Plain-text response (verbatim fixture); prefill unsupported on 4.6+ |
+| Anthropic | https://platform.claude.com/docs/en/build-with-claude/context-windows | "prompt is too long" (400) |
+| Anthropic | https://platform.claude.com/docs/en/api/models/list | `GET /v1/models`, `max_input_tokens`, `max_tokens`, pagination |
+| Anthropic | https://platform.claude.com/docs/en/about-claude/pricing | Example catalog prices |
+| OpenAI | https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create | Request and response, `max_completion_tokens`, `stream_options`, usage fields, streaming example (verbatim) |
+| OpenAI | https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events | Chunk fields incl. `delta.refusal`, `tool_calls[].index` |
+| OpenAI | https://developers.openai.com/api/docs/guides/function-calling | Streamed `delta.tool_calls` fragments (verbatim fixture) |
+| OpenAI | https://developers.openai.com/api/docs/guides/error-codes | 401, 403 region, 429 kinds by `error.code`, 503 overloaded |
+| OpenAI | https://developers.openai.com/api/docs/guides/rate-limits | `Retry-After`, `x-ratelimit-*`, `x-request-id` |
+| OpenAI | https://developers.openai.com/api/docs/guides/prompt-caching | Automatic prefix caching, `cached_tokens` / `cache_write_tokens` |
+| OpenAI | https://developers.openai.com/api/reference/resources/models/methods/list | `GET /v1/models` |
+| OpenAI | https://developers.openai.com/api/docs/pricing | Example catalog prices |
+
+`platform.openai.com/docs/api-reference/*` answered 403 to the reading tool; the same official reference was read at
+`developers.openai.com`. Not in today's OpenAI pages, so marked unproved: the literal error body
+`{"error":{message,type,param,code}}` (built from the named fields), the `context_length_exceeded` code, a literal
+final usage chunk, a literal streamed refusal. Not in today's Anthropic pages: a full "prompt is too long" message, a
+"credit balance" message, a literal refusal response.
+
 ## Planned, by the phase that installs them
 
 | Package | Pinned (latest on 2026-11-12) | Licence | Peer ranges | Phase |

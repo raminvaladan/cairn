@@ -101,22 +101,22 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P4 — Providers
 
-- [ ] Internal format: messages, tool definitions, tool calls, tool results, thinking, images, usage
-- [ ] OpenAI-compatible adapter: streaming, tools, usage (docs read and dated)
-- [ ] Anthropic adapter: streaming, tools, thinking, cache control, usage (docs read and dated)
-- [ ] Timeouts, bounded retries with backoff and jitter, resume path
-- [ ] Network settings: system proxy, manual HTTP(S) and SOCKS5 proxy, custom base address per account
-- [ ] "Test connection" with plain-word failures (DNS, refused, TLS, 401, 403 by region, 429, timeout)
-- [ ] Adding a key: validate, discover models, show tier and price, tick to add, recommend all
-- [ ] Keys to secure storage; travel only to that provider
-- [ ] Model passport schema and catalog with bundled snapshot
-- [ ] Capability probe for unknown models
-- [ ] Cost accounting per request
-- [ ] Cache-friendly context layout (stable prefix, slow parts, conversation)
-- [ ] Scripted fake provider
-- [ ] Proof: contract suite for both adapters on fixtures: plain text, streamed text, one tool call, parallel tool calls, invalid tool JSON, refusal, mid-stream disconnect, rate limit, quota exhausted, invalid key, context too long, empty response
-- [ ] Proof: throttled and dropped-connection runs recover
-- [ ] Proof: planted marker key appears in no log, table or IPC message
+- [x] Internal format: messages, tool definitions, tool calls, tool results, thinking, images, usage (`@cairn/protocol` model.ts)
+- [x] OpenAI-compatible adapter: streaming, tools, usage (docs read and dated 2026-11-12, STACK)
+- [x] Anthropic adapter: streaming, tools, thinking, cache control, usage (docs read and dated 2026-11-12, STACK)
+- [x] Timeouts, bounded retries with backoff and jitter, resume path (prefill or restart, by passport)
+- [x] Network settings: system proxy, manual HTTP(S) and SOCKS5 proxy, custom base address per account — HTTP proxy tunnels http and https with CONNECT; TLS to the proxy itself and proxy logins are a known gap (D-P4-05); no settings screen yet
+- [x] "Test connection" with plain-word failures (DNS, refused, TLS, 401, 403 by region, 429, timeout)
+- [x] Adding a key: validate, discover models, show tier and price, tick to add, recommend all — the messages and data are done (tier, price, catalog match, recommendation reach the window); the add-a-key dialog itself stays the P2 shell until wired
+- [x] Keys to secure storage; travel only to that provider
+- [x] Model passport schema and catalog with bundled snapshot (labelled example entries; defaults are Ramin's)
+- [x] Capability probe for unknown models
+- [x] Cost accounting per request (usage table + `usage.recorded`; totals per session, per model, per period)
+- [x] Cache-friendly context layout (stable prefix, slow parts, conversation)
+- [x] Scripted fake provider
+- [x] Proof: contract suite for both adapters on fixtures: plain text, streamed text, one tool call, parallel tool calls, invalid tool JSON, refusal, mid-stream disconnect, rate limit, quota exhausted, invalid key, context too long, empty response
+- [x] Proof: throttled and dropped-connection runs recover
+- [x] Proof: planted marker key appears in no log, table or IPC message
 
 ## P5 — Core loop
 

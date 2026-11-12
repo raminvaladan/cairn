@@ -1,0 +1,22 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "constructed",
+  "note": "401 \"Incorrect API key provided\" (error-codes guide).",
+  "docs": [
+    "https://developers.openai.com/api/docs/guides/error-codes"
+  ],
+  "status": 401,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "req_abc123"
+  },
+  "body": {
+    "error": {
+      "message": "Incorrect API key provided: sk-abc***xyz.",
+      "type": "invalid_request_error",
+      "param": null,
+      "code": "invalid_api_key"
+    }
+  }
+}

@@ -1,0 +1,207 @@
+/** Unit tests of the provider layer's pure parts (no ports). */
+import { describe, expect, it } from "vitest";
+import { CatalogSnapshot, type ChatRequest } from "@cairn/protocol";
+import { anthropicAdapter, ANTHROPIC_VERSION } from "./anthropic.js";
+import { Catalog, conservativePassport } from "./catalog.js";
+import { BUNDLED_SNAPSHOT } from "./catalog-snapshot.js";
+import { costOf, estimateCost } from "./cost.js";
+import { parseRetryAfter, safeProviderText } from "./errors.js";
+import { testPassport } from "./fake/test-passport.js";
+import { envProxyResolver, parseProxyRules } from "./network.js";
+import { openaiAdapter } from "./openai.js";
+import { backoffMs, parseToolInput } from "./runner.js";
+import { parseSse } from "./sse.js";
+
+async function* from(...parts: string[]): AsyncGenerator<Uint8Array> {
+  for (const p of parts) yield Buffer.from(p, "utf8");
+}
+async function all<T>(it: AsyncIterable<T>): Promise<T[]> {
+  const out: T[] = [];
+  for await (const x of it) out.push(x);
+  return out;
+}
+
+describe("SSE parser", () => {
+  it("splits events across chunk boundaries, CRLF and a multi-byte character cut in half", async () => {
+    const persian = Buffer.from("data: سلام\n\n", "utf8");
+    const cut = 8; // inside the first Persian letter (2 bytes each)
+    async function* chunks(): AsyncGenerator<Uint8Array> {
+      yield Buffer.from("event: a\r\ndata: one\r");
+      yield Buffer.from("\n\r\n: keep-alive\n\nda");
+      yield Buffer.from("ta: two\ndata: lines\n\n");
+      yield persian.subarray(0, cut);
+      yield persian.subarray(cut);
+      yield Buffer.from("data: unterminated");
+    }
+    expect(await all(parseSse(chunks()))).toEqual([
+      { event: "a", data: "one" },
+      { event: "message", data: "two\nlines" },
+      { event: "message", data: "سلام" },
+    ]);
+  });
+
+  it("reads a field with no space after the colon and ignores unknown fields", async () => {
+    expect(await all(parseSse(from("data:x\nretry: 10\nfoo: bar\n\n")))).toEqual([{ event: "message", data: "x" }]);
+  });
+});
+
+describe("retry policy", () => {
+  it("backs off exponentially with equal jitter and a ceiling", () => {
+    const p = { maxAttempts: 6, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 };
+    expect([1, 2, 3, 4, 5, 6].map((n) => backoffMs(n, p, () => 0))).toEqual([250, 500, 1000, 2000, 4000, 4000]);
+    expect([1, 2, 3, 4, 5, 6].map((n) => backoffMs(n, p, () => 1))).toEqual([500, 1000, 2000, 4000, 8000, 8000]);
+  });
+
+  it("reads Retry-After as seconds or as an HTTP date", () => {
+    expect(parseRetryAfter("2")).toBe(2_000);
+    expect(parseRetryAfter("0.5")).toBe(500);
+    expect(parseRetryAfter("Wed, 21 Oct 2015 07:28:10 GMT", Date.parse("Wed, 21 Oct 2015 07:28:00 GMT"))).toBe(10_000);
+    expect(parseRetryAfter("soon")).toBeUndefined();
+    expect(parseRetryAfter(undefined)).toBeUndefined();
+  });
+});
+
+describe("tool arguments", () => {
+  it("parses an object, keeps invalid JSON with the reason, refuses a non-object", () => {
+    expect(parseToolInput("1", "t", '{"a":1}')).toEqual({ type: "tool_call", id: "1", name: "t", input: { a: 1 } });
+    expect(parseToolInput("1", "t", "")).toEqual({ type: "tool_call", id: "1", name: "t", input: {} });
+    expect(parseToolInput("1", "t", '{"a":')).toMatchObject({ input: {}, rawInput: '{"a":', inputError: expect.stringMatching(/not valid JSON/) });
+    expect(parseToolInput("1", "t", "[1]")).toMatchObject({ input: {}, inputError: expect.stringMatching(/not an object/) });
+  });
+});
+
+describe("plain words never carry a key", () => {
+  it("drops key-shaped runs from a provider's text", () => {
+    expect(safeProviderText("Incorrect API key provided: sk-abc123***wxyz. You can find yours…")).not.toMatch(/sk-abc|wxyz/);
+    expect(safeProviderText("token_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 is bad")).not.toMatch(/ABCDEFGHIJKLMNOP/);
+    expect(safeProviderText("  prompt is\n too long  ")).toBe("prompt is too long");
+  });
+});
+
+describe("proxy settings", () => {
+  it("reads Chromium's rule list, skipping what Cairn cannot use", () => {
+    expect(parseProxyRules("DIRECT")).toEqual({ kind: "direct" });
+    expect(parseProxyRules("PROXY 10.0.0.1:3128; DIRECT")).toEqual({ kind: "http", host: "10.0.0.1", port: 3128 });
+    expect(parseProxyRules("HTTPS secure:443; SOCKS4 old:1080; SOCKS5 127.0.0.1:10808")).toEqual({ kind: "socks5", host: "127.0.0.1", port: 10808 });
+    expect(parseProxyRules("PROXY [::1]:8080")).toEqual({ kind: "http", host: "::1", port: 8080 });
+    expect(parseProxyRules("garbage")).toEqual({ kind: "direct" });
+  });
+
+  it("reads the environment's proxy for the CLI, honouring NO_PROXY", async () => {
+    const env = envProxyResolver({ HTTPS_PROXY: "http://127.0.0.1:3128", ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "localhost,.internal" });
+    expect(await env("https://api.example.com/v1")).toEqual({ kind: "http", host: "127.0.0.1", port: 3128 });
+    expect(await env("http://api.example.com/v1")).toEqual({ kind: "socks5", host: "127.0.0.1", port: 1080 });
+    expect(await env("https://llm.internal/v1")).toEqual({ kind: "direct" });
+    expect(await envProxyResolver({})("https://api.example.com")).toEqual({ kind: "direct" });
+  });
+});
+
+describe("cost (brief §4.4)", () => {
+  const prices = { currency: "USD" as const, inputPerMTok: 4, outputPerMTok: 20, cachedInputPerMTok: 0.2, cacheWritePerMTok: 5 };
+  it("prices fresh, cached and written input and output separately", () => {
+    // 1,000,000 input of which 600,000 read from cache and 100,000 written; 50,000 out.
+    const c = costOf({ inputTokens: 1_000_000, outputTokens: 50_000, cachedInputTokens: 600_000, cacheWriteTokens: 100_000, estimated: false }, prices);
+    expect(c).toEqual({ amount: 300_000 * 4e-6 + 600_000 * 0.2e-6 + 100_000 * 5e-6 + 50_000 * 20e-6, currency: "USD", estimated: false });
+    expect(c?.amount).toBeCloseTo(2.82, 10);
+  });
+  it("is unknown (not zero) without a price, and an estimate is labelled", () => {
+    expect(costOf({ inputTokens: 10, outputTokens: 10, cachedInputTokens: 0, cacheWriteTokens: 0, estimated: false }, null)).toBeUndefined();
+    expect(estimateCost(4_000, 500, prices)).toEqual({ amount: 1_000 * 4e-6 + 500 * 20e-6, currency: "USD", estimated: true });
+  });
+});
+
+describe("catalog (brief §4.2)", () => {
+  it("the bundled snapshot is valid, every entry labelled an example with its source and date", () => {
+    const snap = CatalogSnapshot.parse(BUNDLED_SNAPSHOT);
+    expect(snap.models.length).toBeGreaterThan(0);
+    for (const m of snap.models) expect(m).toMatchObject({ example: true, readOn: "2026-11-12", sourceUrl: expect.stringMatching(/^https:\/\//) });
+    for (const p of snap.providers) expect(p.example).toBe(true);
+  });
+  it("gives a catalog passport when it knows the model, a conservative one when not", () => {
+    const cat = Catalog.bundled();
+    expect(cat.passportFor("anthropic", "anthropic", { id: "claude-sonnet-5-5" })).toMatchObject({ source: "catalog", tier: "strong" });
+    const unknown = cat.passportFor("custom", "openai", { id: "local-llama", contextWindow: 32_000 });
+    expect(unknown).toMatchObject({ source: "conservative", contextWindow: 32_000, prices: null, tools: { supported: "unknown" }, resume: "restart" });
+  });
+  it("no adapter source holds a model id, a limit or a price (they live in the catalog)", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const file of ["anthropic.ts", "openai.ts", "runner.ts", "transport.ts"]) {
+      const src = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+      for (const m of BUNDLED_SNAPSHOT.models) expect(src, `${file} names ${m.modelKey}`).not.toContain(m.modelKey);
+    }
+  });
+});
+
+const REQ: ChatRequest = {
+  model: "m",
+  system: [
+    { text: "rules", layer: "stable" },
+    { text: "map", layer: "slow" },
+  ],
+  tools: [{ name: "a", description: "A.", inputSchema: { type: "object" } }],
+  messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+  maxOutputTokens: 2_000,
+  temperature: 0.5,
+};
+const EP = { baseUrl: "https://api.example.com/v1/", apiKey: "PLACEHOLDER.units.key" };
+const body = (r: { body?: string }): Record<string, unknown> => JSON.parse(r.body ?? "{}") as Record<string, unknown>;
+
+describe("anthropic request shape (docs read 2026-11-12)", () => {
+  it("sends the documented headers, no temperature, and the key only in x-api-key", () => {
+    const r = anthropicAdapter.chatRequest(EP, REQ, testPassport("anthropic", { promptCache: "explicit" }), true);
+    expect(r.url).toBe("https://api.example.com/v1/messages");
+    expect(r.headers).toMatchObject({ "x-api-key": EP.apiKey, "anthropic-version": ANTHROPIC_VERSION });
+    expect(body(r)).not.toHaveProperty("temperature");
+    expect(r.body).not.toContain(EP.apiKey);
+    expect(body(r)["cache_control"]).toEqual({ type: "ephemeral" });
+  });
+  it("thinking follows the passport: adaptive with effort, a budget, or nothing", () => {
+    const withReasoning = { ...REQ, reasoning: { effort: "high" as const, budgetTokens: 1_500 } };
+    expect(body(anthropicAdapter.chatRequest(EP, withReasoning, testPassport("anthropic", { thinking: "adaptive" }), true))).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "high" } });
+    expect(body(anthropicAdapter.chatRequest(EP, withReasoning, testPassport("anthropic", { thinking: "budget" }), true))["thinking"]).toEqual({ type: "enabled", budget_tokens: 1_500 });
+    expect(body(anthropicAdapter.chatRequest(EP, withReasoning, testPassport("anthropic", { thinking: "none" }), true))).not.toHaveProperty("thinking");
+  });
+  it("asks with auto where the model rejects forced tool use, and never prefills where the passport says no", () => {
+    const forced = { ...REQ, toolChoice: "required" as const };
+    expect(body(anthropicAdapter.chatRequest(EP, forced, testPassport("anthropic", { tools: { supported: "yes", parallel: true, forced: false } }), true))["tool_choice"]).toEqual({ type: "auto" });
+    expect(body(anthropicAdapter.chatRequest(EP, forced, testPassport("anthropic"), true))["tool_choice"]).toEqual({ type: "any" });
+    const partial = { role: "assistant" as const, content: [{ type: "text" as const, text: "Half " }] };
+    expect(anthropicAdapter.continuation(REQ, partial, testPassport("anthropic", { resume: "restart" }))).toBeUndefined();
+    expect(anthropicAdapter.continuation(REQ, partial, testPassport("anthropic", { resume: "prefill" }))?.messages.at(-1)).toEqual({ role: "assistant", content: [{ type: "text", text: "Half" }] });
+  });
+  it("lists models with pagination and the limits the listing gives", () => {
+    const page = anthropicAdapter.parseModels({ data: [{ id: "x", display_name: "X", max_input_tokens: 200_000, max_tokens: 64_000 }, { id: "y", max_input_tokens: 0 }], has_more: true, last_id: "y" });
+    expect(page).toEqual({ models: [{ id: "x", displayName: "X", contextWindow: 200_000, maxOutputTokens: 64_000 }, { id: "y" }], next: "y" });
+    expect(anthropicAdapter.modelsRequest(EP, "y").url).toBe("https://api.example.com/v1/models?limit=1000&after_id=y");
+  });
+});
+
+describe("openai-compatible request shape (docs read 2026-11-12)", () => {
+  it("uses the passport's output-limit field, Bearer auth, usage in the stream, tool results as tool messages", () => {
+    const req: ChatRequest = {
+      ...REQ,
+      messages: [
+        ...REQ.messages,
+        { role: "assistant", content: [{ type: "tool_call", id: "c1", name: "a", input: { x: 1 } }] },
+        { role: "user", content: [{ type: "tool_result", toolCallId: "c1", content: "done" }] },
+      ],
+    };
+    const r = openaiAdapter.chatRequest(EP, req, testPassport("openai"), true);
+    const b = body(r);
+    expect(r.headers["authorization"]).toBe(`Bearer ${EP.apiKey}`);
+    expect(b).toMatchObject({ max_tokens: 2_000, stream: true, stream_options: { include_usage: true }, temperature: 0.5 });
+    expect(b["messages"]).toEqual([
+      { role: "system", content: "rules" },
+      { role: "system", content: "map" },
+      { role: "user", content: "hi" },
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "a", arguments: '{"x":1}' } }] },
+      { role: "tool", tool_call_id: "c1", content: "done" },
+    ]);
+    const catalogModel = Catalog.bundled().find("openai", "gpt-6.1-sol");
+    expect(catalogModel).toBeDefined();
+    if (catalogModel) expect(body(openaiAdapter.chatRequest(EP, REQ, catalogModel, false))).toHaveProperty("max_completion_tokens", 2_000);
+  });
+  it("conservative passports for unknown OpenAI-compatible servers", () => {
+    expect(conservativePassport("custom", "openai", { id: "x" }).wire).toEqual({ maxTokensField: "max_tokens", streamUsage: true });
+  });
+});

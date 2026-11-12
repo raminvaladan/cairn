@@ -12,6 +12,11 @@ import {
   type CoreInfo,
   type CoreStatus,
   type MainToCore,
+  type AccountView,
+  type AddAccountInput,
+  type AddAccountOutcome,
+  type ConnectionReport,
+  type NetworkSettings,
   type PingResult,
   type SqliteProbeResult,
   type ThemeChoice,
@@ -36,6 +41,13 @@ export interface SupervisorOptions {
   /** A core that stays up this long resets the backoff. */
   stableAfterMs?: number;
   requestTimeoutMs?: number;
+  /**
+   * How long a provider request may take: adding a key, a connection test (slow links, retries). Longer than the
+   * ordinary request timeout, still bounded.
+   */
+  providerTimeoutMs?: number;
+  /** Resolves the system proxy for a URL, as Chromium's rule list (`"PROXY h:p; DIRECT"`). Main passes Electron's. */
+  resolveProxy?: (url: string) => Promise<string>;
   now?: () => number;
 }
 
@@ -54,7 +66,9 @@ export class CoreSupervisor {
   private startedAt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private stopping = false;
-  private readonly opts: Required<Omit<SupervisorOptions, "fork" | "log">> & Pick<SupervisorOptions, "fork" | "log">;
+  private readonly opts: Required<Omit<SupervisorOptions, "fork" | "log" | "resolveProxy">> & Pick<SupervisorOptions, "fork" | "log" | "resolveProxy">;
+  /** The master key of secure storage, given to each core once, right after its hello (D-P4-07). Never logged. */
+  private masterKeyHex: string | undefined;
 
   constructor(options: SupervisorOptions) {
     this.opts = {
@@ -62,6 +76,7 @@ export class CoreSupervisor {
       maxBackoffMs: 10_000,
       stableAfterMs: 30_000,
       requestTimeoutMs: 10_000,
+      providerTimeoutMs: 300_000,
       now: () => Date.now(),
       ...options,
     };
@@ -111,17 +126,61 @@ export class CoreSupervisor {
     return reply.result;
   }
 
-  /** Store a secret in the core's secure storage, encrypted with the master key `keyHex` (brief §3.5). */
-  async setSecret(dir: string, keyHex: string, name: string, value: string): Promise<void> {
-    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.secret.set", id, dir, keyHex, name, value }));
-    if (reply.kind !== "diag.secret.result") throw new Error("The core answered with something else.");
+  /**
+   * Gives the core the master key of secure storage. Sent now if the core is up, and again (once) to every core that
+   * starts later, before it is marked ready, so no request that needs a key can arrive first.
+   */
+  setMasterKey(keyHex: string): void {
+    this.masterKeyHex = keyHex;
+    if (this.child && this.status.state === "ready") this.sendUnlock(this.child);
   }
 
-  /** Read a secret back from the core's secure storage. */
-  async getSecret(dir: string, keyHex: string, name: string): Promise<{ found: boolean; value?: string }> {
-    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.secret.get", id, dir, keyHex, name }));
-    if (reply.kind !== "diag.secret.result") throw new Error("The core answered with something else.");
-    return { found: reply.found, ...(reply.value !== undefined ? { value: reply.value } : {}) };
+  private sendUnlock(child: CoreChild): void {
+    if (!this.masterKeyHex) return;
+    const id = randomUUID().replace(/-/g, "");
+    // Fire and forget: the reply is an `ok` with no waiter; messages to the core are ordered, so it applies first.
+    child.postMessage({ v: PROTOCOL_VERSION, kind: "secure.unlock", id, keyHex: this.masterKeyHex });
+  }
+
+  async listProviders(dir: string): Promise<AccountView[]> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.list", id, dir }));
+    if (reply.kind !== "providers.list.result") throw new Error("The core answered with something else.");
+    return reply.accounts;
+  }
+
+  /** Adds a key (brief §4.3). `input.apiKey` goes to the core in this one message and is never logged here. */
+  async addProvider(dir: string, input: AddAccountInput): Promise<AddAccountOutcome> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.add", id, dir, input }), this.opts.providerTimeoutMs);
+    if (reply.kind !== "providers.add.result") throw new Error("The core answered with something else.");
+    return reply.outcome;
+  }
+
+  async testProvider(dir: string, accountId: string): Promise<ConnectionReport> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.test", id, dir, accountId }), this.opts.providerTimeoutMs);
+    if (reply.kind !== "providers.test.result") throw new Error("The core answered with something else.");
+    return reply.report;
+  }
+
+  async setProviderModels(dir: string, accountId: string, modelKeys: string[]): Promise<void> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.models.set", id, dir, accountId, modelKeys }));
+    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+  }
+
+  async removeProvider(dir: string, accountId: string): Promise<void> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.remove", id, dir, accountId }));
+    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+  }
+
+  async getNetwork(dir: string): Promise<NetworkSettings> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.network.get", id, dir }));
+    if (reply.kind !== "settings.network.result") throw new Error("The core answered with something else.");
+    return reply.settings;
+  }
+
+  async setNetwork(dir: string, settings: NetworkSettings): Promise<NetworkSettings> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.network.set", id, dir, settings }));
+    if (reply.kind !== "settings.network.result") throw new Error("The core answered with something else.");
+    return reply.settings;
   }
 
   /** The theme choice stored in the data directory's settings (P2b). */
@@ -166,8 +225,13 @@ export class CoreSupervisor {
     const msg = parsed.data;
     if (msg.kind === "hello") {
       this.startedAt = this.opts.now();
+      if (this.child) this.sendUnlock(this.child);
       this.opts.log.info("core ready", { ...msg.core });
       this.setStatus({ v: PROTOCOL_VERSION, state: "ready", restarts: this.status.restarts, core: msg.core });
+      return;
+    }
+    if (msg.kind === "net.proxy.resolve") {
+      this.answerProxy(msg.id, msg.url);
       return;
     }
     const replyTo = msg.replyTo;
@@ -182,15 +246,28 @@ export class CoreSupervisor {
     else waiting.resolve(msg);
   }
 
-  private request(make: (id: string) => MainToCore): Promise<CoreToMain> {
+  /** The core asks for the system proxy of a URL; main answers with Chromium's rule list (DIRECT when it cannot). */
+  private answerProxy(id: string, url: string): void {
+    const child = this.child;
+    const reply = (rules: string): void => {
+      if (this.child === child) child?.postMessage({ v: PROTOCOL_VERSION, kind: "net.proxy.resolved", replyTo: id, rules: rules.slice(0, 2000) });
+    };
+    if (!this.opts.resolveProxy) return reply("DIRECT");
+    this.opts.resolveProxy(url).then(reply, (error: unknown) => {
+      this.opts.log.warn("system proxy could not be resolved; going direct", { error });
+      reply("DIRECT");
+    });
+  }
+
+  private request(make: (id: string) => MainToCore, timeoutMs = this.opts.requestTimeoutMs): Promise<CoreToMain> {
     const child = this.child;
     if (!child || this.status.state !== "ready") return Promise.reject(new Error(`The core is ${this.status.state}.`));
     const id = randomUUID().replace(/-/g, "");
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`The core did not answer within ${this.opts.requestTimeoutMs} ms.`));
-      }, this.opts.requestTimeoutMs);
+        reject(new Error(`The core did not answer within ${Math.round(timeoutMs / 1000)} s.`));
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       child.postMessage(make(id));
     });

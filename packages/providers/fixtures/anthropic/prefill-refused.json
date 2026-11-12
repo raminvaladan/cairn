@@ -1,0 +1,21 @@
+{
+  "provenance": "Written from the provider's public documentation; not captured from a live call.",
+  "readOn": "2026-11-12",
+  "shape": "verbatim",
+  "note": "The errors page's answer to a prefilled request on Claude 4.6 and later (used by the resume fallback test, not a contract case).",
+  "docs": [
+    "https://platform.claude.com/docs/en/api/errors",
+    "https://platform.claude.com/docs/en/build-with-claude/working-with-messages"
+  ],
+  "status": 400,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "invalid_request_error",
+      "message": "This model does not support assistant message prefill. The conversation must end with a user message."
+    }
+  }
+}

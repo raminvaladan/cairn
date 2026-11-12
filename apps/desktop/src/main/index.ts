@@ -11,7 +11,7 @@ import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, safeStorage, 
 import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
@@ -81,19 +81,8 @@ const galleryRequested = process.argv.includes("--cairn-gallery");
 // only; it goes away when real sessions arrive (P3/P7).
 const mockEvents = Number(process.argv.find((a) => a.startsWith("--cairn-mock-events="))?.slice("--cairn-mock-events=".length));
 const PAGE_QUERY = Number.isInteger(mockEvents) && mockEvents > 0 ? `?events=${mockEvents}` : "";
-// Secure-storage round-trip for the P3 e2e: store `name:value`, or read `name` back and compare to `name:expected`.
-// The value and the retrieved secret are never logged; only whether it was found and matched.
-const secretSet = parseNameValue(flagValue("--cairn-secret-set="));
-const secretGet = parseNameValue(flagValue("--cairn-secret-get="));
-
-function flagValue(prefix: string): string | undefined {
-  return process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length);
-}
-function parseNameValue(arg: string | undefined): { name: string; value: string } | undefined {
-  if (!arg) return undefined;
-  const colon = arg.indexOf(":");
-  return colon < 0 ? { name: arg, value: "" } : { name: arg.slice(0, colon), value: arg.slice(colon + 1) };
-}
+// No command-line option reads or writes a stored value (D-P4-08): keys arrive only through the typed provider
+// messages, from the window.
 
 const log = createLogger({ dir: join(app.getPath("userData"), "logs"), name: "main", src: "main" });
 if (dataDir.event !== "override") log.info("data folder", dataDir);
@@ -168,11 +157,13 @@ async function onReady(): Promise<void> {
   hardenSession();
   registerAppProtocol();
 
-  supervisor = new CoreSupervisor({ fork: forkCore, log });
+  // The system proxy is Chromium's resolution of Windows' settings (PAC included); the core asks for it per address.
+  supervisor = new CoreSupervisor({ fork: forkCore, log, resolveProxy: (url) => session.defaultSession.resolveProxy(url) });
   supervisor.onStatus((status) => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(Channel.coreStatus, CoreStatus.parse(status));
   });
   supervisor.start();
+  unlockSecureStorage(supervisor);
   registerIpc(supervisor);
 
   // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
@@ -184,7 +175,6 @@ async function onReady(): Promise<void> {
   nativeTheme.on("updated", repaintWindows);
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
-  if (secretSet || secretGet) void runSecretRoundTrip(supervisor);
 }
 
 /**
@@ -246,29 +236,18 @@ function broadcastTheme(): void {
 }
 
 /**
- * The P3 secure-storage proof path: main loads the `safeStorage`-protected master key and asks the core to store or
- * read a secret with it. Logs only whether it worked and matched — never the value (brief §3.5, §5.8).
+ * Loads the `safeStorage`-protected master key (creating it on first run) and gives it to the core, which receives it
+ * once per process (D-P4-07). When the OS cannot encrypt, nothing is given: the core then refuses to store or use a
+ * key and says why, and the rest of the app works.
  */
-async function runSecretRoundTrip(core: CoreSupervisor): Promise<void> {
-  for (let i = 0; i < 100 && core.getStatus().state !== "ready"; i++) await new Promise((r) => setTimeout(r, 100));
-  const dir = app.getPath("userData");
-  const keyPath = join(dir, "secure", "master.key.enc");
+function unlockSecureStorage(core: CoreSupervisor): void {
+  const keyPath = join(app.getPath("userData"), "secure", "master.key.enc");
   try {
-    const keyHex = loadOrCreateMasterKey({ safeStorage, keyPath }).toString("hex");
-    if (secretSet) {
-      await core.setSecret(dir, keyHex, secretSet.name, secretSet.value);
-      log.info("secret set done", { name: secretSet.name });
-    }
-    if (secretGet) {
-      const result = await core.getSecret(dir, keyHex, secretGet.name);
-      log.info("secret get done", { name: secretGet.name, found: result.found, matches: result.value === secretGet.value });
-    }
+    core.setMasterKey(loadOrCreateMasterKey({ safeStorage, keyPath }).toString("hex"));
+    log.info("secure storage ready");
   } catch (error) {
-    if (error instanceof SecureStorageUnavailableError) {
-      log.warn("secure storage unavailable; refused to store a secret", { message: error.message });
-    } else {
-      log.error("secret round-trip failed", { error });
-    }
+    if (error instanceof SecureStorageUnavailableError) log.warn("secure storage unavailable; keys cannot be stored", { message: error.message });
+    else log.error("secure storage could not be opened", { error });
   }
 }
 
@@ -410,6 +389,30 @@ function registerIpc(core: CoreSupervisor): void {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (request.success && win) fadeScrim(win, request.data.shown);
   });
+  // Provider accounts and network settings (brief §4.3, §7.2). Handlers are pure (ipc.ts) and unit-tested; the key
+  // passes through `providersAdd` once and no reply carries it.
+  const dir = app.getPath("userData");
+  const handlers = createProviderHandlers(
+    {
+      list: () => core.listProviders(dir),
+      add: (input) => core.addProvider(dir, input),
+      test: (accountId) => core.testProvider(dir, accountId),
+      setModels: (accountId, keys) => core.setProviderModels(dir, accountId, keys),
+      remove: (accountId) => core.removeProvider(dir, accountId),
+      getNetwork: () => core.getNetwork(dir),
+      setNetwork: (settings) => core.setNetwork(dir, settings),
+    },
+    log,
+  );
+  for (const [channel, handler] of Object.entries(handlers)) {
+    ipcMain.handle(channel, async (event, raw: unknown) => {
+      if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) {
+        log.warn("rejected call from an untrusted frame", { channel });
+        return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
+      }
+      return handler(raw);
+    });
+  }
   ipcMain.on(Channel.reportRejection, (event, raw: unknown) => {
     if (isTrustedSender(event.senderFrame?.url, DEV_SERVER)) handlePreloadRejection(raw, log);
   });
