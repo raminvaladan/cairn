@@ -152,3 +152,114 @@ idle private memory of all Cairn processes 60 s after start ≤ **200 MiB** (169
 (main's uptime at the first answered ping, offline start) ≤ **2.5 s** (1.5 s). The headroom is for P2's fonts and
 components; it is not room to spend without noticing. Electron itself is most of the installer (`Cairn.exe` alone is
 239 MB unpacked), so the installer number moves mainly with Electron upgrades.
+
+## P2 — Design system (2026-11-12)
+
+**D-P2-01. Cairn's components are its own, as UpFork's are; no Radix, cmdk or sonner.** UpFork's dropdowns, dialogs,
+toasts and side menu are hand-written (`frontend/src/components/floating.tsx`, `listbox.tsx`, `dialog.tsx`,
+`sidebar/sidebar-parts.tsx`, read 2026-11-12), and Cairn brings the same visual language in the same way: a floating
+panel placed through the CSSOM, one layer stack for dismissal (`lib/layers.ts`), presence for exit animations
+(`ui/presence.ts`). It keeps the public app's dependency list short, every motion and layer rule in one place, and
+everything inside `style-src 'self'` (positions are written through `element.style`, which the CSP allows; no
+component writes a `<style>` element or a style attribute in markup). `clsx`, `tailwind-merge` and `cva` are not
+needed for this size of system: a six-line `cx`.
+
+**D-P2-02. One stylesheet, built by Tailwind CSS 4 at build time.** `@tailwindcss/vite` turns
+`renderer/src/styles/app.css` into one CSS file the app serves, so the CSP keeps `style-src 'self'`. Tailwind scans
+only the renderer's source (`@import "tailwindcss" source(none); @source "../"`), so docs and tests never generate
+classes (UpFork lesson L-5TKJ, applied before it could happen). `dev` is the one exception: Vite's dev client injects
+each stylesheet as a `<style>` element, so the dev-only policy adds `'unsafe-inline'` to `style-src` (it already did
+for scripts); a packaged build never runs that branch.
+
+**D-P2-03. The tokens are UpFork's, plus the few a desktop agent needs.** Background, foreground, card, muted,
+accent, border, input, primary are UpFork's values in both themes (`globals.css`). Added: `--subtle-foreground`
+(placeholders and hints), `--control-border` (a control's outline at 3:1), `--ring`, four state colours with soft
+fills (success, warning, danger, info) and six diff colours. Every text and control pair is checked in both themes by
+`tests/design-contrast.test.ts`, which reads the stylesheet itself and also checks that dark is defined identically
+for the system setting and for `data-theme="dark"`. The theme follows Windows (`prefers-color-scheme`); there is no
+in-app switch in P2 (settings come later). `data-theme` fixes a theme for a subtree, which the gallery uses.
+
+**D-P2-04. Fonts: Geist, Geist Mono and Vazirmatn, bundled whole from Fontsource (OFL-1.1).** UpFork's Latin faces and
+the brief's Persian face. Each family's every subset ships (15 woff2 files, 249,560 bytes): small next to Electron,
+and a user's file names in Cyrillic or Vietnamese still render in Geist. UpFork's display serif (Newsreader) is not
+brought: a desktop app has no editorial headlines. Persian blocks put Vazirmatn first; elsewhere Geist comes first and
+any Persian letter falls through to Vazirmatn. Vite's `assetsInlineLimit` is 0, so no small font is ever inlined as a
+`data:` URL (which `font-src 'self'` would block).
+
+**D-P2-05. The window draws its own top bar; Windows draws only the caption buttons, in the page's colours.**
+`titleBarStyle: "hidden"` with `titleBarOverlay` (`src/main/theme.ts`): no system-coloured strip above a dark app.
+The overlay's colour and the window's `backgroundColor` are the two page backgrounds (`#ffffff`, `#0e0e0f`), repainted
+on `nativeTheme` "updated"; the contrast test checks main and the stylesheet agree. Each column's 44 px header is a drag
+region; its controls opt out. Minimum window 800 × 560; default 1280 × 820, clamped to the work area.
+
+**D-P2-06. Narrow windows put columns over the session instead of squeezing it.** At 1,240 px and wider all three
+columns share the row (sidebar 256, panel 384). Below that the right panel opens as a drawer over the session; below
+920 the sidebar does too. Drawers slide from their side, close on Escape and a press outside. Nothing scrolls sideways
+down to 800 × 560 (checked by the e2e at every size).
+
+**D-P2-07. The transcript's virtualiser is Cairn's own (`lib/virtual.ts`), not `@tanstack/react-virtual`.** Rows
+have unknown heights, measured once drawn by one ResizeObserver; offsets are a prefix-sum array rebuilt lazily, so a
+scroll position resolves by binary search. It anchors the reader when a row above the view changes height, and keeps
+the view pinned to the bottom while new rows arrive. Owning it makes the windowing math unit-tested (11 cases) and
+keeps the transcript's behaviour, which matters more in P7 than any other list, in our hands. Assistive technology
+gets the WAI-ARIA feed pattern (`role="feed"`, each row an `article` with `aria-posinset`/`aria-setsize`).
+
+**D-P2-08. Persian direction is decided by the majority of a block's letters, not by its first one.** `dir="auto"`
+takes the first strong character, so "React یک کتابخانه است" would be left-to-right. `lib/bidi.ts`: right-to-left when
+Arabic-script letters outnumber Latin ones, inline code, URLs and paths not counted, a tie going to the first strong
+letter. Lists and tables decide once for the whole list or table and their items inherit, so a list never changes side
+halfway. In right-to-left blocks, Latin runs (and a number that a Latin word follows) are wrapped in
+`<bdi dir="ltr">`, so "C++", "Node 24.22" and "1 min 12 s" keep their order. Code blocks are always left-to-right and
+never altered; inline code is isolated. Arabic ي/ى/ك are shown as Persian ی/ک in prose only. Persian ordered lists
+count in Persian digits (`list-style: persian`); digits written in the text are left as written.
+
+**D-P2-09. Content is markdown rendered by `react-markdown` with `remark-gfm`, as in UpFork.** It produces React
+elements and never renders raw HTML, so model text cannot inject markup. Direction and isolation are a rehype pass
+(`lib/rehype-bidi.ts`, unit-tested). Links are shown, not followed: opening a browser is a later phase's, through main.
+Code blocks are not syntax-highlighted in P2 (shiki writes inline `style` attributes, which the CSP forbids; UpFork
+maps its tokens to classes, and that is the way when highlighting is added).
+
+**D-P2-10. The gallery is a second page, opened as its own window with `--cairn-gallery`.** `gallery.html` is a
+second Vite input served from `app://cairn/`; main opens it beside the main window when the switch is given
+(`Cairn.exe --cairn-gallery`), or at `http://127.0.0.1:7310/gallery.html` in dev. `--cairn-mock-events=<n>` gives the
+mock transcript n events (the scroll measurement). Both switches only shape mock data; they go when real data does.
+
+**D-P2-11. Packaging takes Electron from `node_modules/electron/dist`, never from the network.** electron-builder
+26.18's `@electron/get` 3.1.0 validates even a cached Electron zip against a `SHASUMS256.txt` it downloads fresh every
+run (`cacheMode: Bypass`, "load them fresh every time"), with a 10-minute request timeout: the cause of the
+orchestrator's 10-minute hang. `electronDist` now points at the Electron pnpm installed (verified by checksum by its own
+postinstall); the config throws if that copy's version differs from the pinned one. Its `afterExtract` removes
+`resources/default_app.asar` and `version`, which electron-builder removes itself only after its own download.
+Measured in LESSONS P2.3.
+
+**D-P2-12. Keyboard: F6 between regions, Ctrl shortcuts for the frame.** Tab reaches every control; F6 and Shift+F6
+move between sidebar, transcript, composer and panel (as in Windows apps), so a long transcript never stands between
+the keyboard and the composer. Ctrl+K palette, Ctrl+B sidebar, Ctrl+J panel, Ctrl+, settings, Ctrl+N new session (says
+it is not built yet). Every shortcut is also a palette command. Tabs use roving tab index and the arrow keys; menus
+use the arrows, Home/End and type-ahead; pickers keep the focus in their search field (`aria-activedescendant`).
+
+**D-P2-13. The e2e teardown waits until the install folder is really gone.** The NSIS uninstaller copies itself to
+%TEMP%, starts the copy and exits at once, so the folder is still being emptied when `Uninstall Cairn.exe /S` returns.
+`waitUntilGone` (`tests/e2e/wait.ts`) gives it 30 s to go by itself, then removes what is left, retrying while
+Windows reports it busy, up to 90 s, and throws naming the wait if it never goes. The setup waits the same way before
+installing, in case a previous teardown was cut off.
+
+**D-P2-14. The §7.6 budget for the transcript, set from P2's measurement.** Measured in `pnpm test:e2e` on this laptop
+(Windows at 125 %, 60 Hz display, on mains, CPU load 22–23 %): the 5,000-event mock transcript scrolled from top to
+bottom in 1,200 animation frames, about 190 px per frame, a fast fling. Result: median frame 16.7 ms, p95 17.0 ms, p99
+17.1 ms, longest 17.5 ms, 0 dropped frames, 0 long tasks, at most 43 rows in the page. **Budget, enforced from now on
+by that test and in the QA phase:** the same scroll reaches row 5,000 with at most 1 % dropped frames (a frame longer
+than 1.5 × the median; 12 of 1,200), p95 ≤ 20 ms, no long task over 50 ms, and at most 120 rows in the page. The
+headroom is for a busier laptop, not for heavier rows. The mock repeats a few texts, so its parse cache (LESSONS P2.7)
+hits more often than in a real session; P7 measures again with real, varied events and may tighten or explain.
+Launch time and idle memory keep D-P1-15's budgets.
+
+**D-P2-15. Idle memory is over D-P1-15's 200 MiB budget after P2; recorded, not hidden, and not re-budgeted here.**
+`pnpm test:e2e` measured 345,808,896 B (329.8 MiB) private bytes for the five Cairn processes 60 s after start (CPU
+load 29 % at the sample; P1's baseline was 169.4 MiB with a one-line page in a 960 × 640 window). Attribution, unpacked
+build, 1280 × 820 window, private bytes after 60 s: renderer 131.2 MiB, main 73.3, GPU 68.1, core 23.3, network 11.2
+(307.1 MiB, CPU 37 %); with a one-event transcript (`--cairn-mock-events=1`) the renderer is 49.4 MiB and the total
+215.9 MiB (CPU 28 %). So about 80 MiB follows the rendered transcript content, most likely parser garbage V8 has not
+collected at idle (not yet proved with a heap snapshot), and the larger window and the frame's layers account for part
+of the rest. The budget stays as P1 set it; P7, which renders real transcripts, profiles the renderer with a heap
+snapshot and either brings it under or proposes a new number with the reason.

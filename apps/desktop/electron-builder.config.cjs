@@ -11,6 +11,23 @@
  */
 const SIGN = (process.env.CAIRN_SIGN ?? "off") === "on";
 
+const { readFileSync, rmSync } = require("node:fs");
+const { join, dirname } = require("node:path");
+
+/**
+ * Electron comes from the copy pnpm already installed (node_modules/electron/dist), not from electron-builder's
+ * download. Without this, every `pnpm package` asks GitHub for SHASUMS256.txt even when the Electron zip is cached:
+ * @electron/get 3.1.0 (inside app-builder-lib 26.18.0) validates a cache hit against checksums it "load[s] fresh every
+ * time" (cacheMode Bypass), with a 10-minute request timeout, so a stalled link held packaging for 10 minutes
+ * (docs/LESSONS.md P2.1, D-P2-11). The installed copy was checksum-verified by Electron's own postinstall.
+ */
+const ELECTRON_DIST = join(dirname(require.resolve("electron/package.json")), "dist");
+const ELECTRON_VERSION = require("electron/package.json").version;
+const distVersion = readFileSync(join(ELECTRON_DIST, "version"), "utf8").trim();
+if (distVersion !== ELECTRON_VERSION) {
+  throw new Error(`node_modules/electron/dist holds Electron ${distVersion}, but package.json pins ${ELECTRON_VERSION}. Re-run its install.js.`);
+}
+
 /** @type {import("electron-builder").Configuration} */
 module.exports = {
   appId: "dev.upfork.cairn",
@@ -20,6 +37,14 @@ module.exports = {
   // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
   files: ["out/**/*", "package.json", "!**/*.map"],
   asar: true,
+  electronVersion: ELECTRON_VERSION,
+  electronDist: ELECTRON_DIST,
+  // An unpacked electronDist is copied as it is, so electron-builder leaves Electron's own sample app and version
+  // file in place (it removes them only after its own download). Remove them here, as its download path does.
+  afterExtract: async (context) => {
+    rmSync(join(context.appOutDir, "resources", "default_app.asar"), { force: true });
+    rmSync(join(context.appOutDir, "version"), { force: true });
+  },
   // English only (brief §1): drop Chromium's other locale packs from the download.
   electronLanguages: ["en-US"],
   // Electron's fuses, flipped at package time. enableNodeCliInspectArguments stays on in P1 because the packaged

@@ -1,0 +1,530 @@
+/*
+ * Cairn's design tokens and base styles. The visual language is UpFork's own (frontend/src/app/globals.css, read
+ * 2026-11-12): a monochrome base, hairline borders, soft low shadows, Geist and Geist Mono, rounded-lg rows on a soft
+ * pill when current, panels that pop out of the side they open from. Colour is kept for state (success, warning,
+ * danger, info) and for diffs.
+ *
+ * Everything visual reads from these variables, so a component never names a theme: light is :root, dark comes
+ * from the system (prefers-color-scheme) unless a `data-theme` attribute fixes one for a subtree (the gallery shows
+ * both). The two page backgrounds equal the window's backgroundColor in main (src/main/theme.ts), so no flash.
+ *
+ * The CSP is `style-src 'self'`: this file is the only stylesheet, built by Tailwind into one file the app serves.
+ */
+@import "tailwindcss" source(none);
+/* Only the renderer's own source: docs and tests quote class names Tailwind would otherwise generate (L-5TKJ). */
+@source "../";
+@import "./content.css";
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]) *, :root:not([data-theme="light"])) {
+      @slot;
+    }
+  }
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+}
+
+/* ─── Tokens ───────────────────────────────────────────────────────────────────────────────────────────────── */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #0c0c0d;
+  /* Raised surfaces: the composer, cards, menus. Same as the page in light; one step up in dark. */
+  --card: #ffffff;
+  --muted: #f5f5f5;
+  /* Every text/surface pair is measured by lib/contrast.test.ts in both themes (AA: 4.5:1 text, 3:1 controls). */
+  --muted-foreground: #6b6b72;
+  /* Quieter still, for placeholders and hints; still AA for text. */
+  --subtle-foreground: #737379;
+  --accent: #f2f2f3;
+  --border: #e8e8ea;
+  --input: #e1e1e4;
+  /* A control's outline must reach 3:1 against the page (WCAG 1.4.11). */
+  --control-border: #8e8e95;
+  --primary: #0c0c0d;
+  --primary-foreground: #ffffff;
+  --ring: #3b82f6;
+
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --warning: #a35200;
+  --warning-soft: #fff7ed;
+  --danger: #c81e1e;
+  --danger-soft: #fef2f2;
+  --info: #1d63c9;
+  --info-soft: #eff6ff;
+
+  /* Diffs: a tinted line and a stronger tint for the sign column. Text on them stays --foreground. */
+  --diff-add: #e9f8ee;
+  --diff-add-strong: #c6efd3;
+  --diff-add-fg: #116329;
+  --diff-del: #fdecec;
+  --diff-del-strong: #f9cdcd;
+  --diff-del-fg: #a40e26;
+
+  --scrim: rgb(10 10 12 / 0.32);
+  --shadow-pop: 0 16px 40px -12px rgb(15 23 42 / 0.22), 0 4px 10px -4px rgb(15 23 42 / 0.08);
+  --shadow-dialog: 0 24px 60px -16px rgb(15 23 42 / 0.35);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
+  --shadow-composer: 0 0 2px rgb(28 40 64 / 0.18), 0 6px 20px -6px rgb(28 40 64 / 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --background: #0e0e0f;
+    --foreground: #f0f0f1;
+    --card: #151516;
+    --muted: #1d1d1f;
+    --muted-foreground: #a0a0a9;
+    --subtle-foreground: #8d8d96;
+    --accent: #202023;
+    --border: #252527;
+    --input: #2e2e31;
+    --control-border: #6c6c74;
+    --primary: #f0f0f1;
+    --primary-foreground: #0e0e0f;
+    --ring: #60a5fa;
+    --success: #34d399;
+    --success-soft: #0d1f18;
+    --warning: #fbbf24;
+    --warning-soft: #221a0b;
+    --danger: #f87171;
+    --danger-soft: #261314;
+    --info: #60a5fa;
+    --info-soft: #0f1a2b;
+    --diff-add: #11251a;
+    --diff-add-strong: #1a3d28;
+    --diff-add-fg: #6ee7a0;
+    --diff-del: #2a1416;
+    --diff-del-strong: #4a1d22;
+    --diff-del-fg: #ff9b9b;
+    --scrim: rgb(0 0 0 / 0.55);
+    --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.02);
+    --shadow-dialog: 0 24px 60px -16px rgb(0 0 0 / 0.8);
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+    --shadow-composer: 0 8px 28px -10px rgb(0 0 0 / 0.6);
+    color-scheme: dark;
+  }
+}
+
+/* The same dark values, for a subtree that asks for dark whatever the system says (the gallery, tests). */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #0e0e0f;
+  --foreground: #f0f0f1;
+  --card: #151516;
+  --muted: #1d1d1f;
+  --muted-foreground: #a0a0a9;
+  --subtle-foreground: #8d8d96;
+  --accent: #202023;
+  --border: #252527;
+  --input: #2e2e31;
+  --control-border: #6c6c74;
+  --primary: #f0f0f1;
+  --primary-foreground: #0e0e0f;
+  --ring: #60a5fa;
+  --success: #34d399;
+  --success-soft: #0d1f18;
+  --warning: #fbbf24;
+  --warning-soft: #221a0b;
+  --danger: #f87171;
+  --danger-soft: #261314;
+  --info: #60a5fa;
+  --info-soft: #0f1a2b;
+  --diff-add: #11251a;
+  --diff-add-strong: #1a3d28;
+  --diff-add-fg: #6ee7a0;
+  --diff-del: #2a1416;
+  --diff-del-strong: #4a1d22;
+  --diff-del-fg: #ff9b9b;
+  --scrim: rgb(0 0 0 / 0.55);
+  --shadow-pop: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.02);
+  --shadow-dialog: 0 24px 60px -16px rgb(0 0 0 / 0.8);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-composer: 0 8px 28px -10px rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-control-border: var(--control-border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-diff-add: var(--diff-add);
+  --color-diff-add-strong: var(--diff-add-strong);
+  --color-diff-add-fg: var(--diff-add-fg);
+  --color-diff-del: var(--diff-del);
+  --color-diff-del-strong: var(--diff-del-strong);
+  --color-diff-del-fg: var(--diff-del-fg);
+  --color-scrim: var(--scrim);
+
+  /* Latin in Geist; any Persian letter falls through to Vazirmatn, glyph by glyph. */
+  --font-sans: "Geist Variable", "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* Persian blocks put Vazirmatn first, so Latin words inside them sit on its metrics, not on Geist's. */
+  --font-persian: "Vazirmatn Variable", "Geist Variable", ui-sans-serif, sans-serif;
+
+  --shadow-pop: var(--shadow-pop);
+  --shadow-dialog: var(--shadow-dialog);
+  --shadow-soft: var(--shadow-soft);
+  --shadow-composer: var(--shadow-composer);
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-pop-in: pop-in 160ms var(--ease-out-quint) both;
+  --animate-pop-out: pop-out 120ms cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-fade-in: fade-in 180ms var(--ease-out-quint) both;
+  --animate-fade-out: fade-out 140ms ease-in both;
+  --animate-dialog-in: dialog-in 220ms var(--ease-out-quint) both;
+  --animate-dialog-out: dialog-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-toast-in: toast-in 260ms var(--ease-out-quint) both;
+  --animate-toast-out: toast-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+}
+
+/* ─── Motion ─────────────────────────────────────────────────────────────────────────────────────────────────
+ * Every entrance has an exit (ui/presence.ts keeps a closing layer mounted until its exit has played), so nothing
+ * vanishes in one frame. Opacity and transform only: the compositor runs them.
+ */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(var(--pop-from, -4px));
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98) translateY(var(--pop-from, -4px));
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/*
+ * Reduced motion: movement goes, fades stay short so a layer still never blinks out. Durations are not set to 0,
+ * because an animation of 0 s never fires animationend and some components wait for it; 1 ms is "instant".
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ─── Base ──────────────────────────────────────────────────────────────────────────────────────────────────── */
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
+    /* The window is the app: no rubber-band, no page scroll, no selection of chrome by accident. */
+    overflow: hidden;
+    overscroll-behavior: none;
+    user-select: none;
+  }
+
+  /* Text people read or copy stays selectable. */
+  [data-selectable],
+  input,
+  textarea,
+  pre,
+  code {
+    user-select: text;
+  }
+
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"] {
+    cursor: default;
+  }
+
+  /*
+   * One focus ring everywhere, from the keyboard only: UpFork's ring (the text colour at 55 %), measured above the 3:1 a
+   * focus indicator needs in both themes (lib/contrast.test.ts).
+   */
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--foreground) 55%, transparent);
+    outline-offset: 2px;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--ring) 28%, transparent);
+  }
+
+  /*
+   * Thin scrollbars in the theme's colours, never the system's light ones on a dark page, and without the arrow
+   * buttons Chromium draws on Windows for scrollbar-width: thin (hence the WebKit pseudo-elements, not that property).
+   */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--foreground) 20%, transparent) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--foreground) 34%, transparent);
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+/* The window's own top bar: dragging it moves the window; its controls opt out. */
+@utility app-drag {
+  -webkit-app-region: drag;
+}
+@utility app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Room on the right of the top bar for Windows' caption buttons (titleBarOverlay); 0 where there are none. */
+@utility caption-gap {
+  padding-right: calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 8px);
+}
+
+/*
+ * A fade at the edge of a scroller, as a mask (house rule: never a gradient painted in the background colour, which
+ * shows as a band on any other surface). `--fade` sets its length.
+ */
+@utility fade-y {
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade, 12px), #000 calc(100% - var(--fade, 12px)), transparent);
+}
+@utility fade-bottom {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade, 16px)), transparent);
+}
+@utility fade-x-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--fade, 24px)), transparent);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Presence (ui/presence.ts): a layer's state decides which animation plays. */
+[data-state="open"][data-anim="pop"] {
+  animation: var(--animate-pop-in);
+}
+[data-state="closed"][data-anim="pop"] {
+  animation: var(--animate-pop-out);
+  pointer-events: none;
+}
+[data-state="open"][data-anim="fade"] {
+  animation: var(--animate-fade-in);
+}
+[data-state="closed"][data-anim="fade"] {
+  animation: var(--animate-fade-out);
+  pointer-events: none;
+}
+[data-state="open"][data-anim="dialog"] {
+  animation: var(--animate-dialog-in);
+}
+[data-state="closed"][data-anim="dialog"] {
+  animation: var(--animate-dialog-out);
+  pointer-events: none;
+}
+[data-state="open"][data-anim="toast"] {
+  animation: var(--animate-toast-in);
+}
+[data-state="closed"][data-anim="toast"] {
+  animation: var(--animate-toast-out);
+  pointer-events: none;
+}
+/* Drawers (frame/Frame.tsx) slide in from their side and back out. */
+@keyframes drawer-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes drawer-out-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes drawer-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes drawer-out-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+.drawer[data-state="open"][data-side="left"] {
+  animation: drawer-in-left 240ms var(--ease-out-quint) both;
+}
+.drawer[data-state="closed"][data-side="left"] {
+  animation: drawer-out-left 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.drawer[data-state="open"][data-side="right"] {
+  animation: drawer-in-right 240ms var(--ease-out-quint) both;
+}
+.drawer[data-state="closed"][data-side="right"] {
+  animation: drawer-out-right 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* The gallery's colour swatches (gallery.tsx), one class per token. */
+.swatch-background {
+  background: var(--background);
+}
+.swatch-card {
+  background: var(--card);
+}
+.swatch-muted {
+  background: var(--muted);
+}
+.swatch-accent {
+  background: var(--accent);
+}
+.swatch-border {
+  background: var(--border);
+}
+.swatch-input {
+  background: var(--input);
+}
+.swatch-control-border {
+  background: var(--control-border);
+}
+.swatch-foreground {
+  background: var(--foreground);
+}
+.swatch-muted-foreground {
+  background: var(--muted-foreground);
+}
+.swatch-subtle-foreground {
+  background: var(--subtle-foreground);
+}
+.swatch-primary {
+  background: var(--primary);
+}
+.swatch-ring {
+  background: var(--ring);
+}
+.swatch-success {
+  background: var(--success);
+}
+.swatch-warning {
+  background: var(--warning);
+}
+.swatch-danger {
+  background: var(--danger);
+}
+.swatch-info {
+  background: var(--info);
+}
+.swatch-diff-add {
+  background: var(--diff-add);
+}
+.swatch-diff-del {
+  background: var(--diff-del);
+}
+
+[data-placement="above"] {
+  --pop-from: 4px;
+  transform-origin: bottom;
+}
+

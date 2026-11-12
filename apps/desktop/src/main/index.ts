@@ -6,11 +6,12 @@
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, session, utilityProcess, type WebContents } from "electron";
+import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, screen, session, utilityProcess, type WebContents } from "electron";
 import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { handlePreloadRejection, handleRendererPing, isTrustedSender } from "./ipc.js";
+import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { WINDOW_BACKGROUND, applyTheme, titleBarOverlay } from "./theme.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const RENDERER_DIR = join(here, "../renderer");
@@ -47,6 +48,12 @@ export const CSP = [
 const dataDirArg = process.argv.find((a) => a.startsWith("--cairn-data-dir="))?.slice("--cairn-data-dir=".length);
 if (dataDirArg) app.setPath("userData", dataDirArg);
 const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
+// `--cairn-gallery` also opens the component gallery window (brief §12 P2: for review).
+const galleryRequested = process.argv.includes("--cairn-gallery");
+// `--cairn-mock-events=<n>` gives the P2 frame's mock transcript n events (the 5,000-row scroll measurement). Mock data
+// only; it goes away when real sessions arrive (P3/P7).
+const mockEvents = Number(process.argv.find((a) => a.startsWith("--cairn-mock-events="))?.slice("--cairn-mock-events=".length));
+const PAGE_QUERY = Number.isInteger(mockEvents) && mockEvents > 0 ? `?events=${mockEvents}` : "";
 
 const log = createLogger({ dir: join(app.getPath("userData"), "logs"), name: "main", src: "main" });
 
@@ -121,7 +128,12 @@ async function onReady(): Promise<void> {
   supervisor.start();
   registerIpc(supervisor);
 
-  createWindow();
+  createWindow("index.html");
+  if (galleryRequested) createWindow("gallery.html");
+  // The window paints the page's background and caption colours itself: repaint them when Windows' theme changes.
+  nativeTheme.on("updated", () => {
+    for (const win of BrowserWindow.getAllWindows()) applyTheme(win, nativeTheme.shouldUseDarkColors);
+  });
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
 }
@@ -141,7 +153,7 @@ function hardenSession(): void {
   });
   // No remote content at all: every http(s) and ws(s) request from any page is cancelled, except the dev server.
   ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] }, (details, callback) => {
-    const allowed = DEV_SERVER !== undefined && sameOrigin(details.url, DEV_SERVER);
+    const allowed = DEV_SERVER !== undefined && isDevServer(details.url, DEV_SERVER);
     if (!allowed) log.warn("blocked network request", { url: safeOrigin(details.url), type: details.resourceType });
     callback({ cancel: !allowed });
   });
@@ -151,7 +163,13 @@ function hardenSession(): void {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
-          "Content-Security-Policy": [`${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'").replace("connect-src 'none'", `connect-src ${new URL(DEV_SERVER).origin.replace("http", "ws")}`)}`],
+          // Vite's dev client also injects each stylesheet as a <style> element (hot reload), so dev needs inline
+          // styles too. Built pages get one stylesheet file and the strict policy; this branch never runs packaged.
+          "Content-Security-Policy": [
+            CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
+              .replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+              .replace("connect-src 'none'", `connect-src ${new URL(DEV_SERVER).origin.replace("http", "ws")}`),
+          ],
         },
       });
     });
@@ -233,16 +251,25 @@ function registerIpc(core: CoreSupervisor): void {
 let rendererReloads = 0;
 let firstPingLogged = false;
 
-function createWindow(): BrowserWindow {
+/** The smallest window the frame is designed for: nothing scrolls sideways down to here (brief §6.7). */
+export const MIN_WINDOW = { width: 800, height: 560 } as const;
+
+function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
+  const dark = nativeTheme.shouldUseDarkColors;
+  const area = screen.getPrimaryDisplay().workAreaSize;
   const win = new BrowserWindow({
-    width: 960,
-    height: 640,
-    minWidth: 640,
-    minHeight: 420,
+    width: Math.min(page === "gallery.html" ? 1200 : 1280, area.width),
+    height: Math.min(page === "gallery.html" ? 900 : 820, area.height),
+    minWidth: MIN_WINDOW.width,
+    minHeight: MIN_WINDOW.height,
     show: false,
-    title: "Cairn",
+    title: page === "gallery.html" ? "Cairn · Component gallery" : "Cairn",
     // The same colour as the page in each theme, so the window never flashes white in dark mode.
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#09090b" : "#ffffff",
+    backgroundColor: WINDOW_BACKGROUND[dark ? "dark" : "light"],
+    // The page draws its own top bar; Windows draws only the caption buttons over it, in the page's colours, so
+    // there is no system-coloured strip above the app (a seam in dark mode).
+    titleBarStyle: "hidden",
+    titleBarOverlay: titleBarOverlay(dark),
     webPreferences: {
       preload: PRELOAD,
       sandbox: true,
@@ -271,16 +298,16 @@ function createWindow(): BrowserWindow {
       return;
     }
     setTimeout(() => {
-      if (!win.isDestroyed()) void loadApp(win);
+      if (!win.isDestroyed()) void loadApp(win, page);
     }, 250 * rendererReloads);
   });
-  void loadApp(win);
+  void loadApp(win, page);
   return win;
 }
 
-async function loadApp(win: BrowserWindow): Promise<void> {
+async function loadApp(win: BrowserWindow, page: "index.html" | "gallery.html"): Promise<void> {
   try {
-    await win.loadURL(DEV_SERVER ?? `${APP_ORIGIN}/index.html`);
+    await win.loadURL(DEV_SERVER ? new URL(`${page === "index.html" ? "/" : `/${page}`}${PAGE_QUERY}`, DEV_SERVER).toString() : `${APP_ORIGIN}/${page}${PAGE_QUERY}`);
   } catch (error) {
     log.error("could not load the window", { error });
   }
@@ -309,13 +336,5 @@ function safeOrigin(url: string): string {
     return u.origin === "null" ? `${u.protocol}…` : u.origin;
   } catch {
     return "(unparseable)";
-  }
-}
-
-function sameOrigin(a: string, b: string): boolean {
-  try {
-    return new URL(a).origin === new URL(b).origin;
-  } catch {
-    return false;
   }
 }

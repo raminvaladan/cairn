@@ -1,0 +1,379 @@
+import { Check, ChevronDown, Search } from "lucide-react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { FloatingPanel } from "./floating";
+import { cx, useLayer, usePresence } from "./presence";
+
+/** Moves an index through `count` items that may be disabled, wrapping at the ends. */
+function step(from: number, delta: number, count: number, disabled: (i: number) => boolean): number {
+  if (count === 0) return -1;
+  let i = from;
+  for (let n = 0; n < count; n++) {
+    i = (i + delta + count) % count;
+    if (!disabled(i)) return i;
+  }
+  return from;
+}
+
+// ─── Menu: a list of actions ────────────────────────────────────────────────────────────────────────────────
+
+export interface MenuItem {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  /** A shortcut shown on the right, e.g. "Ctrl+K". */
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+/**
+ * A themed menu of actions (never a native one): its trigger is a button with `aria-haspopup="menu"`. Arrow keys
+ * move, Home and End jump, Enter or Space runs an item, typing a letter jumps to an item starting with it, Escape or
+ * a press outside closes it and gives the focus back to the trigger. Items are `role="menuitem"`.
+ */
+export function Menu({
+  label,
+  trigger,
+  items,
+  align = "start",
+  width = 220,
+  triggerClassName,
+}: {
+  /** What the menu is, for assistive technology ("Session actions"). */
+  label: string;
+  trigger: ReactNode;
+  items: (MenuItem | "separator")[];
+  align?: "start" | "end";
+  width?: number;
+  triggerClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const presence = usePresence(open, 120);
+  const id = useId();
+  const actionable = items.filter((i): i is MenuItem => i !== "separator");
+  const isDisabled = (i: number) => actionable[i]?.disabled === true;
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
+  useLayer(open, [button, panel], (reason) => close(reason === "escape"));
+
+  const openAt = (index: number) => {
+    setActive(index);
+    setOpen(true);
+    // Focus moves into the menu once it is drawn, so the arrow keys reach it.
+    requestAnimationFrame(() => panel.current?.focus());
+  };
+
+  const run = (index: number) => {
+    const item = actionable[index];
+    if (!item || item.disabled) return;
+    close();
+    item.onSelect();
+  };
+
+  const onTriggerKey = (event: KeyboardEvent) => {
+    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      openAt(step(-1, 1, actionable.length, isDisabled));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      openAt(step(0, -1, actionable.length, isDisabled));
+    }
+  };
+
+  const onMenuKey = (event: KeyboardEvent) => {
+    const n = actionable.length;
+    if (event.key === "ArrowDown") setActive((a) => step(a, 1, n, isDisabled));
+    else if (event.key === "ArrowUp") setActive((a) => step(a < 0 ? 0 : a, -1, n, isDisabled));
+    else if (event.key === "Home") setActive(step(-1, 1, n, isDisabled));
+    else if (event.key === "End") setActive(step(0, -1, n, isDisabled));
+    else if (event.key === "Enter" || event.key === " ") run(active);
+    else if (event.key === "Tab") close(false);
+    else if (event.key.length === 1 && /\S/.test(event.key)) {
+      const k = event.key.toLowerCase();
+      const from = active;
+      for (let s = 1; s <= n; s++) {
+        const i = (from + s) % n;
+        if (!isDisabled(i) && actionable[i]!.label.toLowerCase().startsWith(k)) {
+          setActive(i);
+          break;
+        }
+      }
+    } else return;
+    event.preventDefault();
+  };
+
+  let index = -1;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-menu` : undefined}
+        aria-label={label}
+        onClick={() => (open ? close() : openAt(-1))}
+        onKeyDown={onTriggerKey}
+        className={triggerClassName}
+      >
+        {trigger}
+      </button>
+      {presence.mounted && (
+        <FloatingPanel
+          anchor={button}
+          panelRef={panel}
+          minWidth={width}
+          align={align}
+          state={presence.state}
+          onAnimationEnd={presence.onAnimationEnd}
+          id={`${id}-menu`}
+          role="menu"
+          aria-label={label}
+          aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
+          tabIndex={-1}
+          onKeyDown={onMenuKey}
+          className="p-1 outline-none"
+        >
+          {items.map((item, k) => {
+            if (item === "separator") return <div key={`sep-${k}`} role="separator" className="mx-1 my-1 h-px bg-border" />;
+            index++;
+            const i = index;
+            return (
+              <div
+                key={item.id}
+                id={`${id}-${i}`}
+                role="menuitem"
+                aria-disabled={item.disabled || undefined}
+                data-active={i === active || undefined}
+                onPointerMove={() => !item.disabled && setActive(i)}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => run(i)}
+                className={cx(
+                  "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-100",
+                  item.disabled ? "text-subtle-foreground" : item.danger ? "text-danger" : "text-foreground",
+                  i === active && !item.disabled && "bg-accent",
+                )}
+              >
+                {item.icon && <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{item.icon}</span>}
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.hint && <kbd aria-hidden className="font-sans text-[11px] text-muted-foreground">{item.hint}</kbd>}
+              </div>
+            );
+          })}
+        </FloatingPanel>
+      )}
+    </>
+  );
+}
+
+// ─── Picker: a searchable choice ────────────────────────────────────────────────────────────────────────────
+
+export interface PickerOption {
+  id: string;
+  label: string;
+  /** A quieter second line. */
+  hint?: string | undefined;
+  group?: string | undefined;
+  icon?: ReactNode | undefined;
+  /** Extra content on the right of the row (price, marks). */
+  trailing?: ReactNode | undefined;
+  /** Extra content under the row (a quota bar). */
+  below?: ReactNode | undefined;
+  /** Words to search besides the label. */
+  keywords?: string | undefined;
+}
+
+/**
+ * A themed, searchable choice (brief §6.4, §6.5): a trigger in the composer opens a panel with a search field and a
+ * grouped list. The field keeps the focus while the arrows move the active row (`aria-activedescendant`); Enter
+ * takes it; Escape or a press outside closes. The list is `role="listbox"` and each row `role="option"`.
+ */
+export function Picker({
+  label,
+  options,
+  value,
+  onChange,
+  trigger,
+  searchPlaceholder = "Search",
+  width = 320,
+  align = "start",
+  prefer = "above",
+  footer,
+  triggerClassName,
+  testId,
+}: {
+  label: string;
+  options: PickerOption[];
+  value: string;
+  onChange: (id: string) => void;
+  trigger: ReactNode;
+  searchPlaceholder?: string;
+  width?: number;
+  align?: "start" | "end";
+  prefer?: "below" | "above";
+  footer?: ReactNode;
+  triggerClassName?: string;
+  testId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const presence = usePresence(open, 120);
+  const id = useId();
+
+  const q = query.trim().toLowerCase();
+  const shown = q === "" ? options : options.filter((o) => `${o.label} ${o.hint ?? ""} ${o.keywords ?? ""} ${o.group ?? ""}`.toLowerCase().includes(q));
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
+  useLayer(open, [button, panel], (reason) => close(reason === "escape"));
+
+  const show = () => {
+    setQuery("");
+    setActive(Math.max(0, options.findIndex((o) => o.id === value)));
+    setOpen(true);
+  };
+  const choose = (option: PickerOption | undefined) => {
+    if (!option) return;
+    onChange(option.id);
+    close();
+  };
+  const moveTo = (i: number) => {
+    setActive(i);
+    list.current?.querySelector(`[data-index="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+  const onSearchKey = (event: KeyboardEvent) => {
+    const n = shown.length;
+    if (event.key === "ArrowDown") moveTo(n ? (active + 1) % n : 0);
+    else if (event.key === "ArrowUp") moveTo(n ? (active - 1 + n) % n : 0);
+    else if (event.key === "Home" && event.ctrlKey) moveTo(0);
+    else if (event.key === "End" && event.ctrlKey) moveTo(Math.max(0, n - 1));
+    else if (event.key === "Enter") choose(shown[active]);
+    else if (event.key === "Tab") close(false);
+    else return;
+    event.preventDefault();
+  };
+
+  let lastGroup: string | undefined;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={label}
+        data-testid={testId}
+        onClick={() => (open ? close() : show())}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            show();
+          }
+        }}
+        className={triggerClassName}
+      >
+        {trigger}
+      </button>
+      {presence.mounted && (
+        <FloatingPanel
+          anchor={button}
+          panelRef={panel}
+          minWidth={width}
+          align={align}
+          prefer={prefer}
+          maxHeight={440}
+          state={presence.state}
+          onAnimationEnd={presence.onAnimationEnd}
+          role="dialog"
+          aria-label={label}
+        >
+          <div className="relative shrink-0 border-b">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActive(0);
+              }}
+              onKeyDown={onSearchKey}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${id}-list`}
+              aria-activedescendant={shown[active] ? `${id}-${active}` : undefined}
+              className="h-10 w-full bg-transparent pr-3 pl-8 text-[13px] text-foreground outline-none placeholder:text-subtle-foreground"
+            />
+          </div>
+          <div ref={list} id={`${id}-list`} role="listbox" aria-label={label} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+            {shown.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">Nothing matches “{query}”.</p>}
+            {shown.map((option, i) => {
+              const heading = option.group && option.group !== lastGroup ? option.group : undefined;
+              lastGroup = option.group;
+              const selected = option.id === value;
+              return (
+                <div key={option.id}>
+                  {heading && (
+                    <div role="presentation" className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
+                      {heading}
+                    </div>
+                  )}
+                  <div
+                    id={`${id}-${i}`}
+                    data-index={i}
+                    role="option"
+                    aria-selected={selected}
+                    onPointerMove={() => setActive(i)}
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => choose(option)}
+                    className={cx("rounded-lg px-2.5 py-2 transition-colors duration-100", i === active && "bg-accent")}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {option.icon && <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{option.icon}</span>}
+                      <span className="min-w-0 flex-1">
+                        <span className={cx("block truncate text-[13px]", selected && "font-medium")}>{option.label}</span>
+                        {option.hint && <span className="block truncate text-xs text-muted-foreground">{option.hint}</span>}
+                      </span>
+                      {option.trailing}
+                      <Check aria-hidden className={cx("size-4 shrink-0", selected ? "text-foreground" : "invisible")} strokeWidth={2.5} />
+                    </div>
+                    {option.below}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {footer && <div className="shrink-0 border-t px-3 py-2 text-xs text-muted-foreground">{footer}</div>}
+        </FloatingPanel>
+      )}
+    </>
+  );
+}
+
+/** The look of a composer control that opens a picker: a quiet pill that shows its choice. */
+export const PICKER_TRIGGER =
+  "inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground";
+
+export function TriggerLabel({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      {icon && <span className="flex size-3.5 shrink-0 items-center justify-center">{icon}</span>}
+      <span className="min-w-0 truncate">{children}</span>
+      <ChevronDown aria-hidden className="size-3 shrink-0 opacity-70" />
+    </>
+  );
+}

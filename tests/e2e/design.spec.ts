@@ -1,0 +1,569 @@
+/**
+ * P2 proofs against the installed, packaged app (brief §12 P2): screenshots of the frame at three window sizes and of
+ * the gallery, in both themes; a keyboard walk of the frame; menus, pickers, the palette and dialogs closing on
+ * Escape and on an outside press; contrast of the rendered text; a 5,000-row transcript scroll, measured.
+ * Screenshots go to artifacts/p2/*.png, numbers to test-results/p1-metrics.json (key "p2").
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { bounded, closeApp, expectNoCairnProcesses, findPage, launch, type CairnApp, type Launched } from "./app.js";
+import { recordMetric } from "./metrics.js";
+
+type Theme = "light" | "dark";
+const THEMES: Theme[] = ["light", "dark"];
+/** Not test-results/: Playwright empties its output folder at the start of every run, and these are kept for review. */
+const OUT = "artifacts/p2";
+
+let current: Launched | undefined;
+test.afterEach(async () => {
+  if (current) await closeApp(current.app);
+  current = undefined;
+  await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
+});
+
+const p2: Record<string, unknown> = {};
+test.afterAll(() => recordMetric("p2", p2));
+
+// ─── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function setTheme(app: CairnApp, pages: Page[], theme: Theme): Promise<void> {
+  await app.evaluate(({ nativeTheme }, t) => {
+    nativeTheme.themeSource = t;
+  }, theme);
+  for (const page of pages) {
+    // Playwright emulates prefers-color-scheme: light by default, which wins over the OS theme; set it explicitly.
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "no-preference" });
+    await expect.poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(theme === "dark");
+  }
+}
+
+/** Resizes the window showing `path` so its page is `width` × `height` CSS pixels. */
+async function sizeWindow(app: CairnApp, path: string, width: number, height: number): Promise<void> {
+  await bounded(`size ${path} to ${width}×${height}`, 15_000, () =>
+    app.evaluate(
+      ({ BrowserWindow }, a) => {
+        const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(`app://cairn/${a.path}`));
+        win?.setContentSize(a.width, a.height);
+        win?.center();
+      },
+      { path, width, height },
+    ),
+  );
+}
+
+/** Electron's own capture of the window showing `path` (P1: Playwright's page.screenshot once hung on this window). */
+async function capture(app: CairnApp, path: string, file: string): Promise<string> {
+  const png = await bounded(`capture ${file}`, 20_000, () =>
+    app.evaluate(async ({ BrowserWindow }, p) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(`app://cairn/${p}`));
+      return (await win?.webContents.capturePage())?.toPNG().toString("base64");
+    }, path),
+  );
+  if (!png) throw new Error(`no capture of ${path}`);
+  mkdirSync(OUT, { recursive: true });
+  const out = join(OUT, file);
+  writeFileSync(out, Buffer.from(png, "base64"));
+  return out;
+}
+
+/** Lets animations finish and the next frames paint. */
+async function settle(page: Page, ms = 450): Promise<void> {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(ms);
+}
+
+/**
+ * Makes the page behave as the focused window. Chromium matches :focus (and draws focus rings) only in a window that
+ * has the system focus, and a window started by a test is often behind the terminal that started it. Returns whether
+ * the document had the focus before, for the record.
+ */
+async function emulateFocus(page: Page): Promise<boolean> {
+  const before = await page.evaluate(() => document.hasFocus());
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  return before;
+}
+
+async function cspViolations(page: Page): Promise<number> {
+  return Number(await page.evaluate(() => document.documentElement.dataset["cspViolations"]));
+}
+
+/** Nothing scrolls sideways: the document and every scroller that is not meant to (code, diffs, tables, tab rows). */
+async function sidewaysScrollers(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const allowed = (el: Element) => el.closest("pre, .content-code, .content-table, [role=tablist], [role=region], table") !== null;
+    const bad: string[] = [];
+    const doc = document.scrollingElement!;
+    if (doc.scrollWidth > doc.clientWidth + 1) bad.push(`document ${doc.scrollWidth} > ${doc.clientWidth}`);
+    for (const el of document.querySelectorAll("*")) {
+      const style = getComputedStyle(el);
+      if (!["auto", "scroll"].includes(style.overflowX) || allowed(el)) continue;
+      if (el.scrollWidth > el.clientWidth + 1) bad.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)} ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    return bad;
+  });
+}
+
+/** WCAG contrast of every visible text node, against the backgrounds actually painted under it (canvas-composited). */
+const CONTRAST_PROBE = `(() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const rgba = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "rgba(0,0,0,0)"; ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (top, bottom) => [0, 1, 2].map((i) => top[i] * top[3] + bottom[i] * (1 - top[3])).concat(1);
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const page = rgba(getComputedStyle(document.body).backgroundColor);
+  const background = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; } }
+    let bg = page;
+    for (const layer of layers.reverse()) bg = over(layer, bg);
+    return bg;
+  };
+  const results = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.textContent.trim();
+    const el = n.parentElement;
+    if (!text || !el || el.closest("[aria-hidden=true], .visually-hidden, [disabled], [aria-disabled=true], [inert]")) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    const s = getComputedStyle(el);
+    if (s.visibility === "hidden" || Number(s.opacity) < 1) continue;
+    let opacity = 1;
+    for (let e = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    if (opacity < 1) continue;
+    const bg = background(el);
+    const fg = over(rgba(s.color), bg);
+    const size = parseFloat(s.fontSize), weight = Number(s.fontWeight);
+    const large = size >= 24 || (size >= 18.66 && weight >= 700);
+    results.push({ text: text.slice(0, 40), ratio: Math.round(ratio(fg, bg) * 100) / 100, need: large ? 3 : 4.5 });
+  }
+  return results;
+})()`;
+
+interface ContrastResult {
+  text: string;
+  ratio: number;
+  need: number;
+}
+
+async function contrastOf(page: Page): Promise<{ checked: number; min: ContrastResult | undefined; failures: ContrastResult[] }> {
+  const all = (await page.evaluate(CONTRAST_PROBE)) as ContrastResult[];
+  const failures = all.filter((r) => r.ratio < r.need);
+  const min = [...all].sort((a, b) => a.ratio - b.ratio)[0];
+  return { checked: all.length, min, failures };
+}
+
+/** Power and CPU load, written beside every timing number (BUILD-RULES). */
+function machineState(): { onMains: boolean | null; cpuLoadPercent: number | null } {
+  const ps = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  try {
+    const out = execFileSync(
+      ps,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$b = Get-CimInstance Win32_Battery; $c = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; Write-Output \"$($b.BatteryStatus)|$c\"",
+      ],
+      { encoding: "utf8", timeout: 30_000 },
+    ).trim();
+    const [battery, cpu] = out.split("|");
+    // BatteryStatus 2 = on AC power. No battery (a desktop) reads empty: on mains.
+    return { onMains: battery === "" ? true : battery === "2", cpuLoadPercent: cpu ? Number(cpu) : null };
+  } catch {
+    return { onMains: null, cpuLoadPercent: null };
+  }
+}
+
+// ─── Tests ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+test("the frame at three window sizes, in both themes: screenshots, nothing scrolls sideways, no CSP violation", async () => {
+  test.setTimeout(240_000);
+  current = await launch();
+  const { app, page } = current;
+  const work = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize as { width: number; height: number });
+  const sizes = [
+    { name: "min", width: 800, height: 560 },
+    { name: "default", width: 1280, height: Math.min(800, work.height - 40) },
+    { name: "large", width: Math.min(1680, work.width - 40), height: Math.min(1050, work.height - 40) },
+  ];
+  p2["screen"] = work;
+  const shots: string[] = [];
+  for (const size of sizes) {
+    await sizeWindow(app, "index.html", size.width, size.height);
+    // The hidden title bar keeps a thin resize frame, so the smallest page is a pixel or two wider than asked.
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThanOrEqual(size.width);
+    expect(await page.evaluate(() => innerWidth)).toBeLessThanOrEqual(size.width + 4);
+    (size as { page?: number[] }).page = await page.evaluate(() => [innerWidth, innerHeight]);
+    for (const theme of THEMES) {
+      await setTheme(app, [page], theme);
+      await settle(page);
+      shots.push(await capture(app, "index.html", `frame-${size.name}-${theme}.png`));
+      expect(await sidewaysScrollers(page), `${size.name} ${theme}`).toEqual([]);
+    }
+  }
+  // The narrow window: the panel opens as a drawer over the session.
+  await sizeWindow(app, "index.html", 800, 560);
+  await setTheme(app, [page], "dark");
+  await page.getByRole("button", { name: "Show the panel (Ctrl+J)" }).click();
+  await settle(page);
+  shots.push(await capture(app, "index.html", "frame-min-dark-panel-drawer.png"));
+  expect(await sidewaysScrollers(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  // Open picker and palette, for a person to look at.
+  await sizeWindow(app, "index.html", 1280, Math.min(800, work.height - 40));
+  for (const theme of THEMES) {
+    await setTheme(app, [page], theme);
+    await page.getByTestId("model-picker").click();
+    await settle(page);
+    shots.push(await capture(app, "index.html", `frame-model-picker-${theme}.png`));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+K");
+    await page.keyboard.type("show");
+    await settle(page);
+    shots.push(await capture(app, "index.html", `frame-palette-${theme}.png`));
+    await page.keyboard.press("Escape");
+    await settle(page, 200);
+  }
+  p2["frameSizes"] = sizes;
+  p2["frameShots"] = shots;
+  expect(await cspViolations(page)).toBe(0);
+});
+
+test("the component gallery in both themes: screenshots, bundled fonts loaded, Persian page laid out right to left", async () => {
+  test.setTimeout(240_000);
+  current = await launch(["--cairn-gallery"]);
+  const { app } = current;
+  const gallery = await findPage(app, "gallery.html");
+  const work = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize as { width: number; height: number });
+  await sizeWindow(app, "gallery.html", Math.min(1200, work.width - 40), Math.min(900, work.height - 40));
+  const sections = ["tokens", "buttons", "menus", "diff", "transcript", "persian"];
+  const shots: string[] = [];
+  for (const theme of THEMES) {
+    await setTheme(app, [gallery], theme);
+    for (const id of sections) {
+      await gallery.evaluate((s) => document.getElementById(s)?.scrollIntoView({ block: "start" }), id);
+      await settle(gallery, 300);
+      shots.push(await capture(app, "gallery.html", `gallery-${id}-${theme}.png`));
+    }
+    // The Persian page from its second half: the table, the quote and the code block.
+    await gallery.evaluate(() => document.querySelector("[data-testid=persian-page] table")?.scrollIntoView({ block: "center" }));
+    await settle(gallery, 300);
+    shots.push(await capture(app, "gallery.html", `gallery-persian-2-${theme}.png`));
+  }
+  // An open menu and the dialog, in dark.
+  await gallery.evaluate(() => document.getElementById("menus")?.scrollIntoView({ block: "start" }));
+  await gallery.getByRole("button", { name: "Example menu" }).click();
+  await settle(gallery);
+  shots.push(await capture(app, "gallery.html", "gallery-menu-open-dark.png"));
+  await gallery.keyboard.press("Escape");
+  await gallery.getByRole("button", { name: "Open a dialog" }).click();
+  await settle(gallery);
+  shots.push(await capture(app, "gallery.html", "gallery-dialog-dark.png"));
+  await gallery.keyboard.press("Escape");
+  await gallery.getByRole("button", { name: "Toast with action" }).click();
+  await gallery.getByRole("button", { name: "Error toast" }).click();
+  await settle(gallery);
+  shots.push(await capture(app, "gallery.html", "gallery-toasts-dark.png"));
+
+  const fonts = await gallery.evaluate(async () => {
+    await document.fonts.ready;
+    const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, ""));
+    return [...new Set(loaded)].sort();
+  });
+  expect(fonts).toEqual(expect.arrayContaining(["Geist Variable", "Geist Mono Variable", "Vazirmatn Variable"]));
+  // Direction per block, code left-to-right, Latin isolated.
+  const persian = await gallery.evaluate(() => {
+    const root = document.querySelector("[data-testid=persian-page]")!;
+    return {
+      firstParagraph: root.querySelector("p")?.getAttribute("dir"),
+      list: root.querySelector("ol")?.getAttribute("dir"),
+      table: root.querySelector("table")?.getAttribute("dir"),
+      code: getComputedStyle(root.querySelector(".content-code pre")!).direction,
+      isolated: [...root.querySelectorAll("bdi")].map((b) => b.textContent),
+      lastParagraph: [...root.querySelectorAll("p")].at(-1)?.getAttribute("dir"),
+      codeText: root.querySelector(".content-code code")?.textContent ?? "",
+    };
+  });
+  expect(persian).toMatchObject({ firstParagraph: "rtl", list: "rtl", table: "rtl", code: "ltr", lastParagraph: "ltr" });
+  expect(persian.isolated).toEqual(expect.arrayContaining(["React", "C++", "C#", "Use system proxy", "1 min 12 s"]));
+  // The code block keeps the Arabic letters exactly as written (display fix is for prose only).
+  expect(persian.codeText).toContain("\u0643\u062A\u0627\u0628");
+  p2["galleryFonts"] = fonts;
+  p2["galleryShots"] = shots;
+  expect(await cspViolations(gallery)).toBe(0);
+});
+
+test("keyboard walk of the frame: every control reachable by Tab, focus always visible, F6 between regions", async () => {
+  test.setTimeout(180_000);
+  current = await launch();
+  const { app, page } = current;
+  await sizeWindow(app, "index.html", 1280, 760);
+  await setTheme(app, [page], "light");
+  const hadFocus = await emulateFocus(page);
+  await settle(page);
+  // Every control a keyboard must reach, outside the transcript's rows (which mount as the focus moves through them):
+  // visible, enabled, not taken out of the tab order.
+  const required = await page.evaluate(() => {
+    const sel = 'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]), textarea:not([disabled]), [tabindex="0"], a[href]';
+    return [...document.querySelectorAll<HTMLElement>(sel)]
+      .filter((el) => el.getClientRects().length > 0 && !el.closest("[inert], [role=article]") && getComputedStyle(el).visibility !== "hidden")
+      .map((el, i) => {
+        el.dataset["walk"] = String(i);
+        return el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30) ?? el.tagName;
+      });
+  });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const seen = new Set<string>();
+  const withoutVisibleFocus: string[] = [];
+  let first: string | undefined;
+  let presses = 0;
+  let inRows = 0;
+  for (; presses < 600; presses++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || el === document.body) return null;
+      const s = getComputedStyle(el);
+      // At least two device pixels of outline. At 125 % scaling Chromium snaps 2 CSS px (2.5 device px) down to 2 device px
+      // and getComputedStyle then reports 1.6px (docs/LESSONS.md P2.5), so CSS px alone would fail a ring that is drawn.
+      const ring = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) * devicePixelRatio >= 1.99;
+      // The composer's field shows its focus as a ring around the whole composer card.
+      const card = el.id === "composer" ? getComputedStyle(el.closest(".rounded-2xl")!).boxShadow !== "none" : false;
+      if (!el.dataset["seen"]) el.dataset["seen"] = String(Math.random());
+      return {
+        key: el.dataset["seen"],
+        walk: el.dataset["walk"] ?? "",
+        inRow: el.closest("[role=article]") !== null,
+        name: el.getAttribute("aria-label") ?? el.textContent?.trim().slice(0, 30) ?? el.tagName,
+        visible: (ring || card) && el.matches(":focus-visible"),
+        why: `outline ${s.outlineStyle} ${s.outlineWidth} at dpr ${devicePixelRatio}, focus-visible ${el.matches(":focus-visible")}, hasFocus ${document.hasFocus()}`,
+      };
+    });
+    if (!info) continue;
+    if (first === info.key) break; // back where the walk started: one full cycle
+    first ??= info.key;
+    if (info.walk) seen.add(info.walk);
+    if (info.inRow) inRows++;
+    if (!info.visible) withoutVisibleFocus.push(`${info.name} (${info.why})`);
+  }
+  const missed = required.filter((_, i) => !seen.has(String(i)));
+  // F6 and Shift+F6 move between the regions (sidebar, transcript, composer, panel), so a long transcript never traps.
+  const regions: string[] = [];
+  await page.getByRole("button", { name: "New session", exact: true }).focus();
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("F6");
+    regions.push(await page.evaluate(() => document.activeElement?.closest("[data-region]")?.getAttribute("data-region") ?? "none"));
+  }
+  p2["keyboardWalk"] = { devicePixelRatio: await page.evaluate(() => devicePixelRatio), windowHadSystemFocus: hadFocus, required: required.length, reached: seen.size, presses, controlsInTranscriptRows: inRows, missed, withoutVisibleFocus, f6: regions };
+  expect(missed).toEqual([]);
+  expect(withoutVisibleFocus).toEqual([]);
+  expect(required.length).toBeGreaterThan(20);
+  expect(inRows).toBeGreaterThan(0);
+  expect(regions).toEqual(["transcript", "composer", "panel", "sidebar"]);
+});
+
+test("menus, pickers, the palette, dialogs and drawers close on Escape and on an outside press", async () => {
+  current = await launch();
+  const { app, page } = current;
+  await sizeWindow(app, "index.html", 1280, 760);
+  await emulateFocus(page);
+  await settle(page);
+  const results: Record<string, string> = {};
+
+  // Session menu: opened from the keyboard, Escape closes it and the focus is back on its trigger.
+  const menuButton = page.getByRole("button", { name: "Session actions" });
+  await menuButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(menuButton).toBeFocused();
+  await menuButton.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.mouse.click(400, 300);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  results["menu"] = "Escape and outside press";
+
+  // The model picker.
+  for (const close of ["Escape", "outside"] as const) {
+    await page.getByTestId("model-picker").click();
+    await expect(page.getByRole("listbox", { name: "Model" })).toBeVisible();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await page.mouse.click(640, 200);
+    await expect(page.getByRole("listbox", { name: "Model" })).toHaveCount(0);
+  }
+  // A picker's choice from the keyboard.
+  await page.getByTestId("mode-picker").click();
+  await page.keyboard.type("plan");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("mode-picker")).toContainText("Plan only");
+  results["picker"] = "Escape, outside press, type and Enter";
+
+  // The command palette: Ctrl+K, Escape; Ctrl+K, a press outside it.
+  await page.keyboard.press("Control+K");
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+  await page.keyboard.press("Control+K");
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await page.mouse.click(20, 700);
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+  // Running a command from it.
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("show output");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tab", { name: "Output" })).toHaveAttribute("aria-selected", "true");
+  results["palette"] = "Escape, outside press, run by Enter";
+
+  // The settings dialog: the rest of the window is inert while it is open; Escape and the scrim close it.
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  expect(await page.evaluate(() => document.getElementById("root")?.hasAttribute("inert"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+  await expect(settings).toBeFocused();
+  await settings.click();
+  await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+  results["dialog"] = "Escape (focus returned), scrim press";
+
+  // A dialog opened from a menu item takes the focus into its field; Escape closes it.
+  await menuButton.click();
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await expect(page.getByRole("dialog", { name: "Rename session" })).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Rename session" })).toHaveCount(0);
+
+  // The narrow window's drawers.
+  await sizeWindow(app, "index.html", 800, 560);
+  await settle(page);
+  await page.getByRole("button", { name: "Show the sidebar (Ctrl+B)" }).click();
+  await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary", { name: "Sidebar" })).toHaveCount(0);
+  await page.keyboard.press("Control+J");
+  await expect(page.getByRole("complementary", { name: "Panel" })).toBeVisible();
+  await page.mouse.click(100, 300);
+  await expect(page.getByRole("complementary", { name: "Panel" })).toHaveCount(0);
+  results["drawers"] = "Escape, outside press";
+  p2["dismissal"] = results;
+  expect(await cspViolations(page)).toBe(0);
+});
+
+test("contrast of the rendered frame and gallery text, in both themes", async () => {
+  test.setTimeout(180_000);
+  current = await launch(["--cairn-gallery"]);
+  const { app, page } = current;
+  const gallery = await findPage(app, "gallery.html");
+  await sizeWindow(app, "index.html", 1280, 760);
+  const report: Record<string, unknown> = {};
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    await setTheme(app, [page, gallery], theme);
+    await settle(page);
+    const frame = await contrastOf(page);
+    let galleryChecked = 0;
+    let galleryMin: ContrastResult | undefined;
+    for (const id of ["tokens", "type", "buttons", "chips", "steps", "diff", "transcript", "persian", "english"]) {
+      await gallery.evaluate((s) => document.getElementById(s)?.scrollIntoView({ block: "start" }), id);
+      await settle(gallery, 150);
+      const g = await contrastOf(gallery);
+      galleryChecked += g.checked;
+      if (g.min && (!galleryMin || g.min.ratio < galleryMin.ratio)) galleryMin = g.min;
+      failures.push(...g.failures.map((f) => `${theme} gallery#${id}: "${f.text}" ${f.ratio} < ${f.need}`));
+    }
+    failures.push(...frame.failures.map((f) => `${theme} frame: "${f.text}" ${f.ratio} < ${f.need}`));
+    report[theme] = { frameTextNodes: frame.checked, frameMin: frame.min, galleryTextNodes: galleryChecked, galleryMin };
+  }
+  p2["renderedContrast"] = { ...report, failures };
+  expect(failures).toEqual([]);
+});
+
+test("a 5,000-event transcript scrolls top to bottom with few rows in the page, measured", async () => {
+  test.setTimeout(240_000);
+  current = await launch(["--cairn-mock-events=5000"]);
+  const { app, page } = current;
+  await sizeWindow(app, "index.html", 1280, 760);
+  await setTheme(app, [page], "light");
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0] as unknown as { show(): void; focus(): void; moveTop(): void };
+    win.show();
+    win.moveTop();
+    win.focus();
+  });
+  await settle(page, 1000);
+  const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
+  expect(Number(count)).toBe(5000);
+  const before = machineState();
+  const FRAMES = 1200;
+  const result = await bounded("scroll 5,000 rows", 120_000, () =>
+    page.evaluate(async (frames) => {
+      const el = document.querySelector<HTMLElement>("[data-testid=transcript]")!;
+      el.scrollTop = 0;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const intervals: number[] = [];
+      let maxRows = 0;
+      const longTasks: number[] = [];
+      const po = new PerformanceObserver((list) => list.getEntries().forEach((e) => longTasks.push(e.duration)));
+      po.observe({ type: "longtask" });
+      const started = performance.now();
+      await new Promise<void>((resolve) => {
+        let i = 0;
+        let last = performance.now();
+        const tick = (t: number) => {
+          if (i > 0) intervals.push(t - last);
+          last = t;
+          i++;
+          el.scrollTop = (i / frames) * (el.scrollHeight - el.clientHeight);
+          maxRows = Math.max(maxRows, el.querySelectorAll("[role=article]").length);
+          if (i < frames) requestAnimationFrame(tick);
+          else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+      const tookMs = performance.now() - started;
+      await new Promise((r) => setTimeout(r, 100));
+      po.disconnect();
+      const sorted = [...intervals].sort((a, b) => a - b);
+      const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
+      const median = q(0.5);
+      const lastRow = Math.max(...[...el.querySelectorAll<HTMLElement>("[role=article]")].map((a) => Number(a.getAttribute("aria-posinset"))));
+      return {
+        frames: intervals.length,
+        tookMs: Math.round(tookMs),
+        medianFrameMs: Math.round(median * 100) / 100,
+        p95FrameMs: Math.round(q(0.95) * 100) / 100,
+        p99FrameMs: Math.round(q(0.99) * 100) / 100,
+        maxFrameMs: Math.round(sorted.at(-1)! * 100) / 100,
+        // A frame took longer than one and a half refresh intervals: at least one refresh was missed.
+        droppedFrames: intervals.filter((d) => d > median * 1.5).length,
+        longTasks: longTasks.length,
+        longestTaskMs: longTasks.length ? Math.round(Math.max(...longTasks)) : 0,
+        maxRowsInPage: maxRows,
+        reachedRow: lastRow,
+        scrollHeightPx: el.scrollHeight,
+      };
+    }, FRAMES),
+  );
+  const after = machineState();
+  p2["transcriptScroll"] = { events: 5000, ...result, machine: { before, after } };
+  console.log(`[p2] transcript scroll: ${JSON.stringify(p2["transcriptScroll"])}`);
+  // The budget of docs/DECISIONS.md D-P2-14 (brief §7.6).
+  expect(result.reachedRow).toBe(5000);
+  expect(result.maxRowsInPage).toBeLessThanOrEqual(120);
+  expect(result.droppedFrames).toBeLessThanOrEqual(12);
+  expect(result.p95FrameMs).toBeLessThanOrEqual(20);
+  expect(result.longestTaskMs).toBeLessThanOrEqual(50);
+  expect(await cspViolations(page)).toBe(0);
+});

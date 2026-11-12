@@ -138,3 +138,139 @@ anything is published.
   await waitForLog(dir, "main", (l) => l["msg"] === "first ping answered"); // the first navigation is over
   const browser = await chromium.connectOverCDP(devtools);                   // getFrameTree now shows app://cairn/
   ```
+
+## P2.1 — `\uXXXX` escapes written through the agent's file-writing tool land as the literal characters, U+FEFF included
+- kind: tools
+- rule: If lint reports no-irregular-whitespace or no-misleading-character-class in a regex you wrote with \u escapes through the Write tool, they were decoded on the way in: rewrite those lines from a script.
+- applies_to: other: Claude Code's Write tool (content is a JSON string), eslint@>=9 rules no-irregular-whitespace and no-misleading-character-class
+- packages: eslint@10.14.0
+- assumed: writing `/[\u0600-\u06FF\uFE70-\uFEFF]/u` into a .ts file with the Write tool stores those six-character escapes, as typed.
+- happened: `pnpm lint` failed with `bidi.ts 14:36 error Irregular whitespace not allowed no-irregular-whitespace` and `19:36 error Unexpected combined character in character class no-misleading-character-class`. `cat -A` showed the regex holding the raw bytes of U+0600…U+FEFF (an invisible zero-width no-break space among them) and the Arabic combining marks, not escapes. The unit tests had passed, because the literal characters mean the same to the regex engine.
+- why: the tool's `content` parameter is a JSON string, and a backslash-u followed by four hex digits inside it is decoded to the character before the file is written. Other backslashes are kept as typed: in the same session `"\\"` arrived as two backslashes and `\uXXXX` (not hex) as typed, so only the hex escapes change. BUILD-RULES already warns of the same for a raw NUL.
+- fix: rewrote the affected lines from a Node script that builds the source text with a literal backslash (`const B = "\\"; \`/[${B}u0600-${B}u06FF]/u\``), and moved the combining marks out of the character class into `|\p{M}`. Also changed the class's end from U+FEFF (a BOM, not a letter) to U+FEFC.
+- check: `pnpm lint` → 0 problems; a scan of bidi.ts for non-ASCII characters outside comments prints nothing; `vitest run apps/desktop/src/renderer` → 40 passed (before and after).
+- evidence: P2 session, 2026-11-12 ~13:45 IST; lint output and `cat -A apps/desktop/src/renderer/src/lib/bidi.ts` before the fix.
+- snippet:
+  ```js
+  // write escapes from a script, not through a JSON-carried string
+  const B = "\\";
+  line = `const RTL_LETTER = /[${B}u0600-${B}u06FF${B}uFB50-${B}uFDFF${B}uFE70-${B}uFEFC]/u;`;
+  ```
+
+## P2.2 — Electron dev: Vite's hot-reload socket is `ws://`, so an origin check against the `http://` dev server blocks it
+- kind: my-mistake
+- rule: If main.log shows "blocked network request ws://127.0.0.1:<dev port>" in `electron-vite dev`, compare the request's host and port with the dev server's, not its origin: ws:// never equals http://.
+- applies_to: electron-vite@>=6 <7, vite@>=8 <9, electron@>=45 (a session webRequest filter that cancels every http/ws request except the dev server's)
+- packages: electron-vite@6.0.0, vite@8.3.8, electron@45.3.1
+- assumed: P1's filter `new URL(url).origin === new URL(devServer).origin` let the dev server through; it was written in P1 and never run.
+- happened: the first `pnpm --filter @cairn/desktop dev` (P2) opened the app and the page worked, but main.log had `{"msg":"blocked network request","data":{"url":"ws://127.0.0.1:7310","type":"webSocket"}}` twice: hot reload was dead.
+- why: the URL origin includes the scheme. Vite's client connects to `ws://127.0.0.1:7310`, origin `ws://127.0.0.1:7310`, never `http://127.0.0.1:7310`.
+- fix: `isDevServer(url, dev)` in `apps/desktop/src/main/ipc.ts`: protocol `http:` or `ws:`, same hostname, same port. Unit-tested.
+- check: `vitest run apps/desktop/src/main` → 10 passed, including `isDevServer("ws://127.0.0.1:7310/", "http://127.0.0.1:7310") === true` and `ws://…:7311`, `https://…:7310`, another host all false.
+- evidence: P2 session, 2026-11-12 13:49 IST, `%APPDATA%\@cairn\desktop\logs\main.log`.
+- snippet:
+  ```ts
+  // before: new URL(url).origin === new URL(dev).origin   → false for ws://127.0.0.1:7310
+  const a = new URL(url), b = new URL(dev);
+  return ["http:", "ws:"].includes(a.protocol) && a.hostname === b.hostname && a.port === b.port;
+  ```
+
+## P2.3 — electron-builder 26.18 downloads Electron's SHASUMS256.txt on every package run, even with the zip cached
+- kind: not-in-docs
+- rule: If `pnpm package` stalls after "downloaded label=electron" or fails "Timeout awaiting 'request' for 600000ms", set electronDist to node_modules/electron/dist and delete default_app.asar in afterExtract.
+- applies_to: electron-builder@>=26.18 <27, app-builder-lib@>=26.18 <27, @electron/get@>=3 <4
+- packages: electron-builder@26.18.0, app-builder-lib@26.18.0, @electron/get@3.1.0, electron@45.3.1
+- assumed: with `electron-v45.3.1-win32-x64.zip` already in `%LOCALAPPDATA%\electron\Cache`, packaging is offline.
+- happened: the orchestrator's `pnpm package` hung 10 minutes and failed with `Timeout awaiting 'request' for 600000ms` after "downloaded label=electron". app-builder-lib's `electronGet.js` calls `@electron/get` `downloadArtifact` with `timeout: { request: 10 * 60 * 1000 }`; `@electron/get` 3.1.0 (`dist/cjs/index.js` 62–70) validates even a cache hit against `SHASUMS256.txt` fetched with `cacheMode: Bypass`, commented "Never use the cache for loading checksums, load them fresh every time".
+- why: checksums are always fetched from GitHub; on a stalled link that request waits up to its 10-minute timeout.
+- fix: `apps/desktop/electron-builder.config.cjs`: `electronDist` = `node_modules/electron/dist` (checksum-verified by Electron's own postinstall; the config throws if its `version` file differs from the pinned version), `electronVersion` pinned, and `afterExtract` removing `resources/default_app.asar` and `version`, which electron-builder removes itself only after its own download.
+- check: `DEBUG=electron-builder pnpm package` logs "using custom unpacked Electron distribution" and no "downloading" or SHASUMS line; a sampler of every remote TCP connection held by processes whose command line names the repo (500 ms, 291 samples over the 7 min 15 s run) saw one: 104.16.4.34:443, the registry.npmjs.org fetch of a positive control started 3 s before it; packaging itself opened none. Unpacked app: `resources` = `app.asar`, `elevate.exe`; `locales` = `en-US.pak`.
+- evidence: P2 session 2026-11-12 14:10–14:17 IST, `package2.log`, `net.log` in the session scratchpad; installer 112,958,556 B.
+- snippet:
+  ```js
+  const ELECTRON_DIST = join(dirname(require.resolve("electron/package.json")), "dist");
+  module.exports = {
+    electronVersion: require("electron/package.json").version,
+    electronDist: ELECTRON_DIST,
+    afterExtract: async (ctx) => {
+      rmSync(join(ctx.appOutDir, "resources", "default_app.asar"), { force: true });
+      rmSync(join(ctx.appOutDir, "version"), { force: true });
+    },
+  };
+  ```
+
+## P2.4 — The NSIS uninstaller (`Uninstall X.exe /S`) returns before the install folder is gone: the next rmdir fails EBUSY
+- kind: not-in-docs
+- rule: If a test teardown runs an electron-builder NSIS uninstaller and the next run fails "EBUSY: resource busy or locked, rmdir", poll until the install folder is gone (bounded) before returning.
+- applies_to: electron-builder@>=26 <27 (NSIS target), other: Windows 11
+- packages: electron-builder@26.18.0
+- assumed: `execFileSync("Uninstall Cairn.exe", ["/S"])` returns when uninstalling is finished.
+- happened: two `pnpm test:e2e` runs back to back failed in the second run's global setup with `EBUSY: resource busy or locked, rmdir …\cairn-e2e-install` (measured by the orchestrator). After the fix, the teardown logged how long the folder outlived the uninstaller's exit: 5,665 ms, 5,161 ms, 7,246 ms, 3,587 ms in four runs, each time "removed by the uninstaller".
+- why: the NSIS uninstaller copies itself to %TEMP% and starts that copy, so the folder it runs from can be deleted; the original process exits at once.
+- fix: `tests/e2e/wait.ts` `waitUntilGone(name, dir, 90 s, grace 30 s)`: waits for the folder to vanish, after the grace removes what is left with retries on EBUSY/EPERM/ENOTEMPTY, and throws naming the wait if it never goes. The setup waits the same way before installing.
+- check: a run started the moment the previous run's teardown returned: setup installed with no EBUSY, 3 passed, and its own teardown waited 7,246 ms.
+- evidence: P2 session 2026-11-12 14:08–14:21 IST, e2e logs `[teardown] install folder gone after … ms`.
+- snippet:
+  ```ts
+  execFileSync(join(INSTALL_DIR, "Uninstall Cairn.exe"), ["/S"]);
+  // returns now, but the copy in %TEMP% is still deleting files:
+  await waitUntilGone("teardown: the uninstaller removing the install folder", INSTALL_DIR, 90_000, 30_000);
+  ```
+
+## P2.5 — At 125 % Windows scaling a 2px focus outline reads back as 1.6px from getComputedStyle
+- kind: design
+- rule: If a test of focus rings fails with outlineWidth 1.6px on a 2px ring, the screen is at 125 %: Chromium snaps lines to whole device pixels. Test outlineWidth × devicePixelRatio ≥ 2 instead.
+- applies_to: electron@>=45 (Chromium 156), other: Windows display scaling 125 %
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: `getComputedStyle(el).outlineWidth` returns the width the stylesheet set (`outline: 2px solid …`).
+- happened: the keyboard-walk test flagged all 52 focused controls as having no visible ring; the probe said `outline solid 1.6px at dpr 1.25, focus-visible true, hasFocus true` for every one. The ring was being drawn.
+- why: 2 CSS px at a device pixel ratio of 1.25 is 2.5 device pixels; Chromium rounds line widths down to whole device pixels (2), and reports that back in CSS pixels: 2 / 1.25 = 1.6.
+- fix: the test requires `parseFloat(outlineWidth) * devicePixelRatio >= 1.99` (two device pixels), and records the ratio beside the result.
+- check: keyboard walk: 36 of 36 controls reached in a 52-press cycle, `withoutVisibleFocus: []`, `devicePixelRatio: 1.25`.
+- evidence: P2 session 2026-11-12 ~14:27 IST, e2e4.log and e2e5.log; `test-results/p1-metrics.json` key `p2.keyboardWalk`.
+- snippet:
+  ```ts
+  // before: parseFloat(s.outlineWidth) >= 2            → false at 125 % (reads 1.6)
+  const ring = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) * devicePixelRatio >= 1.99;
+  ```
+
+## P2.6 — In a right-to-left table cell, "1 min 12 s" shows as "min 12 s 1": isolate a number with the Latin word after it
+- kind: design
+- rule: If isolating Latin runs in Persian text still leaves a leading number on the wrong side ("min 12 s 1"), start the isolated run at a number that a Latin word follows, not at the first Latin letter.
+- applies_to: other: Chromium's bidi in a dir="rtl" block; any renderer that wraps Latin runs in <bdi dir="ltr">
+- packages: react-markdown@10.1.0, electron@45.3.1
+- assumed: wrapping each run that starts with a Latin letter ("min 12 s") is enough; the bidi algorithm places digits.
+- happened: the Persian test page's table (`dir="rtl"`) showed the cell "1 min 12 s" as "min 12 s 1" (dev preview of the gallery, dark). The "1" was outside the isolated run, a weak character next to an isolate, and resolved to the paragraph's right-to-left direction, so it went to the right end.
+- why: digits are weak (European Number); beside an isolate they take the embedding direction, which is RTL in that cell.
+- fix: `lib/bidi.ts` `splitRuns`: a run may start with a number followed (after spaces) by a Latin letter: `\d[\d.,:]*[ ]*(?=[A-Za-z])`. Numbers followed by Persian stay outside, as Persian sentences carry numbers natively.
+- check: unit tests `"زمان: 1 min 12 s برای صف"` → `["1 min 12 s"]` and `"۳ فایل و 12 خط تغییر کرد"` → `[]`; e2e gallery test finds `1 min 12 s` among the page's `<bdi>` texts; the packaged screenshot `artifacts/p2/gallery-persian-light.png` shows "1 min 12 s" in order.
+- evidence: P2 session 2026-11-12, browser-pane screenshot before (13:52), packaged screenshots after.
+- snippet:
+  ```js
+  // before: /(?:[A-Za-z]|\d+(?=[A-Za-z]))[A-Za-z0-9 .\-_/+#@:=']*/gu   ("1 " not taken: a space follows the digit)
+  // after:  /(?:[A-Za-z]|\d[\d.,:]*[ ]*(?=[A-Za-z]))[A-Za-z0-9 .\-_/+#@:=']*/gu
+  ```
+
+## P2.7 — A virtualised list of markdown rows dropped 37 of 1,199 frames until parsed rows were cached per text
+- kind: design
+- rule: If a virtualised transcript of markdown rows drops frames in a fast scroll, cache the rendered element per text (LRU): rows unmount and remount, and react-markdown parses again on every mount.
+- applies_to: react-markdown@>=10 <11, react@>=19 <20
+- packages: react-markdown@10.1.0, remark-gfm@4.0.1, react@19.3.1, electron@45.3.1
+- assumed: with only about 40 rows in the DOM, a 5,000-row transcript scrolls without dropped frames; `memo` on the content component is enough.
+- happened: the packaged app, 5,000 mock events, scrolled top to bottom in 1,200 animation frames (about 190 px per frame): median frame 16.7 ms, p95 17.1, p99 33.4, max 66.6 ms, **37 dropped frames** (longer than 1.5 × the median), one long task of 53 ms; at most 44 rows in the page. On mains, CPU 28 % before and 20 % after.
+- why: a row that scrolls out is unmounted and a new instance mounts when it comes back; `memo` only skips re-renders of a live instance, so react-markdown parsed and rehype ran again for each row entering the window, several per frame at that speed.
+- fix: `ui/content.tsx` keeps the rendered `<Markdown>` element per text in a 400-entry LRU map; React elements are immutable, so one element mounts any number of times.
+- check: same test, same machine, next build: median 16.7 ms, p95 17.0, p99 17.1, max 17.5 ms, **0 dropped frames, 0 long tasks**, at most 43 rows in the page; on mains, CPU 22 % before and 23 % after. The mock repeats a handful of texts, so the cache hits more often here than in a real session, where a first mount still parses (P7 measures again with real events).
+- evidence: P2 session 2026-11-12, e2e runs at 14:21 and 14:36 IST, test "a 5,000-event transcript scrolls…", `test-results/p1-metrics.json` key `p2.transcriptScroll`.
+- snippet:
+  ```tsx
+  const cache = new Map<string, ReactNode>();
+  function rendered(text: string): ReactNode {
+    const hit = cache.get(text);
+    if (hit !== undefined) { cache.delete(text); cache.set(text, hit); return hit; }
+    const node = <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeBidi]}>{text}</Markdown>;
+    cache.set(text, node);
+    if (cache.size > 400) cache.delete(cache.keys().next().value!);
+    return node;
+  }
+  ```

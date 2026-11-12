@@ -19,6 +19,20 @@ export function isTrustedSender(frameUrl: string | undefined, devServerUrl: stri
   return false;
 }
 
+/**
+ * True for the dev server's page requests and for its hot-reload socket. The socket is ws://, so its origin never equals
+ * the http:// dev server's; host and port are what identify the server (found the first time dev ran, P2).
+ */
+export function isDevServer(url: string, devServer: string): boolean {
+  try {
+    const a = new URL(url);
+    const b = new URL(devServer);
+    return ["http:", "ws:"].includes(a.protocol) && a.hostname === b.hostname && a.port === b.port;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleRendererPing(
   raw: unknown,
   ping: () => Promise<PingResult>,

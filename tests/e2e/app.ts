@@ -39,8 +39,12 @@ export async function bounded<T>(name: string, ms: number, body: () => Promise<T
 export interface ElectronMain {
   app: { quit(): void };
   nativeTheme: { themeSource: "system" | "light" | "dark" };
+  screen: { getPrimaryDisplay(): { workAreaSize: { width: number; height: number } } };
   BrowserWindow: {
     getAllWindows(): {
+      setContentSize(width: number, height: number): void;
+      getContentSize(): number[];
+      center(): void;
       webContents: {
         executeJavaScript(code: string): Promise<unknown>;
         getURL(): string;
@@ -191,7 +195,7 @@ export async function launch(extraArgs: string[] = []): Promise<Launched> {
     const page = await bounded("find the app page", 15_000, async () => {
       let found: Page | undefined;
       await expect
-        .poll(() => (found = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url() === "app://cairn/index.html")) !== undefined)
+        .poll(() => (found = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith("app://cairn/index.html"))) !== undefined)
         .toBe(true);
       if (!found) throw new Error("unreachable");
       return found;
@@ -237,6 +241,18 @@ export async function waitForLog(dataDir: string, name: "main" | "core", test: (
   await expect.poll(() => (found = logLines(dataDir, name).find(test)) !== undefined, { timeout: 20_000 }).toBe(true);
   if (!found) throw new Error("unreachable");
   return found;
+}
+
+/** The page of the window showing `path` ("index.html", "gallery.html"), once it exists. */
+export async function findPage(app: CairnApp, path: string): Promise<Page> {
+  return bounded(`find the page ${path}`, 20_000, async () => {
+    let found: Page | undefined;
+    await expect
+      .poll(() => (found = app.browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith(`app://cairn/${path}`))) !== undefined)
+      .toBe(true);
+    if (!found) throw new Error("unreachable");
+    return found;
+  });
 }
 
 export async function corePid(page: Page): Promise<number> {

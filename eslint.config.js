@@ -206,4 +206,11 @@ export default defineConfig(
     ),
     languageOptions: { globals: { ...globals.browser } },
   },
+  // CommonJS files (electron-builder's config) load modules with require(); that is how CommonJS imports. The
+  // boundary rules above still check every require() with a literal source.
+  {
+    files: ["**/*.cjs"],
+    languageOptions: { sourceType: "commonjs" },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
 );

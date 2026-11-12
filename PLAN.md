@@ -42,19 +42,19 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P2 — Design system
 
-- [ ] UpFork tokens, type and components brought in (read-only from `irinlayer/frontend`)
-- [ ] Light and dark themes, every component in both
-- [ ] Frame of §6.1 with mock data: left sidebar, centre session, right panel tabs (Changes, Browser, Context, Tasks, Output, Proof), composer with environment, model and mode pickers and context meter
-- [ ] Command palette shell
-- [ ] Primitives: virtualised transcript, collapsible step row, chips, themed menus, themed dialogs, toasts, diff block
-- [ ] Persian content renderer of §6.6: per-block direction, isolated inline code and Latin, LTR code blocks, mirrored tables and lists, Vazirmatn bundled, `ي`/`ك` shown as `ی`/`ک` in display only
-- [ ] Test page: mixed Persian, Latin, inline code, lists, tables, code blocks
-- [ ] Component gallery window
-- [ ] Fonts bundled, nothing fetched at runtime (§7.1)
-- [ ] Proof: gallery and frame screenshots at three window sizes, both themes, opened and checked
-- [ ] Proof: keyboard walk of the frame
-- [ ] Proof: contrast check (AA)
-- [ ] Proof: 5,000-row transcript scroll measured
+- [x] UpFork tokens, type and components brought in (read-only from `irinlayer/frontend`)
+- [x] Light and dark themes, every component in both
+- [x] Frame of §6.1 with mock data: left sidebar, centre session, right panel tabs (Changes, Browser, Context, Tasks, Output, Proof), composer with environment, model and mode pickers and context meter
+- [x] Command palette shell
+- [x] Primitives: virtualised transcript, collapsible step row, chips, themed menus, themed dialogs, toasts, diff block
+- [x] Persian content renderer of §6.6: per-block direction, isolated inline code and Latin, LTR code blocks, mirrored tables and lists, Vazirmatn bundled, `ي`/`ك` shown as `ی`/`ک` in display only
+- [x] Test page: mixed Persian, Latin, inline code, lists, tables, code blocks
+- [x] Component gallery window
+- [x] Fonts bundled, nothing fetched at runtime (§7.1)
+- [x] Proof: gallery and frame screenshots at three window sizes, both themes, opened and checked
+- [x] Proof: keyboard walk of the frame
+- [x] Proof: contrast check (AA)
+- [x] Proof: 5,000-row transcript scroll measured
 
 ## P3 — Data
 

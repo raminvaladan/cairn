@@ -223,6 +223,23 @@ crash is on disk. Every message and value is redacted before it is serialised: b
 Face keys, JWTs, PEM private keys, `Bearer`/`Basic` values, secrets in query strings, and any 32+ character run that
 mixes letters and digits; pure hex is kept so hashes stay readable). There is no network sink.
 
+### The renderer as built (P2)
+
+| Piece | Source |
+|---|---|
+| Entries | `index.html` → `src/main.tsx` (the frame); `gallery.html` → `src/gallery.tsx` (the component gallery, opened by `--cairn-gallery`). Both load `src/boot.ts` first: the fonts, the one stylesheet, and a CSP-violation counter on `<html data-csp-violations>` |
+| Styles | `src/styles/app.css` (tokens light and dark, motion, base) and `content.css` (Persian-aware content), built by Tailwind into one file |
+| Logic (pure, unit-tested) | `lib/bidi.ts` and `lib/rehype-bidi.ts` (direction, isolation, Persian letters), `lib/virtual.ts` (windowing), `lib/layers.ts` (dismissal stack), `lib/contrast.ts` |
+| Primitives | `ui/`: presence (exit animations), floating panel, menu and picker, dialog and toasts, tabs, chips, step row, context meter, transcript, diff block, content |
+| Frame | `frame/`: Frame (layout, drawers, shortcuts, F6 regions), Sidebar, Session (transcript, task strip, composer), Panel, Palette, CoreStatus (P1's ping, its test ids kept) |
+| Mock data | `mock/data.ts`, neutral examples only; it goes when real data arrives |
+
+Main additions: `src/main/theme.ts` (window and caption-button colours; `titleBarStyle: "hidden"` with
+`titleBarOverlay`, repainted on `nativeTheme` "updated"); `isDevServer` in `ipc.ts` (the dev server's page and its
+`ws://` hot-reload socket, matched by host and port). **The packaged CSP is unchanged.** The dev-only policy (never in a
+packaged build) now also allows `style-src 'unsafe-inline'`, because Vite's dev client injects each stylesheet as a
+`<style>` element.
+
 ## 7. Known gaps in the enforcement (P0, P1)
 
 - A dynamic `import()` or `require()` whose argument is **not a string literal** cannot be checked by lint. Rare in

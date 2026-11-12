@@ -59,6 +59,33 @@ All desktop dependencies are devDependencies because everything is bundled (D-P1
 | `node install.js` in `node_modules/electron` | 19 min 38 s | Downloaded `electron-v45.3.1-win32-x64.zip` (158,352,921 bytes) into `%LOCALAPPDATA%\electron\Cache`, about 70–170 KB/s |
 | electron-builder's own tools on the first `pnpm package` | 4 min 36 s for the whole first `pnpm package`; 4 min 42 s for a later one | Downloaded `7zip-win-x64.tar.gz`, `nsis-resources-3.4.1.7z`, `nsis-3.0.4.1.7z` into its cache on the first run. No winCodeSign download (signing off; resources are edited with `resedit`). Most of the time is compressing ~310 MB twice (installer and portable) |
 
+## Installed in P2 (re-read with `npm view` on 2026-11-12, 13:18 IST; every version equal to the P0 plan)
+
+All in `apps/desktop` devDependencies: everything the renderer uses is bundled (D-P1-05).
+
+| Package | Pinned | Licence | Peer ranges | Why |
+|---|---|---|---|---|
+| `tailwindcss` | 4.3.5 | MIT | — | The one stylesheet, built into a file at build time (CSP `style-src 'self'`, D-P2-02) |
+| `@tailwindcss/vite` | 4.3.5 | MIT | `vite ^5.2.0 \|\| ^6 \|\| ^7 \|\| ^8` (8.3.8 ok) | Tailwind's Vite plugin. Brings `@tailwindcss/oxide` native binaries (MIT); no install script |
+| `lucide-react` | 1.72.0 | ISC | `react ^16.5.1 … ^19.0.0`, `@types/react *` | Icons, as UpFork (UpFork is on 1.48.0; the latest was taken, same API) |
+| `react-markdown` | 10.1.0 | MIT | `react >=18`, `@types/react >=18` | Markdown to React elements, never raw HTML (content renderer, D-P2-09); as UpFork |
+| `remark-gfm` | 4.0.1 | MIT | — | Tables, task lists, strikethrough in content; as UpFork |
+| `@fontsource-variable/geist` | 5.3.0 | OFL-1.1 | — | UpFork's sans face, bundled (D-P2-04) |
+| `@fontsource-variable/geist-mono` | 5.3.0 | OFL-1.1 | — | UpFork's mono face, bundled |
+| `@fontsource-variable/vazirmatn` | 5.3.0 | OFL-1.1 | — | The Persian content face (brief §6.6), bundled |
+
+**Planned in P0 but not installed:** `radix-ui`, `class-variance-authority`, `clsx`, `tailwind-merge`, `cmdk`, `sonner`,
+`motion`, `react-resizable-panels`, `zustand`, `shiki`, `@tanstack/react-virtual` (D-P2-01, D-P2-07).
+
+`pnpm --filter @cairn/desktop add -D …` took **6 min 30 s** for 107 new packages (registry metadata requests of 15–114 s
+each, tarballs at 6–38 KiB/s). pnpm wrote no `minimumReleaseAgeExclude` entry this time (nothing was under a day old).
+
+**The fonts are licensed for this.** OFL-1.1 allows bundling and redistributing the fonts with any software,
+commercial and Apache-2.0 included, as long as the fonts are not sold on their own and their copyright notice and
+licence travel with them; the reserved font names bind only modified versions. P17's third-party notices must carry
+the three OFL texts (`node_modules/@fontsource-variable/*/LICENSE`). Bundled: 15 woff2 subsets, 249,560 bytes in all
+(`apps/desktop/out/renderer/assets/*.woff2`, measured after the P2 build).
+
 ## Planned, by the phase that installs them
 
 | Package | Pinned (latest on 2026-11-12) | Licence | Peer ranges | Phase |

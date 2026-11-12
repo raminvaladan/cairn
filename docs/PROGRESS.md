@@ -349,3 +349,159 @@ launch) but was not reproduced; screenshots still go through `capturePage()`.
 **Handover changes for P2.** E2E tests get the app from `launch()` in `tests/e2e/app.ts`: `app.evaluate(fn, arg)`
 runs in main, `app.windowCount()`, `closeApp(app)`; do not go back to `_electron.launch` for the packaged build.
 Wrap any new wait that has no limit of its own in `bounded(name, ms, fn)`.
+
+---
+
+## P2 — Design system (2026-11-12)
+
+### What was built
+
+- **Tokens, type, themes** (`apps/desktop/src/renderer/src/styles/app.css`): UpFork's palette, Geist and Geist Mono
+  (read from `irinlayer/frontend/src/app/globals.css` and its components, read-only), plus Cairn's state, diff,
+  placeholder, control-border and ring tokens. Light from `:root`, dark from Windows' setting, `data-theme` to fix one
+  for a subtree. One stylesheet built by Tailwind CSS 4; the CSP is unchanged (`style-src 'self'`). Vazirmatn for
+  Persian. All fonts bundled (15 woff2 files, 249,560 B).
+- **Window** (`src/main/theme.ts`): `titleBarStyle: "hidden"` with Windows' caption buttons drawn in the page's colours;
+  window background equal to the two page backgrounds; repainted when Windows' theme changes. Minimum 800 × 560,
+  default 1280 × 820 clamped to the screen.
+- **The frame of §6.1 with mock data** (`frame/`): sidebar (search and commands, new session, pinned, environments
+  with their sessions, settings, the core's state), the session (virtualised transcript, task strip, composer with
+  environment, model and mode pickers and the context meter), the right panel with Changes, Browser, Context, Tasks,
+  Output, Proof, the command palette (Ctrl+K), settings and rename dialogs, a session menu, toasts. Drawers for the
+  panel under 1,240 px and the sidebar under 920 px. F6 between regions.
+- **Primitives** (`ui/`, logic in `lib/`): presence (every layer animates out as well as in; reduced motion
+  respected), floating panel, menu, searchable picker, dialog (focus trapped and returned, the rest inert), toasts,
+  tabs, context chip, context meter, step row, state icons and badges, virtualised transcript (own windowing, feed
+  pattern), diff block, content renderer.
+- **Persian content (§6.6)** (`lib/bidi.ts`, `lib/rehype-bidi.ts`, `ui/content.tsx`, `styles/content.css`): direction
+  per block by majority of letters; lists and tables decide once; Latin runs and inline code isolated; code blocks
+  always left-to-right and never altered; ي/ى/ك shown as ی/ک in prose; Persian list numbers; logical properties so
+  everything mirrors. A test page of mixed Persian, Latin, inline code, lists, a table, a quote and a code block.
+- **Component gallery** (`gallery.html`, `src/gallery.tsx`): its own window with `Cairn.exe --cairn-gallery` (or
+  `http://127.0.0.1:7310/gallery.html` in dev), with a System / Light / Dark switch.
+- **Tests**: unit tests for the direction rules (bidi 16, rehype 7), windowing (11), dismissal (7), dev-server match
+  (1), and the token contrast of both themes (86, reading `app.css` itself); e2e `tests/e2e/design.spec.ts` (6 tests).
+- **The orchestrator's two findings**: packaging no longer touches the network (D-P2-11, LESSONS P2.3); the e2e
+  teardown waits until the install folder is really gone (D-P2-13, LESSONS P2.4).
+- **Dev server** `pnpm --filter @cairn/desktop dev` run for the first time and fixed: its hot-reload socket was
+  blocked by main (LESSONS P2.2), and Vite's injected `<style>` elements needed the dev-only policy to allow inline
+  styles (D-P2-02). Both checked: the page answered its first ping 2.8 s after start with no blocked request logged.
+
+### Checks (all on the final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck && pnpm lint && pnpm test && pnpm build` (14:37:11–14:37:44) | exit 0. Typecheck 4 projects, 0 errors. Lint 0 problems. Vitest **9 files, 216 tests passed**. Build done |
+| `pnpm package` (14:37:44–14:41:42) | exit 0, 3 min 58 s. `Cairn-Setup-0.1.0-x64.exe` **112,958,608 B** (107.7 MiB, budget 120); `Cairn-Portable-0.1.0-x64.exe` **102,809,836 B** (98.0 MiB, budget 110) |
+| `pnpm test:e2e` (14:41:42–14:45:17) | **21 passed** (15 P1 + 6 P2), 3 min 35 s; teardown: install folder gone 5,440 ms after the uninstaller returned |
+| Packaging offline (D-P2-11) | `DEBUG=electron-builder`: "using custom unpacked Electron distribution", no download or SHASUMS line. Remote-connection sampler on every process naming the repo, 500 ms, 291 samples over 7 min 15 s: one connection, 104.16.4.34:443 (registry.npmjs.org), which was my positive control started 3 s before it; packaging itself: none |
+| Two e2e runs back to back (D-P2-13) | the second run's setup installed at once (no EBUSY), 3 passed; teardowns waited 5,665 / 5,161 / 7,246 / 3,587 / 4,626 / 3,372 / 5,440 ms in seven runs |
+| Screenshots, three window sizes × both themes | page sizes 802 × 562, 1280 × 778, 1496 × 778 (the screen's work area is 1536 × 816, so the large size is as tall as the default). Nothing scrolls sideways at any size (document and every scroller checked, except code, diffs, tables and tab rows, which scroll inside themselves) |
+| Gallery in both themes | 6 sections × 2 themes + the Persian page's second half + open menu, dialog and toasts in dark; fonts loaded: Geist, Geist Mono, Vazirmatn; Persian page: first paragraph, list and table `rtl`, last paragraph `ltr`, code `ltr`; isolated runs include React, C++, C#, "Use system proxy", "1 min 12 s"; the code block keeps Arabic كتاب as written |
+| CSP violations | 0 on both pages, after every interaction of the P2 tests |
+| Keyboard walk (1280 × 778, DPR 1.25, window focused) | **36 of 36** required controls reached; a full Tab cycle in 52 presses (16 of them inside transcript rows); every focus visible (≥ 2 device px outline, or the composer's ring); F6 → transcript, composer, panel, sidebar |
+| Escape and outside press | session menu (opened from the keyboard; focus back on its trigger), model picker (both), mode picker by typing and Enter, palette (both, and running a command), settings dialog (Escape returns focus; scrim press; root inert while open), rename dialog (focus in its field), both drawers |
+| Contrast, tokens (unit) | 86 pairs, both themes. Lowest text: 4.63 (light, muted text on removed-line tint), 4.71 (light, placeholder grey on white); lowest control: 3.25 (light control border). Full table `artifacts/p2/contrast.tsv` |
+| Contrast, rendered | every visible text node against its painted background: frame 161 + gallery 547 nodes per theme, **0 failures**; lowest 4.63 (light), 6.21 (dark) |
+| 5,000-event transcript scroll | top to bottom in 1,199 frames (≈190 px per frame): median 16.6 ms, p95 17.0, p99 17.2, max 17.5 ms, **0 dropped frames, 0 long tasks**, at most 43 rows in the page, reached row 5,000. On mains, CPU load 25 % before, 20 % after. Budget set from it: D-P2-14 |
+| Launch to usable | 852 ms (first launch), 652 ms offline start (since process start); budget 2.5 s |
+| Idle memory, 60 s | **345,808,896 B (329.8 MiB) private, over the 200 MiB budget** (CPU 29 % at the sample). See D-P2-15 and Known gaps |
+| `node:sqlite` in the packaged core | still ok (3.53.4, WAL, 100 rows, no warning) |
+
+Screenshots (all opened and looked at): `artifacts/p2/` — the best: `frame-default-light.png`,
+`frame-default-dark.png`, `frame-min-dark.png`, `frame-min-dark-panel-drawer.png`, `frame-model-picker-dark.png`,
+`frame-palette-dark.png`, `gallery-persian-light.png`, `gallery-persian-2-dark.png`, `gallery-menu-open-dark.png`,
+`gallery-toasts-dark.png`.
+
+What looking at them changed: the panel's tabs were covered by the hide button and would be by Windows' caption
+buttons (the panel got its own header row); a scrim over the whole window left the caption area undimmed (scrims now
+start below the top bar); Chromium's thin scrollbars had arrow buttons on Windows (now styled without); the context
+chip's share bar was invisible on white and a pinned chip showed a crossed-out pin; "1 min 12 s" in a Persian table
+read "min 12 s 1"; a Mac ⌘ icon on Windows.
+
+### Departures from the brief or the task
+
+- **No Radix, cmdk, sonner, motion, react-resizable-panels or TanStack Virtual**, though STACK listed them from
+  UpFork's package.json: UpFork's own dropdowns, dialogs and toasts are hand-written, and Cairn's follow them
+  (D-P2-01, D-P2-07).
+- **No syntax highlighting in code blocks** (D-P2-09): not in the row; shiki's inline styles need UpFork's class mapping.
+- **No in-app theme switch** (D-P2-03): the theme follows Windows; the gallery has its own switch for review.
+- **Idle memory over budget** (D-P2-15): recorded with its attribution, not re-budgeted.
+- Screenshots and the contrast table live in `artifacts/p2/` (git-ignored), not `test-results/`, because Playwright
+  empties its output folder at the start of each run.
+
+### Known gaps
+
+- **Idle memory 329.8 MiB against a 200 MiB budget** (D-P2-15). ~80 MiB follows the rendered transcript content
+  (renderer 131 MiB with the 120-event mock, 49 MiB with one event); not yet proved by a heap snapshot.
+- The scroll budget was measured on mock events that repeat a few texts, so the markdown cache hits more than it
+  will on a real session (LESSONS P2.7); P7 measures again.
+- No app icon (not in this row; no logo invented): electron-builder still uses Electron's default icon.
+- Window snap layouts and the caption buttons are drawn by Windows and do not appear in `capturePage` screenshots;
+  their colours were set but not photographed.
+- Links in content are shown, not followed (a later phase, through main).
+- The large screenshot size is limited by this laptop's work area (1536 × 816 at 125 %).
+- `search_lessons` was called with the exact error texts **after** debugging, not before (four searches, none found
+  a lesson): a slip against BUILD-RULES, recorded here.
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **The interface theme**: follow Windows only (as built), or also offer Light / Dark / System in settings?
+2. **App icon and wordmark** (needed by P17): Cairn has none; UpFork's brand is not reused without your word.
+3. Still open and unchanged: app id `dev.upfork.cairn`, signing certificate, licence name, the rest of §2.
+
+### UpFork lessons (preflight at ~13:15 with the planned list, again at 13:26 with the installed versions)
+
+| Lesson | What it says (short) | Used? | Held? |
+|---|---|---|---|
+| L-5TKJ | Tailwind 4 generates classes it finds in docs and scripts: restrict its sources | Yes: `@import "tailwindcss" source(none); @source "../"` | Not checked separately: the built CSS is 44 KB, but I did not look for stray classes in it |
+| L-AJE7 | Computed colours come back as lab()/oklab() after a CSS build: parse them in colour maths | Yes: the rendered contrast probe reads colours by painting them on a canvas, not by parsing strings | Held: the probe agreed with the token test to two decimals (4.12 and 4.29 on the diff line numbers before the fix) |
+| L-VPZW | Vitest 20 s timeout under load | Already applied (P0) | Held: no timeouts |
+| L-N221 | Key per-item state by id | Yes: step rows' open state is a set of event ids | Held |
+| L-X0AC | Position-derived props defeat memo | Kept in mind: rows are keyed by event id; a row's offset is still a prop | Not measured (no re-render count taken) |
+| L-TPZF | One `expect` after a loop, not one per step | Yes: the keyboard walk and scroll gather results and assert once | Held |
+| L-H8MN | Mount a dialog's panel a frame later if its click frame is slow | Not needed: dialogs open in one frame here | — |
+| L-EMF2 | pnpm 12 writes minimumReleaseAgeExclude itself | Watched | Not triggered (nothing under a day old) |
+| L-GATW, L-589T, L-KQTH, L-TGAH, L-NCZ9 | shadcn/Radix/Next specifics | Not applicable (no shadcn, no Radix, no Next) | — |
+
+Searches with the exact error text (after debugging, see Known gaps): "Timeout awaiting 'request' for 600000ms",
+"EBUSY: resource busy or locked, rmdir", the 1.6px outline, "Irregular whitespace not allowed": no lesson fits any.
+
+### Lessons recorded
+
+`docs/LESSONS.md` **P2.1** (`\u` escapes through the Write tool land as characters), **P2.2** (Vite's `ws://` socket vs
+an origin check), **P2.3** (electron-builder fetches SHASUMS256.txt every run; `electronDist`), **P2.4** (the NSIS
+uninstaller returns before the folder is gone), **P2.5** (`kind: design`: a 2px outline reads 1.6px at 125 %), **P2.6**
+(`kind: design`: a number before a Latin word in a Persian cell), **P2.7** (`kind: design`: re-parsing markdown rows
+on remount dropped 37 frames; cache per text).
+
+### Handover for P3
+
+- Start from this commit. `pnpm install` is enough on this machine. `pnpm package` no longer needs the network once
+  `node_modules/electron/dist` exists (D-P2-11); it throws if that copy's version differs from the pinned Electron.
+- **The renderer** is laid out in `docs/ARCHITECTURE.md` §6 "The renderer as built (P2)". Mock data lives only in
+  `renderer/src/mock/data.ts` and the two switches `--cairn-gallery`, `--cairn-mock-events`; replace the mock with
+  real data where the phase that owns it says, and keep the gallery working (it is the review surface).
+- **Primitives to reuse, not rebuild**: `Dialog`, `useToast`, `Menu`, `Picker`, `Tabs`, `StepRow`, `ContextChip`,
+  `ContextMeter`, `Transcript`, `DiffBlock`, `Content`; every new layer goes on the stack with `useLayer` and animates
+  with `usePresence`. New colours are tokens in `app.css`, both themes, and a pair in `tests/design-contrast.test.ts`.
+- **E2E**: screenshots to `artifacts/<phase>/` (Playwright empties `test-results/`). For any check of focus rings,
+  multiply by `devicePixelRatio` (LESSONS P2.5); call `Emulation.setFocusEmulationEnabled` when the window may be in
+  the background. The P2 spec asserts the §7.6 scroll budget (D-P2-14).
+- **Idle memory is over budget** (D-P2-15): whoever renders real transcripts (P7) profiles the renderer first.
+- P3 itself (data) touches none of the design; if it adds settings, they go in the settings dialog shell in
+  `frame/Frame.tsx`.
+
+### Stage times (2026-11-12, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Read BUILD-RULES, brief, PROGRESS, LESSONS, ARCHITECTURE; preflight; UpFork's design files | ~13:08 | 13:19 |
+| `npm view`; install (6 min 30 s, background) | 13:17 | 13:25 |
+| Packaging and teardown investigation; pure logic and unit tests (bidi, virtual, layers, contrast) | 13:19 | 13:30 |
+| Tokens, primitives, content renderer, frame, gallery; type check and lint fixes | 13:30 | 13:48 |
+| First build; first dev run and its fix; browser-pane look; e2e spec | 13:48 | 13:57 |
+| Packaging (7 min 10 s) and the first e2e runs; fixes from the screenshots and tests | 13:57 | 14:29 |
+| Package and P2 e2e on the near-final code (6 passed) | 14:29 | 14:36 |
+| Final gate, package, full e2e (21 passed) | 14:37 | 14:45 |
+| Memory attribution, DECISIONS, ARCHITECTURE, STACK, LESSONS, PROGRESS, commit | 14:45 | ~15:00 |

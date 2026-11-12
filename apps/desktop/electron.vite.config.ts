@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import type { Plugin } from "vite";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -61,7 +62,7 @@ export default defineConfig({
   renderer: {
     root: resolve(here, "src/renderer"),
     resolve: { conditions: ["source", "browser", "import", "module", "default"] },
-    plugins: [react(), cspMeta()],
+    plugins: [react(), tailwindcss(), cspMeta()],
     server: { port: 7310, strictPort: true, host: "127.0.0.1" },
     build: {
       outDir: resolve(here, "out/renderer"),
@@ -70,7 +71,12 @@ export default defineConfig({
       minify: true,
       // No inline module-preload polyfill: the CSP allows no inline script.
       modulePreload: { polyfill: false },
-      rolldownOptions: { input: resolve(here, "src/renderer/index.html") },
+      // Never inline an asset as a data: URL: a font would then be blocked by `font-src 'self'`, and every file
+      // the page uses should be one the app serves (brief §7.1).
+      assetsInlineLimit: 0,
+      rolldownOptions: {
+        input: { index: resolve(here, "src/renderer/index.html"), gallery: resolve(here, "src/renderer/gallery.html") },
+      },
     },
   },
 });

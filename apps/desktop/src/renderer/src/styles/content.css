@@ -1,0 +1,141 @@
+/*
+ * Text the user or a model wrote (ui/content.tsx), in UpFork's markdown hand (globals.css `.markdown`), with the
+ * Persian rules of brief §6.6. Every side is a logical property (start/end, inline/block), so a right-to-left block
+ * mirrors itself: list markers, quote bars, table alignment and padding all move to the right with no extra rule.
+ */
+.content {
+  line-height: 1.7;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.content > * + * {
+  margin-block-start: 0.8em;
+}
+.content :where(p, li, td, th, blockquote, h1, h2, h3, h4)[dir="rtl"],
+.content [dir="rtl"] :where(p, li, td, th) {
+  font-family: var(--font-persian);
+  /* Vazirmatn's letters sit lower and need more room between lines than Geist's (measured by eye in both themes). */
+  line-height: 1.95;
+}
+.content [dir="rtl"] {
+  text-align: start;
+}
+.content :where(h1, h2, h3, h4) {
+  margin-block-start: 1.2em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+.content > :first-child {
+  margin-block-start: 0;
+}
+.content h1 {
+  font-size: 1.35rem;
+}
+.content h2 {
+  font-size: 1.15rem;
+}
+.content :where(h3, h4) {
+  font-size: 1rem;
+}
+/* Persian has no letter case and no tracking: never squeeze it. */
+.content [dir="rtl"]:where(h1, h2, h3, h4) {
+  letter-spacing: 0;
+}
+.content ul {
+  list-style: disc;
+  padding-inline-start: 1.4em;
+}
+.content ol {
+  list-style: decimal;
+  padding-inline-start: 1.5em;
+}
+/* Persian lists count in Persian digits, as Persian readers expect; the text's own numbers are left as written. */
+.content ol[dir="rtl"] {
+  list-style: persian;
+}
+.content li + li {
+  margin-block-start: 0.25em;
+}
+.content li::marker {
+  color: var(--muted-foreground);
+}
+.content blockquote {
+  border-inline-start: 3px solid var(--border);
+  padding-inline-start: 1em;
+  color: var(--muted-foreground);
+}
+.content strong {
+  font-weight: 600;
+}
+.content .content-link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+/* Inline code: left-to-right and isolated, so it never reorders the sentence around it. */
+.content :not(pre) > code {
+  unicode-bidi: isolate;
+  direction: ltr;
+  border-radius: 0.3rem;
+  background: var(--muted);
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  white-space: break-spaces;
+}
+.content bdi {
+  unicode-bidi: isolate;
+}
+/* Code blocks: always left-to-right, scrolling sideways inside themselves (never the window). */
+.content .content-code {
+  direction: ltr;
+  text-align: left;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--muted);
+}
+.content .content-code pre {
+  overflow-x: auto;
+  padding: 0.75em 1em;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+.content .content-code pre:focus-visible {
+  outline-offset: -2px;
+}
+/* Tables scroll inside their own box when wide; the window never scrolls sideways. */
+.content .content-table {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+.content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.content :where(th, td) {
+  border-block-end: 1px solid var(--border);
+  padding: 0.45em 0.8em;
+  text-align: start;
+  vertical-align: top;
+}
+.content tr:last-child td {
+  border-block-end: 0;
+}
+.content th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.content hr {
+  border-block-start: 1px solid var(--border);
+}
+/* Numbers line up in tables in either direction. */
+.content td {
+  font-variant-numeric: tabular-nums;
+}

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger, type Logger } from "@cairn/logging";
 import { PROTOCOL_VERSION, type MainToCore } from "@cairn/protocol";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { handlePreloadRejection, handleRendererPing, isTrustedSender } from "./ipc.js";
+import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 
 function memoryLogger(): Logger & { lines: Record<string, unknown>[] } {
   const lines: Record<string, unknown>[] = [];
@@ -154,5 +154,17 @@ describe("renderer→main boundary", () => {
     expect(isTrustedSender("http://127.0.0.1:7310/", undefined)).toBe(false);
     expect(isTrustedSender("http://127.0.0.1:7310/", "http://127.0.0.1:7310")).toBe(true);
     expect(isTrustedSender(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("isDevServer", () => {
+  it("lets the dev server's page and its hot-reload socket through, and nothing else", () => {
+    const dev = "http://127.0.0.1:7310";
+    expect(isDevServer("http://127.0.0.1:7310/src/main.tsx", dev)).toBe(true);
+    expect(isDevServer("ws://127.0.0.1:7310/", dev)).toBe(true);
+    expect(isDevServer("ws://127.0.0.1:7311/", dev)).toBe(false);
+    expect(isDevServer("https://127.0.0.1:7310/", dev)).toBe(false);
+    expect(isDevServer("http://example.com:7310/", dev)).toBe(false);
+    expect(isDevServer("not a url", dev)).toBe(false);
   });
 });

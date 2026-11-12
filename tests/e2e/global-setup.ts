@@ -7,16 +7,18 @@ import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import { INSTALLED_EXE, INSTALLER, INSTALL_DIR, METRICS, PORTABLE } from "./paths.js";
 import { dirBytes, recordMetric } from "./metrics.js";
+import { waitUntilGone } from "./wait.js";
 
 function isElevated(): boolean {
   // `net session` succeeds only in an elevated process.
   return spawnSync("net", ["session"], { stdio: "ignore" }).status === 0;
 }
 
-export default function globalSetup(): void {
+export default async function globalSetup(): Promise<void> {
   if (!existsSync(INSTALLER)) throw new Error(`No installer at ${INSTALLER}. Run \`pnpm package\` first.`);
   rmSync(METRICS, { force: true });
-  rmSync(INSTALL_DIR, { recursive: true, force: true });
+  // A previous run's uninstaller may still be emptying the folder (see wait.ts): wait for it rather than fail EBUSY.
+  await waitUntilGone("setup: a previous install folder going away", INSTALL_DIR, 90_000, 0);
   const elevated = isElevated();
   const started = Date.now();
   // NSIS: /S silent, /D=<dir> must be last and unquoted.
