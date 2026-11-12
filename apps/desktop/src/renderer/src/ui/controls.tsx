@@ -314,3 +314,59 @@ export function StepRow({
     </div>
   );
 }
+
+// ─── Segmented choice ───────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A small set of mutually exclusive options as one segmented control (a radio group): arrow keys move and choose,
+ * Tab enters on the chosen option. Never a native select (house rules).
+ */
+export function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  testId,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T | undefined;
+  onChange: (value: T) => void;
+  testId?: string | undefined;
+}) {
+  const group = useRef<HTMLDivElement>(null);
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = options[(index + step + options.length) % options.length];
+    if (!next) return;
+    onChange(next.value);
+    group.current?.querySelector<HTMLElement>(`[data-option="${next.value}"]`)?.focus();
+  };
+  return (
+    <div ref={group} role="radiogroup" aria-label={label} data-testid={testId} className="inline-flex rounded-lg border bg-muted p-0.5">
+      {options.map((o, i) => {
+        const checked = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked || (value === undefined && i === 0) ? 0 : -1}
+            data-option={o.value}
+            onClick={() => onChange(o.value)}
+            onKeyDown={(e) => move(e, i)}
+            className={cx(
+              "h-7 rounded-md px-3 text-[12.5px] font-medium transition-colors duration-150",
+              checked ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

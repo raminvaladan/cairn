@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { createContext, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { cx, useLayer, usePresence } from "./presence";
+import { cx, useLayer, usePresence, useScrim } from "./presence";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -33,6 +33,7 @@ export function Dialog({
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const presence = usePresence(open, 140);
+  useScrim(open);
   const titleId = useId();
   const descId = useId();
   const latestClose = useRef(onClose);
@@ -77,8 +78,8 @@ export function Dialog({
   if (!presence.mounted) return null;
   return createPortal(
     <div className="fixed inset-0 z-60 flex items-center justify-center p-6" data-testid={testId}>
-      {/* Below the 44 px top bar, which stays one colour with Windows' caption buttons (they cannot be dimmed). */}
-      <div aria-hidden data-state={presence.state} data-anim="fade" className="absolute inset-x-0 top-11 bottom-0 bg-scrim" />
+      {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
+      <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <div
         ref={panel}
         role="dialog"

@@ -17,7 +17,7 @@ test.afterEach(async () => {
 test("the installed app launches and the ping round-trips renderer → main → core → back", async () => {
   current = await launch();
   const { page, app } = current;
-  await expect(page.getByRole("heading", { name: "Cairn" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cairn Code" })).toBeVisible();
   await expect(page.getByTestId("core-state")).toHaveAttribute("data-state", "ready");
 
   const result = await page.evaluate(() => window.cairn.ping());
@@ -97,8 +97,8 @@ test.describe("the renderer cannot reach past its sandbox", () => {
   test("process is not defined", async () => {
     current = await launch();
     expect(await current.page.evaluate(() => typeof (globalThis as { process?: unknown }).process)).toBe("undefined");
-    // The bridge is the only thing exposed, and it holds only named functions.
-    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual(["getCoreStatus", "onCoreStatus", "ping", "protocolVersion"]);
+    // The bridge is the only thing exposed, and it holds only named functions (P2b added the theme and scrim calls).
+    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual(["getCoreStatus", "getTheme", "onCoreStatus", "onTheme", "ping", "protocolVersion", "setScrim", "setTheme"]);
   });
 
   test("navigating to another origin is blocked", async () => {
@@ -110,7 +110,7 @@ test.describe("the renderer cannot reach past its sandbox", () => {
     await waitForLog(dataDir, "main", (l) => l["msg"] === "blocked navigation");
     // Playwright's page now waits for a navigation that never happens; ask the window itself, through main.
     expect(await windowUrl(current.app)).toBe("app://cairn/index.html");
-    expect(await inWindow<string>(current.app, "document.querySelector('h1')?.textContent")).toBe("Cairn");
+    expect(await inWindow<string>(current.app, "document.querySelector('h1')?.textContent")).toBe("Cairn Code");
   });
 
   test("opening a window is blocked", async () => {

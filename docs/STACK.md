@@ -86,6 +86,15 @@ licence travel with them; the reserved font names bind only modified versions. P
 the three OFL texts (`node_modules/@fontsource-variable/*/LICENSE`). Bundled: 15 woff2 subsets, 249,560 bytes in all
 (`apps/desktop/out/renderer/assets/*.woff2`, measured after the P2 build).
 
+## P2b (2026-11-12): no new dependency
+
+The brand pipeline (`assets/brand/scripts/`: a PNG reader and writer on `node:zlib`, a scanline rasteriser, the
+Fourier fit of the mark, the ICO writer) uses Node built-ins only, so no tracer, image library or icon tool was
+installed and no licence question arises (the task ruled out any copyleft tracer). The icon is wired through
+electron-builder's own `win.icon` and `nsis.installerIcon` / `uninstallerIcon` / `installerHeaderIcon` options
+(26.18.0, read from its `scheme.json` on 2026-11-12). The motion is plain CSS (no `motion` package). Ramin's artwork in
+`assets/brand/source/` is his own, made for Cairn Code.
+
 ## Planned, by the phase that installs them
 
 | Package | Pinned (latest on 2026-11-12) | Licence | Peer ranges | Phase |

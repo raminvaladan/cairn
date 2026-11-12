@@ -4,12 +4,17 @@
  */
 import type { StepState } from "../ui/controls";
 
+/** A session's state as the mock frame shows it; each has its own words, and the mark moves for it (D-P2b-10). */
+export type SessionState = "thinking" | "running" | "waiting" | "reconnecting" | "done" | "failed";
+
 export interface MockSession {
   id: string;
   title: string;
   when: string;
-  state?: "running" | "waiting" | "done";
+  state?: SessionState;
   pinned?: boolean;
+  /** A session with no messages yet: shows the empty state. */
+  empty?: boolean;
 }
 export interface MockEnvironment {
   id: string;
@@ -39,7 +44,8 @@ export const ENVIRONMENTS: MockEnvironment[] = [
     folders: ["~/projects/billing-api", "~/projects/shared-types"],
     sessions: [
       { id: "s5", title: "Write tests for invoice rounding", when: "3h", state: "done", pinned: true },
-      { id: "s6", title: "Explain the retry queue", when: "Tue", state: "done" },
+      { id: "s6", title: "Explain the retry queue", when: "now", state: "thinking" },
+      { id: "s8", title: "Migrate the invoice table", when: "Wed", state: "failed" },
     ],
   },
   {
@@ -47,7 +53,10 @@ export const ENVIRONMENTS: MockEnvironment[] = [
     name: "docs-site",
     runsIn: "This computer",
     folders: ["~/projects/docs-site"],
-    sessions: [{ id: "s7", title: "Broken links in the guides", when: "Oct 30", state: "done" }],
+    sessions: [
+      { id: "s9", title: "New session", when: "now", empty: true },
+      { id: "s7", title: "Broken links in the guides", when: "now", state: "reconnecting" },
+    ],
   },
 ];
 

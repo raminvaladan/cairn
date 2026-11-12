@@ -503,6 +503,11 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
     win.focus();
   });
   await settle(page, 1000);
+  // P2b: the session's "working" mark loops beside the transcript while it scrolls (the opening has played first), so
+  // these numbers include its cost.
+  const markRunning = () =>
+    page.evaluate(() => document.querySelector("[data-testid=session-status]")?.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length ?? 0);
+  await expect.poll(markRunning, { timeout: 15_000 }).toBeGreaterThan(0);
   const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
   expect(Number(count)).toBe(5000);
   const before = machineState();
@@ -557,7 +562,8 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
     }, FRAMES),
   );
   const after = machineState();
-  p2["transcriptScroll"] = { events: 5000, ...result, machine: { before, after } };
+  const workingMarkAnimationsAfter = await markRunning();
+  p2["transcriptScroll"] = { events: 5000, ...result, workingMarkAnimationsAfter, machine: { before, after } };
   console.log(`[p2] transcript scroll: ${JSON.stringify(p2["transcriptScroll"])}`);
   // The budget of docs/DECISIONS.md D-P2-14 (brief §7.6).
   expect(result.reachedRow).toBe(5000);
@@ -565,5 +571,6 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   expect(result.droppedFrames).toBeLessThanOrEqual(12);
   expect(result.p95FrameMs).toBeLessThanOrEqual(20);
   expect(result.longestTaskMs).toBeLessThanOrEqual(50);
+  expect(workingMarkAnimationsAfter).toBeGreaterThan(0);
   expect(await cspViolations(page)).toBe(0);
 });

@@ -1,7 +1,7 @@
 import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { cx, useLayer, usePresence } from "../ui/presence";
+import { cx, useLayer, usePresence, useScrim } from "../ui/presence";
 
 export interface Command {
   id: string;
@@ -25,6 +25,7 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const presence = usePresence(open, 120);
+  useScrim(open);
   const id = useId();
   const latestClose = useRef(onClose);
   useLayoutEffect(() => {
@@ -79,8 +80,8 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
   let lastGroup = "";
   return createPortal(
     <div className="fixed inset-0 z-60 flex justify-center px-4 pt-[12vh]">
-      {/* Below the 44 px top bar, which stays one colour with Windows' caption buttons (they cannot be dimmed). */}
-      <div aria-hidden data-state={presence.state} data-anim="fade" className="absolute inset-x-0 top-11 bottom-0 bg-scrim" />
+      {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
+      <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <div
         ref={panel}
         role="dialog"

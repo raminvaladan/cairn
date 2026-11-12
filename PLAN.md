@@ -56,6 +56,19 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Proof: contrast check (AA)
 - [x] Proof: 5,000-row transcript scroll measured
 
+## P2b — Name, logo and theme (Ramin's decisions of 2026-11-12)
+
+- [x] Display name "Cairn Code" in titles, wordmark, installer, shortcuts, uninstall entry; app id, packages and `cairn` kept
+- [x] Executable name and data folder decided and recorded (D-P2b-02); the earlier data folder is moved, not orphaned
+- [x] The mark redrawn as one SVG from Ramin's artwork, difference measured and looked at
+- [x] Windows icon 16–256 px from the SVG, wired into exe, installer and shortcuts; small sizes hinted and looked at
+- [x] Wordmark in the top bar and the gallery header, no added height, clear of the caption buttons at the minimum size
+- [x] Source artwork kept in `assets/brand/source/` with a note; derived files generated
+- [x] Eight motions of the mark (D-P2b-10: every waiting or state moment listed, shared where the meaning is the same) in SVG and CSS; one component; reduced motion still; paused when unseen; gallery section
+- [x] Theme choice System / Light / Dark in settings, stored by the core, applied before the first paint, live in every window
+- [x] The scrim dims the top bar too, with the caption buttons' backdrop dimmed in step
+- [x] Proof: screenshots in `artifacts/p2b/`; e2e for restart, first paint, display name, reduced motion; contrast tests
+
 ## P3 — Data
 
 - [x] SQLite driver chosen by the STACK §SQLite tests; decision recorded (`node:sqlite`, D-P3-01; measurements in STACK §SQLite)

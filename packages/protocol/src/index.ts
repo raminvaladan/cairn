@@ -62,7 +62,25 @@ export const CoreSecretGet = z.strictObject({
   name: z.string().min(1).max(256),
 });
 
-export const MainToCore = z.discriminatedUnion("kind", [CorePing, CoreProbeSqlite, CoreSecretSet, CoreSecretGet]);
+/**
+ * The interface theme the person chose (P2b): follow Windows, or always light, or always dark. Stored by the core in
+ * the settings service (`@cairn/db`, key `appearance.theme`); main applies it as `nativeTheme.themeSource`.
+ */
+export const ThemeChoice = z.enum(["system", "light", "dark"]);
+export type ThemeChoice = z.infer<typeof ThemeChoice>;
+
+/** Read the stored theme choice from the data directory's database ("system" when none was ever chosen). */
+export const CoreThemeGet = z.strictObject({ v, kind: z.literal("settings.theme.get"), id, dir: z.string().min(1).max(1024) });
+/** Store a theme choice. */
+export const CoreThemeSet = z.strictObject({
+  v,
+  kind: z.literal("settings.theme.set"),
+  id,
+  dir: z.string().min(1).max(1024),
+  theme: ThemeChoice,
+});
+
+export const MainToCore = z.discriminatedUnion("kind", [CorePing, CoreProbeSqlite, CoreSecretSet, CoreSecretGet, CoreThemeGet, CoreThemeSet]);
 export type MainToCore = z.infer<typeof MainToCore>;
 
 // ─── core → main ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -102,6 +120,9 @@ export const CoreSecretResult = z.strictObject({
   value: z.string().max(100_000).optional(),
 });
 
+/** Reply to a theme read or write: the choice now stored. */
+export const CoreThemeResult = z.strictObject({ v, kind: z.literal("settings.theme.result"), replyTo: id, theme: ThemeChoice });
+
 /** The core could not handle a request it did parse (or could read the id of). */
 export const CoreError = z.strictObject({
   v,
@@ -116,6 +137,7 @@ export const CoreToMain = z.discriminatedUnion("kind", [
   CorePong,
   CoreProbeSqliteResult,
   CoreSecretResult,
+  CoreThemeResult,
   CoreError,
 ]);
 export type CoreToMain = z.infer<typeof CoreToMain>;
@@ -127,6 +149,12 @@ export const Channel = {
   ping: "cairn:ping",
   coreStatus: "cairn:core-status",
   getCoreStatus: "cairn:get-core-status",
+  getTheme: "cairn:get-theme",
+  setTheme: "cairn:set-theme",
+  /** Main → every window: the theme choice changed (in this window or another). */
+  themeChanged: "cairn:theme-changed",
+  /** Renderer → main: a modal scrim is shown or hidden, so main dims or restores the caption buttons' backdrop. */
+  setScrim: "cairn:set-scrim",
   /** Preload → main only: the preload rejected a message and main writes it to the log. */
   reportRejection: "cairn:report-rejection",
 } as const;
@@ -168,6 +196,18 @@ export const PingResult = z.discriminatedUnion("ok", [
 ]);
 export type PingResult = z.infer<typeof PingResult>;
 
+/** What the renderer is told about the theme. `saved` is false when the choice applies now but could not be stored. */
+export const ThemeState = z.strictObject({ v, choice: ThemeChoice, saved: z.boolean() });
+export type ThemeState = z.infer<typeof ThemeState>;
+
+/** A theme change asked for by the renderer. */
+export const ThemeRequest = z.strictObject({ v, choice: ThemeChoice });
+export type ThemeRequest = z.infer<typeof ThemeRequest>;
+
+/** A modal scrim over the page (dialogs, the palette): main paints the caption buttons' backdrop to match. */
+export const ScrimRequest = z.strictObject({ v, shown: z.boolean() });
+export type ScrimRequest = z.infer<typeof ScrimRequest>;
+
 /** The typed surface the preload exposes as `window.cairn`. Nothing else crosses into the renderer. */
 export interface CairnBridge {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -175,6 +215,12 @@ export interface CairnBridge {
   getCoreStatus(): Promise<CoreStatus>;
   /** Returns a function that stops listening. */
   onCoreStatus(listener: (status: CoreStatus) => void): () => void;
+  getTheme(): Promise<ThemeState>;
+  setTheme(choice: ThemeChoice): Promise<ThemeState>;
+  /** Returns a function that stops listening. */
+  onTheme(listener: (state: ThemeState) => void): () => void;
+  /** Tells main a modal scrim is shown or hidden (fire and forget). */
+  setScrim(shown: boolean): void;
 }
 
 /** A Zod issue list reduced to what may go in a log: paths and codes, never the values (they may hold secrets). */

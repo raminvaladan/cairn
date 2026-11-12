@@ -35,22 +35,40 @@ export async function bounded<T>(name: string, ms: number, body: () => Promise<T
   }
 }
 
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** The members of Electron's main-process module the tests use. Typed here: `electron` is not resolvable from tests/. */
 export interface ElectronMain {
   app: { quit(): void };
-  nativeTheme: { themeSource: "system" | "light" | "dark" };
-  screen: { getPrimaryDisplay(): { workAreaSize: { width: number; height: number } } };
+  nativeTheme: { themeSource: "system" | "light" | "dark"; readonly shouldUseDarkColors: boolean };
+  screen: {
+    getPrimaryDisplay(): { workAreaSize: { width: number; height: number } };
+    getDisplayMatching(rect: Rect): { scaleFactor: number };
+  };
   BrowserWindow: {
     getAllWindows(): {
       setContentSize(width: number, height: number): void;
       getContentSize(): number[];
+      getContentBounds(): Rect;
+      getBackgroundColor(): string;
+      getTitle(): string;
       center(): void;
+      show(): void;
+      hide(): void;
+      moveTop(): void;
+      setAlwaysOnTop(flag: boolean): void;
       webContents: {
         executeJavaScript(code: string): Promise<unknown>;
         getURL(): string;
         getOSProcessId(): number;
         forcefullyCrashRenderer(): void;
-        capturePage(): Promise<{ toPNG(): { toString(encoding: "base64"): string } }>;
+        reload(): void;
+        capturePage(rect?: Rect): Promise<{ toPNG(): { toString(encoding: "base64"): string } }>;
       };
     }[];
   };

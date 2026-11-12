@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INSTALL_DIR } from "./paths.js";
+import { INSTALL_DIR, UNINSTALLER } from "./paths.js";
 import { waitUntilGone } from "./wait.js";
 
 /**
@@ -10,7 +10,7 @@ import { waitUntilGone } from "./wait.js";
  * the install folder is really gone, so the next run's setup can start at once.
  */
 export default async function globalTeardown(): Promise<void> {
-  const uninstaller = join(INSTALL_DIR, "Uninstall Cairn.exe");
+  const uninstaller = UNINSTALLER;
   if (existsSync(uninstaller)) {
     try {
       execFileSync(uninstaller, ["/S"], { stdio: "inherit", timeout: 120_000 });

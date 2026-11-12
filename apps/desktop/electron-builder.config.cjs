@@ -31,7 +31,9 @@ if (distVersion !== ELECTRON_VERSION) {
 /** @type {import("electron-builder").Configuration} */
 module.exports = {
   appId: "dev.upfork.cairn",
-  productName: "Cairn",
+  // What people see (D-P2b-01): installer, shortcuts, the uninstall entry. The app id and the exe name stay as they
+  // were, so an installed copy upgrades in place and pinned shortcuts keep working (D-P2b-02).
+  productName: "Cairn Code",
   copyright: "UpFork",
   directories: { output: "release", buildResources: "build" },
   // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
@@ -61,6 +63,8 @@ module.exports = {
   win: {
     target: ["nsis", "portable"],
     executableName: "Cairn",
+    // Generated from assets/brand/cairn-mark.svg by assets/brand/scripts/build-brand.mjs: 16 to 256 px.
+    icon: "build/icon.ico",
     requestedExecutionLevel: "asInvoker",
     signExecutable: SIGN,
     forceCodeSigning: SIGN,
@@ -73,11 +77,16 @@ module.exports = {
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     deleteAppDataOnUninstall: false,
-    artifactName: "Cairn-Setup-${version}-${arch}.${ext}",
+    shortcutName: "Cairn Code",
+    uninstallDisplayName: "Cairn Code",
+    installerIcon: "build/icon.ico",
+    uninstallerIcon: "build/icon.ico",
+    installerHeaderIcon: "build/icon.ico",
+    artifactName: "Cairn-Code-Setup-${version}-${arch}.${ext}",
   },
   portable: {
     requestExecutionLevel: "user",
-    artifactName: "Cairn-Portable-${version}-${arch}.${ext}",
+    artifactName: "Cairn-Code-Portable-${version}-${arch}.${ext}",
   },
   publish: null,
 };

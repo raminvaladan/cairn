@@ -3,16 +3,18 @@
  * relays the renderer's few calls. Every hardening default is set explicitly here and listed in
  * docs/ARCHITECTURE.md §6, so a reader never has to know Electron's defaults to know what is on.
  */
+import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
-import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult } from "@cairn/protocol";
+import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
-import { WINDOW_BACKGROUND, applyTheme, titleBarOverlay } from "./theme.js";
+import { resolveDataDir } from "./data-dir.js";
+import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const RENDERER_DIR = join(here, "../renderer");
@@ -45,10 +47,34 @@ export const CSP = [
 
 // ─── Before ready ──────────────────────────────────────────────────────────────────────────────────────────────
 
-// `--cairn-data-dir=<dir>` puts every file the app writes under one folder (tests, portable use).
-const dataDirArg = process.argv.find((a) => a.startsWith("--cairn-data-dir="))?.slice("--cairn-data-dir=".length);
-if (dataDirArg) app.setPath("userData", dataDirArg);
+/** What people see: window titles, the installer, shortcuts (D-P2b-01). The app id and `cairn` command stay. */
+const DISPLAY_NAME = "Cairn Code";
+
+// The data folder is fixed, not derived from the display name (D-P2b-02, data-dir.ts): `%APPDATA%\Cairn`, a dev
+// run's own `Cairn-dev`, or `--cairn-data-dir=<dir>` (tests, portable use). Set before anything opens a file in it
+// (the single-instance lock and the log live there).
+const dataDir = resolveDataDir(
+  {
+    appData: app.getPath("appData"),
+    override: process.argv.find((a) => a.startsWith("--cairn-data-dir="))?.slice("--cairn-data-dir=".length),
+    packaged: app.isPackaged,
+  },
+  {
+    exists: existsSync,
+    rename: renameSync,
+    removeIfEmpty: (path) => {
+      try {
+        if (readdirSync(path).length === 0) rmdirSync(path);
+      } catch {
+        // Not there, or not empty: leave it.
+      }
+    },
+  },
+);
+app.setPath("userData", dataDir.dir);
 const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
+// `--cairn-probe-first-paint` logs one pixel of each window's first painted frame (the P2b no-flash proof).
+const probeFirstPaint = process.argv.includes("--cairn-probe-first-paint");
 // `--cairn-gallery` also opens the component gallery window (brief §12 P2: for review).
 const galleryRequested = process.argv.includes("--cairn-gallery");
 // `--cairn-mock-events=<n>` gives the P2 frame's mock transcript n events (the 5,000-row scroll measurement). Mock data
@@ -70,6 +96,13 @@ function parseNameValue(arg: string | undefined): { name: string; value: string 
 }
 
 const log = createLogger({ dir: join(app.getPath("userData"), "logs"), name: "main", src: "main" });
+if (dataDir.event !== "override") log.info("data folder", dataDir);
+
+/** The theme the person chose (System, Light, Dark), read from the core's settings before the first window. */
+let themeChoice: ThemeChoice = "system";
+let themeSaved = true;
+/** How long the first window waits for the stored choice before it follows the system (a bounded wait). */
+const THEME_WAIT_MS = 4000;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -142,15 +175,74 @@ async function onReady(): Promise<void> {
   supervisor.start();
   registerIpc(supervisor);
 
+  // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
+  await loadThemeChoice(supervisor);
   createWindow("index.html");
   if (galleryRequested) createWindow("gallery.html");
-  // The window paints the page's background and caption colours itself: repaint them when Windows' theme changes.
-  nativeTheme.on("updated", () => {
-    for (const win of BrowserWindow.getAllWindows()) applyTheme(win, nativeTheme.shouldUseDarkColors);
-  });
+  // The window paints the page's background and caption colours itself: repaint them whenever the effective theme
+  // changes (Windows' setting under "System", or a new choice).
+  nativeTheme.on("updated", repaintWindows);
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
   if (secretSet || secretGet) void runSecretRoundTrip(supervisor);
+}
+
+/**
+ * Reads the stored theme choice through the core (the settings service lives in `@cairn/db`, which main never
+ * imports) and applies it as `nativeTheme.themeSource`, so every page's `prefers-color-scheme`, every window's
+ * background and its caption buttons agree. Bounded: a core that is not up in time leaves the system theme.
+ */
+async function loadThemeChoice(core: CoreSupervisor): Promise<void> {
+  const started = performance.now();
+  try {
+    await core.whenReady(THEME_WAIT_MS);
+    themeChoice = await core.getTheme(app.getPath("userData"));
+    log.info("theme choice loaded", { choice: themeChoice, waitedMs: Math.round(performance.now() - started) });
+  } catch (error) {
+    log.warn("theme choice not loaded; following the system", { error, waitedMs: Math.round(performance.now() - started) });
+  }
+  nativeTheme.themeSource = themeChoice;
+}
+
+/** Per window: how far its caption backdrop is dimmed (0..1) and the fade in progress. */
+const scrims = new WeakMap<BrowserWindow, { amount: number; timer?: NodeJS.Timeout | undefined }>();
+
+function repaintWindows(): void {
+  for (const win of BrowserWindow.getAllWindows()) applyTheme(win, nativeTheme.shouldUseDarkColors, scrims.get(win)?.amount ?? 0);
+}
+
+/**
+ * Dims (or restores) the backdrop of Windows' caption buttons in step with the page's scrim, which covers the rest of
+ * the top bar (D-P2b-06). Stepped about every 16 ms over the page's own fade time and curve.
+ */
+function fadeScrim(win: BrowserWindow, shown: boolean): void {
+  const state = scrims.get(win) ?? { amount: 0 };
+  scrims.set(win, state);
+  if (state.timer) clearInterval(state.timer);
+  const from = state.amount;
+  const to = shown ? 1 : 0;
+  const duration = shown ? SCRIM_FADE_MS.in : SCRIM_FADE_MS.out;
+  const start = performance.now();
+  const step = (): void => {
+    if (win.isDestroyed()) {
+      clearInterval(state.timer);
+      return;
+    }
+    const t = (performance.now() - start) / duration;
+    state.amount = from + (to - from) * scrimProgress(t, shown);
+    win.setTitleBarOverlay(titleBarOverlay(nativeTheme.shouldUseDarkColors, state.amount));
+    if (t >= 1) {
+      clearInterval(state.timer);
+      state.timer = undefined;
+    }
+  };
+  state.timer = setInterval(step, 16);
+  step();
+}
+
+function broadcastTheme(): void {
+  const state = ThemeState.parse({ v: PROTOCOL_VERSION, choice: themeChoice, saved: themeSaved });
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send(Channel.themeChanged, state);
 }
 
 /**
@@ -285,6 +377,39 @@ function registerIpc(core: CoreSupervisor): void {
     if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) throw new Error("Not allowed.");
     return CoreStatus.parse(core.getStatus());
   });
+  ipcMain.handle(Channel.getTheme, (event) => {
+    if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) throw new Error("Not allowed.");
+    return ThemeState.parse({ v: PROTOCOL_VERSION, choice: themeChoice, saved: themeSaved });
+  });
+  ipcMain.handle(Channel.setTheme, async (event, raw: unknown) => {
+    if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) throw new Error("Not allowed.");
+    const request = ThemeRequest.safeParse(raw);
+    if (!request.success) {
+      log.warn("rejected invalid message", { boundary: "renderer→main", channel: Channel.setTheme, issues: issueSummary(request.error) });
+      throw new Error("Request rejected: it does not match the protocol.");
+    }
+    // Applied at once in every window (page, background, caption buttons), then stored; a failed store still applies
+    // for this run and says so (`saved: false`).
+    themeChoice = request.data.choice;
+    nativeTheme.themeSource = themeChoice;
+    repaintWindows();
+    try {
+      await core.setTheme(app.getPath("userData"), themeChoice);
+      themeSaved = true;
+    } catch (error) {
+      themeSaved = false;
+      log.warn("theme choice not stored", { error });
+    }
+    log.info("theme choice changed", { choice: themeChoice, saved: themeSaved, dark: nativeTheme.shouldUseDarkColors });
+    broadcastTheme();
+    return ThemeState.parse({ v: PROTOCOL_VERSION, choice: themeChoice, saved: themeSaved });
+  });
+  ipcMain.on(Channel.setScrim, (event, raw: unknown) => {
+    if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) return;
+    const request = ScrimRequest.safeParse(raw);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (request.success && win) fadeScrim(win, request.data.shown);
+  });
   ipcMain.on(Channel.reportRejection, (event, raw: unknown) => {
     if (isTrustedSender(event.senderFrame?.url, DEV_SERVER)) handlePreloadRejection(raw, log);
   });
@@ -305,7 +430,7 @@ function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
     minWidth: MIN_WINDOW.width,
     minHeight: MIN_WINDOW.height,
     show: false,
-    title: page === "gallery.html" ? "Cairn · Component gallery" : "Cairn",
+    title: page === "gallery.html" ? `${DISPLAY_NAME} · Component gallery` : DISPLAY_NAME,
     // The same colour as the page in each theme, so the window never flashes white in dark mode.
     backgroundColor: WINDOW_BACKGROUND[dark ? "dark" : "light"],
     // The page draws its own top bar; Windows draws only the caption buttons over it, in the page's colours, so
@@ -329,7 +454,17 @@ function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
-  win.once("ready-to-show", () => win.show());
+  log.info("window created", {
+    page,
+    choice: themeChoice,
+    dark,
+    backgroundColor: WINDOW_BACKGROUND[dark ? "dark" : "light"],
+    captionBackdrop: titleBarOverlay(dark).color,
+  });
+  win.once("ready-to-show", () => {
+    if (probeFirstPaint) void logFirstPaint(win, page);
+    win.show();
+  });
   // A renderer crash never touches the core: main reloads the page, which asks the core for its state again.
   win.webContents.on("render-process-gone", (_event, details) => {
     log.error("renderer gone", { reason: details.reason, exitCode: details.exitCode });
@@ -347,7 +482,26 @@ function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
   return win;
 }
 
+/** One pixel of the page's top-left corner (page background) in the first frame it painted, before the window shows. */
+async function logFirstPaint(win: BrowserWindow, page: string): Promise<void> {
+  try {
+    const bitmap = (await win.webContents.capturePage({ x: 1, y: 1, width: 1, height: 1 })).toBitmap();
+    // toBitmap() is BGRA.
+    const hex = [bitmap[2], bitmap[1], bitmap[0]].map((c) => (c ?? 0).toString(16).padStart(2, "0")).join("");
+    log.info("first paint", { page, pixel: `#${hex}`, dark: nativeTheme.shouldUseDarkColors });
+  } catch (error) {
+    log.warn("first paint probe failed", { error });
+  }
+}
+
 async function loadApp(win: BrowserWindow, page: "index.html" | "gallery.html"): Promise<void> {
+  // A reloaded page starts with no scrim up.
+  const scrim = scrims.get(win);
+  if (scrim?.amount) {
+    if (scrim.timer) clearInterval(scrim.timer);
+    scrims.set(win, { amount: 0 });
+    applyTheme(win, nativeTheme.shouldUseDarkColors);
+  }
   try {
     await win.loadURL(DEV_SERVER ? new URL(`${page === "index.html" ? "/" : `/${page}`}${PAGE_QUERY}`, DEV_SERVER).toString() : `${APP_ORIGIN}/${page}${PAGE_QUERY}`);
   } catch (error) {

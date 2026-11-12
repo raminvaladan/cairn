@@ -343,3 +343,60 @@ anything is published.
 - fix: `launch()` deletes the stale `Singleton*`/`DevToolsActivePort`/`lockfile` from a reused data dir, waits for `GET /json/version` to answer 200, then `connectOverCDP("http://127.0.0.1:PORT")` (not the printed ws URL).
 - check: the full `pnpm test:e2e` green, `secure-storage.spec.ts --repeat-each=25` green, and a 25-cycle relaunch loop on one data directory green; before the fix the full suite failed ~1 in 7 on the second launch.
 - evidence: the failing run's diagnostics (`exitCode=null`, `/json/version -> 200`, `DevToolsActivePort`), tests/e2e/app.ts `launch()`.
+
+## P2b.1 — Playwright's connectOverCDP emulates `prefers-color-scheme: light`: Electron's `nativeTheme.themeSource` never reaches the page
+- kind: not-in-docs
+- rule: If an Electron page attached with connectOverCDP ignores `nativeTheme.themeSource` (main says dark, matchMedia says light), call `page.emulateMedia({ colorScheme: null })` before checking the theme.
+- applies_to: @playwright/test@>=1.40 (connectOverCDP to Electron), electron@>=28
+- packages: @playwright/test@1.65.0, electron@45.3.1
+- assumed: attaching over CDP to an app's own window observes the page as it is; P2's tests set the scheme with `emulateMedia({ colorScheme })`, which hid the default.
+- happened: after `window.cairn.setTheme("dark")`, main reported `nativeTheme.themeSource = "dark"`, `shouldUseDarkColors = true`, but the page reported `matchMedia("(prefers-color-scheme: dark)").matches = false` and `body` background `rgb(255, 255, 255)`. The real app (no Playwright) follows the choice.
+- why: Playwright's default context applies its colour-scheme emulation (light) to every page it attaches to, and emulation wins over the browser's own preference, which is what `themeSource` sets.
+- fix: every P2b e2e page first runs `page.emulateMedia({ colorScheme: null, reducedMotion: null })` (`realMedia()` in `tests/e2e/brand.spec.ts`), and the theme is then set only through the app's own mechanism.
+- check: the same launch, after `emulateMedia({ colorScheme: null })`: `matchMedia(...dark).matches = true`, background `rgb(14, 14, 15)` (= `#0e0e0f`, the dark token); the e2e "the theme choice survives a restart" passes for System, Light and Dark.
+- evidence: P2b session 2026-11-12, scratch attach script output `theme [ 'dark', true ] [ false, 'rgb(255, 255, 255)' ]`, then `[ 'dark', true ] [ true, 'rgb(14, 14, 15)' ]`.
+- snippet:
+  ```ts
+  // before: page sees light whatever main chose
+  await page.evaluate(() => window.cairn.setTheme("dark"));
+  // after
+  await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  await page.evaluate(() => window.cairn.setTheme("dark"));
+  ```
+
+## P2b.2 — A logo's hairline gaps vanish when scaled: the cairn's four stones merged into one shape even at 128 px
+- kind: design
+- rule: If a mark is several shapes separated by thin gaps, count its connected shapes at every size it ships at; below the size where a gap is ≥1 px, give each shape its own band or pull it in, by hand.
+- applies_to: other: any multi-part logo or icon rendered to a Windows .ico or drawn small in an app
+- packages: none (own scripts on node:zlib); electron-builder@26.18.0 for the .ico
+- assumed: only 16–32 px icon sizes need hand hinting; 128 and 256 px and a 17 px in-app mark drawn as SVG keep the stones apart.
+- happened: `tests/brand.test.ts` counted bright 4-connected regions per icon size: at 128 px the true geometry gave 1 region, not 4 (`expected 1 to be 4`). The artwork's narrowest gaps are about 1 unit of the 100-unit-tall mark, so they are under one pixel wherever the mark is drawn under ~100 px tall. In the gallery, the 48 and 64 px marks also read as joined.
+- why: anti-aliasing turns a sub-pixel gap into partial coverage above the half-way level, so neighbouring stones touch.
+- fix: icon 16–64 px: whole-row bands per stone with ≥1 clear row (`HINTS`); 128/256 px: each stone pulled in 0.6/0.9 px along its normals; in the app, generated `MARK_STONES_SMALL` (7-unit gaps, under 40 px) and `MARK_STONES_MEDIUM` (2.5-unit gaps, 40–119 px).
+- check: `npx vitest run tests/brand.test.ts`: four shapes at 16, 24, 32, 48, 64, 128 and 256 px; band gaps > 5 units (small) and > 2 units (medium). Looked at: `artifacts/p2b/brand/icon-sheet.png`, zoomed wordmark and status mark at 17/16 px.
+- evidence: P2b session 2026-11-12; the failing run, then 11 passing brand tests after the fix.
+- snippet:
+  ```js
+  // before: 128: { inset: 8, radius: 22, mark: 62 }            → 1 shape
+  // after:  128: { inset: 8, radius: 22, mark: 62, stoneInset: 0.6 } → 4 shapes
+  ```
+
+## P2b.3 — With Playwright attached over CDP, an Electron page stays "visible" after `BrowserWindow.hide()`
+- kind: tools
+- rule: If a test hides an Electron window and `document.visibilityState` stays "visible", Playwright's attach is holding it: prove hidden-window behaviour with only main's Node inspector attached.
+- applies_to: @playwright/test@>=1.40 (connectOverCDP to Electron), electron@>=28
+- packages: @playwright/test@1.65.0, electron@45.3.1
+- assumed: after `win.hide()` the page reports `hidden` and fires `visibilitychange`, so a test can check that loops stop.
+- happened: in the e2e (`launch()` attaches Playwright over CDP), `await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden")` failed after `win.hide()`: it stayed "visible".
+- why: Playwright's attach keeps its pages visible (UpFork lesson L-AYBF found the same with Chrome); the app's own window was hidden.
+- fix: the hidden-window proof (`tests/e2e/brand.spec.ts`, "a hidden window runs no animation") starts the installed app with `--inspect=0` only and reads the page through main's `webContents.executeJavaScript`.
+- check: no Playwright attached: shown `{"vis":"visible","running":3}`, after `hide()` `{"vis":"hidden","running":0}`, after `show()` `{"vis":"visible","running":3}` (the session's working mark).
+- evidence: P2b session 2026-11-12, first `brand.spec.ts` run (failure at line 348), then the scratch main-only check, then the rewritten test.
+- snippet:
+  ```js
+  // before: Playwright attached — stays "visible"
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
+  // after: no Playwright; main's inspector only
+  spawn(INSTALLED_EXE, ["--inspect=0", `--cairn-data-dir=${dir}`]);
+  // Runtime.evaluate in main: win.hide(); win.webContents.executeJavaScript("document.visibilityState")
+  ```

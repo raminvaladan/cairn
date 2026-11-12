@@ -14,6 +14,7 @@ import {
   type MainToCore,
   type PingResult,
   type SqliteProbeResult,
+  type ThemeChoice,
 } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 
@@ -121,6 +122,38 @@ export class CoreSupervisor {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.secret.get", id, dir, keyHex, name }));
     if (reply.kind !== "diag.secret.result") throw new Error("The core answered with something else.");
     return { found: reply.found, ...(reply.value !== undefined ? { value: reply.value } : {}) };
+  }
+
+  /** The theme choice stored in the data directory's settings (P2b). */
+  async getTheme(dir: string): Promise<ThemeChoice> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.theme.get", id, dir }));
+    if (reply.kind !== "settings.theme.result") throw new Error("The core answered with something else.");
+    return reply.theme;
+  }
+
+  /** Stores a theme choice; resolves with the choice the core now holds. */
+  async setTheme(dir: string, theme: ThemeChoice): Promise<ThemeChoice> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.theme.set", id, dir, theme }));
+    if (reply.kind !== "settings.theme.result") throw new Error("The core answered with something else.");
+    return reply.theme;
+  }
+
+  /** Resolves once the core is ready, or rejects after `ms` (bounded: a caller never waits on a core that is down). */
+  whenReady(ms: number): Promise<void> {
+    if (this.status.state === "ready") return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.listeners.delete(listener);
+        reject(new Error(`The core was not ready within ${ms} ms.`));
+      }, ms);
+      const listener = (status: CoreStatus) => {
+        if (status.state !== "ready") return;
+        clearTimeout(timer);
+        this.listeners.delete(listener);
+        resolve();
+      };
+      this.listeners.add(listener);
+    });
   }
 
   /** Where a message from the core enters main. Exposed for tests; never throws. */

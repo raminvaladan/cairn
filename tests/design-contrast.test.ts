@@ -102,6 +102,13 @@ describe("theme definitions", () => {
     const main = readFileSync(new URL("../apps/desktop/src/main/theme.ts", import.meta.url), "utf8");
     expect(main).toContain(`light: "${THEMES.light["background"]}"`);
     expect(main).toContain(`dark: "${THEMES.dark["background"]}"`);
+    // P2b: main paints the caption buttons' backdrop under a scrim with app.css's own --scrim (D-P2b-06).
+    // In app.css order: light (:root), dark from the system, dark for a [data-theme] subtree.
+    const scrims = [...css.matchAll(/--scrim:\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)].map((m) => `{ rgb: [${m[1]}, ${m[2]}, ${m[3]}], alpha: ${Number(m[4])} }`);
+    expect(scrims).toHaveLength(3);
+    expect(scrims[1]).toBe(scrims[2]);
+    expect(main).toContain(`light: ${scrims[0]}`);
+    expect(main).toContain(`dark: ${scrims[1]}`);
   });
   it("writes the measured ratios to artifacts/p2/contrast.tsv", () => {
     mkdirSync(new URL("../artifacts/p2/", import.meta.url), { recursive: true });

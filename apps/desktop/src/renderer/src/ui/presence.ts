@@ -70,3 +70,27 @@ export function useLayer(
     });
   }, [open, closeOnOutside]);
 }
+
+let scrimsUp = 0;
+
+/**
+ * A modal scrim is up while `open`. The page's scrim covers the whole window, top bar included; Windows' caption
+ * buttons sit outside the page, so main dims their backdrop in step (D-P2b-06). Counted, so a dialog over the palette
+ * keeps it dimmed until the last one closes.
+ */
+export function useScrim(open: boolean): void {
+  useEffect(() => {
+    if (!open) return;
+    scrimsUp++;
+    if (scrimsUp === 1) bridge()?.setScrim(true);
+    return () => {
+      scrimsUp--;
+      if (scrimsUp === 0) bridge()?.setScrim(false);
+    };
+  }, [open]);
+}
+
+/** The preload bridge, or nothing when the page runs outside the app (a browser preview). */
+export function bridge(): Window["cairn"] | undefined {
+  return (window as { cairn?: Window["cairn"] }).cairn;
+}

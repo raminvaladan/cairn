@@ -1,0 +1,241 @@
+/*
+ * The cairn mark and its motions (P2b, D-P2b-09/10). brand/CairnMark.tsx draws four stones; each stone above the base
+ * sits in a "lift" group holding it and everything above it, so a stone that rises carries the stones on top of it.
+ *
+ *   <svg class="cairn-mark" data-motion="…">
+ *     <g class="cairn-stack">                         the whole stack (done, empty)
+ *       <path data-stone="base"/>
+ *       <g class="cairn-lift" data-from="lower">      lower + upper + top
+ *         <path data-stone="lower"/>
+ *         <g class="cairn-lift" data-from="upper">    upper + top
+ *           <path data-stone="upper"/>
+ *           <g class="cairn-lift" data-from="top">    top alone (thinking, waiting, failed)
+ *
+ * Each motion moves a different part in a different way, so they can be told apart at 16–20 px without a label:
+ *   loading   every gap opens and closes together: the stack breathes taller and back      (loop, 2.4 s)
+ *   thinking  the top stone rocks left and right on its seat                                (loop, 2.8 s)
+ *   working   one gap at a time opens, travelling up the stack                              (loop, 3.6 s)
+ *   waiting   only the top stone rises high, hovers, and lands                              (loop, 3.0 s)
+ *   empty     the whole stack sways a degree or two                                         (loop, 6.0 s)
+ *   opening   the stones land one by one                                                    (once)
+ *   done      the stack presses down once and springs back                                  (once)
+ *   failed    the top stone slides and tilts, pauses, and slides back                       (once)
+ *
+ * Transforms only, by class and keyframes in this file (the CSP allows no inline style); every keyframe of an
+ * animation lists the same transform functions, so they interpolate function by function. Lengths are in the mark's
+ * own units: the stack is 100 units tall, and inside an SVG a CSS px is one user unit. Every loop starts and ends at
+ * rest, so it is seamless; every once-motion ends at rest with an easing, so nothing stops abruptly. Reduced motion:
+ * no motion at all, a still mark (the state is always also told in words beside it).
+ */
+
+.cairn-mark {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.cairn-mark .cairn-stack,
+.cairn-mark .cairn-lift,
+.cairn-mark .cairn-stone {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.cairn-mark[data-paused] * {
+  animation-play-state: paused !important;
+}
+
+/* Opening — the stones land one by one, base first, each with a small squash and a tiny wobble. Plays once. A stone
+   that has not started yet is scaled to nothing at its own base (transforms only, no opacity). */
+.cairn-mark[data-motion="opening"] .cairn-stone {
+  animation: cairn-land 820ms both;
+}
+.cairn-mark[data-motion="opening"] [data-stone="lower"] {
+  animation-delay: 380ms;
+}
+.cairn-mark[data-motion="opening"] [data-stone="upper"] {
+  animation-delay: 760ms;
+}
+.cairn-mark[data-motion="opening"] [data-stone="top"] {
+  animation-delay: 1140ms;
+}
+@keyframes cairn-land {
+  0% {
+    transform: translateY(-26px) scale(0, 0) rotate(0deg);
+    animation-timing-function: linear;
+  }
+  8% {
+    transform: translateY(-25px) scale(1, 1) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6);
+  }
+  52% {
+    transform: translateY(0) scale(1, 1) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  66% {
+    transform: translateY(0) scale(1.04, 0.92) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1);
+  }
+  84% {
+    transform: translateY(0) scale(0.995, 1.01) rotate(-0.7deg);
+    animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1) rotate(0deg);
+  }
+}
+
+/* Loading — every gap opens a little at once and closes again: the stack breathes. Loops. */
+.cairn-mark[data-motion="loading"] .cairn-lift {
+  animation: cairn-breathe 2400ms infinite;
+}
+@keyframes cairn-breathe {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  42%,
+  58% {
+    transform: translateY(-3px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* Thinking — the top stone rocks left and right on its seat, lifted just clear of the stone below. Loops. */
+.cairn-mark[data-motion="thinking"] [data-from="top"] {
+  animation: cairn-ponder 2800ms infinite;
+}
+@keyframes cairn-ponder {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  25% {
+    transform: translateY(-3px) rotate(-11deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  50% {
+    transform: translateY(-1.5px) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  75% {
+    transform: translateY(-3px) rotate(11deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+/* Working — a slow wave up the stack: one gap opens, closes, then the next above it. Loops. */
+.cairn-mark[data-motion="working"] .cairn-lift {
+  animation: cairn-wave 3600ms infinite;
+}
+.cairn-mark[data-motion="working"] [data-from="upper"] {
+  animation-delay: 900ms;
+}
+.cairn-mark[data-motion="working"] [data-from="top"] {
+  animation-delay: 1800ms;
+}
+@keyframes cairn-wave {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  12% {
+    transform: translateY(-4px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  25%,
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* Waiting for you — only the top stone lifts high, hovers, and lands softly. Loops. */
+.cairn-mark[data-motion="waiting"] [data-from="top"] {
+  animation: cairn-hover 3000ms infinite;
+}
+@keyframes cairn-hover {
+  0% {
+    transform: translateY(0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  35% {
+    transform: translateY(-7px);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  52% {
+    transform: translateY(-7px);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  86%,
+  100% {
+    transform: translateY(0);
+  }
+}
+
+/* Done — the stack presses down once and springs back to rest. Plays once. */
+.cairn-mark[data-motion="done"] .cairn-stack {
+  animation: cairn-press 1500ms both;
+}
+@keyframes cairn-press {
+  0% {
+    transform: scale(1, 1);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  }
+  22% {
+    transform: scale(1.025, 0.93);
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.25, 1);
+  }
+  70%,
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+/* Something went wrong — the top stone slides and tilts, pauses, and slides back. Nothing falls, nothing flashes. */
+.cairn-mark[data-motion="failed"] [data-from="top"] {
+  animation: cairn-slip 2200ms both;
+}
+@keyframes cairn-slip {
+  0% {
+    transform: translate(0, 0) rotate(0deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  32% {
+    transform: translate(7px, 1px) rotate(10deg);
+  }
+  56% {
+    transform: translate(7px, 1px) rotate(10deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1);
+  }
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+}
+
+/* Empty screen — the whole stack sways a degree or two and back, very slowly. Loops. */
+.cairn-mark[data-motion="empty"] .cairn-stack {
+  animation: cairn-sway 6000ms infinite;
+}
+@keyframes cairn-sway {
+  0% {
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  50% {
+    transform: rotate(-1.6deg);
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cairn-mark * {
+    animation: none !important;
+  }
+}

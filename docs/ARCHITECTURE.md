@@ -253,6 +253,22 @@ Main additions: `src/main/theme.ts` (window and caption-button colours; `titleBa
 packaged build) now also allows `style-src 'unsafe-inline'`, because Vite's dev client injects each stylesheet as a
 `<style>` element.
 
+### Name, logo and theme (P2b)
+
+| Piece | Source |
+|---|---|
+| Brand files | `assets/brand/`: Ramin's artwork in `source/`, `cairn-mark.svg` (fitted from `source/logo_light.png`), and `scripts/` that generate `apps/desktop/build/icon.ico` and `renderer/src/brand/mark-geometry.ts` (see `assets/brand/README.md`) |
+| Mark and wordmark | `renderer/src/brand/CairnMark.tsx` (`CairnMark` with six motion states, `Wordmark`), `brand/motion.ts` (one moving mark at a time; on-screen and page-visible checks), `styles/brand.css` (keyframes, transforms only) |
+| Theme choice | `renderer/src/ui/theme.ts` (`useThemeChoice`), `Segmented` in `ui/controls.tsx`; main holds the choice and applies it as `nativeTheme.themeSource`; the core stores it (`settings.theme.*`, key `appearance.theme`) |
+| Data folder | `main/data-dir.ts`: `%APPDATA%\Cairn` (installed), `Cairn-dev` (dev), or `--cairn-data-dir`; moves the pre-P2b `%APPDATA%\@cairn\desktop` |
+| Scrim | `useScrim` in `ui/presence.ts` tells main (`setScrim`); main fades the caption buttons' backdrop (`main/theme.ts`, `dimmed`, `scrimProgress`) |
+
+New IPC (all parsed with Zod where they enter): renderer → main `cairn:get-theme`, `cairn:set-theme` (`ThemeRequest`),
+`cairn:set-scrim` (`ScrimRequest`, one way); main → renderer `cairn:theme-changed` (`ThemeState`, to every window);
+main → core `settings.theme.get` / `settings.theme.set`, core → main `settings.theme.result`. Startup order: the core
+starts, main waits (bounded, 4 s) for one theme read, then creates the windows with that theme's background and caption
+colours (D-P2b-05).
+
 ## 7. Known gaps in the enforcement (P0, P1)
 
 - A dynamic `import()` or `require()` whose argument is **not a string literal** cannot be checked by lint. Rare in

@@ -1,14 +1,16 @@
 import "./boot";
-import { Archive, Copy, Pencil, Pin, Trash2 } from "lucide-react";
+import { Archive, Copy, Pencil, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { StrictMode, useCallback, useMemo, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { CONTEXT_ITEMS, ENGLISH_SAMPLE, ENVIRONMENTS, MODES, PERSIAN_SAMPLE, SAMPLE_DIFF, makeTranscript } from "./mock/data";
 import { Content } from "./ui/content";
-import { Badge, Button, ContextChip, ContextMeter, IconButton, Kbd, StateIcon, StepRow, Tabs } from "./ui/controls";
+import { CairnMark, Wordmark, type MarkMotion } from "./brand/CairnMark";
+import { Badge, Button, ContextChip, ContextMeter, IconButton, Kbd, Segmented, StateIcon, StepRow, Tabs } from "./ui/controls";
 import { Dialog, ToastProvider, useToast } from "./ui/dialog";
 import { DiffBlock } from "./ui/diff-block";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "./ui/menu";
 import { cx } from "./ui/presence";
+import { THEME_OPTIONS, useThemeChoice } from "./ui/theme";
 import { Transcript } from "./ui/transcript";
 
 const TOKENS = [
@@ -55,43 +57,52 @@ function Swatch({ name }: { name: string }) {
   );
 }
 
-function ThemeSwitch({ theme, onChange }: { theme: string; onChange: (t: string) => void }) {
-  const options = ["system", "light", "dark"];
+/** Every motion of the mark, what moves, and where the app uses it (docs/DECISIONS.md D-P2b-10). */
+const MOTIONS: { state: MarkMotion; title: string; note: string; use: string }[] = [
+  { state: "opening", title: "Opening", note: "Once: the stones land one by one", use: "The wordmark, once at launch" },
+  { state: "loading", title: "Loading", note: "Loop: every gap breathes open together", use: "Opening a session or the app's data; reconnecting to a provider; the core restarting" },
+  { state: "thinking", title: "Thinking", note: "Loop: the top stone rocks on its seat", use: "The model has the request and no word has arrived yet" },
+  { state: "working", title: "Working", note: "Loop: one gap at a time, up the stack", use: "Writing an answer, running a tool or a command" },
+  { state: "waiting", title: "Waiting for you", note: "Loop: the top stone lifts and hovers", use: "A permission question or a question to you" },
+  { state: "done", title: "Done", note: "Once: one press and spring back", use: "A turn or a task finished" },
+  { state: "failed", title: "Something went wrong", note: "Once: the top stone slips and returns", use: "A turn stopped on an error" },
+  { state: "empty", title: "Empty screen", note: "Loop: a barely visible sway", use: "A session with no messages yet" },
+];
+
+/** One motion in both themes, side by side, with a button that plays it again. */
+function MotionSpecimen({ state, title, note, use }: { state: MarkMotion; title: string; note: string; use: string }) {
+  const [replay, setReplay] = useState(0);
   return (
-    <div role="radiogroup" aria-label="Theme" className="inline-flex rounded-lg border bg-muted p-0.5">
-      {options.map((o) => (
-        <button
-          key={o}
-          type="button"
-          role="radio"
-          aria-checked={theme === o}
-          tabIndex={theme === o ? 0 : -1}
-          onClick={() => onChange(o)}
-          onKeyDown={(e) => {
-            const i = options.indexOf(theme);
-            if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-              e.preventDefault();
-              const next = options[(i + (e.key === "ArrowRight" ? 1 : -1) + options.length) % options.length]!;
-              onChange(next);
-              (e.currentTarget.parentElement?.querySelector(`[data-theme-option="${next}"]`) as HTMLElement | null)?.focus();
-            }
-          }}
-          data-theme-option={o}
-          className={cx(
-            "h-7 rounded-md px-3 text-[12.5px] font-medium capitalize transition-colors duration-150",
-            theme === o ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {o}
-        </button>
-      ))}
+    <div className="flex min-w-0 flex-col gap-2" data-testid={`motion-${state}`}>
+      <div className="grid grid-cols-2 overflow-hidden rounded-xl border">
+        {(["light", "dark"] as const).map((t) => (
+          <div key={t} data-theme={t} className="flex h-28 items-center justify-center bg-background text-foreground">
+            <CairnMark size={64} state={state} replay={replay} exclusive={false} />
+          </div>
+        ))}
+      </div>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium">{title}</p>
+          <p className="text-[12px] text-muted-foreground">{note}</p>
+        </div>
+        <Button onClick={() => setReplay((n) => n + 1)} aria-label={`Play ${title} again`}>
+          <RotateCcw aria-hidden className="size-3.5" />
+          Replay
+        </Button>
+      </div>
+      <p className="text-[12px] text-muted-foreground">
+        <span className="text-foreground/90">Used for: </span>
+        {use}
+      </p>
     </div>
   );
 }
 
 function Gallery() {
   const toast = useToast();
-  const [theme, setTheme] = useState("system");
+  const theme = useThemeChoice();
+  const [stripReplay, setStripReplay] = useState(0);
   const [tab, setTab] = useState("one");
   const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set([1]));
   const [dialog, setDialog] = useState(false);
@@ -114,24 +125,62 @@ function Gallery() {
     [events],
   );
 
-  const setThemeOnPage = (t: string) => {
-    setTheme(t);
-    if (t === "system") delete document.documentElement.dataset["theme"];
-    else document.documentElement.dataset["theme"] = t;
-  };
-
   return (
     <div className="h-full overflow-y-auto" data-testid="gallery">
       <header className="app-drag sticky top-0 z-20 flex h-11 items-center gap-3 border-b bg-background/85 pl-5 backdrop-blur-lg caption-gap">
-        <h1 className="text-[14px] font-semibold tracking-[-0.02em]">Cairn</h1>
+        <Wordmark />
         <span className="text-[13px] text-muted-foreground">Component gallery</span>
         <span className="flex-1" />
         <div className="app-no-drag">
-          <ThemeSwitch theme={theme} onChange={setThemeOnPage} />
+          <Segmented label="Theme" options={THEME_OPTIONS} value={theme.choice} onChange={(c) => void theme.setChoice(c)} testId="gallery-theme" />
         </div>
       </header>
 
       <div className="mx-auto flex max-w-5xl flex-col gap-10 px-6 pt-8 pb-16">
+        <Section
+          id="logo"
+          title="Logo and motion"
+          note="The mark is drawn from assets/brand/cairn-mark.svg in the text colour. Eight motions, each moving a different part in a different way; each shown in both themes. Under reduced motion every one is a still mark, and the state is always also said in words."
+        >
+          <div className="flex flex-wrap items-end gap-6 pb-5" data-testid="logo-sizes">
+            {[16, 24, 32, 48, 96].map((size) => (
+              <div key={size} className="flex flex-col items-center gap-2">
+                <CairnMark size={size} />
+                <span className="text-[11.5px] text-muted-foreground tabular-nums">{size} px</span>
+              </div>
+            ))}
+            <span className="flex-1" />
+            <div className="flex flex-col items-start gap-2">
+              <Wordmark as="span" />
+              <span className="text-[11.5px] text-muted-foreground">Wordmark</span>
+            </div>
+          </div>
+          <div className="border-t py-5" data-testid="motion-small">
+            <div className="flex items-center gap-3">
+              <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
+                At 18 px, as in the top bar. Each motion moves a different part in a different way, so they can be told apart without the label.
+              </p>
+              <Button onClick={() => setStripReplay((n) => n + 1)} aria-label="Play every motion at 18 px again">
+                <RotateCcw aria-hidden className="size-3.5" />
+                Replay all
+              </Button>
+            </div>
+            <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-y-4" data-testid="motion-strip">
+              {MOTIONS.map((m) => (
+                <div key={m.state} className="flex flex-col items-center gap-2" data-state={m.state}>
+                  <CairnMark size={18} state={m.state} exclusive={false} replay={stripReplay} />
+                  <span className="text-center text-[11.5px] text-muted-foreground">{m.title}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))] gap-5 border-t pt-5">
+            {MOTIONS.map((m) => (
+              <MotionSpecimen key={m.state} {...m} />
+            ))}
+          </div>
+        </Section>
+
         <Section id="tokens" title="Colour tokens" note="Every surface and text colour, from styles/app.css. Text pairs are AA in both themes (tests/design-contrast.test.ts).">
           <div className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3">
             {TOKENS.map((t) => (

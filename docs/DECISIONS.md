@@ -177,7 +177,8 @@ accent, border, input, primary are UpFork's values in both themes (`globals.css`
 fills (success, warning, danger, info) and six diff colours. Every text and control pair is checked in both themes by
 `tests/design-contrast.test.ts`, which reads the stylesheet itself and also checks that dark is defined identically
 for the system setting and for `data-theme="dark"`. The theme follows Windows (`prefers-color-scheme`); there is no
-in-app switch in P2 (settings come later). `data-theme` fixes a theme for a subtree, which the gallery uses.
+in-app switch in P2 (settings come later; **superseded by D-P2b-04**: System, Light or Dark). `data-theme` fixes a
+theme for a subtree, which the gallery uses.
 
 **D-P2-04. Fonts: Geist, Geist Mono and Vazirmatn, bundled whole from Fontsource (OFL-1.1).** UpFork's Latin faces and
 the brief's Persian face. Each family's every subset ships (15 woff2 files, 249,560 bytes): small next to Electron,
@@ -376,3 +377,129 @@ setting (in `settings`) never appear in it, and the export adds no machine path 
 already recorded in its events. The round-trip format is this lossless event stream; the chat projection is the lossy
 human/training view. Proven by a test that stores a secret, an account and a machine-path setting and finds none of
 them in the export.
+
+## P2b — Name, logo and theme (2026-11-12)
+
+Ramin decided three things after P2 (2026-11-12): the display name is "Cairn Code", the logo is his cairn of four
+stones, and the theme follows the system by default with Light and Dark selectable. The entries below are the choices
+those left open.
+
+**D-P2b-01. "Cairn Code" is the display name; nothing a machine keys on changes.** It is `productName` in
+`apps/desktop/package.json` (electron-builder reads it from there) and `DISPLAY_NAME` in main: the window titles
+("Cairn Code", "Cairn Code · Component gallery"), the page titles, the installer, the Start-menu and desktop shortcuts
+(`shortcutName`), the uninstall entry (`uninstallDisplayName`), the wordmark. Kept: the app id `dev.upfork.cairn`, the
+repository, the `@cairn/*` package names and the `cairn` command. The installer and portable files are named
+`Cairn-Code-Setup-<version>-x64.exe` and `Cairn-Code-Portable-<version>-x64.exe`, because that is what a person
+downloads and sees. `tests/e2e/paths.ts` reads the name from `package.json`, so the harness follows it.
+
+**D-P2b-02. The executable stays `Cairn.exe`, and the data folder is fixed at `%APPDATA%\Cairn`, whatever the display
+name.** Both outlive a rename only if they never depend on it.
+- *Executable*: `win.executableName: "Cairn"`. In electron-builder 26.18 this also fixes the product *file* name, so
+  the uninstaller stays `Uninstall Cairn.exe` (`templates/nsis/common.nsh`: `Uninstall ${PRODUCT_FILENAME}.exe`;
+  `appInfo.productFilename` is the sanitised `executableName` when one is set). No space in the file name; pinned
+  taskbar entries, scripts and the e2e harness (`INSTALLED_EXE`, `UNINSTALLER`, the "no process left" check, which
+  matches the exe's path) keep working. A new per-user install goes to `%LOCALAPPDATA%\Programs\Cairn Code` (for a
+  one-click per-user install electron-builder names the folder from the product name); an existing install upgrades
+  in its own folder, which NSIS reads from the uninstall registry key of the same app id.
+- *Data folder*: until P2b, Electron derived it from the package name, so every build wrote to
+  `%APPDATA%\@cairn\desktop`. Main now sets `userData` explicitly (`main/data-dir.ts`), before anything opens a file in
+  it: `%APPDATA%\Cairn` for the installed app; `%APPDATA%\Cairn-dev` for an unpackaged dev run (so a dev schema never
+  meets the installed app's database, D-P3-13); `--cairn-data-dir` as before. **The old folder is not orphaned**: on
+  the first launch that finds `@cairn\desktop` and no `Cairn`, it is moved (a same-volume rename) and the empty
+  `@cairn` parent removed; if it is in use (an older build still running) this run uses the old folder as it is and the
+  move is tried again next launch; if both exist, the new one is used and the old one is left untouched and logged.
+  Every branch is unit-tested (`main.test.ts`, "data folder").
+
+**D-P2b-03. The mark is redrawn by our own fit, and every derived size keeps the stones apart.**
+`assets/brand/scripts/fit-mark.mjs` reads `source/logo_light.png` (the one source of truth), separates the four stones,
+measures each edge along 1,440 rays at sub-pixel precision, smooths each radius curve with 18 Fourier harmonics and
+writes 20 cubic Béziers per stone (`cairn-mark.svg`: four closed paths, `fill="currentColor"`, no stroke). No tracer or
+image library is involved (a PNG reader on `node:zlib`, a scanline rasteriser), so no licence question arises. The
+artwork's narrowest gaps between stones are about one unit of the 100-unit mark, under a pixel below ~100 px tall, so a
+plain scale-down merges the stack (measured: at 128 px the true geometry gave one connected shape). Hence:
+- the Windows icon (`build-brand.mjs`) fits each stone into whole pixel rows with at least one clear row at 16–64 px
+  (rows set by hand in `HINTS`), and pulls each stone in by 0.6 / 0.9 px at 128 / 256 px;
+- the app draws marks under 40 px with `MARK_STONES_SMALL` (7 units between stones) and 40–119 px with
+  `MARK_STONES_MEDIUM` (2.5 units), both generated from the SVG by the same script (an affine band per stone);
+- `tests/brand.test.ts` counts four separate shapes in every icon size and checks the generated geometry still equals
+  the SVG. The tile is near-black `#09090b` with `#fafafa` stones, measured from `source/icon.png` (and the colours of
+  Ramin's prompt); its proportions (corner radius about 0.2 of the tile, mark about 0.55 of its height) too.
+
+**D-P2b-04. The theme choice is System, Light or Dark, default System, stored by the core.** This replaces the "no
+in-app switch" part of D-P2-03. The value lives in the settings service of `@cairn/db` under `appearance.theme`, read
+and written by the core on two typed, Zod-validated messages (`settings.theme.get` / `settings.theme.set` →
+`settings.theme.result`); main and the renderer still never import `@cairn/db`. A missing or damaged value reads as
+`system`. Main applies the choice as `nativeTheme.themeSource`, which drives every page's `prefers-color-scheme`, every
+window's background and its caption buttons together: one mechanism. The renderer reaches it through
+`window.cairn.getTheme / setTheme / onTheme`; the settings dialog and the gallery's switch both use it
+(`ui/theme.ts`, `Segmented` in `ui/controls.tsx`), so they cannot disagree. The gallery's `data-theme` tiles remain
+only as side-by-side specimens of the logo, not as a theme switch.
+
+**D-P2b-05. The stored choice reaches main before the first window, by waiting for the core (bounded).** At ready, main
+starts the core as before, then waits for its hello and one settings read (at most 4 s, `THEME_WAIT_MS`) before it
+creates any window; the window's `backgroundColor` and `titleBarOverlay` are then built from the chosen theme. No
+second copy of the setting (a side file main could read synchronously) exists to go stale. The cost is that the window
+is created after the core is up rather than in parallel with it; it is measured in PROGRESS (launch to usable, against
+P3). A core that is not up in time leaves the window following the system, logged.
+
+**D-P2b-06. The scrim dims the whole window, top bar included.** In P2 the scrim behind the palette, dialogs and drawers
+stopped below the 44 px top bar, because Windows draws the caption buttons outside the page and the page cannot dim
+them; that left an undimmed strip that read as a seam. Now the scrim covers the whole page (with
+`-webkit-app-region: no-drag`, so a press on it closes the layer instead of dragging the window), and the page tells
+main when a scrim is up (`setScrim`, counted so stacked layers keep it). Main repaints the caption buttons' backdrop
+with the colour the scrim makes over the page background (`dimmed()` in `main/theme.ts`, from app.css's `--scrim`,
+checked by `tests/design-contrast.test.ts`), stepped every ~16 ms over the page's own fade (180 ms in, 140 ms out). The
+buttons stay usable. The e2e reads the real screen and checks the top bar and the caption backdrop match.
+
+**D-P2b-07. Motion is one component, `CairnMark`, animated by classes and keyframes in `styles/brand.css`.** Transforms
+only, no inline style (the CSP is unchanged). Each stone above the base sits in a group holding it and everything above
+it, so a lifted stone carries the stones on it (the wave is a gap opening up the stack, never stones passing through
+each other). Loops start and end at rest (seamless); once-motions end at rest with an easing. When the state changes, a
+loop finishes its current cycle and a once-motion plays out before the next state (Web Animations API, bounded by
+6.5 s), so nothing stops abruptly. Paused while off screen (IntersectionObserver) or while the window is hidden
+(`visibilitychange`). Under reduced motion there is no animation at all; every place the mark moves also shows the state
+in words (the session badge, the empty state's text).
+
+**D-P2b-08. Where the mark moves, and only one at a time.** The opening plays once at launch on the top bar's wordmark;
+the session header shows the session's state with the mark beside its badge (thinking, working, waiting for you,
+reconnecting, done, something went wrong; D-P2b-10); a session with no messages shows the empty state with a 56 px
+swaying mark. Not in sidebar rows or step rows: a moving logo in many places is noise. A small "motion slot" (`brand/motion.ts`) lets only the
+highest-priority visible mark move (the opening outranks a state), so the working mark waits for the opening to finish.
+The gallery's specimens opt out, to be reviewed side by side.
+
+**D-P2b-09. Every motion is designed here; no reference clip exists.** Ramin decided (2026-11-12, after seeing the
+first motions) that no clips will come and that the stones' motion is ours to design, with different movements for
+different meanings. The six motions of his first brief (sections 4–9 of `docs/cairn-logo-prompts.txt` in UpFork's
+repository) were the starting point; D-P2b-10 is the full set. The timings live in `styles/brand.css` and are the
+numbers to tune: opening 0.82 s per stone, 0.38 s apart; loading a 2.4 s breath, every gap opening 3 units; thinking a
+2.8 s rock of the top stone, ±11° lifted 3 units; working a 3.6 s cycle, a 4-unit lift 0.9 s per gap; waiting 3 s, a
+7-unit lift with a hover; done a 1.5 s press; failed 2.2 s, a 7-unit slide and 10° tilt; empty 6 s, a 1.6° sway.
+
+**D-P2b-10. The moments the mark shows, and which share a motion.** Going through the frame and brief §6 (the turn of
+§5, the permission gate, streaming, §7's slow links and reconnects, §6.1's empty session), every moment where the app
+waits or changes state:
+
+| Moment | Motion | Why it shares or stands alone |
+|---|---|---|
+| The app starts | **opening** (once) | Happens once; the stones arriving is the brand's introduction |
+| Loading the app's data, opening a long session | **loading** | The machine is fetching; nothing for the person to do |
+| Reconnecting to a provider, the core restarting | **loading** | Same meaning to the person: "getting ready, wait"; the words say which ("Reconnecting") |
+| Thinking: the request is sent, no word has arrived yet | **thinking** | Ramin named it; the longest silent wait, where a person most wants to know the model is on it |
+| Streaming an answer | **working** | Busy and producing; the transcript itself shows the text arriving |
+| Running a tool or a command, a check, compacting context | **working** | Same meaning: busy on the task; the step row says which tool |
+| A permission question, a question to the person | **waiting** | The only state that needs the person: it must be unmistakable |
+| A turn or task finished | **done** (once) | A moment, not a state: one press, then still with "Done" |
+| A turn stopped on an error | **failed** (once) | A moment: the slip, then still with the error in words; never alarming |
+| A session with no messages | **empty** | Calm, nearly still: nothing is happening and that is fine |
+| Offline (no retry running), paused, stopped by the person | still mark | Nothing is happening; motion would imply progress. The words say it |
+
+Eight motions, each moving a different part in a different way, so they can be told apart at 16–20 px without a
+label: loading changes the whole stack's height (every gap at once); thinking rotates the top stone in place; working
+opens one gap at a time, travelling upward; waiting lifts only the top stone, high, and holds it; empty tilts the whole
+stack, barely. The three once-motions (opening, done, failed) end still. Streaming and tool use were kept as one
+motion on purpose: at 18 px a person needs "busy", "needs me", "finished", "went wrong", not which kind of busy, and the
+transcript beside the mark already says which. The gallery shows all eight in both themes with these uses, and a row
+of all eight at 18 px; `artifacts/p2b/motion-18px-*.png` is each caught mid-motion at that size. In the mock frame they
+are reachable as session states: running (working), "Explain the retry queue" (thinking), "Upgrade Vite…" (waiting),
+"Broken links in the guides" (reconnecting → loading), "Migrate the invoice table" (failed), the done sessions, and "New
+session" (empty). The real states arrive with P5–P7, which map their events onto these motions.

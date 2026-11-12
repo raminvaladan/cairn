@@ -10,7 +10,10 @@ const ROW = "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-lef
 
 function SessionDot({ state }: { state: MockSession["state"] }) {
   if (state === "running") return <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-info motion-reduce:animate-none" />;
+  if (state === "thinking") return <span role="img" aria-label="Thinking" className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-info motion-reduce:animate-none" />;
+  if (state === "reconnecting") return <span role="img" aria-label="Reconnecting" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />;
   if (state === "waiting") return <span role="img" aria-label="Waiting for you" className="size-1.5 shrink-0 rounded-full bg-warning" />;
+  if (state === "failed") return <span role="img" aria-label="Something went wrong" className="size-1.5 shrink-0 rounded-full bg-danger" />;
   return <span aria-hidden className="size-1.5 shrink-0" />;
 }
 

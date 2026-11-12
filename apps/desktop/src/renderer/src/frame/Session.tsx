@@ -1,5 +1,6 @@
 import { ArrowUp, Bot, Eye, Globe, ListChecks, Paperclip, Wrench } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { CairnMark } from "../brand/CairnMark";
 import { blockDirection } from "../lib/bidi";
 import { ENVIRONMENTS, MODELS, MODES, TASKS, type TranscriptEvent } from "../mock/data";
 import { Content } from "../ui/content";
@@ -225,6 +226,19 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
   );
 }
 
+/** A session with no messages yet: the mark, barely swaying, and one line on how to start. */
+function EmptySession() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-10 text-center" data-testid="session-empty">
+      <CairnMark size={56} state="empty" />
+      <div>
+        <p className="text-[15px] font-medium tracking-[-0.01em]">Nothing here yet</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">Describe a task below to start.</p>
+      </div>
+    </div>
+  );
+}
+
 /** The centre of the frame: the session's transcript, its task list and the composer. */
 export function Session({ events, onSend }: { events: TranscriptEvent[]; onSend: (text: string) => void }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -245,9 +259,13 @@ export function Session({ events, onSend }: { events: TranscriptEvent[]; onSend:
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="flex min-h-0 flex-1 flex-col" data-region="transcript">
-        <Transcript count={events.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" className="fade-bottom flex-1 pb-4 [--fade:20px]" />
+        {events.length === 0 ? (
+          <EmptySession />
+        ) : (
+          <Transcript count={events.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" className="fade-bottom flex-1 pb-4 [--fade:20px]" />
+        )}
       </div>
-      <TaskStrip />
+      {events.length > 0 && <TaskStrip />}
       <div data-region="composer">
         <Composer onSend={onSend} />
       </div>

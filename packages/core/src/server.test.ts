@@ -1,8 +1,11 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createLogger, type Logger } from "@cairn/logging";
 import { PROTOCOL_VERSION, type CoreToMain } from "@cairn/protocol";
-import { createCoreServer } from "./server.js";
+import { SettingsService, openAndMigrate } from "@cairn/db";
+import { THEME_KEY, createCoreServer } from "./server.js";
 import { CORE_VERSION } from "./version.js";
 
 function memoryLogger(): Logger & { lines: Record<string, unknown>[] } {
@@ -62,5 +65,47 @@ describe("core server (main→core boundary)", () => {
   it("keeps CORE_VERSION equal to package.json", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
     expect(CORE_VERSION).toBe(pkg.version);
+  });
+});
+
+describe("core server: the theme choice (P2b)", () => {
+  it("reads system when nothing is stored, stores each choice, and keeps it across a new core on the same folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cairn-core-theme-"));
+    try {
+      const first = setup();
+      await first.server.handle({ v: 1, kind: "settings.theme.get", id: "g1", dir });
+      expect(first.sent.at(-1)).toEqual({ v: 1, kind: "settings.theme.result", replyTo: "g1", theme: "system" });
+      for (const theme of ["dark", "light", "system", "dark"] as const) {
+        await first.server.handle({ v: 1, kind: "settings.theme.set", id: "s1", dir, theme });
+        expect(first.sent.at(-1)).toEqual({ v: 1, kind: "settings.theme.result", replyTo: "s1", theme });
+      }
+      // A second core (a restart) on the same data folder reads the last choice from the database.
+      const second = setup();
+      await second.server.handle({ v: 1, kind: "settings.theme.get", id: "g2", dir });
+      expect(second.sent.at(-1)).toMatchObject({ kind: "settings.theme.result", theme: "dark" });
+      first.server.close();
+      second.server.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a theme that is not one of the three, and treats a damaged stored value as system", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cairn-core-theme-"));
+    try {
+      const { sent, server } = setup();
+      await server.handle({ v: 1, kind: "settings.theme.set", id: "s1", dir, theme: "sepia" });
+      expect(sent.at(-1)).toMatchObject({ kind: "error", code: "invalid_message", replyTo: "s1" });
+      server.close();
+      const { db } = openAndMigrate(join(dir, "cairn.db"));
+      new SettingsService(db).set(THEME_KEY, "sepia");
+      db.close();
+      const fresh = setup();
+      await fresh.server.handle({ v: 1, kind: "settings.theme.get", id: "g1", dir });
+      expect(fresh.sent.at(-1)).toMatchObject({ theme: "system" });
+      fresh.server.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

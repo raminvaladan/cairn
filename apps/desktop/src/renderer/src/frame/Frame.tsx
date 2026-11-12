@@ -1,10 +1,13 @@
 import { MessageSquare, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENVIRONMENTS, makeTranscript, type TranscriptEvent } from "../mock/data";
-import { Badge, Button, IconButton } from "../ui/controls";
+import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
+import type { SessionState } from "../mock/data";
+import { Badge, Button, IconButton, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
-import { cx, useLayer, usePresence } from "../ui/presence";
+import { cx, useLayer, usePresence, useScrim } from "../ui/presence";
+import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
 import { Session } from "./Session";
@@ -29,11 +32,12 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
   const ref = useRef<HTMLDivElement>(null);
   const presence = usePresence(open, 180);
   useLayer(open, [ref], onClose);
+  useScrim(open);
   if (!presence.mounted) return null;
   return (
     <div className="absolute inset-0 z-40">
-      {/* Below the 44 px top bar, which stays one colour with Windows' caption buttons (they cannot be dimmed). */}
-      <div aria-hidden data-state={presence.state} data-anim="fade" className="absolute inset-x-0 top-11 bottom-0 bg-scrim" />
+      {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
+      <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <aside
         ref={ref}
         aria-label={label}
@@ -48,6 +52,31 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
         {children}
       </aside>
     </div>
+  );
+}
+
+const NO_EVENTS: TranscriptEvent[] = [];
+
+const STATUS: Record<SessionState, { motion: MarkMotion; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
+  thinking: { motion: "thinking", tone: "info", text: "Thinking" },
+  running: { motion: "working", tone: "info", text: "Working" },
+  reconnecting: { motion: "loading", tone: "neutral", text: "Reconnecting" },
+  waiting: { motion: "waiting", tone: "warning", text: "Waiting for you" },
+  done: { motion: "done", tone: "success", text: "Done" },
+  failed: { motion: "failed", tone: "danger", text: "Something went wrong" },
+};
+
+/**
+ * The session's state in its header: the moving mark beside the existing badge. The badge's word carries the meaning;
+ * the mark only adds motion (and is still under reduced motion), so nothing is told by motion alone.
+ */
+function SessionStatus({ state }: { state: SessionState }) {
+  const s = STATUS[state];
+  return (
+    <span className="flex shrink-0 items-center gap-2" data-testid="session-status" data-state={state}>
+      <CairnMark size={16} state={s.motion} />
+      <Badge tone={s.tone}>{s.text}</Badge>
+    </span>
   );
 }
 
@@ -73,6 +102,10 @@ export function Frame() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [activeSession, setActiveSession] = useState("s1");
+  // The mark's opening plays once, at launch, on whichever wordmark is showing (D-P2b-08).
+  const [opening, setOpening] = useState(true);
+  const endOpening = useCallback(() => setOpening(false), []);
+  const theme = useThemeChoice();
   const [events, setEvents] = useState<TranscriptEvent[]>(() => makeTranscript(initialEventCount()));
   const toast = useToast();
 
@@ -153,8 +186,8 @@ export function Frame() {
     <div className="relative flex h-full min-w-0 overflow-hidden bg-background" data-testid="frame">
       {showSidebar && (
         <aside aria-label="Sidebar" className="flex w-64 shrink-0 flex-col border-r" data-testid="sidebar">
-          <div className="app-drag flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3">
-            <h1 className="text-[14px] font-semibold tracking-[-0.02em]">Cairn</h1>
+          <div className="app-drag flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3.5">
+            <Wordmark opening={opening} onOpened={endOpening} />
             <span className="flex-1" />
             <IconButton label="Hide the sidebar (Ctrl+B)" onClick={toggleSidebar} className="app-no-drag" aria-keyshortcuts="Control+B">
               <PanelLeft aria-hidden className="size-4" />
@@ -171,7 +204,7 @@ export function Frame() {
               <IconButton label="Show the sidebar (Ctrl+B)" onClick={toggleSidebar} className="app-no-drag" aria-keyshortcuts="Control+B">
                 <PanelLeft aria-hidden className="size-4" />
               </IconButton>
-              <h1 className="text-[14px] font-semibold tracking-[-0.02em]">Cairn</h1>
+              <Wordmark opening={opening} onOpened={endOpening} className="ml-0.5" />
               <span aria-hidden className="text-foreground/25">
                 /
               </span>
@@ -181,7 +214,7 @@ export function Frame() {
             {session?.title}
           </h2>
           <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline">{session?.env} · main</span>
-          {session?.state === "running" && <Badge tone="info">Working</Badge>}
+          {session?.state && <SessionStatus state={session.state} />}
           <span className="flex-1" />
           <div className="app-no-drag flex items-center gap-0.5">
             <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
@@ -208,7 +241,7 @@ export function Frame() {
           </div>
         </header>
         <div className="min-h-0 flex-1">
-          <Session events={events} onSend={(text) => setEvents((all) => [...all, { kind: "user", id: `u${all.length}`, text }])} />
+          <Session events={session?.empty ? NO_EVENTS : events} onSend={(text) => setEvents((all) => [...all, { kind: "user", id: `u${all.length}`, text }])} />
         </div>
       </main>
 
@@ -224,8 +257,8 @@ export function Frame() {
 
       {!sidebarInline && (
         <Drawer side="left" label="Sidebar" open={sidebarDrawer} onClose={() => setSidebarDrawer(false)}>
-          <div className="app-drag flex h-11 shrink-0 items-center border-b px-3">
-            <h2 className="text-[14px] font-semibold tracking-[-0.02em]">Cairn</h2>
+          <div className="app-drag flex h-11 shrink-0 items-center border-b px-3.5">
+            <Wordmark as="h2" />
           </div>
           <div className="min-h-0 flex-1">{sidebar}</div>
         </Drawer>
@@ -244,7 +277,7 @@ export function Frame() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         title="Settings"
-        description="Network, keys and appearance arrive with the phases that need them."
+        description="Network and keys arrive with the phases that need them."
         testId="settings-dialog"
         actions={
           <Button variant="primary" onClick={() => setSettingsOpen(false)}>
@@ -252,7 +285,26 @@ export function Frame() {
           </Button>
         }
       >
-        <p className="text-muted-foreground">The theme follows Windows' light or dark setting.</p>
+        <div className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p id="theme-label" className="text-[13.5px] font-medium">
+              Theme
+            </p>
+            <p className="text-[12.5px] text-muted-foreground">
+              {theme.choice === "system" ? "Follows Windows' light or dark setting." : `Always ${theme.choice ?? "…"}, whatever Windows uses.`}
+            </p>
+          </div>
+          <Segmented
+            label="Theme"
+            options={THEME_OPTIONS}
+            value={theme.choice}
+            testId="theme-choice"
+            onChange={(choice) =>
+              void theme.setChoice(choice).catch(() => toast("The theme could not be changed.", { tone: "danger" }))
+            }
+          />
+        </div>
+        {!theme.saved && <p className="mt-3 text-[12.5px] text-warning">Applied for now, but it could not be saved for the next start.</p>}
       </Dialog>
 
       <Dialog

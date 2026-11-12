@@ -3,9 +3,9 @@
  * Every message from main is parsed here, where it enters the core; an invalid one is rejected and logged.
  */
 import { join } from "node:path";
-import { CoreToMain, MainToCore, PROTOCOL_VERSION, issueSummary, type CoreInfo } from "@cairn/protocol";
+import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
-import { SecretStore, createAesGcmEncryptor, openAndMigrate, type CairnDatabase } from "@cairn/db";
+import { SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
 import { probeSqlite } from "./sqlite-probe.js";
 import { CORE_VERSION } from "./version.js";
 
@@ -21,6 +21,8 @@ export interface CoreServer {
   handle(raw: unknown): Promise<void>;
   /** Sends the hello that tells main the core is listening. */
   hello(): void;
+  /** Closes every database the core opened. */
+  close(): void;
 }
 
 export function createCoreServer(opts: CoreServerOptions): CoreServer {
@@ -31,21 +33,39 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     nodeVersion: process.versions.node,
   };
 
-  // Secure storage lives in the core because `@cairn/db` must not be imported by Electron's main (brief §3.1). Main
-  // protects a 32-byte master key with `safeStorage` and sends it as `keyHex`; the core builds an AES-256-GCM
-  // encryptor over it and keeps only ciphertext in the `secrets` table. One database and store per data directory.
-  const secretStores = new Map<string, { db: CairnDatabase; store: SecretStore }>();
-  function secretStore(dir: string, keyHex: string): SecretStore {
-    let entry = secretStores.get(dir);
-    if (!entry) {
+  // One database per data directory, opened (and migrated) on first use and kept open: the settings service and the
+  // secure storage share it. `@cairn/db` lives in the core because Electron's main must not import it (brief §3.1).
+  const databases = new Map<string, OpenedDatabase>();
+  function database(dir: string): OpenedDatabase {
+    let opened = databases.get(dir);
+    if (!opened) {
       const dbPath = join(dir, "cairn.db");
-      const opened = openAndMigrate(dbPath);
-      entry = { db: opened.db, store: new SecretStore(opened.db, createAesGcmEncryptor(Buffer.from(keyHex, "hex"))) };
-      secretStores.set(dir, entry);
-      const count = opened.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM secrets")?.["n"] ?? -1;
-      opts.log.info("secret store opened", { dbPath, secretRows: count });
+      opened = openAndMigrate(dbPath);
+      databases.set(dir, opened);
+      opts.log.info("database opened", { dbPath });
     }
-    return entry.store;
+    return opened;
+  }
+
+  // Secure storage: main protects a 32-byte master key with `safeStorage` and sends it as `keyHex`; the core builds
+  // an AES-256-GCM encryptor over it and keeps only ciphertext in the `secrets` table.
+  const secretStores = new Map<string, SecretStore>();
+  function secretStore(dir: string, keyHex: string): SecretStore {
+    let store = secretStores.get(dir);
+    if (!store) {
+      const { db } = database(dir);
+      store = new SecretStore(db, createAesGcmEncryptor(Buffer.from(keyHex, "hex")));
+      secretStores.set(dir, store);
+      const count = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM secrets")?.["n"] ?? -1;
+      opts.log.info("secret store opened", { secretRows: count });
+    }
+    return store;
+  }
+
+  /** The stored theme choice; a missing or unreadable value is "system" (the default, brief §6.7 / D-P2b-04). */
+  function readTheme(dir: string): ThemeChoice {
+    const stored = ThemeChoice.safeParse(new SettingsService(database(dir).db).get(THEME_KEY));
+    return stored.success ? stored.data : "system";
   }
 
   function send(message: CoreToMain): void {
@@ -95,6 +115,16 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           send({ v: PROTOCOL_VERSION, kind: "diag.secret.result", replyTo: msg.id, found: true });
           return;
         }
+        case "settings.theme.get": {
+          send({ v: PROTOCOL_VERSION, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
+          return;
+        }
+        case "settings.theme.set": {
+          new SettingsService(database(msg.dir).db).set(THEME_KEY, msg.theme);
+          opts.log.info("theme choice stored", { theme: msg.theme });
+          send({ v: PROTOCOL_VERSION, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
+          return;
+        }
         case "diag.secret.get": {
           const value = secretStore(msg.dir, msg.keyHex).get(msg.name);
           opts.log.info("secret read", { found: value !== undefined });
@@ -118,8 +148,16 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     info,
     handle,
     hello: () => send({ v: PROTOCOL_VERSION, kind: "hello", core: info }),
+    close: () => {
+      for (const { db } of databases.values()) db.close();
+      databases.clear();
+      secretStores.clear();
+    },
   };
 }
+
+/** The settings key of the interface theme. */
+export const THEME_KEY = "appearance.theme";
 
 /** The id of a rejected message, only if it is itself a valid id, so an error reply can name it. */
 function readId(raw: unknown): string | undefined {

@@ -731,3 +731,149 @@ endpoint was live; the attach was the problem. Three harness fixes, none of them
 each), and `secure-storage.spec.ts --repeat-each=25` green — **0** `connectOverCDP` timeouts, under the exact
 full-suite load that had reproduced the failure three times. A standalone 25/30-cycle relaunch loop on one data
 directory (`relaunch.spec.ts`) is also green. Lessons P3.4 (corrected) and P3.5 record the causes with the evidence.
+
+---
+
+## P2b — Name, logo and theme (2026-11-12)
+
+Ramin's three decisions of 2026-11-12, built: the display name **Cairn Code**, his **cairn logo** (four stones) with its
+motion, and the **theme choice** (System by default, Light, Dark). Mid-phase he looked at the first motions, liked them,
+and widened the brief: no reference clips will come, and the stones' motion is ours to design for every moment the
+product needs. **All eight motions are built from design; none is matched to a clip** (D-P2b-09).
+
+### What was built
+
+- **Brand files** (`assets/brand/`): Ramin's three images kept unchanged in `source/` with a note (who, when, that
+  `logo_light.png` is the one source). `scripts/fit-mark.mjs` redraws the mark as `cairn-mark.svg` (four closed paths,
+  `currentColor`, no stroke) by our own Fourier fit of each stone's edge; `scripts/build-brand.mjs` generates the
+  Windows icon and the app's geometry from the SVG. Node built-ins only: no tracer, no image library (D-P2b-03).
+- **Windows icon** `apps/desktop/build/icon.ico`: 16, 24, 32, 48, 64, 128, 256 px, the mark in `#fafafa` on the
+  near-black rounded tile measured from `source/icon.png`; wired into the exe, the installer, the uninstaller and the
+  shortcuts. Hand-hinted at 16–64 px (each stone in whole pixel rows, ≥1 clear row between), each stone pulled in under
+  a pixel at 128/256 px — because the artwork's gaps merge the stack even at 128 px (P2b.2).
+- **Display name** "Cairn Code" in the window and page titles, the wordmark, the installer, the Start-menu and desktop
+  shortcuts and the uninstall entry; files `Cairn-Code-Setup-0.1.0-x64.exe` / `Cairn-Code-Portable-0.1.0-x64.exe`.
+  Kept: app id `dev.upfork.cairn`, `@cairn/*`, `cairn` (D-P2b-01).
+- **Executable and data folder** (D-P2b-02): the exe stays `Cairn.exe` (so the uninstaller stays `Uninstall Cairn.exe`
+  and the harness is unchanged); the data folder is fixed at `%APPDATA%\Cairn` (`Cairn-dev` for a dev run). The folder
+  every earlier build wrote, `%APPDATA%\@cairn\desktop`, is **moved** there on the first launch (left as it is for that
+  run if it is in use, tried again next launch; never deleted). `main/data-dir.ts`, unit-tested branch by branch.
+- **Wordmark** (`brand/CairnMark.tsx`, `Wordmark`): the mark and "Cairn Code" in Geist, in the sidebar header, the
+  narrow-window top bar, the drawer and the gallery header. No added height (44 px bar); clear of the caption buttons
+  at the minimum size (checked in the e2e).
+- **Motion** — one component, `CairnMark`, with eight motions in `styles/brand.css` (transforms only, CSP unchanged):
+  opening, loading, thinking, working, waiting for you, done, something went wrong, empty (D-P2b-10 lists every moment
+  of the app and which motion it shares). One moving mark at a time (`brand/motion.ts`); paused off screen and in a
+  hidden window; a loop finishes its cycle and a once-motion plays out before a state change; under reduced motion no
+  animation at all. Used in the frame: the opening on the wordmark at launch, the session header's state beside its
+  badge, the empty session. The mock frame has a session in each state.
+- **Gallery** "Logo and motion" section: the mark at 16–96 px, the wordmark, all eight motions at 18 px in a row with
+  "Replay all", and each motion in a light and a dark tile with its name, what moves, where it is used, and Replay.
+- **Theme choice** (D-P2b-04/05): System / Light / Dark in the settings dialog (`Segmented`, a themed radio group);
+  stored by the core in the settings service (`appearance.theme`, typed `settings.theme.*` messages); applied by main
+  as `nativeTheme.themeSource` before any window exists, so the window background and caption buttons have the chosen
+  theme from the first frame; changed live in every window; the gallery's switch is the same mechanism.
+- **Scrim** (D-P2b-06): the scrim behind the palette, dialogs and drawers now covers the whole window, top bar
+  included; main dims Windows' caption-button backdrop in step. The P2 seam in `frame-palette-dark.png` is gone.
+
+### Checks (final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck && pnpm lint && pnpm test && pnpm build` | exit 0 (19:57:19–19:57:57 IST). Typecheck 4 projects, lint 0 warnings, Vitest **14 files, 289 tests passed** (266 before P2b; new: brand 11; main 10 — data folder 6, caption backdrop 2, supervisor theme 2; core theme 2; the contrast file gained a scrim check inside an existing test) |
+| `pnpm package` | exit 0 (3 min 52 s). Installer **113,073,719 B (107.8 MiB)**, portable **102,932,051 B (98.2 MiB)** |
+| `pnpm test:e2e` (whole suite, once) | **30 of 31 passed** (6.4 min). The one failure was P1's sandbox test pinning the bridge's exact keys; P2b added `getTheme`, `setTheme`, `onTheme`, `setScrim` on purpose, so its list was updated and the test then passed **5 of 5** (`--repeat-each=5`). No app code changed after the run |
+| Mark redraw vs `logo_light.png` (1264 px) | our rasteriser: IoU **0.998**, mean edge deviation **0.061 px**, max **0.38 px**, mean coverage difference 0.09 % of the image; Chromium's own render (rows 0–816, the capture was capped by the screen): IoU **0.997**. Overlay `artifacts/p2b/brand/mark-overlay.png` and ×4 difference `mark-diff-x4.png` looked at |
+| Icon | four separate stones at **every** size 16–256 (`tests/brand.test.ts`); looked at on a light and a dark taskbar colour at 1:1 and magnified (`artifacts/p2b/brand/icon-sheet.png`), and the exe's own extracted icon (`artifacts/p2b/exe-icon.png`: tile `#09090b`, stone `#fafafa`) |
+| Display name (e2e) | titles "Cairn Code" and "Cairn Code · Component gallery"; Start-menu and desktop `Cairn Code.lnk` pointing at the installed `Cairn.exe`; uninstall entry DisplayName "Cairn Code", Publisher UpFork |
+| Theme survives a restart (e2e) | dark, light, system: each read back after a restart (`getTheme`, main's `themeSource`, the settings dialog's checked option, page background `#0e0e0f` / `#ffffff`); the stored read took **266–306 ms** after the core started |
+| First paint, choice opposite to Windows (e2e) | Windows light, choice dark: both windows created with background `#0e0e0f` and caption backdrop `#0e0e0f`; the first painted frame's pixel `#0e0e0f` in both; page background `#0e0e0f` |
+| Live change (e2e) | chosen in the gallery: frame and gallery pages, both window backgrounds, and the real screen's top bar and caption backdrop all `#0e0e0f` then all `#ffffff`; the settings dialog agrees |
+| Scrim (e2e, real screen) | palette open: top bar / caption backdrop light `#b0b0b1` / `#b1b1b1`, dark `#060607` / `#060607`; closed: both back to the page background |
+| Motion (e2e) | at most **1** mark moving in the frame in 16 samples over 4 s from launch; gallery specimens off screen: 0 running (27 paused); hidden window (no Playwright attached, P2b.3): 4 running → 0 → 4; reduced motion: 0 animations in frame and gallery, 124 stone paths drawn, none transformed |
+| 5,000-row scroll with the working mark looping beside it (on mains, CPU 29 → 36 %) | 1,199 frames, median 16.7 ms, p95 16.8, p99 16.9, max 33.4, **3 dropped** (budget ≤ 12, D-P2-14), 0 long tasks, ≤ 43 rows in the page, row 5,000 reached; 3 mark animations still running at the end |
+| Contrast | token pairs 86 of 86 (now also: main's scrim colours equal app.css's `--scrim`); rendered frame and gallery text in both themes: 0 failures |
+| Keyboard walk | 38 of 38 controls reached (two new mock sessions and the theme choice included) |
+
+### Baselines beside P3 (§7.4)
+
+| What | P2b | P3 |
+|---|---|---|
+| Installer | 113,073,719 B (107.8 MiB) | 107.7 MiB |
+| Portable | 102,932,051 B (98.2 MiB) | 98.1 MiB |
+| Launch to usable (offline start, since process start) | **1,231 ms** (1,899 ms wall), on mains, CPU 38 % | 983 ms (1,900 ms wall) |
+| Idle memory after 60 s, 5 processes | **319,660,032 B (304.9 MiB)**, CPU 30 % | 311,697,408 B (297.3 MiB) |
+
+Launch to usable is 248 ms later than P3: the cost of D-P2b-05 (the first window waits for one theme read from the
+core, measured at 266–306 ms, instead of loading in parallel with the core's start). It stays inside the 2.5 s budget
+and buys a window that never paints the wrong theme. Idle memory is 7.6 MiB above P3, still over the 200 MiB budget
+recorded in D-P2-15 (P7 profiles). The installer grew 0.1 MiB (the icon, 107 KB).
+
+### Departures and why
+
+- **Eight motions instead of the six of the first brief**, by Ramin's later word: loading and thinking added; streaming
+  and tool use share "working" on purpose (D-P2b-10).
+- **Transforms only, strictly**: the first opening used `opacity` to hide stones before they landed; it now scales a
+  waiting stone to nothing at its own base instead.
+- **Marks under 120 px use geometry with wider gaps** than the artwork (D-P2b-03): the true gaps merge the stones on
+  screen. Large marks (≥ 120 px) are the exact SVG.
+- **The first window waits for the core** (bounded 4 s) rather than reading a side copy of the setting: one source of
+  truth, at a measured 248 ms cost (above).
+
+### Known gaps
+
+- The motion screenshots of single specimens (`motion-*.png`) and the 18 px strips are captured at 1 CSS px per pixel
+  (Electron's `capturePage(rect)`), so they are softer than the full-window captures (taken at the screen's 125 %).
+- The data-folder move is unit-tested with a fake filesystem; it is not exercised by an e2e, because the e2e app always
+  runs on its own `--cairn-data-dir` and must not touch the real `%APPDATA%`.
+- The Chromium cross-check of the redraw covers rows 0–816 of 1264 (the offscreen window was capped at the screen
+  height); our own rasteriser covers the whole image.
+
+### Open questions for Ramin
+
+- None new. Still open from earlier phases: the code-signing certificate, default providers, prices and quota, and the
+  policy, terms and privacy texts.
+
+### UpFork lessons (preflight at the start)
+
+`preflight` (task sentence + the desktop devDependencies) returned 10 lessons, none about icons, theming or Electron
+windows. Used: **L-VPZW** (the 20 s Vitest timeout, already in the config; held), **L-TPZF** (one `expect` after a
+sampling loop instead of one per sample, in the "one moving mark" check; held), and from `search_lessons` before
+debugging: **L-AYBF** (Playwright keeps pages visible) — it held for Electron too, recorded as P2b.3. The two
+other searches (colour-scheme emulation, the uninstall registry entry) found nothing that fitted.
+
+### Lessons recorded
+
+- **P2b.1** Playwright's `connectOverCDP` emulates `prefers-color-scheme: light`: `nativeTheme.themeSource` never
+  reaches the page until `emulateMedia({ colorScheme: null })`.
+- **P2b.2** (design) A logo's hairline gaps vanish when scaled: the four stones merged into one shape even at 128 px;
+  count shapes per size and give each stone its own band.
+- **P2b.3** With Playwright attached over CDP, an Electron page stays "visible" after `BrowserWindow.hide()`; prove
+  hidden-window behaviour with only main's inspector attached.
+
+### Handover for P4 (Providers)
+
+- Start from this commit. The theme setting is the first real use of `@cairn/db` by the running app: the core opens
+  `<dataDir>/cairn.db` on the first `settings.theme.*` or `diag.secret.*` message and keeps one database per folder
+  (`database(dir)` in `packages/core/src/server.ts`); add provider messages the same way (typed in `@cairn/protocol`,
+  parsed where they enter).
+- The data folder is `%APPDATA%\Cairn` for the installed app (`main/data-dir.ts`); do not derive anything from the
+  display name. The exe is `Cairn.exe`.
+- The mark: use `<CairnMark state=…>` for any new waiting or state moment, mapping it to one of the eight motions in
+  D-P2b-10 (P5–P7 map the real turn events onto them); never add a moving mark in a second place at the same time.
+- e2e: clear Playwright's emulation (`emulateMedia({ colorScheme: null })`) before checking the theme; check hidden-window
+  behaviour without Playwright attached (P2b.1, P2b.3).
+- Regenerate brand files only through `assets/brand/scripts/` (see its README); `tests/brand.test.ts` fails if the
+  app's geometry drifts from the SVG.
+
+### Stage times (2026-11-12, IST, from command timestamps)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: status, BUILD-RULES, P3 handover, LESSONS headings, preflight, brief §6.7/§7, logo folder (no clips), prompts | 19:00 | 19:05 |
+| Mark redraw (fit, overlay, Chromium check), icon and contact sheet, brand README | 19:05 | 19:11 |
+| Protocol, core and supervisor theme messages; data folder; main theme, scrim and first-paint probe; preload; unit tests | 19:11 | 19:18 |
+| Renderer: mark, motion slot, wordmark, theme hook, segmented control, scrim, frame, gallery; geometry for small sizes | 19:18 | 19:31 |
+| Looking at the built app (scratch CDP script), lesson P2b.1; e2e spec; first package | 19:31 | 19:41 |
+| Ramin's widened motion brief: eight motions, D-P2b-09/10, gallery 18 px row; package and P2b e2e; two fixes (P2b.3, registry match) | 19:41 | 19:56 |
+| Final gate, package, whole e2e suite, bridge-surface test 5×, docs | 19:57 | 20:15 |

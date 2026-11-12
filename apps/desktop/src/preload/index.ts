@@ -10,6 +10,9 @@ import {
   PROTOCOL_VERSION,
   PingResult,
   RendererPing,
+  ScrimRequest,
+  ThemeRequest,
+  ThemeState,
   issueSummary,
   type CairnBridge,
   type PreloadRejection,
@@ -60,6 +63,53 @@ const bridge: CairnBridge = {
       ipcRenderer.removeListener(Channel.coreStatus, handler);
     };
   },
+
+  async getTheme() {
+    return checkedTheme(await ipcRenderer.invoke(Channel.getTheme));
+  },
+
+  async setTheme(choice) {
+    const parsed = ThemeRequest.safeParse({ v: PROTOCOL_VERSION, choice });
+    if (!parsed.success) {
+      reject("renderer→preload", issueSummary(parsed.error));
+      throw new Error("Request rejected: it does not match the protocol.");
+    }
+    return checkedTheme(await ipcRenderer.invoke(Channel.setTheme, parsed.data));
+  },
+
+  onTheme(listener) {
+    if (typeof listener !== "function") throw new TypeError("listener must be a function");
+    const handler = (_event: IpcRendererEvent, raw: unknown) => {
+      const state = ThemeState.safeParse(raw);
+      if (!state.success) {
+        reject("main→preload", issueSummary(state.error));
+        return;
+      }
+      listener(state.data);
+    };
+    ipcRenderer.on(Channel.themeChanged, handler);
+    return () => {
+      ipcRenderer.removeListener(Channel.themeChanged, handler);
+    };
+  },
+
+  setScrim(shown) {
+    const parsed = ScrimRequest.safeParse({ v: PROTOCOL_VERSION, shown });
+    if (!parsed.success) {
+      reject("renderer→preload", issueSummary(parsed.error));
+      return;
+    }
+    ipcRenderer.send(Channel.setScrim, parsed.data);
+  },
 };
+
+function checkedTheme(raw: unknown): ThemeState {
+  const reply = ThemeState.safeParse(raw);
+  if (!reply.success) {
+    reject("main→preload", issueSummary(reply.error));
+    throw new Error("Main answered with an invalid message.");
+  }
+  return reply.data;
+}
 
 contextBridge.exposeInMainWorld("cairn", Object.freeze(bridge));
