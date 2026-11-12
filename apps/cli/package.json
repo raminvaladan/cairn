@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "cairn headless runner: one task, one session, exit code.",
+  "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
     "@cairn/core": "workspace:*"

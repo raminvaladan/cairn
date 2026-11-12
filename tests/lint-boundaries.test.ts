@@ -85,7 +85,6 @@ describe("the rest of the §3.1 table", () => {
     ["packages/tools/src/index.ts", `import { x } from "@cairn/providers";`],
     ["apps/cli/src/index.ts", `import { x } from "@cairn/db";`],
     ["apps/desktop/src/main/index.ts", `import { x } from "@cairn/core";`],
-    ["services/gateway/src/index.ts", `import { x } from "@cairn/core";`],
     // P1: logging is Node-side and imports no workspace package; the renderer may not import it.
     ["packages/logging/src/index.ts", `import { x } from "@cairn/protocol";`],
     ["apps/desktop/src/renderer/src/App.tsx", `import { createLogger } from "@cairn/logging";`],
@@ -100,7 +99,6 @@ describe("the rest of the §3.1 table", () => {
     ["packages/db/src/index.ts", `import { x } from "@cairn/protocol";`],
     ["packages/core/src/index.ts", `import { x } from "@cairn/tools";`],
     ["apps/cli/src/index.ts", `import { x } from "@cairn/core";`],
-    ["services/gateway/src/index.ts", `import { x } from "@cairn/protocol";`],
     ["packages/core/src/index.ts", `import { createLogger } from "@cairn/logging";`],
     ["apps/desktop/src/main/index.ts", `import { createLogger } from "@cairn/logging";`],
   ])("%s allows %s", async (file, code) => {

@@ -266,7 +266,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [ ] Proof: a worker that lies about success is caught by its check
 - [ ] Proof: forecast compared with real cost in the result
 
-## P15 — Gateway (`services/gateway`)
+## P15 — Gateway (in UpFork's private repository, not here)
 
 - [ ] Authentication against UpFork
 - [ ] Limits per user and per pool

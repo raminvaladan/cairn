@@ -60,7 +60,7 @@ the security ones.
 | Reading a URL | Kept, free: the app fetches the page and hands the model its text. |
 | Browser | A built-in pane on Electron's own engine, isolated from the app and from the user's Chrome (§5.9). No bundled Playwright. |
 | Account | Sign-in with the **UpFork account**, and it is **required** to use the app (Ramin, 2026-11-12). §7.8 says what that demands. |
-| Source | **The app's code is public; the server's code (gateway, UpFork) stays closed.** From the first commit: no secret in the repository, and no dependency whose licence restricts a public release (no GPL, AGPL, or "source-available" terms). P0 records each dependency's licence. |
+| Source | **The app's code is public under Apache-2.0; the server's code (gateway, UpFork) stays closed** and lives in UpFork's private repository. The names "Cairn" and "UpFork" and the logos are not licensed by it. From the first commit: no secret in the repository, and no dependency whose licence restricts a public release (no GPL, AGPL, or "source-available" terms). P0 records each dependency's licence. |
 | Code signing | Launch does not wait for a certificate. The build is **ready to sign**: one configuration value turns signing on, with no code change. Until then: SHA-256 on the download page, a short illustrated guide past the SmartScreen prompt, and the installer submitted to Microsoft for malware analysis. |
 | Money | The app is free. Paid: models through UpFork's account (provider cost plus a margin) and UpFork knowledge beyond a **renewable** quota. Payment in **USDT inside UpFork**. |
 | Free line | Everything that runs on the user's machine and costs UpFork nothing is free for everyone: guards, backups, context management, task list, proof card, browser, GitHub, environments, the user's own keys. |
@@ -80,8 +80,7 @@ build may depend on them, and nothing may make their return hard.
 A phase that meets one of these builds the mechanism, leaves the value configurable, and lists it under "Open questions
 for Ramin" in `docs/PROGRESS.md`.
 
-1. The name of the public licence (the orchestrator proposed Apache-2.0; not yet confirmed) and the day the
-   repository becomes public. Until he says so the repository (`raminvaladan/cairn`, Cairn's own) stays private.
+1. The day the repository becomes public (the licence is decided: Apache-2.0). Until he says so the repository (`raminvaladan/cairn`, Cairn's own) stays private.
 2. Buying a code-signing certificate, when a legal entity that can hold one exists.
 3. Size and period of the knowledge quota; the margin on model cost; plan names and prices.
 4. Which providers and models are Cairn's defaults.
@@ -109,7 +108,7 @@ packages, without a line in `docs/DECISIONS.md`.
 | `packages/core` | The agent loop, context manager, verification, knowledge engine, orchestration | all of the above |
 | `apps/cli` | `cairn` headless runner: one task, one session, exit code | core |
 | `apps/desktop` | Electron main, preload, renderer | protocol; core only as a spawned process |
-| `services/gateway` | The model gateway (§9). Deployed on UpFork's server, not shipped in the app | protocol |
+| *(not in this repository)* | The model gateway (§9) lives in **UpFork's private repository**, because the server's code stays closed (Ramin, 2026-11-12). It speaks the two public API formats to the app, so it shares no package with this workspace | — |
 
 `packages/core` never imports Electron. The renderer never imports Node. These two rules are enforced by lint, not by
 trust.

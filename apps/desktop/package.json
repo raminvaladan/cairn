@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "UpFork Cairn desktop app: Electron main, preload, renderer. Reaches core only as a spawned process.",
+  "license": "Apache-2.0",
   "type": "module",
   "devDependencies": {
     "@cairn/protocol": "workspace:*",

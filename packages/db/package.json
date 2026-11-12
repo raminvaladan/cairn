@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "SQLite access, migrations, repositories, export.",
+  "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
     "@cairn/protocol": "workspace:*"

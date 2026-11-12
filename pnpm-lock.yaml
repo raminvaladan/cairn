@@ -277,12 +277,6 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
-  services/gateway:
-    dependencies:
-      '@cairn/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
-
 packages:
 
   '@babel/code-frame@7.29.7':

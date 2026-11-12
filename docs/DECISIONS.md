@@ -52,6 +52,10 @@ it exits 0 having built nothing (stated plainly in PROGRESS). Each phase that ad
 **D-P0-12. `services/gateway` stays in this workspace as brief §3.1 says**, though brief §1 says the server's code
 stays closed while the app's code will be public. That conflict is Ramin's to settle (open question in PROGRESS);
 nothing in P0 depends on the answer, and the folder holds only a `package.json`.
+**Settled by Ramin, 2026-11-12:** the gateway is built in UpFork's private repository, not here. The orchestrator
+removed `services/gateway`, its workspace entry and its lint row after P1; phase P15 runs in that repository.
+The same day he chose the licence of this repository: **Apache-2.0** (`LICENSE`, and `license` in every
+`package.json`).
 
 **D-P0-13. Vitest `testTimeout` 20 s.** Other builds load this laptop; UpFork lesson L-VPZW reports random 5 s
 timeouts under load with Vitest 5.

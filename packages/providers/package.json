@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "OpenAI-compatible and Anthropic adapters, model discovery, catalog, cost, scripted fake provider.",
+  "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
     "@cairn/protocol": "workspace:*"

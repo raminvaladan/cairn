@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Agent loop, context manager, verification, knowledge engine, orchestration. Never imports Electron.",
+  "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
     "@cairn/protocol": "workspace:*",

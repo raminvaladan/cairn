@@ -19,7 +19,9 @@ A pnpm workspace. The packages are fixed; a phase may add internal folders, not 
 | `apps/cli` | `@cairn/cli` | `cairn run`: one task, one session, exit code | core | no | yes |
 | `apps/desktop` main + preload | `@cairn/desktop` | Electron main, preload bridge | protocol, logging (core **only as a spawned process**) | yes | yes |
 | `apps/desktop/src/renderer` | (same package) | React UI | protocol | no | **no** |
-| `services/gateway` | `@cairn/gateway` | Model gateway (§9). Runs on UpFork's server, never shipped in the app | protocol | no | yes |
+
+The model gateway (brief §9) is **not in this repository**: its code is closed and lives in UpFork's private
+repository (Ramin, 2026-11-12). Cairn reaches it only over HTTP, through the provider layer.
 
 ### Import rules, and how they are enforced
 

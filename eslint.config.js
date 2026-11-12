@@ -18,7 +18,6 @@ const PACKAGES = /** @type {const} */ ([
   "core",
   "cli",
   "desktop",
-  "gateway",
 ]);
 
 /**
@@ -38,7 +37,6 @@ const BOUNDARIES = {
   desktop: { dir: "apps/desktop", allows: ["protocol", "logging"] },
   // Not a package: the renderer area inside desktop. It may import only protocol (Node-side packages cannot run there).
   renderer: { dir: "apps/desktop/src/renderer", allows: ["protocol"] },
-  gateway: { dir: "services/gateway", allows: ["protocol"] },
 };
 
 const SOURCE = "**/*.{ts,tsx,mts,cts,js,mjs,cjs}";
@@ -198,7 +196,6 @@ export default defineConfig(
   },
   ...packageAreas,
   restrict([`apps/cli/${SOURCE}`], forbiddenWorkspace("cli")),
-  restrict([`services/gateway/${SOURCE}`], forbiddenWorkspace("gateway")),
   // Desktop main and preload: Node and Electron are fine, other workspace packages are not.
   restrict([`apps/desktop/${SOURCE}`], forbiddenWorkspace("desktop"), [`${RENDERER}/**`]),
   // Renderer: no Node, no core, and no Node-side workspace package.

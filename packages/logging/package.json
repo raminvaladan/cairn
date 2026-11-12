@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Structured local logging with secret redaction. Node only, no Electron, no network.",
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": {

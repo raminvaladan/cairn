@@ -1,7 +1,6 @@
 packages:
   - packages/*
   - apps/*
-  - services/*
 
 # pnpm 11+ blocks dependency install scripts unless approved here (D-P1-02).
 # electron: its postinstall downloads the Electron binary for this platform.
