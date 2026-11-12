@@ -33,19 +33,45 @@ phase re-reads `npm view` before installing and updates the row if the latest mo
 `@rolldown/binding-win32-x64-msvc`, which vitest's vite needs). Electron's binary was **not** installed: a lint-only
 scaffold does not need it.
 
+## Installed in P1 (re-read with `npm view` on 2026-11-12, 10:13 IST; every version equal to the P0 plan)
+
+| Package | Pinned | Where | Licence | Peer ranges | Note |
+|---|---|---|---|---|---|
+| `electron` | **45.3.1** | `apps/desktop` dev | MIT | — | Published 2026-11-12 02:09 UTC. pnpm 12.8.1 let it through and wrote `minimumReleaseAgeExclude: [electron@45.3.1]` itself (L-EMF2 held). Its postinstall (binary download) is allowed by `allowBuilds` (D-P1-02) |
+| `electron-vite` | 6.0.0 | `apps/desktop` dev | MIT | `vite ^6 \|\| ^7 \|\| ^8`, `@swc/core ^1` (optional, not installed) | |
+| `electron-builder` | 26.18.0 | `apps/desktop` dev | MIT | — | Pulls in `electron-winstaller@5.4.0` (Squirrel), whose build script is denied (D-P1-02) |
+| `vite` | 8.3.8 | `apps/desktop` dev | MIT | `@types/node ^20.19.0 \|\| >=22.12.0` (22.20.5 ok), rest optional | |
+| `@vitejs/plugin-react` | 6.3.0 | `apps/desktop` dev | MIT | `vite ^8.0.0`; babel and react-compiler peers optional, not installed | |
+| `react`, `react-dom` | 19.3.1 | `apps/desktop` dev (bundled) | MIT | react-dom: `react ^19.3.1` | |
+| `@types/react`, `@types/react-dom` | 19.3.0 | `apps/desktop` dev | MIT | `@types/react ^19.3.0` | |
+| `zod` | 4.6.7 | `packages/protocol` | MIT | — | |
+| `@playwright/test` | 1.65.0 | root dev | Apache-2.0 | — | Only `_electron` is used; no browser was downloaded |
+
+All desktop dependencies are devDependencies because everything is bundled (D-P1-05).
+
+### Install times on this network (2026-11-12)
+
+| Step | Took | What happened |
+|---|---|---|
+| `pnpm install` with the P1 packages | 6 min 18 s | Registry requests of 12–105 s each, tarballs at 0–32 KiB/s, two "Will retry in 10s". Ended with `ERR_PNPM_IGNORED_BUILDS` for `electron-winstaller@5.4.0` (no decision in `allowBuilds`), so Electron's postinstall did not run either |
+| `pnpm install` after `electron-winstaller: false` | 1 min 27 s | "Already up to date": pnpm does not re-run a build script it skipped earlier |
+| `pnpm rebuild electron` | 2 s | Also did nothing (no download) |
+| `node install.js` in `node_modules/electron` | 19 min 38 s | Downloaded `electron-v45.3.1-win32-x64.zip` (158,352,921 bytes) into `%LOCALAPPDATA%\electron\Cache`, about 70–170 KB/s |
+| electron-builder's own tools on the first `pnpm package` | 4 min 36 s for the whole first `pnpm package`; 4 min 42 s for a later one | Downloaded `7zip-win-x64.tar.gz`, `nsis-resources-3.4.1.7z`, `nsis-3.0.4.1.7z` into its cache on the first run. No winCodeSign download (signing off; resources are edited with `resedit`). Most of the time is compressing ~310 MB twice (installer and portable) |
+
 ## Planned, by the phase that installs them
 
 | Package | Pinned (latest on 2026-11-12) | Licence | Peer ranges | Phase |
 |---|---|---|---|---|
-| `electron` | 45.3.1 | MIT | — (engines `node >= 22.12.0`) | P1. Published 2026-11-12 02:09 UTC, under a day old today. pnpm 12's default `minimumReleaseAge` may refuse or self-exclude it (UpFork lesson L-EMF2); P1 records what pnpm did |
-| `electron-vite` | 6.0.0 | MIT | `vite ^6 \|\| ^7 \|\| ^8`, `@swc/core ^1` (optional) | P1 |
-| `electron-builder` | 26.18.0 | MIT | — | P1 (installer + portable, signing off by one config value) |
-| `vite` | 8.3.8 | MIT | `@types/node ^20.19.0 \|\| >=22.12.0`, rest optional | P1 |
-| `@vitejs/plugin-react` | 6.3.0 | MIT | `vite ^8.0.0` | P1 |
-| `react`, `react-dom` | 19.3.1 | MIT | react-dom: `react ^19.3.1` | P1 (empty window), P2 |
-| `@types/react`, `@types/react-dom` | 19.3.0 | MIT | `@types/react ^19.3.0` | P1 |
-| `zod` | 4.6.7 | MIT | — | P1 (protocol) |
-| `@playwright/test` | 1.65.0 | Apache-2.0 | — (engines `node >=20`) | P1 (Electron driving via `_electron`). The browser download is not needed for Electron tests |
+| `electron` | 45.3.1 | MIT | — (engines `node >= 22.12.0`) | **Installed in P1** (above) |
+| `electron-vite` | 6.0.0 | MIT | `vite ^6 \|\| ^7 \|\| ^8`, `@swc/core ^1` (optional) | **Installed in P1** (above) |
+| `electron-builder` | 26.18.0 | MIT | — | **Installed in P1** (above) |
+| `vite` | 8.3.8 | MIT | `@types/node ^20.19.0 \|\| >=22.12.0`, rest optional | **Installed in P1** (above) |
+| `@vitejs/plugin-react` | 6.3.0 | MIT | `vite ^8.0.0` | **Installed in P1** (above) |
+| `react`, `react-dom` | 19.3.1 | MIT | react-dom: `react ^19.3.1` | **Installed in P1** (above) |
+| `@types/react`, `@types/react-dom` | 19.3.0 | MIT | `@types/react ^19.3.0` | **Installed in P1** (above) |
+| `zod` | 4.6.7 | MIT | — | **Installed in P1** (above) |
+| `@playwright/test` | 1.65.0 | Apache-2.0 | — (engines `node >=20`) | **Installed in P1** (above) |
 | `tailwindcss`, `@tailwindcss/vite` | 4.3.5 | MIT | `vite ^5.2 \|\| ^6 \|\| ^7 \|\| ^8` | P2 |
 | `@modelcontextprotocol/sdk` | 1.32.2 | MIT | `zod ^3.25 \|\| ^4.0`, `@cfworker/json-schema ^4.1.1` (optional) | P9 |
 | `@vscode/ripgrep` | 1.18.0 | MIT | — | P6. Fetches its `rg` binary per platform at install (`@vscode/ripgrep-win32-x64` etc.); P6 records the download on this network |
@@ -86,8 +112,19 @@ Not decided in P0, by rule: "decide by a test that runs in the packaged app, not
 | What we know today | On this machine's Node 22.23.1, `require("node:sqlite")` works and prints `ExperimentalWarning: SQLite is an experimental feature`. Its status in Node 24.22.2 inside Electron is **not yet checked** | Mature, synchronous API, used widely in Electron apps |
 | Cost | No install, no native build, nothing in the installer | A native build per Electron upgrade and per platform; adds to installer size |
 
-**What P1 must test** (in the packaged app, utility process): `node:sqlite` opens a file, runs a WAL-mode
-transaction, and whether it prints an experimental warning or needs a flag. Record the result here.
+**P1 result (2026-11-12, measured).** In the **packaged** app (`Cairn-Setup-0.1.0-x64.exe`, installed per-user), the core
+utility process ran `process.getBuiltinModule("node:sqlite")`, opened a file in the data folder, set
+`PRAGMA journal_mode = WAL` (answered `wal`) and `synchronous = FULL`, created a table and inserted 100 rows in one
+transaction, counted them back (100), and closed. Reported: `{"ok":true,"sqliteVersion":"3.53.4","journalMode":"wal",
+"rows":100,"warnings":[],"nodeVersion":"24.22.2"}` (`test-results/p1-metrics.json`, e2e test "node:sqlite works inside
+the packaged app's utility process"). **No flag was needed and no warning was emitted** (a `process.on("warning")`
+listener was attached before the module loaded). Under plain Node 22.23.1 (the CLI today) the module works but
+prints `ExperimentalWarning: SQLite is an experimental feature` (P0).
+
+**Which driver P3 should use: `node:sqlite`**, provided P3 also moves the CLI's Node floor to 24 (the same major as
+Electron 45's Node), so both runtimes load it without a warning; P3 still runs the kill, throughput and integrity tests
+below before it commits. If the CLI must keep supporting Node 22, the rule above points to `better-sqlite3` instead.
+That floor is P3's call; P1 does not decide it.
 
 **What P3 must test before choosing** (both drivers, same harness):
 1. WAL mode plus `synchronous=FULL` (or `NORMAL`) survive a process kill at a random point during 10,000 event
@@ -108,4 +145,10 @@ Choose `node:sqlite` if it passes 1–5 and is not experimental (no warning, no 
 - **Flagged for review:** `lightningcss@1.33.0` and `lightningcss-win32-x64-msvc@1.33.0` are **MPL-2.0** (file-level
   copyleft: modified MPL files must stay MPL; using it unmodified as a build tool puts no terms on our code). They come
   in through vite and are build-time only, not shipped in the app. Recorded, not blocking.
+- **P1 (2026-11-12, `pnpm -r licenses list`, 388 packages):** MIT 296, ISC 30, Apache-2.0 24, BSD-2-Clause 11,
+  BSD-3-Clause 11, BlueOak-1.0.0 7, MPL-2.0 2 (lightningcss, as in P0), 0BSD 1, Python-2.0 1 (`argparse`, via the
+  builder), CC-BY-4.0 1 (`caniuse-lite`, data), WTFPL 1 and WTFPL-or-ISC/MIT 3 (`sanitize-filename` and its helpers,
+  inside electron-builder), MIT-or-CC0 1. **No GPL, AGPL or source-available licence.** All of the unusual ones are
+  build tools. What ships in the app is Electron itself plus the bundles, whose third-party code is only `react`,
+  `react-dom`, `scheduler` (MIT) and `zod` (MIT).
 - P17 produces the full SBOM and the third-party notices for the shipped app; P18 audits it.

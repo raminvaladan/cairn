@@ -1,7 +1,20 @@
 {
   "name": "@cairn/protocol",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Zod schemas and types: internal message format, session events, IPC messages, tool I/O, model passport. No logic.",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
 }

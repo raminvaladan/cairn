@@ -11,12 +11,13 @@ A pnpm workspace. The packages are fixed; a phase may add internal folders, not 
 | Package | Name | Holds | May import (workspace) | May import Electron | May import Node |
 |---|---|---|---|---|---|
 | `packages/protocol` | `@cairn/protocol` | Zod schemas and types only: internal message format, session events, IPC messages, tool I/O, model passport. No logic | — | no | **no** (the renderer loads it) |
+| `packages/logging` | `@cairn/logging` | Structured local logging with secret redaction (added in P1, D-P1-01) | — | no | yes (never loaded by the renderer) |
 | `packages/db` | `@cairn/db` | SQLite access, migrations, repositories, JSONL export, backup store index | protocol | no | yes |
 | `packages/providers` | `@cairn/providers` | OpenAI-compatible and Anthropic adapters, discovery, catalog, cost, scripted fake provider | protocol | no | yes |
 | `packages/tools` | `@cairn/tools` | Every model tool, the three guards, the permission engine | protocol | no | yes |
-| `packages/core` | `@cairn/core` | Agent loop, context manager, verification, knowledge engine, orchestration | protocol, db, providers, tools | **no** | yes |
+| `packages/core` | `@cairn/core` | Agent loop, context manager, verification, knowledge engine, orchestration | protocol, logging, db, providers, tools | **no** | yes |
 | `apps/cli` | `@cairn/cli` | `cairn run`: one task, one session, exit code | core | no | yes |
-| `apps/desktop` main + preload | `@cairn/desktop` | Electron main, preload bridge | protocol (core **only as a spawned process**) | yes | yes |
+| `apps/desktop` main + preload | `@cairn/desktop` | Electron main, preload bridge | protocol, logging (core **only as a spawned process**) | yes | yes |
 | `apps/desktop/src/renderer` | (same package) | React UI | protocol | no | **no** |
 | `services/gateway` | `@cairn/gateway` | Model gateway (§9). Runs on UpFork's server, never shipped in the app | protocol | no | yes |
 
@@ -158,8 +159,72 @@ SQLite, one file in the app's data directory, numbered migrations from the first
 `PLAN.md` under P3; the driver is chosen there (`docs/STACK.md` §SQLite). Backups live outside SQLite in a
 content-addressed folder, `backups/<first two hex>/<sha256>`.
 
-## 6. Known gaps in the enforcement (P0)
+## 6. The shell as built (P1)
+
+### Where things are
+
+| Piece | Source | Built to |
+|---|---|---|
+| Main | `apps/desktop/src/main/index.ts` (window, hardening, IPC), `core-supervisor.ts`, `ipc.ts` | `out/main/index.js` (ESM) |
+| Core entry (utility process) | `packages/core/src/entry.ts`, built by path from desktop's electron-vite config | `out/main/core.js` (ESM) |
+| Preload | `apps/desktop/src/preload/index.ts` | `out/preload/index.cjs` (CJS: a sandboxed preload cannot be ESM) |
+| Renderer | `apps/desktop/src/renderer/` (React) | `out/renderer/`, served at `app://cairn/` |
+| CLI | `apps/cli/src/main.ts` → `cli.ts`; `@cairn/core`'s `pingCore` forks `packages/core/dist/entry.js` | `apps/cli/dist/` (tsc) |
+| Logging | `packages/logging` (D-P1-01) | bundled into main and core; tsc for the CLI |
+
+Everything the app runs is bundled; the packaged app holds no `node_modules` (D-P1-05). Workspace packages export a
+`source` condition pointing at their TypeScript, used by electron-vite, Vitest and the root type check, and a
+`default` condition pointing at `dist/`, used by plain Node (the CLI) (D-P1-04).
+
+### Hardening defaults, each set explicitly in code
+
+All in `apps/desktop/src/main/index.ts` unless named. Each line is something the code states, not a default relied on.
+
+| Default | Where | Proof |
+|---|---|---|
+| `app.enableSandbox()` before ready: every renderer sandboxed | main | e2e: `require`, `process` undefined |
+| `webPreferences`: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`, `nodeIntegrationInWorker: false`, `nodeIntegrationInSubFrames: false`, `webSecurity: true`, `allowRunningInsecureContent: false`, `webviewTag: false`, `experimentalFeatures: false`, `navigateOnDragDrop: false`, `spellcheck: false`, `safeDialogs: true`, `devTools: !app.isPackaged` | `createWindow` | e2e |
+| CSP as a response header of `app://cairn` **and** a `<meta>` in the built page: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` (the meta omits `frame-ancestors`, which a meta cannot carry). No remote origin | `CSP`, `registerAppProtocol`, `electron.vite.config.ts` | e2e: remote `fetch` fails |
+| Pages load from a privileged custom scheme `app://cairn/` (standard, secure), path-confined to `out/renderer`; never `file://` | `registerAppProtocol` | e2e: page URL |
+| Every `http(s)`/`ws(s)` request from any page is cancelled (`webRequest.onBeforeRequest`), except the dev server in `dev` | `hardenSession` | e2e: net log has no outbound URL |
+| `will-navigate` and `will-redirect` always prevented; sub-frame navigation prevented; `will-attach-webview` prevented; `setWindowOpenHandler` → `deny`; on **every** web contents (`web-contents-created`) | `lockDown` | e2e: navigation, `window.open` |
+| Permission requests, permission checks, device permissions and display capture all refused | `hardenSession` | code |
+| Spell-check dictionary download off (`setSpellCheckerEnabled(false)`, `spellcheck: false`) | `hardenSession` | e2e net log |
+| No application menu (no DevTools accelerator) | `onReady` | code |
+| IPC handlers answer only frames whose URL is `app://cairn/…` (or the dev server in `dev`) | `ipc.ts` `isTrustedSender` | unit |
+| Preload exposes a frozen `window.cairn` with four members (`protocolVersion`, `ping`, `getCoreStatus`, `onCoreStatus`); `ipcRenderer` is never exposed | preload | e2e: keys of `window.cairn` |
+| Single-instance lock | main | code |
+| Fuses at package time: `runAsNode` off, `enableNodeOptionsEnvironmentVariable` off, `enableCookieEncryption` on, `enableEmbeddedAsarIntegrityValidation` on, `onlyLoadAppFromAsar` on, `grantFileProtocolExtraPrivileges` off; `enableNodeCliInspectArguments` **on** in P1 (D-P1-08) | `electron-builder.config.cjs` | packaged e2e runs |
+
+### Message path of the ping
+
+`window.cairn.ping()` → preload parses `RendererPing` → `ipcRenderer.invoke("cairn:ping")` → main checks the sender and
+parses `RendererPing` again → `CoreSupervisor.ping()` posts `{v, kind: "ping", id, sentAt}` to the utility process →
+core parses `MainToCore` and answers `pong` with `CoreInfo` (version, pid, runtime, Node version) → main parses
+`CoreToMain`, matches `replyTo`, returns `PingResult` (parsed before sending) → preload parses `PingResult` → page.
+A rejection anywhere is logged with the boundary's name and the Zod issue paths and codes, never the payload. The
+preload cannot write files, so it reports its own rejections to main on `cairn:report-rejection`, which main parses.
+
+### Supervision
+
+`CoreSupervisor` (`core-supervisor.ts`): the core says `hello` when it listens; status goes `starting` → `ready`. On
+exit: pending requests fail at once, status `restarting` (pushed to the window on `cairn:core-status`), restart after
+250 ms, doubling per consecutive crash up to 10 s; a core that lived 30 s resets the backoff. A renderer crash
+(`render-process-gone`) reloads the page after 250 ms × n (at most 5 times); the core is untouched.
+
+### Logging
+
+`packages/logging`: JSON lines `{ts, level, src, msg, pid, data}` in `<userData>/logs/main.log` and `core.log` (the CLI:
+`%APPDATA%/Cairn/logs/cli/`), rotated at 1 MiB keeping 4 old files, written synchronously so the last line before a
+crash is on disk. Every message and value is redacted before it is serialised: by field name (`apiKey`, `token`,
+`authorization`, `cookie`, `password`, …) and by shape (OpenAI, Anthropic, GitHub, Slack, AWS, Google, Groq, Hugging
+Face keys, JWTs, PEM private keys, `Bearer`/`Basic` values, secrets in query strings, and any 32+ character run that
+mixes letters and digits; pure hex is kept so hashes stay readable). There is no network sink.
+
+## 7. Known gaps in the enforcement (P0, P1)
 
 - A dynamic `import()` or `require()` whose argument is **not a string literal** cannot be checked by lint. Rare in
   this code base; P18's audit greps for them.
-- Lint proves source imports. A runtime check that the packaged renderer cannot reach Node is P1's proof.
+- Lint proves source imports. P1 proves at run time, in the packaged app, that the renderer cannot reach Node.
+- `apps/desktop/electron.vite.config.ts` names `packages/core/src/entry.ts` by path to build the utility-process entry.
+  That is a build input, not an import, so lint does not see it; it is the one place desktop touches core’s files.

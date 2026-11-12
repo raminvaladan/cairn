@@ -1,13 +1,29 @@
 {
   "name": "@cairn/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Agent loop, context manager, verification, knowledge engine, orchestration. Never imports Electron.",
   "type": "module",
   "dependencies": {
     "@cairn/protocol": "workspace:*",
+    "@cairn/logging": "workspace:*",
     "@cairn/db": "workspace:*",
     "@cairn/providers": "workspace:*",
     "@cairn/tools": "workspace:*"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./entry": {
+      "source": "./src/entry.ts",
+      "types": "./dist/entry.d.ts",
+      "default": "./dist/entry.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
   }
 }

@@ -1,0 +1,58 @@
+// @ts-check
+/**
+ * Packaging: a per-user NSIS installer (no administrator rights) and a portable build, from one script
+ * (`pnpm package`). No auto-update yet (P17), so nothing is published.
+ *
+ * Signing is off but ready (brief §1, docs/DECISIONS.md D-P1-07). The one value that turns it on is
+ * CAIRN_SIGN=on. With it on, electron-builder signs every executable and installer with the certificate it reads
+ * from its standard variables (CSC_LINK and CSC_KEY_PASSWORD, or WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD), and the build
+ * fails if it could not sign, so an unsigned file can never ship by accident while signing is meant to be on.
+ * With it off nothing is signed and no certificate is looked for. No code changes either way.
+ */
+const SIGN = (process.env.CAIRN_SIGN ?? "off") === "on";
+
+/** @type {import("electron-builder").Configuration} */
+module.exports = {
+  appId: "dev.upfork.cairn",
+  productName: "Cairn",
+  copyright: "UpFork",
+  directories: { output: "release", buildResources: "build" },
+  // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
+  files: ["out/**/*", "package.json", "!**/*.map"],
+  asar: true,
+  // English only (brief §1): drop Chromium's other locale packs from the download.
+  electronLanguages: ["en-US"],
+  // Electron's fuses, flipped at package time. enableNodeCliInspectArguments stays on in P1 because the packaged
+  // build is driven by Playwright through the inspector (D-P1-08); P18 revisits it.
+  electronFuses: {
+    runAsNode: false,
+    enableCookieEncryption: true,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: true,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+    grantFileProtocolExtraPrivileges: false,
+  },
+  win: {
+    target: ["nsis", "portable"],
+    executableName: "Cairn",
+    requestedExecutionLevel: "asInvoker",
+    signExecutable: SIGN,
+    forceCodeSigning: SIGN,
+  },
+  nsis: {
+    oneClick: true,
+    perMachine: false,
+    allowElevation: false,
+    packElevateHelper: false,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    deleteAppDataOnUninstall: false,
+    artifactName: "Cairn-Setup-${version}-${arch}.${ext}",
+  },
+  portable: {
+    requestExecutionLevel: "user",
+    artifactName: "Cairn-Portable-${version}-${arch}.${ext}",
+  },
+  publish: null,
+};

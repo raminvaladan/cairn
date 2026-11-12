@@ -11,6 +11,7 @@ import tseslint from "typescript-eslint";
 /** Every workspace package, by import name. */
 const PACKAGES = /** @type {const} */ ([
   "protocol",
+  "logging",
   "db",
   "providers",
   "tools",
@@ -26,13 +27,17 @@ const PACKAGES = /** @type {const} */ ([
  */
 const BOUNDARIES = {
   protocol: { dir: "packages/protocol", allows: [] },
+  // Added in P1 (D-P1-01): logging with secret redaction, shared by main, core and the CLI. Node only.
+  logging: { dir: "packages/logging", allows: [] },
   db: { dir: "packages/db", allows: ["protocol"] },
   providers: { dir: "packages/providers", allows: ["protocol"] },
   tools: { dir: "packages/tools", allows: ["protocol"] },
-  core: { dir: "packages/core", allows: ["protocol", "db", "providers", "tools"] },
+  core: { dir: "packages/core", allows: ["protocol", "logging", "db", "providers", "tools"] },
   cli: { dir: "apps/cli", allows: ["core"] },
   // Desktop reaches core only as a spawned utility process, never by import (brief §3.1, §3.2).
-  desktop: { dir: "apps/desktop", allows: ["protocol"] },
+  desktop: { dir: "apps/desktop", allows: ["protocol", "logging"] },
+  // Not a package: the renderer area inside desktop. It may import only protocol (Node-side packages cannot run there).
+  renderer: { dir: "apps/desktop/src/renderer", allows: ["protocol"] },
   gateway: { dir: "services/gateway", allows: ["protocol"] },
 };
 
@@ -200,7 +205,7 @@ export default defineConfig(
   {
     ...restrict(
       [`${RENDERER}/${SOURCE}`],
-      [NO_NODE_IN_RENDERER, NO_CORE_IN_RENDERER, ...forbiddenWorkspace("desktop")],
+      [NO_NODE_IN_RENDERER, NO_CORE_IN_RENDERER, ...forbiddenWorkspace("renderer")],
     ),
     languageOptions: { globals: { ...globals.browser } },
   },

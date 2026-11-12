@@ -146,3 +146,160 @@ type, fixed by annotating the return type) and two test expectations whose wordi
 | Lint boundaries, boundary test, dynamic-import probe and rule | 09:40 | 09:44 |
 | ARCHITECTURE, STACK, THREAT-MODEL, PLAN, DECISIONS, LESSONS | 09:44 | 09:48 |
 | Final checks, secret scan, PROGRESS, commit | 09:48 | 09:52 |
+
+---
+
+## P1 — Shell (2026-11-12)
+
+### What was built
+
+- **`packages/protocol`**: the versioned (`PROTOCOL_VERSION = 1`) Zod protocol. Strict schemas for main → core
+  (`ping`, `diag.sqlite`), core → main (`hello`, `pong`, `diag.sqlite.result`, `error`), renderer ↔ main
+  (`RendererPing`, `PingResult`, `CoreStatus`, `PreloadRejection`), the channel names, and the `CairnBridge` type of
+  `window.cairn`.
+- **`packages/logging`** (new package, D-P1-01): JSON-lines logger with size rotation and secret redaction by field
+  name and by value shape; no network sink.
+- **`packages/core`**: one entry (`src/entry.ts`) that runs as an Electron utility process (`process.parentPort`) and
+  under plain Node (`process.send`); the message handler (`server.ts`) that parses everything from main; the
+  `node:sqlite` probe; `pingCore`, the Node client the CLI uses. No Electron import.
+- **`apps/cli`**: `cairn ping [--json] [--log-dir]` and `cairn version`; forks the built core entry under Node.
+- **`apps/desktop`**: hardened main (every default explicit, listed in `docs/ARCHITECTURE.md` §6), `app://cairn/`
+  scheme with the CSP as a header and a meta, network requests from pages cancelled, navigation/new windows/webviews/
+  permissions refused, `CoreSupervisor` (restart with backoff), renderer-crash reload, typed preload bridge with four
+  members, the P1 screen (name, core state, restarts, ping) in light and dark.
+- **Packaging**: `pnpm package` → `Cairn-Setup-0.1.0-x64.exe` (NSIS one-click, per-user, no elevation) and
+  `Cairn-Portable-0.1.0-x64.exe`. Signing off, turned on by `CAIRN_SIGN=on` (D-P1-07). Fuses set (D-P1-08).
+- **Tests**: 33 new unit tests (redaction, logger file and rotation, core boundary, supervisor and backoff,
+  renderer→main boundary, sender trust) plus 9 new boundary-lint cases; 15 end-to-end tests (`pnpm test:e2e`) that
+  install the real installer silently and drive the installed app.
+- Per-package `tsconfig.json` and `build` scripts; root `typecheck` now covers the packages, desktop main/preload, the
+  renderer and the e2e suite (four `tsc` projects).
+
+### Checks (all on the final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck && pnpm lint && pnpm test && pnpm build` (11:19–11:20) | exit 0. Typecheck: 4 projects, 0 errors. Lint: 0 problems. Vitest: **4 files, 90 tests passed** (57 boundary-lint, 33 unit). Build: protocol, logging, core, cli (tsc) and desktop (electron-vite) done |
+| `pnpm package` (11:20–11:25) | exit 0, 4 min 42 s. `Cairn-Setup-0.1.0-x64.exe` 112,632,843 B, `Cairn-Portable-0.1.0-x64.exe` 102,489,259 B; "file signing skipped via signExecutable configuration" for each file |
+| `pnpm test:e2e` against the installed packaged build (11:32–11:34) | **15 passed** (2.0 min) |
+| ↳ installs without administrator rights | silent `/S` install from a non-elevated process (`net session` → not elevated) in 26.7 s; installed folder holds `Cairn.exe` and `resources/app.asar` only |
+| ↳ launches; ping renderer → main → core → back | `window.cairn.ping()` → `{ok: true, core: {version: "0.1.0", runtime: "electron"}}`; core pid ≠ main pid ≠ renderer pid |
+| ↳ core killed (`taskkill /F` of the core pid) | window stays (same window count, page not closed), restarts → 1, state back to ready, ping answered by a new pid |
+| ↳ renderer crashed (`forcefullyCrashRenderer`) | page reloaded, ping OK, **same** core pid, no core restart logged |
+| ↳ `require` from the page | `typeof require === "undefined"`; calling it throws |
+| ↳ `process` from the page | `typeof process === "undefined"`; `window.cairn` has exactly `getCoreStatus, onCoreStatus, ping, protocolVersion` |
+| ↳ navigate to another origin | blocked, logged (`blocked navigation`, `https://example.com`); window still at `app://cairn/index.html` showing "Cairn" |
+| ↳ `window.open` | returns `null`, logged, still one window |
+| ↳ `fetch("https://example.com/")` from the page | fails |
+| ↳ invalid message, renderer → preload | `ping({v: 2})` rejected ("does not match the protocol"), main log `rejected invalid message` `{boundary: "renderer→preload"}` |
+| ↳ invalid message, main → core (Node transport) | `{…, sentAt: "not a number"}` → `error invalid_message replyTo bad1`; the next valid ping answered; core.log has the rejection |
+| ↳ invalid messages, core → main and renderer → main and preload → main | unit tests: each rejected, logged with its boundary, never reaching the core / changing status (5 + 5 + 2 cases) |
+| ↳ API-key-shaped marker through a log call | log line reads `{"url":"https://[redacted].example"}`; marker absent from main.log and core.log (case-insensitive). Unit: 6 key shapes, marker in message, nested data, error, header and body all redacted |
+| ↳ `cairn ping` under plain Node | `{ok: true, core: {runtime: "node", version: "0.1.0"}}` with a resolve hook that refuses `electron` loaded in both processes; no specifier containing "electron"; `require.resolve("electron")` from `apps/cli` and `packages/core` → `MODULE_NOT_FOUND` |
+| ↳ start with no network | dead proxy + net log (D-P1-13): screen usable; net log is live (`PROXY_CONFIG_CHANGED` to `127.0.0.1:9`) and holds **no** URL request, DNS lookup, socket or connect event (14 events in all); no Cairn process holds a remote TCP connection at startup or after 60 s |
+| ↳ `node:sqlite` in the packaged utility process | `{ok: true, sqliteVersion: "3.53.4", journalMode: "wal", rows: 100, warnings: [], nodeVersion: "24.22.2"}` |
+| Screens looked at | `test-results/p1-screen-light.png`, `test-results/p1-screen-dark.png` (Electron's `capturePage` of the installed app): both legible, no white flash colour in dark |
+
+### Baseline of brief §7.4 (measured 2026-11-12, this laptop, on mains)
+
+| What | Value | Machine at the time |
+|---|---|---|
+| Installer (`Cairn-Setup-0.1.0-x64.exe`) | **112,632,843 B (107.4 MiB)** | — |
+| Portable (`Cairn-Portable-0.1.0-x64.exe`) | **102,489,259 B (97.7 MiB)** | — |
+| Installed size (per-user folder) | **324,425,171 B (309.4 MiB)**, of which `Cairn.exe` (Electron) 239 MB on disk | — |
+| Idle memory, all Cairn processes, 60 s after the screen was usable | **5 processes; private bytes 177,647,616 B (169.4 MiB); working sets summed 394,506,240 B (376.2 MiB)** (shared pages count in each working set, so the private figure is the honest total) | on mains; CPU load 17 % (`Win32_Processor.LoadPercentage`) at start and at the sample; other builds running |
+| Launch to usable screen (offline start, no Playwright) | **1,516 ms** from main process start to the first answered ping from the page (main's uptime, logged); 1,950 ms wall clock from spawn to seeing that log line (the poll that saw it waits up to 1 s between looks) | on mains, CPU 17 % |
+| Launch to usable (Playwright launch, warm file cache) | 1,062 ms from main process start | on mains |
+| Silent install | 26.7 s | on mains |
+
+The budgets set from these numbers are D-P1-15.
+
+### Departures from the brief or the task
+
+- **A ninth package, `packages/logging`** (D-P1-01), so main, core and CLI share one redactor without breaking §3.1.
+- **"Network disabled" is a dead proxy and Chromium's net log**, not a switched-off adapter (D-P1-13): switching the
+  adapter off needs administrator rights and would cut the other builds running on this laptop.
+- **The SQLite probe has its own diagnostic message** `diag.sqlite` besides the one real pair (D-P1-11); the renderer
+  cannot send it.
+- **`enableNodeCliInspectArguments` fuse left on** so Playwright can drive the packaged build (D-P1-08).
+- **Stream batching (§3.3) not built**: no stream exists yet. Left unticked in PLAN for the first phase with a stream.
+- **E2E proofs are `pnpm test:e2e`, not part of `pnpm test`** (D-P1-12): they need the packaged build.
+
+### Known gaps
+
+- `pnpm --filter @cairn/desktop dev` (electron-vite dev server on 7310) is written and configured but **was not run**
+  in P1; every proof ran on the packaged build. P2 will be the first to use it.
+- No application icon yet: electron-builder reports "default Electron icon is used". P2/P17.
+- `release/win-unpacked/resources/` also holds `elevate.exe` (likely put there by the portable target, which has no
+  `packElevateHelper` switch); the **installed** copy has only `app.asar`. Not shipped by the installer; P17 checks the
+  portable build's contents.
+- In one e2e run Playwright's `page.screenshot` never returned on this window (the test hit its 120 s timeout); not
+  isolated. The test now captures with Electron's `webContents.capturePage()`.
+- Node-side network (main, core) is checked by sampling TCP connections twice (startup and +60 s), not continuously.
+- `rendererReloads` in main counts for the whole run; after 5 renderer crashes the page is no longer reloaded.
+- The CLI writes logs to `%APPDATA%\Cairn\logs\cli` by default; it has no rotation settings of its own (same defaults).
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **The Windows app id `dev.upfork.cairn`** (electron-builder `appId`, used as the AppUserModelID and the uninstall
+   key). Changing it after the first public release orphans installs and updates. Placeholder chosen; confirm or give
+   the one to use.
+2. Code-signing certificate (§2.2): the build is ready (`CAIRN_SIGN=on` + certificate variables); nothing to buy yet.
+3. Still open from P0 and unchanged: licence name (§2.1), whether `services/gateway` stays in this public repository.
+
+### UpFork lessons (preflight at 10:13, and searches on each surprise)
+
+Preflight returned 10 lessons; the ones about these packages: **L-VPZW** (Vitest 20 s timeout, already applied in P0,
+held: no timeouts), **L-TPZF** (Playwright `expect` costs ms per call; not relevant, no loops of checks), **L-NCZ9**,
+**L-4QB0** (Playwright screenshots of WebGL / scrollbars; not relevant), **L-X0AC**, **L-N221** (React state; not
+relevant to a one-screen shell), L-5BVH, L-TV0A, L-TGAH, L-6YX7 (other stacks). Read whole: **L-EMF2** (pnpm 12 adds
+`minimumReleaseAgeExclude` itself for a release under a day old): **held** — pnpm wrote
+`minimumReleaseAgeExclude: [electron@45.3.1]` and the install went on. Searches with the exact error text found no
+lesson for `ERR_PNPM_IGNORED_BUILDS …`, `spawn powershell.exe ENOENT`, or Electron/utilityProcess/allowBuilds.
+
+### Lessons recorded
+
+`docs/LESSONS.md` P1.1 (a failed install skips Electron's approved postinstall and nothing re-runs it), P1.2
+(electron-builder 26.18 needs `powershell.exe` on PATH), P1.3 (pnpm bin shims export NODE_PATH that reaches every
+hoisted package), P1.4 (Electron 45's `node:sqlite` emits no experimental warning; Node 22.23 does).
+
+### Handover for P2
+
+- Start from this commit. `pnpm install` is enough on a machine that already has Electron 45.3.1 in
+  `%LOCALAPPDATA%\electron\Cache`; on a fresh machine Electron's postinstall downloads 158 MB (19 min 38 s here).
+  If `node_modules/electron/dist` is missing, run `node install.js` in that folder (LESSONS P1.1).
+- **Renderer**: `apps/desktop/src/renderer/` (Vite root; `index.html`, `src/main.tsx`, `src/App.tsx`, `src/style.css`).
+  Replace the P1 screen; keep the `data-testid`s `core-state`, `core-restarts`, `ping-result` (with `data-ok`,
+  `data-pid`) somewhere, or update `tests/e2e/shell.spec.ts`. `window.cairn` is typed in `src/env.d.ts`.
+- **CSP**: `style-src 'self'`, `font-src 'self'`, `img-src 'self' data:`, no inline script. Tailwind's built CSS and
+  bundled fonts (`@fontsource-variable/*`) fit; anything inline or remote does not. Change the policy in three places
+  together: `CSP` in `src/main/index.ts`, `CSP_META` in `electron.vite.config.ts`, and ARCHITECTURE §6.
+- **Dev server**: `pnpm --filter @cairn/desktop dev` on `127.0.0.1:7310` (not yet exercised, Known gaps). The dev CSP
+  and the request filter allow only that origin.
+- **Window background**: `backgroundColor` follows `nativeTheme.shouldUseDarkColors`; P2's tokens should set the same
+  two colours (#ffffff / #09090b now).
+- **Screenshots**: Playwright emulates `prefers-color-scheme: light` by default; set `page.emulateMedia({colorScheme})`
+  for dark. Use `webContents.capturePage()` through `app.evaluate` (see the first test in `shell.spec.ts`).
+- **E2E**: `pnpm package && pnpm test:e2e`. The setup installs the installer per-user into `%TEMP%\cairn-e2e-install`
+  and the teardown uninstalls it and removes the test data folders (`CAIRN_E2E_KEEP=1` keeps them).
+  `test-results/p1-metrics.json` holds the measured numbers; re-measure against D-P1-15's budgets.
+- **Packaging**: always through `pnpm package` (`apps/desktop/scripts/package.mjs`), never `electron-builder`
+  directly, unless Windows PowerShell's folder is on PATH (LESSONS P1.2).
+- An app icon is still missing (`build/` is the buildResources folder in the builder config).
+- The renderer may import only `@cairn/protocol` among workspace packages (lint row `renderer`).
+
+### Stage times (2026-11-12, from command timestamps, IST)
+
+| Stage | Start | End |
+|---|---|---|
+| Read BUILD-RULES, brief sections, handover, docs | (no timestamp) | 10:13 |
+| `npm view`, preflight, lesson searches | 10:13 | 10:15 |
+| `pnpm install` (6 min 18 s, ended in ERR_PNPM_IGNORED_BUILDS), re-install, rebuild | 10:14 | 10:23 |
+| Protocol, logging, core, CLI, main, preload, renderer, configs (written while installing) | 10:15 | 10:33 |
+| Electron binary download (`node install.js`, 19 min 38 s) | 10:23 | 10:43 |
+| Typecheck, lint fixes (CLI boundary, logging row), unit tests, boundary cases | 10:28 | 10:34 |
+| E2E suite written; ARCHITECTURE and DECISIONS drafted | 10:34 | 10:43 |
+| First packaging attempts (powershell.exe ENOENT) and the wrapper; packaged (4 min 36 s) | 10:44 | 10:50 |
+| E2E debugging (NODE_PATH, crashed/navigating page objects, PowerShell exit codes, net-log check) | 10:50 | 11:19 |
+| Final gate, package, e2e (14/15: screenshot hang), capture fix, e2e again 15/15 | 11:19 | 11:34 |
+| STACK, LESSONS, PLAN, PROGRESS, commit, push | 11:34 | 11:37 |

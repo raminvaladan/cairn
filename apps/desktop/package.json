@@ -1,10 +1,27 @@
 {
   "name": "@cairn/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Electron main, preload, renderer. Reaches core only as a spawned process.",
+  "description": "UpFork Cairn desktop app: Electron main, preload, renderer. Reaches core only as a spawned process.",
   "type": "module",
-  "dependencies": {
-    "@cairn/protocol": "workspace:*"
+  "devDependencies": {
+    "@cairn/protocol": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@cairn/logging": "workspace:*",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.3.1",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "vite": "8.3.8"
+  },
+  "main": "out/main/index.js",
+  "author": "UpFork",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "package": "node scripts/package.mjs"
   }
 }

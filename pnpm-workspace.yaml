@@ -2,3 +2,13 @@ packages:
   - packages/*
   - apps/*
   - services/*
+
+# pnpm 11+ blocks dependency install scripts unless approved here (D-P1-02).
+# electron: its postinstall downloads the Electron binary for this platform.
+allowBuilds:
+  electron: true
+  # electron-builder pulls this in for Squirrel.Windows, a target Cairn does not build (NSIS and portable only).
+  electron-winstaller: false
+
+minimumReleaseAgeExclude:
+  - electron@45.3.1

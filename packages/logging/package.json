@@ -1,0 +1,17 @@
+{
+  "name": "@cairn/logging",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Structured local logging with secret redaction. Node only, no Electron, no network.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

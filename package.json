@@ -8,10 +8,12 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json && tsc -p apps/desktop/tsconfig.renderer.json && tsc -p tests/e2e/tsconfig.json",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
-    "build": "pnpm -r --if-present run build"
+    "build": "pnpm -r --if-present run build",
+    "package": "pnpm build && pnpm --filter @cairn/desktop run package",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -20,6 +22,7 @@
     "globals": "17.14.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "@playwright/test": "1.65.0"
   }
 }

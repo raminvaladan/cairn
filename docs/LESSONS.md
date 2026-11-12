@@ -40,3 +40,82 @@ anything is published.
   // after: eslint.config.js adds, per area, beside no-restricted-imports
   "cairn/no-restricted-dynamic-import": ["error", { patterns }],
   ```
+
+## P1.1 — After ERR_PNPM_IGNORED_BUILDS, approving the build and re-installing never runs Electron's skipped postinstall
+- kind: tools
+- rule: If `pnpm install` failed with ERR_PNPM_IGNORED_BUILDS and Electron has no `dist/` after you approve it, run `node install.js` in its folder: a re-install says "Already up to date" and rebuild does nothing.
+- applies_to: pnpm@>=12.8 <13, electron@>=40
+- packages: pnpm@12.8.1, electron@45.3.1, electron-builder@26.18.0 (brings electron-winstaller@5.4.0)
+- assumed: listing `electron: true` under `allowBuilds` was enough; pnpm would run each approved build script during the install, and only the unapproved one would be skipped.
+- happened: the first install ended with `Error: ERR_PNPM_IGNORED_BUILDS … Ignored build scripts: electron-winstaller@5.4.0` (a transitive dependency of electron-builder with no decision). Electron's own postinstall, though approved, did not run either: `node_modules/electron/dist` did not exist. After adding `electron-winstaller: false`, `pnpm install` printed `Already up to date` (1 min 27 s, only the supply-chain check), and `pnpm --filter @cairn/desktop rebuild electron` printed `Already up to date … Done in 2.1s`. Neither downloaded the binary.
+- why: likely because the failed install still wrote the lockfile and the modules state, so pnpm considered the tree complete; the error is raised before or instead of the build phase.
+- fix: decide every build-script dependency up front (`electron: true`, `electron-winstaller: false` for an NSIS-only build), and for the already-broken tree run Electron's postinstall by hand: `node install.js` inside `node_modules/electron` (19 min 38 s for the 158 MB zip on this link).
+- check: `ls apps/desktop/node_modules/electron/dist` → "No such file or directory" after both the re-install and the rebuild; after `node install.js`, `path.txt` exists and `dist/` holds `electron.exe`; `pnpm package` then built and the e2e suite launched it (15 passed).
+- evidence: install logs of 2026-11-12 10:17–10:23 IST in the P1 session; `docs/STACK.md` "Install times on this network".
+- snippet:
+  ```yaml
+  # pnpm-workspace.yaml: decide every build script before the first install
+  allowBuilds:
+    electron: true
+    electron-winstaller: false   # Squirrel.Windows, pulled in by electron-builder; not built
+  ```
+
+## P1.2 — electron-builder 26.18 lists pnpm dependencies through `powershell.exe` from PATH: "spawn powershell.exe ENOENT"
+- kind: not-in-docs
+- rule: If electron-builder fails with "Node module collector spawn … failed: spawn powershell.exe ENOENT", add %SystemRoot%\System32\WindowsPowerShell\v1.0 to PATH for its process.
+- applies_to: electron-builder@>=26.18 <27 (app-builder-lib 26.18.0), other: Windows where Windows PowerShell's folder is not on PATH
+- packages: electron-builder@26.18.0, app-builder-lib@26.18.0, pnpm@12.8.1
+- assumed: electron-builder spawns `pnpm list` directly; the shell it is started from does not matter.
+- happened: `⨯ Node module collector spawn (C:\Users\…\npm\pnpm.CMD ["list","--prod","--json","--depth","Infinity","--silent","--loglevel=error"]) failed: spawn powershell.exe ENOENT`, both from Git Bash and from PowerShell 7 (`pwsh`), whose PATH lacked `C:\Windows\System32\WindowsPowerShell\v1.0` on this laptop.
+- why: `app-builder-lib/out/node-module-collector/nodeModulesCollector.js` wraps the call on Windows as `["powershell.exe", buildPowerShellEncodedArgs(command, args)]` and spawns it by name, so it needs Windows PowerShell on PATH. PowerShell 7 does not provide `powershell.exe`.
+- fix: run electron-builder from a small Node wrapper (`apps/desktop/scripts/package.mjs`) that appends the standard Windows PowerShell folder to PATH when it exists and is missing.
+- check: same config, same tree: without the wrapper the build fails after 22 s with the error above; with it, `pnpm package` finishes in 4 min 36 s with `Cairn-Setup-0.1.0-x64.exe` and `Cairn-Portable-0.1.0-x64.exe`.
+- evidence: package logs of 2026-11-12 10:44 and 10:49 IST in the P1 session.
+- snippet:
+  ```js
+  const psDir = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0");
+  if (existsSync(join(psDir, "powershell.exe")) && !parts.some((p) => p.toLowerCase() === psDir.toLowerCase())) {
+    env[key] = [...parts, psDir].join(delimiter);
+  }
+  spawnSync(process.execPath, [electronBuilderCli, "--config", "electron-builder.config.cjs", "--win", "nsis", "portable"], { env, stdio: "inherit" });
+  ```
+
+## P1.3 — Under a pnpm bin shim, NODE_PATH reaches every hoisted package: "electron is not resolvable from the CLI" failed falsely
+- kind: tools
+- rule: If a test proves a package is NOT resolvable from some folder, run the check in a child with NODE_PATH and NODE_OPTIONS removed: pnpm's .bin shims export NODE_PATH with node_modules/.pnpm/node_modules.
+- applies_to: pnpm@>=12 <13, @playwright/test@>=1.65 (any runner started through a pnpm bin shim)
+- packages: pnpm@12.8.1, @playwright/test@1.65.0, electron@45.3.1
+- assumed: `createRequire(<apps/cli>/package.json).resolve("electron")` in a child `node -e` fails, as it does from a plain shell, because nothing under `apps/cli` depends on electron.
+- happened: from a plain shell it threw `MODULE_NOT_FOUND`; from a Playwright test (started as `pnpm test:e2e` → `node_modules/.bin/playwright`) the same child resolved `C:\Ramin\Cairn\Cairn\node_modules\.pnpm\electron@45.3.1_supports-color@7.2.0\node_modules\electron\index.js`. Removing only NODE_OPTIONS did not change it.
+- why: the shim (`node_modules/.bin/playwright`, lines 78–88) exports `NODE_PATH` = the package's own folders plus pnpm's hidden hoisting folder, and child processes inherit it. Within the test process Playwright's own module hooks also resolve it.
+- fix: `cleanEnv()` in `tests/e2e/cli.spec.ts` deletes `NODE_PATH` and `NODE_OPTIONS` for every child that stands in for a user's `cairn`.
+- check: the same test with NODE_PATH kept → `Received: "found C:\…\electron\index.js"`; with it removed → passes, and the CLI ping test (a resolve hook that refuses `electron`) passes too.
+- evidence: `pnpm test:e2e` runs of 2026-11-12 11:0x IST; final run 15 passed.
+- snippet:
+  ```ts
+  function cleanEnv(): NodeJS.ProcessEnv {
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (["NODE_OPTIONS", "NODE_PATH"].includes(k.toUpperCase())) delete env[k];
+    return env;
+  }
+  execFileSync(process.execPath, ["-e", probe], { encoding: "utf8", env: cleanEnv() });
+  ```
+
+## P1.4 — Electron 45's `node:sqlite` loads with no ExperimentalWarning in a utility process; Node 22.23 still warns
+- kind: newer
+- rule: If you choose a SQLite driver for an Electron 45 app with a Node CLI, test node:sqlite in the packaged utility process: Electron 45 (Node 24.22.2) emits no warning; Node 22.23.1 does.
+- applies_to: electron@>=45 <46, other: Node 22.x vs Node 24.x
+- packages: electron@45.3.1 (Node 24.22.2, SQLite 3.53.4), Node 22.23.1
+- assumed: `node:sqlite` would print `ExperimentalWarning: SQLite is an experimental feature` in Electron too, as it does on Node 22.23.1 (P0).
+- happened: in the installed app's utility process, `process.getBuiltinModule("node:sqlite")`, WAL (`journal_mode` answered `wal`), `synchronous = FULL`, a 100-row transaction and a count all worked, with a `process.on("warning")` listener attached before the load: `{"ok":true,"sqliteVersion":"3.53.4","journalMode":"wal","rows":100,"warnings":[],"nodeVersion":"24.22.2"}`. No flag needed.
+- why: not checked against Node's changelog; the measurement is what P3 decides on.
+- fix: none needed; STACK §SQLite records the result and the recommendation (node:sqlite, with the CLI's Node floor at 24).
+- check: e2e test "node:sqlite works inside the packaged app's utility process" passes; the result is in `test-results/p1-metrics.json` → `sqliteProbe`.
+- evidence: `pnpm test:e2e` of 2026-11-12, 15 passed.
+- snippet:
+  ```ts
+  process.on("warning", (w) => warnings.push(`${w.name}: ${w.message}`));
+  const sqlite = process.getBuiltinModule("node:sqlite");
+  const db = new sqlite.DatabaseSync(file);
+  db.prepare("PRAGMA journal_mode = WAL").get(); // { journal_mode: "wal" }
+  ```

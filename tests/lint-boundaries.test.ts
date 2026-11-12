@@ -16,7 +16,7 @@ async function restrictedImports(filePath: string, code: string): Promise<string
   return result.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => m.message);
 }
 
-const PACKAGE_DIRS = ["protocol", "db", "providers", "tools", "core"];
+const PACKAGE_DIRS = ["protocol", "logging", "db", "providers", "tools", "core"];
 
 describe("rule 1: nothing under packages/ imports Electron", () => {
   for (const dir of PACKAGE_DIRS) {
@@ -86,6 +86,10 @@ describe("the rest of the §3.1 table", () => {
     ["apps/cli/src/index.ts", `import { x } from "@cairn/db";`],
     ["apps/desktop/src/main/index.ts", `import { x } from "@cairn/core";`],
     ["services/gateway/src/index.ts", `import { x } from "@cairn/core";`],
+    // P1: logging is Node-side and imports no workspace package; the renderer may not import it.
+    ["packages/logging/src/index.ts", `import { x } from "@cairn/protocol";`],
+    ["apps/desktop/src/renderer/src/App.tsx", `import { createLogger } from "@cairn/logging";`],
+    ["apps/cli/src/cli.ts", `import { x } from "@cairn/protocol";`],
   ])("%s refuses %s", async (file, code) => {
     const messages = await restrictedImports(file, code);
     expect(messages).toHaveLength(1);
@@ -97,6 +101,8 @@ describe("the rest of the §3.1 table", () => {
     ["packages/core/src/index.ts", `import { x } from "@cairn/tools";`],
     ["apps/cli/src/index.ts", `import { x } from "@cairn/core";`],
     ["services/gateway/src/index.ts", `import { x } from "@cairn/protocol";`],
+    ["packages/core/src/index.ts", `import { createLogger } from "@cairn/logging";`],
+    ["apps/desktop/src/main/index.ts", `import { createLogger } from "@cairn/logging";`],
   ])("%s allows %s", async (file, code) => {
     expect(await restrictedImports(file, code)).toEqual([]);
   });

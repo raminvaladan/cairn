@@ -22,23 +22,23 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P1 — Shell
 
-- [ ] Electron app: sandboxed, context-isolated renderer, no Node integration
-- [ ] Strict content security policy
-- [ ] Navigation and new windows locked
-- [ ] Typed preload bridge (`window.cairn`), no raw `ipcRenderer`
-- [ ] Core started as a utility process by main
-- [ ] Same core entry run by `apps/cli` under plain Node
-- [ ] Versioned Zod protocol in `packages/protocol`; round-trip ping across renderer, main, core
-- [ ] Invalid IPC message rejected and logged, never coerced
-- [ ] Stream batching across to the renderer (§3.3)
-- [ ] Structured local logging with secret redaction
-- [ ] Core crash and restart without closing the window
-- [ ] Packaging: installer and portable build from one script; signing switched on by one config value
-- [ ] `node:sqlite` probe in the packaged app's utility process (STACK §SQLite)
-- [ ] Lint: protocol stays runtime-neutral once it has files (already enforced; confirm with real files)
-- [ ] Proof: packaged app installs without admin rights, launches, pings core, survives core kill
-- [ ] Proof: renderer attempt to reach Node or navigate away fails in a test
-- [ ] Proof: installer size and idle memory of the bare shell measured; baseline of §7.4 written down
+- [x] Electron app: sandboxed, context-isolated renderer, no Node integration
+- [x] Strict content security policy
+- [x] Navigation and new windows locked
+- [x] Typed preload bridge (`window.cairn`), no raw `ipcRenderer`
+- [x] Core started as a utility process by main
+- [x] Same core entry run by `apps/cli` under plain Node
+- [x] Versioned Zod protocol in `packages/protocol`; round-trip ping across renderer, main, core
+- [x] Invalid IPC message rejected and logged, never coerced
+- [ ] Stream batching across to the renderer (§3.3): no stream exists in P1; moved to the phase that adds the first stream (P5/P7)
+- [x] Structured local logging with secret redaction
+- [x] Core crash and restart without closing the window
+- [x] Packaging: installer and portable build from one script; signing switched on by one config value
+- [x] `node:sqlite` probe in the packaged app's utility process (STACK §SQLite)
+- [x] Lint: protocol stays runtime-neutral once it has files (confirmed: `packages/protocol/src/index.ts` lints clean; Node imports there are refused)
+- [x] Proof: packaged app installs without admin rights, launches, pings core, survives core kill
+- [x] Proof: renderer attempt to reach Node or navigate away fails in a test
+- [x] Proof: installer size and idle memory of the bare shell measured; baseline of §7.4 written down
 
 ## P2 — Design system
 
