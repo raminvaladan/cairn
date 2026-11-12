@@ -81,7 +81,7 @@ A phase that meets one of these builds the mechanism, leaves the value configura
 for Ramin" in `docs/PROGRESS.md`.
 
 1. The name of the public licence (the orchestrator proposed Apache-2.0; not yet confirmed) and the day the
-   repository becomes public. Until he says so the repository is private and has no remote.
+   repository becomes public. Until he says so the repository (`raminvaladan/cairn`, Cairn's own) stays private.
 2. Buying a code-signing certificate, when a legal entity that can hold one exists.
 3. Size and period of the knowledge quota; the margin on model cost; plan names and prices.
 4. Which providers and models are Cairn's defaults.
@@ -516,7 +516,7 @@ solved, design experience included. This feeds the library that is the point of 
 Handover). Commit as `feat(p<id>): <summary>` ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 Final message in plain Persian with the commit hash, checks with counts, and the paths of the best screenshots. Then stop.
 
-**Never:** push or create a remote unless told, deploy anything, touch the UpFork repository from a Cairn phase, put a
+**Never:** change the repository's visibility, force-push, deploy anything, touch the UpFork repository from a Cairn phase, put a
 real key or token in a file, a fixture or a log, or use ports 5470 and 4700.
 
 ---

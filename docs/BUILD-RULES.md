@@ -6,9 +6,15 @@ says which phase does what.
 
 ## Where
 
-- Project and repository: `C:\Ramin\Cairn\Cairn`. Its own git repository, branch `main`. **No remote exists.** Never
-  create one, never push: that is Ramin's word to give (brief §2.8). "Done" for a phase means committed locally with
-  a clean tree.
+- Project and repository: `C:\Ramin\Cairn\Cairn`. Its own git repository, branch `main`, remote `origin` =
+  **private** `raminvaladan/cairn` (made 2026-11-12 on Ramin's word). Cairn has a repository of its own: it is never
+  placed in `upfork-products`, `free-components` or any other repository. A phase pushes its own commits to
+  `origin/main` and nothing else: never change the repository's visibility or settings, never force-push, never
+  create another remote, a release, a tag or a pull request. Making it public is Ramin's word to give (brief §2.1).
+- **Commit identity is fixed in this repository's own config:** author `UpFork`, the GitHub no-reply address. The
+  code will be public, so no personal e-mail address may enter its history. Before your first commit run
+  `git config user.email` and stop if it does not end in `@users.noreply.github.com`. Never pass `-c user.email`,
+  `--author`, or change the config.
 - `C:\Ramin\irinlayer\irinlayer` is UpFork itself. It holds other sessions' uncommitted work. A Cairn phase reads
   from it (design tokens, `docs/mcp.md`) and **never writes to it**. Only the U1 and U2 phases work there, by their
   own brief.
@@ -111,7 +117,10 @@ whole run.
    why, known gaps, open questions for Ramin, lessons used, **Handover** for the next phase, lessons recorded, and
    the start and end time of each stage.
 4. Commit as `feat(p<id>): <summary>`, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (or your
-   model's own name). Confirm `git status --short` is clean. No push.
+   model's own name). `git pull --rebase`, `git push`, then confirm `git status --short` is clean and
+   `git rev-parse HEAD` equals `git rev-parse origin/main`. Pushes from this network stall or get reset: retry up to
+   3 times and report what actually happened. A phase is not done until `origin/main` has it; say so plainly if it
+   doesn't.
 5. **Final message in plain Persian** (code names in English): commit hash, checks with counts, departures, open
    questions, lessons recorded, the paths of the best screenshots if any. Ramin reads these sessions to learn. Then stop.
 
