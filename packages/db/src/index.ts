@@ -4,7 +4,7 @@
  * network. Driver: the runtime's built-in `node:sqlite` (D-P3-01).
  */
 export { CairnDatabase, openDatabase, type OpenOptions, type Row } from "./sqlite.js";
-export { migrate, latestVersion, MIGRATIONS, type Migration, type MigrateResult } from "./migrate.js";
+export { migrate, latestVersion, MIGRATIONS, DatabaseTooNewError, type Migration, type MigrateResult } from "./migrate.js";
 export { EventStore, type ReadRange, type IntegrityReport, rowToEvent } from "./event-store.js";
 export {
   createRepositories,
@@ -26,11 +26,12 @@ export {
 export { SettingsService } from "./settings.js";
 export {
   SecretStore,
+  createAesGcmEncryptor,
   createKeyfileEncryptor,
   type Encryptor,
   type KeyIo,
 } from "./secrets.js";
-export { BackupStore, type PutResult } from "./backups.js";
+export { BackupStore, CorruptBackupError, type PutResult, type BackupFs } from "./backups.js";
 export {
   exportSessionEventsJsonl,
   importSessionEventsJsonl,

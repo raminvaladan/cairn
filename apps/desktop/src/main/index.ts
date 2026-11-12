@@ -6,11 +6,12 @@
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, screen, session, utilityProcess, type WebContents } from "electron";
+import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
 import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { WINDOW_BACKGROUND, applyTheme, titleBarOverlay } from "./theme.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -54,6 +55,19 @@ const galleryRequested = process.argv.includes("--cairn-gallery");
 // only; it goes away when real sessions arrive (P3/P7).
 const mockEvents = Number(process.argv.find((a) => a.startsWith("--cairn-mock-events="))?.slice("--cairn-mock-events=".length));
 const PAGE_QUERY = Number.isInteger(mockEvents) && mockEvents > 0 ? `?events=${mockEvents}` : "";
+// Secure-storage round-trip for the P3 e2e: store `name:value`, or read `name` back and compare to `name:expected`.
+// The value and the retrieved secret are never logged; only whether it was found and matched.
+const secretSet = parseNameValue(flagValue("--cairn-secret-set="));
+const secretGet = parseNameValue(flagValue("--cairn-secret-get="));
+
+function flagValue(prefix: string): string | undefined {
+  return process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length);
+}
+function parseNameValue(arg: string | undefined): { name: string; value: string } | undefined {
+  if (!arg) return undefined;
+  const colon = arg.indexOf(":");
+  return colon < 0 ? { name: arg, value: "" } : { name: arg.slice(0, colon), value: arg.slice(colon + 1) };
+}
 
 const log = createLogger({ dir: join(app.getPath("userData"), "logs"), name: "main", src: "main" });
 
@@ -136,6 +150,34 @@ async function onReady(): Promise<void> {
   });
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
+  if (secretSet || secretGet) void runSecretRoundTrip(supervisor);
+}
+
+/**
+ * The P3 secure-storage proof path: main loads the `safeStorage`-protected master key and asks the core to store or
+ * read a secret with it. Logs only whether it worked and matched — never the value (brief §3.5, §5.8).
+ */
+async function runSecretRoundTrip(core: CoreSupervisor): Promise<void> {
+  for (let i = 0; i < 100 && core.getStatus().state !== "ready"; i++) await new Promise((r) => setTimeout(r, 100));
+  const dir = app.getPath("userData");
+  const keyPath = join(dir, "secure", "master.key.enc");
+  try {
+    const keyHex = loadOrCreateMasterKey({ safeStorage, keyPath }).toString("hex");
+    if (secretSet) {
+      await core.setSecret(dir, keyHex, secretSet.name, secretSet.value);
+      log.info("secret set done", { name: secretSet.name });
+    }
+    if (secretGet) {
+      const result = await core.getSecret(dir, keyHex, secretGet.name);
+      log.info("secret get done", { name: secretGet.name, found: result.found, matches: result.value === secretGet.value });
+    }
+  } catch (error) {
+    if (error instanceof SecureStorageUnavailableError) {
+      log.warn("secure storage unavailable; refused to store a secret", { message: error.message });
+    } else {
+      log.error("secret round-trip failed", { error });
+    }
+  }
 }
 
 function hardenSession(): void {

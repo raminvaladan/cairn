@@ -3,6 +3,7 @@
  * phase needs (a theme choice, a window size, a detected-checks confirmation); no secret goes here — those go to the
  * secure-storage service.
  */
+import { assertNoSecret } from "./guard.js";
 import type { CairnDatabase, Row } from "./sqlite.js";
 
 export class SettingsService {
@@ -26,14 +27,17 @@ export class SettingsService {
     return value === undefined ? fallback : value;
   }
 
-  /** Set `key` to `value` (serialised as JSON), replacing any existing value. */
+  /** Set `key` to `value` (serialised as JSON), replacing any existing value. Secrets belong in the secure store. */
   set(key: string, value: unknown): void {
+    const serialised = JSON.stringify(value);
+    // A setting is never the place for a key (brief §5.8); refuse a secret-shaped value, as the domain tables do.
+    assertNoSecret("settings", serialised);
     const now = this.#now();
     this.#db.run(
       `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       key,
-      JSON.stringify(value),
+      serialised,
       now,
     );
   }

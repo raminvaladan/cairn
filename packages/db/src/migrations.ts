@@ -221,5 +221,26 @@ const lookupIndexes: Migration = {
   },
 };
 
+/**
+ * Migration 3: make `events` append-only in the database itself (brief §3.4). Triggers raise on any UPDATE or DELETE,
+ * so nothing — not a bug, not a direct SQL edit — can rewrite or remove a recorded event. Because the `sessions`→
+ * `events` foreign key is `ON DELETE CASCADE`, deleting a session that has events is refused too: a session is ended
+ * and archived (its `result`), never hard-deleted (D-P3-12).
+ */
+const appendOnlyEvents: Migration = {
+  version: 3,
+  name: "append-only events",
+  up(db) {
+    db.exec(`
+      CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN
+        SELECT RAISE(ABORT, 'events is append-only: UPDATE is refused');
+      END;
+      CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN
+        SELECT RAISE(ABORT, 'events is append-only: DELETE is refused');
+      END;
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents];

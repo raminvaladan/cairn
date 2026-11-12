@@ -3,8 +3,10 @@
  * same content is stored once and a write's "before" state can always be restored byte for byte (the rewind of
  * §5.6, built in P6). The project's working files themselves are never stored in the database — only these hashes.
  *
- * Layout: `<root>/<first two hex>/<full sha256>`. Writes are atomic (temp file then rename), so a crash never
- * leaves a half-written, wrongly-named blob.
+ * Layout: `<root>/<first two hex>/<full sha256>`. Writes are atomic (temp file then rename), so a writer that stops
+ * mid-write leaves at most a `.tmp` file and never a final-named, half-written blob. Reads verify the hash, so a
+ * damaged blob is caught, not silently returned. The filesystem is a seam so the atomicity can be tested by
+ * construction.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -20,8 +22,51 @@ export interface PutResult {
   existed: boolean;
 }
 
+/** The filesystem operations the store makes, injectable so atomicity can be proven deterministically. */
+export interface BackupFs {
+  exists(path: string): boolean;
+  mkdirRecursive(dir: string): void;
+  writeFile(path: string, bytes: Uint8Array): void;
+  rename(from: string, to: string): void;
+  readFile(path: string): Uint8Array;
+  size(path: string): number | undefined;
+  remove(path: string): void;
+}
+
+const nodeFs: BackupFs = {
+  exists: (p) => existsSync(p),
+  mkdirRecursive: (d) => void mkdirSync(d, { recursive: true }),
+  writeFile: (p, b) => writeFileSync(p, b),
+  rename: (f, t) => renameSync(f, t),
+  readFile: (p) => readFileSync(p),
+  size: (p) => {
+    try {
+      return statSync(p).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  },
+  remove: (p) => rmSync(p, { force: true }),
+};
+
+/** Thrown when a stored blob's bytes do not hash to the name it is stored under (a damaged file). */
+export class CorruptBackupError extends Error {
+  constructor(readonly hash: string) {
+    super(`Backup ${hash} is damaged: its bytes do not match its content address.`);
+    this.name = "CorruptBackupError";
+  }
+}
+
 export class BackupStore {
-  constructor(readonly root: string) {}
+  readonly #fs: BackupFs;
+
+  constructor(
+    readonly root: string,
+    fs: BackupFs = nodeFs,
+  ) {
+    this.#fs = fs;
+  }
 
   /** The absolute path a given hash lives at. */
   pathFor(hash: string): string {
@@ -29,40 +74,38 @@ export class BackupStore {
   }
 
   has(hash: string): boolean {
-    return existsSync(this.pathFor(hash));
+    return this.#fs.exists(this.pathFor(hash));
   }
 
   /** Store `bytes`, returning its hash. A repeat of the same content is a no-op (`existed: true`). */
   put(bytes: Uint8Array): PutResult {
     const hash = sha256Hex(bytes);
     const dest = this.pathFor(hash);
-    if (existsSync(dest)) return { hash, bytes: bytes.length, existed: true };
-    mkdirSync(join(this.root, hash.slice(0, 2)), { recursive: true });
+    if (this.#fs.exists(dest)) return { hash, bytes: bytes.length, existed: true };
+    this.#fs.mkdirRecursive(join(this.root, hash.slice(0, 2)));
     const temp = `${dest}.${randomBytes(6).toString("hex")}.tmp`;
-    writeFileSync(temp, bytes);
+    this.#fs.writeFile(temp, bytes);
     try {
-      renameSync(temp, dest);
+      this.#fs.rename(temp, dest);
     } catch (error) {
-      // A racing writer may have created `dest` first; its content is identical, so drop our temp and accept theirs.
-      rmSync(temp, { force: true });
-      if (!existsSync(dest)) throw error;
+      // A racing writer may have created `dest` first; its content is identical (same hash), so drop our temp and
+      // accept theirs. If `dest` still is not there, the rename genuinely failed: clean up and rethrow.
+      this.#fs.remove(temp);
+      if (!this.#fs.exists(dest)) throw error;
       return { hash, bytes: bytes.length, existed: true };
     }
     return { hash, bytes: bytes.length, existed: false };
   }
 
-  /** Retrieve content by hash, or throw if it is not stored. */
+  /** Retrieve content by hash, verifying it still hashes to that address. Throws {@link CorruptBackupError} if not. */
   get(hash: string): Uint8Array {
-    return readFileSync(this.pathFor(hash));
+    const bytes = this.#fs.readFile(this.pathFor(hash));
+    if (sha256Hex(bytes) !== hash) throw new CorruptBackupError(hash);
+    return bytes;
   }
 
   /** The stored size of a hash, or `undefined` if absent. */
   size(hash: string): number | undefined {
-    try {
-      return statSync(this.pathFor(hash)).size;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
+    return this.#fs.size(this.pathFor(hash));
   }
 }

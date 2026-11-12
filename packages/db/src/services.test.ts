@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BackupStore } from "./backups.js";
+import { BackupStore, CorruptBackupError, type BackupFs } from "./backups.js";
+import { EventStore } from "./event-store.js";
 import { SecretInColumnError } from "./guard.js";
 import { migrate } from "./migrate.js";
 import { createRepositories } from "./repositories.js";
@@ -99,6 +100,60 @@ describe("repositories", () => {
   });
 });
 
+describe("structural no-secret guard (brief §5.8)", () => {
+  // An obvious fake that also matches a credential shape.
+  const KEY = "sk-ant-api03-" + "Z".repeat(48);
+
+  it("refuses a key written through the public API of every domain table, and the guarded set covers them all", () => {
+    const db = open();
+    const repos = createRepositories(db);
+    const settings = new SettingsService(db);
+
+    // One write per domain table that tries to put a key into a text column through the public API.
+    const writes: Record<string, () => void> = {
+      environments: () => repos.environments.create({ name: KEY }),
+      environment_folders: () => repos.environments.addFolder({ environmentId: "e", path: KEY }),
+      sessions: () => repos.sessions.create({ title: KEY, mode: "manual", modelId: "m" }),
+      tool_calls: () => repos.toolCalls.create({ sessionId: "s", callId: "c", tool: KEY }),
+      backups: () => repos.backups.record({ path: KEY, hash: "a".repeat(64), bytes: 1, existed: false }),
+      checks: () => repos.checks.start({ sessionId: "s", kind: "test", command: KEY }),
+      proofs: () => repos.proofs.create({ sessionId: "s", card: { note: KEY } }),
+      task_lists: () => repos.taskLists.append({ sessionId: "s", items: [{ id: "1", text: KEY, state: "pending" }] }),
+      provider_accounts: () => repos.providers.createAccount({ provider: "openai", label: KEY }),
+      models: () => repos.providers.addModel({ providerAccountId: "p", modelKey: "k", displayName: "d", passport: { note: KEY } }),
+      usage: () => repos.usage.record({ sessionId: "s", requestId: KEY, modelId: "m", tokensIn: 0, tokensOut: 0, tokensCached: 0, cost: 0, currency: "USD", estimated: false }),
+      lessons_applied: () => repos.lessons.record({ sessionId: "s", lessonNumber: KEY, trigger: "preflight" }),
+      ratings: () => repos.ratings.create({ targetType: "session", targetId: KEY, rating: 1 }),
+      permission_rules: () => repos.permissionRules.create({ environmentId: "e", tool: "run", pattern: KEY, decision: "allow" }),
+      settings: () => settings.set("some-key", KEY),
+    };
+
+    for (const [table, write] of Object.entries(writes)) {
+      expect(write, `${table} must refuse a key`).toThrow(SecretInColumnError);
+    }
+
+    // The guarded set must be exactly every table except the two documented exceptions (events, secrets) and the
+    // migration bookkeeping table. If a later migration adds a table, this fails until its guard test is added.
+    const tables = db
+      .all<Row>("SELECT name FROM sqlite_master WHERE type='table'")
+      .map((r) => String(r["name"]))
+      .filter((n) => !n.startsWith("sqlite_"));
+    const exceptions = new Set(["events", "secrets", "_migrations"]);
+    const domain = new Set(tables.filter((t) => !exceptions.has(t)));
+    expect(new Set(Object.keys(writes))).toEqual(domain);
+  });
+
+  it("does not scrub the events log: a key in a message is kept as the session record (redaction is upstream)", () => {
+    // The events table is the one exception: it is the raw session record. Redacting a key in a tool input or output
+    // is the tools layer's job (P6, brief §5.8); the log itself is local and un-scrubbed by design.
+    const db = open();
+    const events = new EventStore(db);
+    const s = createRepositories(db).sessions.create({ title: "s", mode: "manual", modelId: "m" }).id;
+    expect(() => events.append(s, { type: "message.user", payload: { text: `my key is ${KEY}`, attachments: [], lang: "en" } })).not.toThrow();
+    expect(events.verifyIntegrity(s).ok).toBe(true);
+  });
+});
+
 describe("settings service", () => {
   it("stores and reads JSON values", () => {
     const settings = new SettingsService(open());
@@ -173,5 +228,61 @@ describe("content-addressed backup store", () => {
 
     expect(Buffer.from(backups.get(first.hash)).toString()).toBe("hello world");
     expect(backups.put(Buffer.from("different")).hash).not.toBe(first.hash);
+  });
+
+  it("read verifies the hash and refuses a damaged file", () => {
+    const backups = new BackupStore(join(dir, "backups"));
+    const { hash } = backups.put(Buffer.from("original content"));
+    // Damage the stored blob on disk.
+    writeFileSync(backups.pathFor(hash), Buffer.from("tampered content!"));
+    expect(() => backups.get(hash)).toThrow(CorruptBackupError);
+  });
+
+  it("accepts a racing writer that created the file first — one correct file (same content)", async () => {
+    // Simulate another process winning the race: our rename fails, but by then the destination exists with the same
+    // content (same hash). The store must accept it (existed: true), not error or write a second copy.
+    const { sha256Hex } = await import("./checksum.js");
+    const bytes = Buffer.from("raced content");
+    const hash = sha256Hex(bytes);
+    const dest = join("/root", hash.slice(0, 2), hash);
+    let destLanded = false;
+    const raceFs: BackupFs = {
+      exists: (p) => (p === dest ? destLanded : false),
+      mkdirRecursive: () => {},
+      writeFile: () => {},
+      rename: () => {
+        destLanded = true; // as if a concurrent writer committed the identical content first
+        throw new Error("EEXIST: another writer won the race");
+      },
+      readFile: () => {
+        throw new Error("not reached");
+      },
+      size: () => undefined,
+      remove: () => {},
+    };
+    expect(new BackupStore("/root", raceFs).put(bytes)).toMatchObject({ hash, existed: true });
+  });
+
+  it("a writer ended mid-write leaves no file under a final name (temp + rename is atomic)", () => {
+    // A fake filesystem that records every write and makes the rename fail, as if the process died at that point.
+    const written = new Set<string>();
+    const crashFs: BackupFs = {
+      exists: (p) => written.has(p),
+      mkdirRecursive: () => {},
+      writeFile: (p) => void written.add(p),
+      rename: () => {
+        throw new Error("process died before rename");
+      },
+      readFile: () => {
+        throw new Error("not reached");
+      },
+      size: () => undefined,
+      remove: (p) => void written.delete(p),
+    };
+    const backups = new BackupStore("/root", crashFs);
+    expect(() => backups.put(Buffer.from("half a backup"))).toThrow(/rename/);
+    // Nothing was left under the final (content-addressed) name; a .tmp was written and then removed on the failure.
+    for (const path of written) expect(path.endsWith(".tmp")).toBe(true);
+    expect(written.size).toBe(0); // the temp was cleaned up
   });
 });

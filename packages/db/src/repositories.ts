@@ -1,14 +1,15 @@
 /**
  * Repositories (brief §3.5): typed create/read access to the domain tables. The event store ({@link ./event-store})
  * owns `events`; these own the rest. Rows are mapped to camelCase domain objects so callers never touch SQL column
- * names. `provider_accounts` and `models` have no column for a secret; writes to them pass through
- * {@link assertNoSecret} so a key cannot be slipped into a table by mistake (brief §5.8).
+ * names. Every write goes through one guarded path (`Ctx.write`, which calls {@link assertNoSecret} on each bound
+ * parameter), so no repository can slip a key into a domain column (brief §5.8); the only writers that bypass it are
+ * the `events` log (redacted upstream) and the `secrets` table (ciphertext), which never use these repositories.
  *
  * Each repository offers the create and read methods the later phases need first; more queries are added by the
  * phase that needs them, not speculatively here.
  */
 import { assertNoSecret } from "./guard.js";
-import type { CairnDatabase, Row } from "./sqlite.js";
+import type { CairnDatabase, Row, SQLInputValue } from "./sqlite.js";
 import { ulid as defaultUlid } from "./ulid.js";
 
 const bit = (b: boolean): number => (b ? 1 : 0);
@@ -22,6 +23,13 @@ interface Ctx {
   db: CairnDatabase;
   ulid: () => string;
   now: () => string;
+  /**
+   * The one write path every repository uses (brief §5.8). It scans each bound parameter and refuses a secret-shaped
+   * value before the row reaches the table, so no repository can write a key to a domain column by going around the
+   * guard. The two exceptions — the `events` log (the session record, redacted upstream) and the `secrets` table
+   * (ciphertext) — write through `db` directly and never through this function.
+   */
+  write: (sql: string, ...params: SQLInputValue[]) => number;
 }
 
 // ─── Environments and folders ──────────────────────────────────────────────────────────────────────────────────
@@ -49,7 +57,7 @@ class EnvironmentsRepo {
     const id = this.c.ulid();
     const now = this.c.now();
     const runsIn = input.runsIn ?? "local";
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO environments (id, name, runs_in, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
       id,
       input.name,
@@ -73,7 +81,7 @@ class EnvironmentsRepo {
     const id = this.c.ulid();
     const now = this.c.now();
     const worktree = input.worktree ?? false;
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO environment_folders (id, environment_id, path, worktree, created_at) VALUES (?, ?, ?, ?, ?)",
       id,
       input.environmentId,
@@ -147,7 +155,7 @@ class SessionsRepo {
       createdAt: now,
       updatedAt: now,
     };
-    this.c.db.run(
+    this.c.write(
       `INSERT INTO sessions (id, environment_id, parent_session_id, title, brief, result, mode, model_id, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
@@ -200,7 +208,7 @@ class SessionsRepo {
     sets.push("updated_at = ?");
     params.push(this.c.now());
     params.push(id);
-    this.c.db.run(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`, ...params);
+    this.c.write(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`, ...params);
   }
 }
 
@@ -248,8 +256,8 @@ class ProvidersRepo {
     baseUrl?: string | null;
     secretRef?: string | null;
   }): ProviderAccount {
-    // No column here is for a secret; refuse a value shaped like one, and `secretRef` is a name, not a key.
-    assertNoSecret("provider_accounts", { ...input, secretRef: undefined });
+    // No column here is for a secret, and `secretRef` is a name, not a key; the shared write guard (Ctx.write)
+    // refuses a secret-shaped value in any parameter.
     const id = this.c.ulid();
     const now = this.c.now();
     const row: ProviderAccount = {
@@ -261,7 +269,7 @@ class ProvidersRepo {
       createdAt: now,
       updatedAt: now,
     };
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO provider_accounts (id, provider, label, base_url, secret_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       row.id,
       row.provider,
@@ -289,10 +297,10 @@ class ProvidersRepo {
     displayName: string;
     passport: unknown;
   }): Model {
-    assertNoSecret("models", input.passport);
+    // The passport is public metadata (brief §4.2); the shared write guard refuses a secret-shaped value in it.
     const id = this.c.ulid();
     const now = this.c.now();
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO models (id, provider_account_id, model_key, display_name, passport, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
       input.providerAccountId,
@@ -354,7 +362,7 @@ class UsageRepo {
   record(input: Omit<UsageRecord, "id" | "createdAt">): UsageRecord {
     const id = this.c.ulid();
     const createdAt = this.c.now();
-    this.c.db.run(
+    this.c.write(
       `INSERT INTO usage (id, session_id, request_id, model_id, tokens_in, tokens_out, tokens_cached, cost, currency, estimated, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
@@ -420,7 +428,7 @@ class PermissionRulesRepo {
   create(input: { environmentId: string; tool: string; pattern: string; decision: "allow" | "deny" }): PermissionRule {
     const id = this.c.ulid();
     const createdAt = this.c.now();
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO permission_rules (id, environment_id, tool, pattern, decision, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       id,
       input.environmentId,
@@ -444,7 +452,7 @@ class PermissionRulesRepo {
       }));
   }
   delete(id: string): void {
-    this.c.db.run("DELETE FROM permission_rules WHERE id = ?", id);
+    this.c.write("DELETE FROM permission_rules WHERE id = ?", id);
   }
 }
 
@@ -464,7 +472,7 @@ class LessonsRepo {
     const id = this.c.ulid();
     const createdAt = this.c.now();
     const stepId = input.stepId ?? null;
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO lessons_applied (id, session_id, lesson_number, step_id, trigger, helped, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       id,
       input.sessionId,
@@ -477,7 +485,7 @@ class LessonsRepo {
     return { id, sessionId: input.sessionId, lessonNumber: input.lessonNumber, stepId, trigger: input.trigger, helped: null, createdAt };
   }
   rate(id: string, helped: boolean): void {
-    this.c.db.run("UPDATE lessons_applied SET helped = ? WHERE id = ?", bit(helped), id);
+    this.c.write("UPDATE lessons_applied SET helped = ? WHERE id = ?", bit(helped), id);
   }
   bySession(sessionId: string): LessonApplied[] {
     return this.c.db
@@ -518,7 +526,7 @@ class RatingsRepo {
       note: input.note ?? null,
       createdAt,
     };
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO ratings (id, session_id, target_type, target_id, rating, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       row.id,
       row.sessionId,
@@ -565,7 +573,7 @@ class ChecksRepo {
   start(input: { sessionId: string; kind: string; command: string }): Check {
     const id = this.c.ulid();
     const createdAt = this.c.now();
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO checks (id, session_id, kind, command, created_at) VALUES (?, ?, ?, ?, ?)",
       id,
       input.sessionId,
@@ -576,7 +584,7 @@ class ChecksRepo {
     return { id, sessionId: input.sessionId, kind: input.kind, command: input.command, ok: null, exitCode: null, passed: null, failed: null, skipped: null, durationMs: null, outputRef: null, createdAt };
   }
   finish(id: string, result: { ok: boolean; exitCode: number; passed?: number; failed?: number; skipped?: number; durationMs: number; outputRef?: string | null }): void {
-    this.c.db.run(
+    this.c.write(
       "UPDATE checks SET ok = ?, exit_code = ?, passed = ?, failed = ?, skipped = ?, duration_ms = ?, output_ref = ? WHERE id = ?",
       bit(result.ok),
       result.exitCode,
@@ -611,7 +619,7 @@ class ProofsRepo {
   create(input: { sessionId: string; card: unknown }): { id: string; createdAt: string } {
     const id = this.c.ulid();
     const createdAt = this.c.now();
-    this.c.db.run("INSERT INTO proofs (id, session_id, card, created_at) VALUES (?, ?, ?, ?)", id, input.sessionId, JSON.stringify(input.card), createdAt);
+    this.c.write("INSERT INTO proofs (id, session_id, card, created_at) VALUES (?, ?, ?, ?)", id, input.sessionId, JSON.stringify(input.card), createdAt);
     return { id, createdAt };
   }
   bySession(sessionId: string): { id: string; card: unknown; createdAt: string }[] {
@@ -637,7 +645,7 @@ class TaskListsRepo {
     const id = this.c.ulid();
     const createdAt = this.c.now();
     const inProgressId = input.inProgressId ?? null;
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO task_lists (id, session_id, items, in_progress_id, created_at) VALUES (?, ?, ?, ?, ?)",
       id,
       input.sessionId,
@@ -689,7 +697,7 @@ class BackupsRepo {
       existed: input.existed,
       createdAt,
     };
-    this.c.db.run(
+    this.c.write(
       "INSERT INTO backups (id, session_id, path, hash, bytes, existed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       row.id,
       row.sessionId,
@@ -749,7 +757,7 @@ class ToolCallsRepo {
       createdAt: now,
       updatedAt: now,
     };
-    this.c.db.run(
+    this.c.write(
       `INSERT INTO tool_calls (id, session_id, call_id, tool, status, model_id, requested_seq, result_seq, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
@@ -766,7 +774,7 @@ class ToolCallsRepo {
     return row;
   }
   setStatus(sessionId: string, callId: string, status: string, resultSeq?: number): void {
-    this.c.db.run(
+    this.c.write(
       "UPDATE tool_calls SET status = ?, result_seq = COALESCE(?, result_seq), updated_at = ? WHERE session_id = ? AND call_id = ?",
       status,
       resultSeq ?? null,
@@ -815,10 +823,15 @@ export function createRepositories(
   db: CairnDatabase,
   options: { ulid?: () => string; now?: () => string } = {},
 ): Repositories {
+  const now = options.now ?? (() => new Date().toISOString());
   const c: Ctx = {
     db,
     ulid: options.ulid ?? defaultUlid,
-    now: options.now ?? (() => new Date().toISOString()),
+    now,
+    write: (sql, ...params) => {
+      for (const p of params) assertNoSecret("a domain table", p);
+      return db.run(sql, ...params);
+    },
   };
   return {
     environments: new EnvironmentsRepo(c),

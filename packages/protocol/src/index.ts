@@ -35,7 +35,34 @@ export const CorePing = z.strictObject({ v, kind: z.literal("ping"), id, sentAt:
 /** Diagnostic: runs the `node:sqlite` probe of docs/STACK.md inside the core (P1). Not reachable from the renderer. */
 export const CoreProbeSqlite = z.strictObject({ v, kind: z.literal("diag.sqlite"), id, dir: z.string().min(1).max(1024) });
 
-export const MainToCore = z.discriminatedUnion("kind", [CorePing, CoreProbeSqlite]);
+/** A 64-character lower-case hex SHA-256 / 32-byte key. */
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * Secure-storage round-trip (P3, brief §3.5/§4.3). Main holds the master key (protected at rest by Electron
+ * `safeStorage`) and hands it to the core as `keyHex`; the core encrypts the value with it and stores only ciphertext
+ * in the `secrets` table (`@cairn/db`). Diagnostic and **not reachable from the renderer**; the renderer never sees a
+ * key. `keyHex` and `value` are secret-bearing — no handler logs them.
+ */
+export const CoreSecretSet = z.strictObject({
+  v,
+  kind: z.literal("diag.secret.set"),
+  id,
+  dir: z.string().min(1).max(1024),
+  keyHex: hex64,
+  name: z.string().min(1).max(256),
+  value: z.string().max(100_000),
+});
+export const CoreSecretGet = z.strictObject({
+  v,
+  kind: z.literal("diag.secret.get"),
+  id,
+  dir: z.string().min(1).max(1024),
+  keyHex: hex64,
+  name: z.string().min(1).max(256),
+});
+
+export const MainToCore = z.discriminatedUnion("kind", [CorePing, CoreProbeSqlite, CoreSecretSet, CoreSecretGet]);
 export type MainToCore = z.infer<typeof MainToCore>;
 
 // ─── core → main ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -66,6 +93,15 @@ export const CoreProbeSqliteResult = z.strictObject({
   replyTo: id,
   result: SqliteProbeResult,
 });
+/** Reply to a secure-storage round-trip. `value` (when present) is the decrypted secret; no handler logs it. */
+export const CoreSecretResult = z.strictObject({
+  v,
+  kind: z.literal("diag.secret.result"),
+  replyTo: id,
+  found: z.boolean(),
+  value: z.string().max(100_000).optional(),
+});
+
 /** The core could not handle a request it did parse (or could read the id of). */
 export const CoreError = z.strictObject({
   v,
@@ -75,7 +111,13 @@ export const CoreError = z.strictObject({
   message: z.string().max(500),
 });
 
-export const CoreToMain = z.discriminatedUnion("kind", [CoreHello, CorePong, CoreProbeSqliteResult, CoreError]);
+export const CoreToMain = z.discriminatedUnion("kind", [
+  CoreHello,
+  CorePong,
+  CoreProbeSqliteResult,
+  CoreSecretResult,
+  CoreError,
+]);
 export type CoreToMain = z.infer<typeof CoreToMain>;
 
 // ─── renderer ↔ main (through the preload bridge) ──────────────────────────────────────────────────────────────

@@ -2,10 +2,15 @@
  * The secure-storage service for secrets (brief §3.5, §4.3, §5.8). A provider key never travels to a table: the
  * `provider_accounts` row keeps a `secret_ref` (a name), and the key's bytes live here, encrypted.
  *
- * Encryption is a port. In the packaged app the main process injects an {@link Encryptor} backed by Electron's
- * `safeStorage` (OS keychain / Windows DPAPI); that wiring is a later phase, kept out of `packages/db` because core
- * and db never import Electron. For the CLI and for tests, {@link createKeyfileEncryptor} gives a real AES-256-GCM
- * encryptor whose key is a file the OS protects by permissions — weaker than a keychain, and said so plainly.
+ * Encryption is a port ({@link Encryptor}); the key material is supplied by whoever has a safe place to keep it.
+ * In the packaged app that is Electron's main process: it protects a 32-byte master key with `safeStorage` (OS
+ * keychain / Windows DPAPI) and hands the key to the core, which builds {@link createAesGcmEncryptor} over it (the
+ * wiring is `apps/desktop/src/main/secure-storage.ts` and the core's `diag.secret.*` handler). `packages/db` never
+ * imports Electron, so the seam is the raw key, not `safeStorage` itself.
+ *
+ * {@link createKeyfileEncryptor} is the **explicit** fallback for headless use (the CLI, tests). It is never chosen
+ * by the desktop app, and a caller must ask for it by name. Its key is a file the OS protects by permissions — on
+ * Windows the `0o600` mode is ignored, so its only protection there is the user profile's ACL (D-P3-11).
  *
  * The `secrets` table holds only ciphertext. The P3 proof plants a marker key, stores it here, and finds its
  * plaintext in no table.
@@ -23,24 +28,23 @@ export interface Encryptor {
   decrypt(ciphertext: Uint8Array): Uint8Array;
 }
 
-const KEYFILE_ALGO = "aes-256-gcm-keyfile-v1";
+const AES_GCM_ALGO = "aes-256-gcm-v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 /**
- * An AES-256-GCM encryptor whose 32-byte key is read from (or created at) `keyPath`, written with owner-only
- * permissions. The ciphertext layout is `iv(12) || authTag(16) || ciphertext`.
- *
- * This is the headless fallback. It protects a secret at rest against another user on the machine only as far as the
- * file's permissions do; it is not a hardware or keychain-backed secret. The app uses `safeStorage` instead.
+ * An AES-256-GCM encryptor over a 32-byte key. The ciphertext layout is `iv(12) || authTag(16) || ciphertext`; a
+ * wrong key, or any tampering, fails the GCM tag check on decrypt. The key's safety is the caller's: in the app it
+ * is a master key `safeStorage` protects; in {@link createKeyfileEncryptor} it is a key file.
  */
-export function createKeyfileEncryptor(keyPath: string, io = defaultKeyIo): Encryptor {
-  const key = loadOrCreateKey(keyPath, io);
+export function createAesGcmEncryptor(key: Uint8Array): Encryptor {
+  if (key.length !== 32) throw new Error(`secrets: key must be 32 bytes, got ${key.length}`);
+  const keyBuf = Buffer.from(key);
   return {
-    algo: KEYFILE_ALGO,
+    algo: AES_GCM_ALGO,
     encrypt(plaintext) {
       const iv = randomBytes(IV_BYTES);
-      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      const cipher = createCipheriv("aes-256-gcm", keyBuf, iv);
       const body = Buffer.concat([cipher.update(plaintext), cipher.final()]);
       const tag = cipher.getAuthTag();
       return Buffer.concat([iv, tag, body]);
@@ -51,7 +55,7 @@ export function createKeyfileEncryptor(keyPath: string, io = defaultKeyIo): Encr
       const iv = buf.subarray(0, IV_BYTES);
       const tag = buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
       const body = buf.subarray(IV_BYTES + TAG_BYTES);
-      const decipher = createDecipheriv("aes-256-gcm", key, iv);
+      const decipher = createDecipheriv("aes-256-gcm", keyBuf, iv);
       decipher.setAuthTag(tag);
       return Buffer.concat([decipher.update(body), decipher.final()]);
     },
@@ -83,6 +87,16 @@ const defaultKeyIo: KeyIo = {
     }
   },
 };
+
+/**
+ * The **explicit** headless fallback (D-P3-11): an AES-256-GCM encryptor whose key is read from (or created at)
+ * `keyPath`. A caller asks for it by name; the desktop app never does. On Windows the key file's `0o600` is ignored,
+ * so its protection there is only the user profile's ACL, not a keychain — stated plainly so it is not mistaken for
+ * `safeStorage`-grade protection.
+ */
+export function createKeyfileEncryptor(keyPath: string, io: KeyIo = defaultKeyIo): Encryptor {
+  return createAesGcmEncryptor(loadOrCreateKey(keyPath, io));
+}
 
 function loadOrCreateKey(keyPath: string, io: KeyIo): Buffer {
   const existing = io.read(keyPath);

@@ -2,8 +2,10 @@
  * The core's message handler, independent of how messages arrive (Electron utility-process port or Node IPC).
  * Every message from main is parsed here, where it enters the core; an invalid one is rejected and logged.
  */
+import { join } from "node:path";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, issueSummary, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
+import { SecretStore, createAesGcmEncryptor, openAndMigrate, type CairnDatabase } from "@cairn/db";
 import { probeSqlite } from "./sqlite-probe.js";
 import { CORE_VERSION } from "./version.js";
 
@@ -28,6 +30,23 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     runtime: opts.runtime,
     nodeVersion: process.versions.node,
   };
+
+  // Secure storage lives in the core because `@cairn/db` must not be imported by Electron's main (brief §3.1). Main
+  // protects a 32-byte master key with `safeStorage` and sends it as `keyHex`; the core builds an AES-256-GCM
+  // encryptor over it and keeps only ciphertext in the `secrets` table. One database and store per data directory.
+  const secretStores = new Map<string, { db: CairnDatabase; store: SecretStore }>();
+  function secretStore(dir: string, keyHex: string): SecretStore {
+    let entry = secretStores.get(dir);
+    if (!entry) {
+      const dbPath = join(dir, "cairn.db");
+      const opened = openAndMigrate(dbPath);
+      entry = { db: opened.db, store: new SecretStore(opened.db, createAesGcmEncryptor(Buffer.from(keyHex, "hex"))) };
+      secretStores.set(dir, entry);
+      const count = opened.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM secrets")?.["n"] ?? -1;
+      opts.log.info("secret store opened", { dbPath, secretRows: count });
+    }
+    return entry.store;
+  }
 
   function send(message: CoreToMain): void {
     // Outgoing messages are checked too: a bug here must show up in our tests, not as a coerced message in main.
@@ -67,6 +86,25 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           const result = await probeSqlite(msg.dir);
           opts.log.info("sqlite probe", result);
           send({ v: PROTOCOL_VERSION, kind: "diag.sqlite.result", replyTo: msg.id, result });
+          return;
+        }
+        case "diag.secret.set": {
+          // Never log the key or the value.
+          secretStore(msg.dir, msg.keyHex).set(msg.name, msg.value);
+          opts.log.info("secret stored");
+          send({ v: PROTOCOL_VERSION, kind: "diag.secret.result", replyTo: msg.id, found: true });
+          return;
+        }
+        case "diag.secret.get": {
+          const value = secretStore(msg.dir, msg.keyHex).get(msg.name);
+          opts.log.info("secret read", { found: value !== undefined });
+          send({
+            v: PROTOCOL_VERSION,
+            kind: "diag.secret.result",
+            replyTo: msg.id,
+            found: value !== undefined,
+            ...(value !== undefined ? { value } : {}),
+          });
           return;
         }
       }

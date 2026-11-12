@@ -19,7 +19,7 @@ const { join, dirname } = require("node:path");
  * download. Without this, every `pnpm package` asks GitHub for SHASUMS256.txt even when the Electron zip is cached:
  * @electron/get 3.1.0 (inside app-builder-lib 26.18.0) validates a cache hit against checksums it "load[s] fresh every
  * time" (cacheMode Bypass), with a 10-minute request timeout, so a stalled link held packaging for 10 minutes
- * (docs/LESSONS.md P2.1, D-P2-11). The installed copy was checksum-verified by Electron's own postinstall.
+ * (docs/LESSONS.md P2.3, D-P2-11). The installed copy was checksum-verified by Electron's own postinstall.
  */
 const ELECTRON_DIST = join(dirname(require.resolve("electron/package.json")), "dist");
 const ELECTRON_VERSION = require("electron/package.json").version;

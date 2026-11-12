@@ -289,3 +289,44 @@ anything is published.
 - snippet: |
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous  = NORMAL;  -- not FULL, for one-event-per-transaction appends
+
+## P3.2 — A discriminated union built as a mapped type does not narrow in a `switch`: `payload` reads as `never`
+- kind: tools
+- rule: If `switch (x.type)` reports a member's field as type `never`, the union was built as an indexed-access mapped type `{[T in K]: {type:T; ...}}[K]`; narrow through a key→schema map (`Schemas[x.type]`) or write the union members out by hand.
+- applies_to: typescript@>=6 <7 (other: mapped-type discriminated unions)
+- packages: typescript@6.0.3
+- assumed: a union of `{ type: <literal>; payload: … }` narrows in a `switch` the same whether written by hand or produced by a mapped type.
+- happened: `StoredEvent = {[T in EventType]: { …; type: T; payload: EventPayload<T> }}[EventType]`; inside `case "message.model.delta":`, `event.payload.text` failed with `TS2339: Property 'text' does not exist on type 'never'`.
+- why: TypeScript does not treat an indexed access over a mapped type as a discriminated union for control-flow analysis, so each `case` narrows the whole member to `never`.
+- fix: validate and read a payload through the `EventPayloads[type]` map (a two-step parse: envelope, then payload), keep the mapped type only as the return type of `parseStoredEvent`, and have the chat projection read the payload untyped from the JSON column.
+- check: `pnpm typecheck` is clean with the two-step parse; reintroducing `event.payload.<field>` in a `switch` over `StoredEvent` fails again with TS2339. `search_lessons` for the error text found nothing.
+- evidence: packages/protocol/src/events.ts (`parseStoredEvent`), packages/db/src/export.ts (untyped chat projection), D-P3-03.
+- snippet: |
+  // fails: payload is `never` in each case
+  switch (event.type) { case "message.model.delta": event.payload.text; }
+  // works: narrow through the schema map
+  const payload = EventPayloads[type].parse(raw.payload);
+
+## P3.3 — A hand-launched app left running locked electron-builder's output file; the package hung 21 min on "waiting for unlock"
+- kind: my-mistake
+- rule: Before `pnpm package`, make sure no Cairn/Electron exe you launched by hand is still running — a live portable or installed exe locks `release/*.exe`, and electron-builder stalls on "output file is locked for writing (maybe by virus scanner) => waiting for unlock...". Never leave a hand-launched app running; never wait on a background command without a time limit (BUILD-RULES).
+- applies_to: other: electron-builder on Windows; any hand-launched desktop app
+- packages: electron-builder 26.18.0
+- assumed: a manual app launch backgrounded with `app.exe &` in one shell would not affect a later packaging run.
+- happened: a portable build launched by hand to debug, and never stopped, kept `Cairn-Portable-0.1.0-x64.exe` (and its unpacked `Cairn.exe` children) alive; the next `pnpm package` printed "output file is locked for writing … => waiting for unlock…" and hung ~21 minutes.
+- why: Windows keeps a running exe's image file locked, and electron-builder overwrites the same `release/*.exe`.
+- fix: identify only the PIDs you started (verify by command line / data-dir), `Stop-Process` them, and the build finishes in seconds; from then on, stop every hand-launched app and bound every background wait.
+- check: `Get-CimInstance Win32_Process` filtered to the manual `--cairn-data-dir` found six live processes; after `Stop-Process` the background package completed exit 0 ("PACKAGE DONE") immediately.
+- evidence: the repackage log — "output file is locked … waiting for unlock…" then completion the moment the manual processes were killed.
+
+## P3.4 — An e2e relaunch with the SAME data dir matched the previous launch's log line and attached too early
+- kind: tools
+- rule: When an e2e relaunches the app reusing its data directory, a readiness wait on a log line (e.g. "first ping answered") matches the PREVIOUS launch's line in the appended log and attaches before the new app is up, so `connectOverCDP` times out. Match only log lines whose ISO `ts` is at or after this launch's start.
+- applies_to: other: Playwright + Electron e2e with a reused userData directory
+- packages: @playwright/test 1.65.0
+- assumed: waiting for a known log line is enough to know the just-started app is ready.
+- happened: the second launch (same data dir) matched the first launch's "first ping answered" in ~4 ms, then `browserType.connectOverCDP` timed out after 30 s because the new app's DevTools endpoint was not ready yet.
+- why: the main log file is appended across launches in a reused data directory, so old lines satisfy the predicate.
+- fix: `tests/e2e/app.ts` `launch()` now requires the matched line's `ts` to be >= the launch start time (`isAfter`).
+- check: the secure-storage spec (two launches, one data dir) passes with the freshness check; without it, it timed out on `connectOverCDP`.
+- evidence: tests/e2e/app.ts launch() and the spec's two "first ping answered" steps.

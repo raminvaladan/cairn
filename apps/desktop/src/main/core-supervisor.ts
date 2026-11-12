@@ -110,6 +110,19 @@ export class CoreSupervisor {
     return reply.result;
   }
 
+  /** Store a secret in the core's secure storage, encrypted with the master key `keyHex` (brief §3.5). */
+  async setSecret(dir: string, keyHex: string, name: string, value: string): Promise<void> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.secret.set", id, dir, keyHex, name, value }));
+    if (reply.kind !== "diag.secret.result") throw new Error("The core answered with something else.");
+  }
+
+  /** Read a secret back from the core's secure storage. */
+  async getSecret(dir: string, keyHex: string, name: string): Promise<{ found: boolean; value?: string }> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.secret.get", id, dir, keyHex, name }));
+    if (reply.kind !== "diag.secret.result") throw new Error("The core answered with something else.");
+    return { found: reply.found, ...(reply.value !== undefined ? { value: reply.value } : {}) };
+  }
+
   /** Where a message from the core enters main. Exposed for tests; never throws. */
   receive(raw: unknown): void {
     const parsed = CoreToMain.safeParse(raw);

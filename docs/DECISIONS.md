@@ -296,12 +296,11 @@ training-facing projection to chat messages (deltas coalesced, mechanics dropped
 the round-trip format. Import recreates a placeholder `sessions` row from `session.created` so the foreign key holds.
 
 **D-P3-05. The secure-storage service takes an injected `Encryptor`; the `secrets` table holds only ciphertext.**
-`packages/db` never imports Electron (§3.1), so the production encryptor — Electron `safeStorage` (OS keychain /
-Windows DPAPI) — is injected by main in a later phase. P3 ships `createKeyfileEncryptor` (AES-256-GCM, key in a
-`0o600` file) as the headless/CLI fallback, honest that its protection is only the file's permissions, not a keychain.
-Provider keys never enter a table: `provider_accounts.secret_ref` is a name into this service, and a defence-in-depth
-guard (`assertNoSecret`) refuses a secret-shaped value written to `provider_accounts` or `models`. The proof plants a
-marker key, stores it, and finds its plaintext in no table.
+`packages/db` never imports Electron (§3.1), so the key material is injected: `createAesGcmEncryptor(key)` is the
+crypto, and who holds the key is the caller's concern (D-P3-10 for the app, D-P3-11 for the CLI). Provider keys never
+enter a table: `provider_accounts.secret_ref` is a name into this service, and the structural write guard (D-P3-14)
+refuses a secret-shaped value in any domain column. The proof plants a marker key, stores it, and finds its plaintext
+in no table.
 
 **D-P3-06. Backups are content-addressed at `backups/<first two hex>/<sha256>`, outside SQLite.** As ARCHITECTURE §5
 says. `BackupStore.put` writes to a temp file then renames (atomic, so a crash never leaves a wrongly-named blob) and
@@ -323,3 +322,57 @@ injectable, so the generator is deterministic in tests.
 repository per domain table (`event-store.ts` owns `events`), rows mapped to camelCase domain objects so no caller
 touches a column name. Each ships create and read now, plus the few mutators clearly needed (session result, check
 finish, lesson rate, tool-call status); more queries are added by the phase that needs them, not speculatively here.
+
+## P3 follow-up — the ten finishing items (2026-11-12)
+
+**D-P3-10. Secrets are envelope-encrypted: `safeStorage` protects a master key, the key protects the secrets, and the
+key reaches the core over the existing utility-process channel.** `packages/db` and the core must not import Electron,
+and `safeStorage` is main-only, so main (`apps/desktop/src/main/secure-storage.ts`) creates a 32-byte master key,
+protects it at rest with `safeStorage` (OS keychain / Windows DPAPI), and persists only the encrypted blob
+(`<userData>/secure/master.key.enc`). Main hands the raw key to the core as `keyHex` on a `diag.secret.*` message;
+the core builds `createAesGcmEncryptor(key)` and keeps only ciphertext in the `secrets` table. The raw key lives in
+memory alone; the database holds ciphertext; the master-key file is `safeStorage` ciphertext. When
+`safeStorage.isEncryptionAvailable()` is false the vault throws `SecureStorageUnavailableError` and main refuses and
+says so — it never silently weakens. Unit tests fake `safeStorage` for both cases; the e2e stores a placeholder in the
+installed app, restarts, reads it back, and finds the plaintext in no file under the data directory. (A full provider
+flow — renderer → main → core at key-use time — is P4; P3 builds and proves the storage seam.)
+
+**D-P3-11. The key-file encryptor is an explicit CLI/test fallback, never the app's quiet default.** A caller asks for
+`createKeyfileEncryptor(path)` by name; the desktop app uses D-P3-10 and never this. Its key file's `0o600` mode is
+ignored on Windows, so there its only protection is the user profile's ACL — stated in the code and here so it is not
+mistaken for `safeStorage`-grade protection. It exists so the headless CLI and tests have real encryption without a
+keychain; it is acceptable only where the brief's threat model already trusts the local user account.
+
+**D-P3-12. `events` (and the migration log) are append-only in the database, enforced by triggers.** Migration 3 adds
+`BEFORE UPDATE`/`BEFORE DELETE` triggers on `events` that `RAISE(ABORT, …)`; `_migrations` gets the same in the
+runner. Nothing — a bug, a stray `UPDATE`, a direct SQL edit — can rewrite or remove a recorded event. Because
+`sessions`→`events` is `ON DELETE CASCADE`, deleting a session that has events is refused too: a session is ended and
+archived (its `result`), never hard-deleted. Tests confirm both an `UPDATE` and a `DELETE` are refused on each table;
+the integrity tests that once simulated tampering with `UPDATE` now insert a crafted row instead (an `INSERT` is still
+allowed — the store assigns the real checksum).
+
+**D-P3-13. `migrate()` refuses a database newer than the build.** If a file's `user_version` is above the latest
+migration, `migrate` throws `DatabaseTooNewError` before touching the file, so an older app can never half-migrate or
+corrupt a schema a newer app wrote (brief §7.5). Tested: the version and tables are unchanged after the refusal. A
+migration that throws half-way rolls back whole (each migration runs in one transaction with its version bump), tested
+to leave the previous version, its data intact, and no row in the migration log.
+
+**D-P3-14. One guarded write path, not two ad-hoc call sites.** Every repository writes through `Ctx.write`, which
+runs `assertNoSecret` on each bound parameter; the settings service guards `set` the same way. So no domain write can
+reach a table without the check. The two documented exceptions are `events` (the raw session record) and `secrets`
+(ciphertext), which write through `db` directly. A structural test walks every table in `sqlite_master`, tries to
+write a key through each table's public API and asserts refusal, and asserts the guarded set equals every table minus
+those two and the migration log — so a future table without a guard test fails the build.
+
+**The events rule (D-P3-14 cont.).** The event log is **not** scrubbed for secrets: it is the local, append-only
+record of what happened. Redacting a key in a tool input or output is the tools layer's job (P6; the
+`tool.call.requested` payload is "secrets redacted" by its caller), and logs are redacted by `@cairn/logging`. A key a
+user pastes into a message is kept in the log as written, on this machine only; the log is never sent anywhere without
+a user action. A test documents this (an event with a key in its text is stored and still verifies).
+
+**D-P3-15. The JSONL export is exactly the session's events — nothing else.** `exportSessionEventsJsonl` writes the
+`events` rows and no other table, so a stored key (in `secrets`), a provider account (in `provider_accounts`) and a
+setting (in `settings`) never appear in it, and the export adds no machine path of its own — only the paths a session
+already recorded in its events. The round-trip format is this lossless event stream; the chat projection is the lossy
+human/training view. Proven by a test that stores a secret, an account and a machine-path setting and finds none of
+them in the export.

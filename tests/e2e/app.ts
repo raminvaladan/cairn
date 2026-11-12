@@ -175,8 +175,10 @@ function waitForStderrLine(child: ChildProcess, re: RegExp): Promise<string> {
  * Launches the installed, packaged Cairn with its own data folder, waits until its page has pinged the core, and
  * only then attaches Playwright.
  */
-export async function launch(extraArgs: string[] = []): Promise<Launched> {
-  const dataDir = mkdtempSync(join(tmpdir(), "cairn-e2e-data-"));
+export async function launch(
+  extraArgs: string[] = [],
+  dataDir: string = mkdtempSync(join(tmpdir(), "cairn-e2e-data-")),
+): Promise<Launched> {
   const launchedAt = Date.now();
   const child = spawn(INSTALLED_EXE, ["--inspect=0", "--remote-debugging-port=0", `--cairn-data-dir=${dataDir}`, ...extraArgs], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -188,7 +190,10 @@ export async function launch(extraArgs: string[] = []): Promise<Launched> {
     // Keep draining stderr so the app can never block on a full pipe.
     child.stderr?.on("data", () => undefined);
     const [node, devtools] = await bounded("inspector and DevTools endpoints", 30_000, () => Promise.all([nodeUrl, chromeUrl]));
-    await bounded("first ping answered (app log)", 30_000, () => waitForLog(dataDir, "main", (l) => l["msg"] === "first ping answered"));
+    // Only a line from THIS launch: a reused data directory may still hold the previous run's "first ping answered".
+    await bounded("first ping answered (app log)", 30_000, () =>
+      waitForLog(dataDir, "main", (l) => l["msg"] === "first ping answered" && isAfter(l["ts"], launchedAt)),
+    );
     const inspector = await bounded("connect Node inspector", 15_000, () => InspectorClient.connect(node));
     const browser = await bounded("connectOverCDP", 30_000, () => chromium.connectOverCDP(devtools));
     const app = new CairnApp(child, inspector, browser);
@@ -215,6 +220,13 @@ function killTree(pid: number | undefined): void {
   } catch {
     // already gone
   }
+}
+
+/** True when a log line's ISO `ts` is at or after `since` (ms), with a small slack for clock resolution. */
+function isAfter(ts: unknown, since: number): boolean {
+  if (typeof ts !== "string") return false;
+  const t = Date.parse(ts);
+  return Number.isFinite(t) && t >= since - 1000;
 }
 
 export function logLines(dataDir: string, name: "main" | "core"): Record<string, unknown>[] {

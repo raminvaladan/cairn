@@ -580,9 +580,13 @@ on remount dropped 37 frames; cache per text).
 
 ### Open questions for Ramin (brief §2; P3 added none)
 
-P3 is infrastructure and invented no product answer. Still open and unchanged from P0–P2: public licence name (§2.1);
-whether `services/gateway` stays in this public repository; the Windows app id `dev.upfork.cairn`; the signing
-certificate; the interface theme switch and the app icon/wordmark; and the rest of §2.
+P3 is infrastructure and invented no product answer. Several questions carried in earlier sections are in fact
+**decided** (corrected here): the public licence is **Apache-2.0** (a `LICENSE` file is in the tree); the gateway
+**moved out** of this repository to UpFork's private one (`e56ccaa`); the Windows app id `dev.upfork.cairn` is
+**kept**; the interface theme is **System by default with Light and Dark selectable**; and the product name is
+**"Cairn Code"**. Genuinely still open: the **code-signing certificate** (none yet; the build is ready for one), the
+**app icon and wordmark**, and the §2 items no phase has reached — default providers, prices and quota, and the
+policy, terms and privacy texts (Ramin's words).
 
 ### UpFork lessons (preflight at the start, with the planned dependency list)
 
@@ -623,3 +627,83 @@ certificate; the interface theme switch and the app icon/wordmark; and the rest 
 | Typecheck/lint fixes (node:sqlite type names, TS narrowing); unit tests (37) | 15:47 | 15:50 |
 | Kill proof + perf harness; driver and synchronous decision from measurements | 15:50 | 15:56 |
 | Full gate (typecheck, lint, test 253, build); docs (PLAN, STACK, DECISIONS, ARCHITECTURE, LESSONS, PROGRESS) | 15:56 | 16:02 |
+
+---
+
+## P3 follow-up (2026-11-12): the ten finishing items
+
+The orchestrator's review of `a3ba78c` found ten gaps between what was built and what the brief asked. All are closed
+here in one commit; the data layer now runs under the shipping runtime (the packaged core, Electron's Node 24) as well
+as under Node 22.
+
+### What changed, by item
+
+1. **Secure storage is real, end to end (D-P3-10).** `apps/desktop/src/main/secure-storage.ts` protects a 32-byte
+   master key with Electron `safeStorage` (Windows DPAPI), persisting only the encrypted blob
+   (`<userData>/secure/master.key.enc`). Main hands the raw key to the core over the utility-process channel
+   (`diag.secret.*` in the protocol); the core builds `createAesGcmEncryptor(key)` and keeps only ciphertext in the
+   `secrets` table — `packages/db` and the core still never import Electron. When `safeStorage` is unavailable the
+   vault throws `SecureStorageUnavailableError` and main refuses and says so. Unit tests fake `safeStorage` for the
+   available and unavailable cases (`secure-storage.test.ts`); the e2e (`tests/e2e/secure-storage.spec.ts`) stores a
+   placeholder in the installed app, restarts, reads it back and matches, and finds the plaintext in no file under the
+   data directory.
+2. **The key-file fallback is explicit (D-P3-11).** `createKeyfileEncryptor` is the CLI/test fallback a caller asks
+   for by name; the desktop app never uses it. Its Windows limitation (the `0o600` mode is ignored; protection is the
+   profile ACL, not a keychain) is stated in the code and in DECISIONS.
+3. **One structural no-secret guard (D-P3-14).** Every repository writes through `Ctx.write` → `assertNoSecret`, and
+   the settings service guards `set`; `events` and `secrets` are the two documented exceptions. A test walks every
+   table in `sqlite_master`, writes a key through each table's public API and asserts refusal, and asserts the guarded
+   set equals every table minus the exceptions — so a future unguarded table fails the build. The events rule is
+   decided and tested: the log is the raw record (redaction is upstream, P6; logs are redacted by `@cairn/logging`).
+4. **`events` is append-only in the database (D-P3-12).** Migration 3 adds `BEFORE UPDATE`/`BEFORE DELETE` triggers
+   that raise; `_migrations` carries the same. Tests confirm an `UPDATE` and a `DELETE` are refused on both.
+5. **A newer database is refused (D-P3-13).** `migrate()` throws `DatabaseTooNewError` before touching a file whose
+   version is above the latest migration; tested to leave the file untouched.
+6. **A failing migration rolls back whole.** Tested: a migration that throws half-way leaves the previous version,
+   its data intact, and no row in the migration log.
+7. **The kill proof spans the whole run and covers batches (`pnpm test:kill`).** Phase A kills single-append writers
+   in four buckets — early, middle, late, and the last hundred of 10,000 — and verifies each reopened database.
+   Phase B kills `appendMany` mid-batch and checks the batch is wholly present or wholly absent. Numbers below.
+8. **Backup store proofs.** `get` verifies the hash and refuses a damaged file (`CorruptBackupError`); a writer ended
+   mid-write leaves no final-named file (deterministic, injected-fs test); and two processes storing the same content
+   at once end in one correct file (`pnpm test:backup`, real spawn). A deterministic test also covers the race-recovery
+   branch.
+9. **Export contents decided and proven (D-P3-15).** The lossless export is exactly the session's `events` rows; a
+   test stores a secret, a provider account and a machine-path setting and finds none of them in the export.
+10. **Finish steps and small items.** `pnpm package && pnpm test:e2e` run on the final code (numbers below); the
+    secure-storage e2e runs `@cairn/db` inside the packaged core (Electron's Node 24), the shipping runtime; the
+    mis-cited lesson in `electron-builder.config.cjs` (P2.1 → P2.3) is fixed; and the "Open questions" above are
+    corrected (licence Apache-2.0, gateway moved out, app id kept, theme System + Light/Dark, name "Cairn Code").
+
+### Checks (final code, 2026-11-12)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck && pnpm lint && pnpm test && pnpm build` | exit 0. Typecheck 4 projects. Lint 0. Vitest: 13 files, **266 tests passed** (secure-storage, append-only, newer-db, failing-migration, structural guard, export-contents and backup proofs added). Build done |
+| `pnpm test:kill` (synchronous=NORMAL) | Phase A, kill spread across the run: every bucket killed-while-running 6/6; committed events ranged early 177–852, middle 4,078–5,976, late 8,401–9,303, last-100 9,901–9,976. Phase B, `appendMany` killed mid-batch: 8 cycles, 0 committed the whole batch and 8 committed none — never a partial batch. No corruption, no torn event, no partial batch |
+| `pnpm test:backup` | 12 cycles, two concurrent writers of identical content each — always exactly one correct file, no leftover temp |
+| `pnpm package` | exit 0; installer 112,972,800 B (107.7 MiB), portable 102,827,523 B (98.1 MiB) |
+| `pnpm test:e2e` | **22 passed** (3.9 min): 15 P1 + 6 P2 + the new P3 secure-storage round-trip (ok, 7.1 s); install folder removed by the uninstaller |
+| Secure-storage e2e (brief §3.5) | stores a placeholder in the installed app, restarts, reads it back (`matches: true`), and finds the plaintext in **no** file under the data directory. Runs `@cairn/db` inside the packaged core (Electron Node 24.22.2) |
+
+### §7.4 baselines (measured this run, against P1/P2)
+
+| What | This run | Budget / earlier |
+|---|---|---|
+| Installer `Cairn-Setup-0.1.0-x64.exe` | **112,972,800 B (107.7 MiB)** | 120 MiB budget; P2 107.7 MiB |
+| Portable `Cairn-Portable-0.1.0-x64.exe` | **102,827,523 B (98.1 MiB)** | 110 MiB budget; P2 98.0 MiB |
+| Launch to usable (offline start) | **983 ms** since process start (1,900 ms wall); first launch 709 ms | 2.5 s budget |
+| Idle memory, 60 s | **311,697,408 B (297.3 MiB)**, 5 processes (CPU 12% at sample) | P2 329.8 MiB (D-P2-15, over the 200 MiB budget; P7 profiles) |
+
+The data layer adds no shipped third-party code (`node:sqlite` is built in), so the installer and portable sizes are
+expected to track P2's.
+
+### Lessons recorded (this follow-up)
+
+- **P3.2** A discriminated union built as an indexed-access mapped type does not narrow in a `switch` (tsc 6.0.3
+  reports the field as `never`); narrow through a key→schema map. `search_lessons` found nothing.
+
+### Checks that did not change behaviour
+
+No renderer or P2 design file was touched. The new protocol messages (`diag.secret.*`) are diagnostics not reachable
+from the renderer, like `diag.sqlite`; the renderer's `window.cairn` surface is unchanged.

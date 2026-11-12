@@ -160,10 +160,19 @@ is tens of rows, not thousands.
 
 SQLite, one file in the app's data directory, numbered migrations from the first table (`packages/db`: `migrate.ts`
 with a `user_version` cursor, `migrations.ts`). The driver is the built-in `node:sqlite` (D-P3-01); journaling is WAL
-with `synchronous=NORMAL` (D-P3-02). The append-only store is `event-store.ts`: a gap-free per-session `seq`, a
-per-row checksum over the canonical envelope, and `verifyIntegrity` (the kill-test detector). Secrets live only in the
-secure-storage service (`secrets.ts`), never in a table. Backups live outside SQLite in a content-addressed folder,
-`backups/<first two hex>/<sha256>`.
+with `synchronous=NORMAL` (D-P3-02). `migrate()` refuses a file newer than the build (`DatabaseTooNewError`, D-P3-13).
+The append-only store is `event-store.ts`: a gap-free per-session `seq`, a per-row checksum over the canonical
+envelope, and `verifyIntegrity` (the kill-test detector); migration 3 makes `events` append-only in the database with
+`BEFORE UPDATE`/`BEFORE DELETE` triggers that raise (D-P3-12), and `_migrations` carries the same.
+
+Every domain write passes one guard (`Ctx.write` → `assertNoSecret`, D-P3-14); `events` (the raw record) and `secrets`
+(ciphertext) are the two writers that bypass it. **Secrets** are envelope-encrypted (D-P3-10): the main process
+protects a 32-byte master key with Electron `safeStorage` (`apps/desktop/src/main/secure-storage.ts`), persisting only
+the encrypted blob (`<userData>/secure/master.key.enc`), and hands the raw key to the core over the utility-process
+channel (`diag.secret.*`); the core builds `createAesGcmEncryptor(key)` and keeps only ciphertext in the `secrets`
+table. `packages/db` and the core never import Electron, so the seam is the raw key, not `safeStorage` itself. Backups
+live outside SQLite in a content-addressed folder, `backups/<first two hex>/<sha256>`, written atomically (temp +
+rename) and read back with their hash verified.
 
 ## 6. The shell as built (P1)
 

@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventStore } from "./event-store.js";
 import { exportSessionChatJsonl, exportSessionEventsJsonl, importSessionEventsJsonl } from "./export.js";
-import { latestVersion, migrate, MIGRATIONS } from "./migrate.js";
+import { DatabaseTooNewError, latestVersion, migrate, MIGRATIONS } from "./migrate.js";
 import { createRepositories } from "./repositories.js";
+import { createKeyfileEncryptor, SecretStore } from "./secrets.js";
+import { SettingsService } from "./settings.js";
 import { CairnDatabase, openDatabase, type Row } from "./sqlite.js";
 import { ulid } from "./ulid.js";
 
@@ -49,10 +51,10 @@ describe("migrations", () => {
   it("brings an empty database to the latest version and records each migration", () => {
     const db = open();
     const result = migrate(db);
-    expect(result).toEqual({ from: 0, to: latestVersion(), applied: [1, 2] });
-    expect(db.userVersion).toBe(2);
+    expect(result).toEqual({ from: 0, to: latestVersion(), applied: [1, 2, 3] });
+    expect(db.userVersion).toBe(latestVersion());
     const applied = db.all<Row>("SELECT version FROM _migrations ORDER BY version").map((r) => Number(r["version"]));
-    expect(applied).toEqual([1, 2]);
+    expect(applied).toEqual([1, 2, 3]);
   });
 
   it("creates every table of brief §3.5", () => {
@@ -87,7 +89,8 @@ describe("migrations", () => {
   it("is idempotent — a second run applies nothing", () => {
     const db = open();
     migrate(db);
-    expect(migrate(db)).toEqual({ from: 2, to: 2, applied: [] });
+    const v = latestVersion();
+    expect(migrate(db)).toEqual({ from: v, to: v, applied: [] });
   });
 
   it("migrating from each earlier version reaches the same schema as from empty", () => {
@@ -98,6 +101,8 @@ describe("migrations", () => {
     migrate(stepwise, { to: 1 });
     expect(stepwise.userVersion).toBe(1);
     migrate(stepwise, { to: 2 });
+    expect(stepwise.userVersion).toBe(2);
+    migrate(stepwise); // the rest, to latest
 
     expect(schema(stepwise)).toEqual(schema(fromEmpty));
   });
@@ -105,6 +110,66 @@ describe("migrations", () => {
   it("rejects a non-contiguous migration list", () => {
     const db = open();
     expect(() => migrate(db, { migrations: [MIGRATIONS[1]!] })).toThrow(/contiguous/);
+  });
+
+  it("refuses a database newer than the app and leaves it untouched (brief §7.5)", () => {
+    const db = open();
+    migrate(db);
+    db.userVersion = 999; // as if written by a future build
+    expect(() => migrate(db)).toThrow(DatabaseTooNewError);
+    // Untouched: the version is unchanged and a known table still stands.
+    expect(db.userVersion).toBe(999);
+    expect(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='events'")).toBeDefined();
+  });
+
+  it("a migration that throws leaves the database at the previous version with its data intact", () => {
+    const db = open();
+    const good = {
+      version: 1,
+      name: "good",
+      up(d: CairnDatabase) {
+        d.exec("CREATE TABLE t (id TEXT PRIMARY KEY);");
+        d.run("INSERT INTO t (id) VALUES ('keep')");
+      },
+    };
+    const bad = {
+      version: 2,
+      name: "bad",
+      up(d: CairnDatabase) {
+        d.exec("CREATE TABLE u (id TEXT PRIMARY KEY);");
+        throw new Error("boom halfway");
+      },
+    };
+    expect(() => migrate(db, { migrations: [good, bad] })).toThrow(/boom/);
+    expect(db.userVersion).toBe(1); // rolled back to after `good`
+    expect(db.get<Row>("SELECT id FROM t")?.["id"]).toBe("keep"); // data from `good` intact
+    expect(db.get("SELECT name FROM sqlite_master WHERE name='u'")).toBeUndefined(); // `bad` fully rolled back
+    const applied = db.all<Row>("SELECT version FROM _migrations ORDER BY version").map((r) => Number(r["version"]));
+    expect(applied).toEqual([1]); // no row for the failed migration
+  });
+});
+
+describe("append-only events (brief §3.4)", () => {
+  function store(db: CairnDatabase): EventStore {
+    migrate(db);
+    return new EventStore(db);
+  }
+
+  it("refuses UPDATE and DELETE on events in the database itself", () => {
+    const db = open();
+    const events = store(db);
+    const s = newSession(db);
+    events.append(s, { type: "turn.started", payload: { trigger: "user" } });
+    expect(() => db.run("UPDATE events SET type = 'x' WHERE session_id = ?", s)).toThrow(/append-only/);
+    expect(() => db.run("DELETE FROM events WHERE session_id = ?", s)).toThrow(/append-only/);
+    expect(events.count(s)).toBe(1);
+  });
+
+  it("refuses UPDATE and DELETE on the migration log", () => {
+    const db = open();
+    migrate(db);
+    expect(() => db.run("UPDATE _migrations SET name = 'x' WHERE version = 1")).toThrow(/append-only/);
+    expect(() => db.run("DELETE FROM _migrations WHERE version = 1")).toThrow(/append-only/);
   });
 });
 
@@ -164,22 +229,36 @@ describe("event store", () => {
     expect(events.count(s)).toBe(0);
   });
 
-  it("detects a tampered payload as a checksum failure", () => {
+  it("detects a corrupted checksum (a row with a wrong checksum, inserted directly)", () => {
     const db = open();
     const events = store(db);
     const s = newSession(db);
     events.append(s, { type: "message.user", payload: { text: "one", attachments: [], lang: "en" } });
-    events.append(s, { type: "message.user", payload: { text: "two", attachments: [], lang: "en" } });
-    db.run("UPDATE events SET payload = ? WHERE session_id = ? AND seq = 1", JSON.stringify({ text: "EDITED", attachments: [], lang: "en" }), s);
+    // events cannot be UPDATEd (append-only), so corruption is simulated by a direct INSERT with a bad checksum.
+    db.run(
+      `INSERT INTO events (id, session_id, seq, type, v, ts, turn_id, step_id, parent_id, payload, checksum)
+       VALUES (?, ?, 1, 'message.user', 1, '2026-11-12T00:00:00.000Z', NULL, NULL, NULL, ?, ?)`,
+      "01JBXR8Z0000000000000000CC",
+      s,
+      JSON.stringify({ text: "two", attachments: [], lang: "en" }),
+      "0".repeat(64),
+    );
     expect(events.verifyIntegrity(s)).toMatchObject({ ok: false, reason: "checksum", badSeq: 1 });
   });
 
-  it("detects a missing event as a sequence gap", () => {
+  it("detects a missing event as a sequence gap (a skipped seq, inserted directly)", () => {
     const db = open();
     const events = store(db);
     const s = newSession(db);
-    for (let i = 0; i < 3; i++) events.append(s, { type: "turn.started", payload: { trigger: "user" } });
-    db.run("DELETE FROM events WHERE session_id = ? AND seq = 1", s);
+    events.append(s, { type: "turn.started", payload: { trigger: "user" } }); // seq 0
+    db.run(
+      `INSERT INTO events (id, session_id, seq, type, v, ts, turn_id, step_id, parent_id, payload, checksum)
+       VALUES (?, ?, 2, 'turn.started', 1, '2026-11-12T00:00:00.000Z', NULL, NULL, NULL, ?, ?)`,
+      "01JBXR8Z0000000000000000DD",
+      s,
+      JSON.stringify({ trigger: "user" }),
+      "0".repeat(64),
+    );
     expect(events.verifyIntegrity(s)).toMatchObject({ ok: false, reason: "gap", badSeq: 2 });
   });
 });
@@ -225,6 +304,22 @@ describe("JSONL export / import", () => {
     const dst = open("dst.db");
     migrate(dst);
     expect(() => importSessionEventsJsonl(dst, lines.join("\n"))).toThrow(/checksum/);
+  });
+
+  it("contains only the session's events — no stored key, no provider account, no machine path (brief §3.5)", () => {
+    const src = open("exp.db");
+    const s = seed(src);
+    // Things that live outside the event log and must not leak into the export:
+    const marker = "sk-ant-api03-" + "Z".repeat(48);
+    new SecretStore(src, createKeyfileEncryptor(join(dir, "k.key"))).set("anthropic:acct", marker);
+    createRepositories(src).providers.createAccount({ provider: "openai", label: "Mine", baseUrl: "https://keys.example/v1" });
+    new SettingsService(src).set("lastDir", "C:/Users/SOMEPROFILE/projects");
+
+    const jsonl = exportSessionEventsJsonl(src, s);
+    expect(jsonl.trim().split("\n")).toHaveLength(5); // exactly the 5 events, nothing else
+    expect(jsonl).not.toContain(marker); // the secret is in the secrets table, not the log
+    expect(jsonl).not.toContain("keys.example"); // the provider account is not in the log
+    expect(jsonl).not.toContain("SOMEPROFILE"); // a machine path kept in settings is not in the log
   });
 
   it("projects to a chat transcript, coalescing model deltas", () => {
