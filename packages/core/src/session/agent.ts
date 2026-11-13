@@ -16,9 +16,9 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, ContextItemView, FileChange, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, ContextItemView, EventPayload, FileChange, FileDiff, Mode, ModelPassport, NewEvent, OrchestraSetting, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
 import { Confiner, LOAD_SKILL, LOOP_TOOLS, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
@@ -41,6 +41,28 @@ import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
 import { SkillService, type LoadedSkill } from "../skills/service.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
+import {
+  CHOICES,
+  CHOICE_WORDS,
+  DEFAULT_ORCHESTRA,
+  ORCHESTRA_KEY,
+  ORCHESTRA_TOOLS,
+  SPAWN_WORKER,
+  SPLIT_TASK,
+  canLead,
+  checksLine,
+  claimsSuccess,
+  costByModel,
+  forecastOffer,
+  mergeCosts,
+  spawnWorkerTool,
+  splitTaskTool,
+  workerMessage,
+  workerModel,
+  type Choice,
+  type ForecastPart,
+  type Priced,
+} from "./orchestra.js";
 
 /** The settings key of learning mode (brief §6.2 principle 8): on unless the person turns it off (Ramin, 2026-11-13, D-P13-06; was off, D-P8-06). */
 export const LEARNING_KEY = "learning.mode";
@@ -177,6 +199,14 @@ interface Run {
 
 type Next = "next" | RunOutcome;
 
+/** P14: how a worker's session is opened: under its leader, with its brief, in the place its part belongs. */
+interface ChildSpec {
+  parentSessionId: string;
+  brief: string;
+  environmentId: string;
+  folders: string[];
+}
+
 const ENVIRONMENT_NAME = "This computer";
 
 export class Agent {
@@ -195,7 +225,7 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.tools ?? [])]);
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])]);
     this.#gate = options.gate;
     this.#shell = options.shell ?? detectShell();
     this.#ulid = options.ulid ?? defaultUlid;
@@ -416,7 +446,7 @@ export class Agent {
   }
 
   /** Runs one action on a session until the turn ends, a limit stops it, it fails, it is cancelled or it needs the person. */
-  async run(action: SessionAction, opts: RunOptions): Promise<{ sessionId: string; outcome: RunOutcome }> {
+  async run(action: SessionAction, opts: RunOptions, child?: ChildSpec): Promise<{ sessionId: string; outcome: RunOutcome }> {
     if (action.action === "answer") {
       const active = this.#active.get(action.sessionId);
       if (active?.waiting && active.promise) {
@@ -427,7 +457,7 @@ export class Agent {
       }
     }
     if (action.action !== "start" && this.#active.has(action.sessionId)) throw new SessionBusyError();
-    const sessionId = action.action === "start" ? await this.#create(action) : action.sessionId;
+    const sessionId = action.action === "start" ? await this.#create(action, child) : action.sessionId;
     if (this.#active.has(sessionId)) throw new SessionBusyError();
     const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts };
     if (run.view.lastSeq < 0) throw new Error("No such session.");
@@ -592,14 +622,30 @@ export class Agent {
           return "next";
         }
       }
+      // P14 (D-P14-03): the whole task is not done while a worker's checks still fail.
+      const workers = this.#workersGate(run);
+      if (workers) return workers;
       await this.#autoShot(run);
+      this.#writeCard(run);
+    } else if (v.task?.workersMoved && !v.task.card) {
+      // Only workers changed anything (in folders of their own), or a worker was given a part again: judge the task by them.
+      const workers = this.#workersGate(run);
+      if (workers) return workers;
       this.#writeCard(run);
     } else if (v.task?.lastOutcome === "fed_back" && !v.task.card) {
       // The checks failed and were sent back, and the model stopped without changing anything: not done.
+      // P14: when what failed is a worker's part, the card names the worker and where it is stuck.
+      const failing = this.#failingWorkers(run);
+      if (failing.length > 0) {
+        const stuck = `Not done: the leader stopped while ${failing.length === 1 ? "a worker's checks still fail" : `${failing.length} workers' checks still fail`}.\n${failing.map((f) => `- "${f.title}" (session ${f.childSessionId}): ${f.checks}${f.stuck ? `. ${f.stuck}` : ""}`).join("\n")}\nNext step: continue, and give the part a better brief or a stronger model, or fix it yourself.`;
+        this.#writeCard(run, { stopped: "no_progress", stuck });
+        return this.#close(run, "checks_failed", stuck);
+      }
       this.#writeCard(run);
       return this.#close(run, "checks_failed", "The model stopped without changing anything after the checks failed. The proof card shows what failed. Continue to let it try again, or fix it yourself.");
     }
-    if (v.task?.card && !v.task.learningAsked && this.#learningOn()) {
+    // A worker does not explain itself (P14): the person learns from the leader, and the worker's last words stay its report.
+    if (v.task?.card && !v.task.learningAsked && this.#learningOn() && !v.parentSessionId) {
       this.#write(run, [{ type: "message.user", turnId, payload: { text: LEARNING_PROMPT, attachments: [], lang: "en", source: "learning" } }]);
       return "next";
     }
@@ -713,14 +759,393 @@ export class Agent {
         return lineCountsOf(before, after);
       },
     });
-    this.#write(run, [{ type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}) } }]);
+    // P14: an orchestrated task's card names its workers, and is never "done" while one of their checks still fails.
+    const reported = v.orchestra?.workers.filter((w) => w.report) ?? [];
+    let verdict = card.verdict;
+    if (reported.length > 0) {
+      if (this.#failingWorkers(run).length > 0) verdict = "failed";
+      else if (card.files.length === 0 && !card.checks.some((c) => typeof c.result === "object")) verdict = "done";
+    }
+    const workers = reported.map((w) => ({ sessionId: w.childSessionId, title: w.title.slice(0, 400), verified: w.report!.verified, verdict: w.report!.verdict ?? "not_verified" }));
+    const result = this.#orchestraResult(run);
+    this.#write(run, [
+      { type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(verdict ? { verdict } : {}), ...(workers.length > 0 ? { workers: workers.slice(0, 64) } : {}), ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}) } },
+      ...(result ? [result] : []),
+    ]);
+  }
+
+  // ─── P14: orchestration (brief §10) ──────────────────────────────────────────────────────────────────────────
+
+  /** The person's setting: always ask (the default), automatic, or never. */
+  orchestraSetting(): OrchestraSetting {
+    const stored = new SettingsService(this.#o.opened.db).get(ORCHESTRA_KEY);
+    return stored === "ask" || stored === "auto" || stored === "never" ? stored : DEFAULT_ORCHESTRA;
+  }
+
+  /** The leader as a priced model, and the cheaper worker model for it (none: the orchestra is not offered). */
+  #orchestraModels(v: SessionView): { leader: Priced; worker: Priced } | undefined {
+    let leader: Priced;
+    try {
+      leader = this.#o.providers.modelById(v.modelId);
+    } catch {
+      return undefined;
+    }
+    const worker = workerModel(leader, this.#o.providers.enabledModels());
+    return worker ? { leader, worker } : undefined;
+  }
+
+  /** Whether this session's model may split a task: a strong leader, a cheaper model set up, not a worker, not Never. */
+  #canOrchestrate(v: SessionView, passport: ModelPassport): boolean {
+    if (v.parentSessionId || !canLead(passport) || this.orchestraSetting() === "never") return false;
+    return this.#orchestraModels(v) !== undefined;
+  }
+
+  /**
+   * `split_task`: the forecast of the three ways, then the person's choice (Always ask) or Cairn's (Automatic). The
+   * offer is written before anything else, so the choice and the later result can be compared with it.
+   */
+  async #split(run: Run, call: CallState, input: SplitInput): Promise<Next> {
+    const v = run.view;
+    const { turnId, stepId } = call;
+    const result = (ok: boolean, output: string): NewEvent => ({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok, output, durationMs: 0, ...(ok ? {} : { code: "denied" as const }) } });
+    const chosen = v.orchestra?.chosen;
+    if (chosen) {
+      this.#write(run, [result(true, `Already decided for this task: ${CHOICE_WORDS[chosen.choice]}. Follow that.`)]);
+      return "next";
+    }
+    const models = this.#orchestraModels(v);
+    const setting = this.orchestraSetting();
+    if (!models || setting === "never" || v.parentSessionId || !canLead(models.leader.passport)) {
+      const why = setting === "never" ? "Orchestration is turned off in the settings." : v.parentSessionId ? "A worker does not start workers." : "There is no cheaper model with tools and a known price to give work to.";
+      this.#write(run, [result(false, `${why} Do the whole task in this session.`)]);
+      return "next";
+    }
+    const { leader, worker } = models;
+    const roots = v.created?.folders ?? [];
+    const parts = input.parts.map((p) => ({ title: p.title.slice(0, 400), brief: p.brief.slice(0, 20_000), ...(p.folder ? { folder: p.folder.slice(0, 4096) } : {}), ...(p.files?.length ? { files: p.files.slice(0, 64).map((f) => f.slice(0, 4096)) } : {}) }));
+    const fparts: ForecastPart[] = parts.map((p) => ({ title: p.title, briefTokens: estimateTokens(p.brief), readTokens: readTokensOf(p.folder ?? roots[0], p.files) }));
+    const now = this.#request(v, leader.passport, leader.modelKey).build();
+    const empty = new SessionView();
+    empty.created = v.created;
+    const workerReq = this.#request(empty, worker.passport, worker.modelKey).build();
+    const offer = forecastOffer({
+      parts: fparts,
+      leaderContextTokens: estimateRequest(now),
+      leaderFixedTokens: estimateTokens(JSON.stringify({ system: now.system, tools: now.tools })),
+      workerFixedTokens: estimateTokens(JSON.stringify({ system: workerReq.system, tools: workerReq.tools })),
+      leader: leader.passport,
+      worker: worker.passport,
+      cacheRate: cacheRateOf(this.#o.opened.events.read(run.sessionId)),
+    });
+    this.#write(run, [
+      { type: "tool.started", turnId, stepId, payload: { callId: call.callId } },
+      { type: "orchestra.offered", turnId, stepId, payload: { callId: call.callId, parts, leaderModelId: leader.id, workerModelId: worker.id, ...offer } },
+    ]);
+    if (setting === "auto") {
+      const reason = offer.cheaper
+        ? "Automatic: the forecast says the orchestra is cheaper than the strong model alone, and the leader still judges every part by its checks."
+        : "Automatic: the forecast says the orchestra is not cheaper here, so the strong model does it alone. One cheaper model for everything is never chosen automatically: quality comes first.";
+      return this.#choose(run, call, offer.recommended, "auto", reason);
+    }
+    this.#write(run, [{ type: "question.asked", turnId, stepId, payload: { callId: call.callId, question: "How should this task be done?", options: CHOICES.map((c) => CHOICE_WORDS[c]) } }]);
+    return "next";
+  }
+
+  /** Records the choice and what follows from it: the standing permission (orchestra), the model switch (cheap). */
+  #choose(run: Run, call: CallState, choice: Choice, by: "user" | "auto", reason?: string): Next {
+    const v = run.view;
+    const { turnId, stepId } = call;
+    const offered = v.orchestra?.offered;
+    const events: NewEvent[] = [{ type: "orchestra.chosen", turnId, stepId, payload: { callId: call.callId, choice, by, ...(reason ? { reason } : {}) } }];
+    let words: string;
+    if (choice === "orchestra") {
+      const folders = [...new Set([...(v.created?.folders ?? []), ...(offered?.parts.flatMap((p) => (p.folder ? [p.folder] : [])) ?? [])])];
+      events.push({ type: "orchestra.permission", turnId, stepId, payload: { state: "granted", by, covers: standingWords(folders), folders } });
+      words =
+        `${by === "user" ? "The person" : "Cairn (the setting is Automatic)"} chose the orchestra and gave standing permission for this task: call spawn_worker for each part, one at a time (each call waits for its worker), ` +
+        "and read each result: it is the worker's checks, not its words. When every part's checks pass, finish. You may do a small part yourself.";
+    } else if (choice === "cheap" && offered) {
+      const to = offered.workerModelId;
+      if (to !== v.modelId) events.push({ type: "model.switched", turnId, payload: { from: v.modelId, to, by: "user", reason: "You chose one cheaper model for the whole task." } });
+      words = "The person chose one cheaper model for the whole task: it continues this conversation from the next step. Do the task in this session, without workers.";
+    } else {
+      words = `${by === "user" ? "The person" : "Cairn (the setting is Automatic)"} chose that the strong model does the whole task alone. Do it in this session, without workers.`;
+    }
+    events.push({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output: words, durationMs: 0 } });
+    this.#write(run, events);
+    return "next";
+  }
+
+  /**
+   * Takes back the standing permission (D-P14-01). Running workers go on and are judged as usual; the next
+   * `spawn_worker` asks the person again.
+   */
+  revokeStanding(sessionId: string): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const p = target.view.orchestra?.permission;
+    if (!p || p.state !== "granted") throw new Error("No standing permission is in force in this session.");
+    return this.#write(target, [{ type: "orchestra.permission", payload: { state: "revoked", by: "user", covers: p.covers, folders: p.folders } }]);
+  }
+
+  /**
+   * `spawn_worker`: one part in a fresh child session on the worker model, in the leader's mode, where the part
+   * belongs. Started without a question under the standing permission (only where it covers); asked otherwise. The
+   * worker's result is judged by the checks that ran (its card, or the checks Cairn runs itself), never by its words.
+   */
+  async #spawn(run: Run, call: CallState, input: SpawnInput): Promise<Next> {
+    const v = run.view;
+    const { turnId, stepId } = call;
+    const result = (ok: boolean, output: string, code?: "denied" | "failed" | "cancelled"): NewEvent => ({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok, output, durationMs: 0, ...(code ? { code } : {}) } });
+    const fail = (text: string): Next => {
+      this.#write(run, [result(false, text, "denied")]);
+      return "next";
+    };
+    const o = v.orchestra;
+    const created = v.created;
+    if (!created) return fail("This session has no folder.");
+    if (v.parentSessionId) return fail("A worker does not start workers. Do this part yourself.");
+    if (!o?.chosen || !o.offered) return fail("Call split_task first: the person chooses how this task is done before any worker starts.");
+    if (o.chosen.choice !== "orchestra") return fail(`${o.chosen.by === "user" ? "The person" : "Cairn"} chose "${CHOICE_WORDS[o.chosen.choice]}" for this task, so no worker is started. Do the task in this session.`);
+    let worker: Priced;
+    try {
+      worker = this.#o.providers.modelById(o.offered.workerModelId);
+    } catch {
+      return fail("The worker model is no longer set up. Do the task in this session, or add the model again.");
+    }
+    // Where the part belongs: the leader's own folders (the same environment) or the folder it names.
+    const folder = input.folder ?? o.offered.parts.find((p) => p.title === input.title)?.folder;
+    let place: { environmentId: string; folders: string[]; covered: boolean };
+    if (!folder || created.folders.some((f) => inside(f, folder))) place = { environmentId: created.environmentId, folders: created.folders, covered: true };
+    else {
+      if (!isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) return fail(`The folder ${folder} is not on this computer. Give the full path of an existing folder, or leave it out to work in this project.`);
+      const env = this.environmentForFolder(folder, true)!;
+      place = { environmentId: env.id, folders: [folder], covered: false };
+    }
+    let by: "standing" | "user" = "user";
+    if (call.permission?.decision !== "allow") {
+      // The standing permission covers starting workers in the folders the offer named, and nothing more.
+      const standing = v.standing && o.permission !== undefined && (place.covered || o.permission.folders.some((f) => folderKey(f) === folderKey(place.folders[0]!)));
+      if (!standing) {
+        const mode = v.mode as Mode;
+        this.#write(run, [
+          {
+            type: "permission.asked",
+            turnId,
+            stepId,
+            payload: {
+              callId: call.callId,
+              sentence: `Start a worker for "${input.title.slice(0, 200)}" on ${worker.passport.displayName || worker.displayName} in ${place.folders[0]}?`,
+              detail: `${input.brief.slice(0, 90_000)}\n\nThe worker works in ${place.folders.join(", ")} in the same permission mode as this session (${mode}). Every guard, every question and the architecture gate apply in it.`,
+              risk: "medium",
+              mode,
+              always: false,
+            },
+          },
+        ]);
+        return "next";
+      }
+      by = "standing";
+      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision: "allow", by: "standing", remember: false } }]);
+    }
+
+    this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId } }]);
+    const started = performance.now();
+    let childId: string | undefined;
+    const onAbort = (): void => {
+      if (childId) this.cancel(childId);
+    };
+    run.abort.signal.addEventListener("abort", onAbort, { once: true });
+    let outcome: RunOutcome;
+    try {
+      const ran = await this.run(
+        { action: "start", title: input.title.slice(0, 400), model: { accountId: worker.providerAccountId, modelKey: worker.modelKey }, folders: place.folders, mode: v.mode as Mode, text: workerMessage({ title: input.title, brief: input.brief, leaderTitle: created.title }) },
+        {
+          onQuestion: run.opts.onQuestion,
+          ...(run.opts.onEvent ? { onEvent: run.opts.onEvent } : {}),
+          onAccepted: (id) => {
+            childId = id;
+            this.#write(run, [{ type: "worker.spawned", turnId, stepId, payload: { childSessionId: id, brief: input.brief.slice(0, 100_000), callId: call.callId, title: input.title.slice(0, 400), modelId: worker.id, folders: place.folders, environmentId: place.environmentId, by } }]);
+            if (run.abort.signal.aborted) this.cancel(id);
+          },
+        },
+        { parentSessionId: run.sessionId, brief: input.brief, environmentId: place.environmentId, folders: place.folders },
+      );
+      outcome = ran.outcome;
+    } catch (error) {
+      const words = error instanceof Error ? error.message : String(error);
+      this.#write(run, [result(false, `The worker could not start: ${words}`, "failed")]);
+      return "next";
+    } finally {
+      run.abort.signal.removeEventListener("abort", onAbort);
+    }
+    if (run.abort.signal.aborted) {
+      this.#write(run, [result(false, "Cancelled while the worker ran; the worker was stopped too.", "cancelled")]);
+      return this.#close(run, "cancelled", "Cancelled by the person.");
+    }
+    const judged = childId ? await this.#judge(run, childId, place, outcome) : undefined;
+    if (!judged) {
+      this.#write(run, [result(false, "The worker did not start.", "failed")]);
+      return "next";
+    }
+    const durationMs = Math.round((performance.now() - started) * 10) / 10;
+    const { report, words } = judged;
+    this.#write(run, [
+      { type: "worker.reported", turnId, stepId, payload: { ...report, callId: call.callId, title: input.title.slice(0, 400) } },
+      { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: report.verified, output: words, durationMs, ...(report.verified ? {} : { code: "failed" as const }) } },
+    ]);
+    return "next";
+  }
+
+  /**
+   * Judges a worker by the checks that ran. Its own card when it wrote one with a verdict; otherwise Cairn runs the
+   * checks that define done in the worker's session now. Its words decide nothing: they are shown when they were wrong.
+   */
+  async #judge(run: Run, childId: string, place: { environmentId: string; folders: string[]; covered: boolean }, outcome: RunOutcome): Promise<{ report: EventPayload<"worker.reported">; words: string } | undefined> {
+    let events = this.#o.opened.events.read(childId);
+    if (events.length === 0) return undefined;
+    const cv = SessionView.from(events);
+    const claimed = claimsSuccess(cv.lastText);
+    const changed = events.some((e) => e.type === "file.changed" && e.turnId !== null);
+    const lastCard = (list: readonly StoredEvent[]) => list.findLast((e): e is Extract<StoredEvent, { type: "proof.card" }> => e.type === "proof.card")?.payload;
+    let card = lastCard(events);
+    if ((!card || card.verdict === "not_verified") && !cv.openTurn && !cv.task?.card) {
+      // No verdict from the worker (it changed nothing, or stopped before its checks): Cairn runs them itself.
+      const childRun: Run = { sessionId: childId, view: cv, abort: run.abort, opts: { onQuestion: "stop", ...(run.opts.onEvent ? { onEvent: run.opts.onEvent } : {}) } };
+      if (!cv.task?.done) this.#write(childRun, this.#doneEvents(cv, place.environmentId, null));
+      const checks = (cv.task?.done ?? []) as { kind: CheckKind; command: string }[];
+      if (checks.length > 0 && cv.task) {
+        const ran = await this.#runChecks(childRun, checks, cv.task.rounds + 1);
+        if (ran !== "cancelled") this.#writeCard(childRun);
+      }
+      events = this.#o.opened.events.read(childId);
+      card = lastCard(events);
+    }
+    const verdict = card?.verdict ?? "not_verified";
+    const verified = verdict === "done";
+    const checks = card ? checksLine(card) : `No check defines done for ${place.folders[0]}: confirm the project's checks so a worker's work can be verified.`;
+    const waiting = cv.openTurn !== undefined || outcome.status === "needs_user";
+    // Where it is stuck, said to the leader (the worker's own session words it for the person there).
+    const stuck = waiting
+      ? "The worker is waiting for you: open its session to answer its question."
+      : (card?.stuck ?? (verified ? undefined : outcome.reason === "checks_failed" ? "It stopped without changing anything after its checks failed." : outcome.detail));
+    const report: EventPayload<"worker.reported"> = {
+      childSessionId: childId,
+      claimed,
+      verified,
+      verdict,
+      checks: checks.slice(0, 2000),
+      ...(stuck ? { stuck: stuck.slice(0, 4000) } : {}),
+      changed,
+      covered: place.covered,
+      byModel: costByModel(events),
+      outcome: outcome.status,
+    };
+    const said = (cv.lastText ?? "").trim().slice(0, 1500);
+    const words = verified
+      ? `The worker's checks passed: ${checks}.${changed ? "" : " It changed no files: the checks passed on the project as it was."}${said ? `\nIts own words (not checked, for context): "${said}"` : ""}`
+      : [
+          `The worker did not finish its part: ${checks}.`,
+          stuck ? `Where it is stuck: ${stuck}` : "",
+          claimed ? "Its own report says it succeeded; that report is wrong: the checks decide." : "",
+          "Give the part to a worker again with a better brief, or do it yourself. The task is not done while these checks fail.",
+          said ? `Its own words (not checked): "${said}"` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+    return { report, words: `${words}\nIts session: ${childId}.` };
+  }
+
+  /**
+   * Workers of this task whose checks still fail (Ramin, D-P14-03): a part is settled when a later worker for it passed,
+   * or when the worker ran in the leader's own folders and the leader's checks passed over the whole result since.
+   */
+  #failingWorkers(run: Pick<Run, "view" | "sessionId">): { title: string; childSessionId: string; checks: string; stuck?: string | undefined }[] {
+    const v = run.view;
+    const workers = v.orchestra?.workers.filter((w) => w.report) ?? [];
+    if (workers.length === 0 || !v.task) return [];
+    const events = this.#o.opened.events.read(run.sessionId, { fromSeq: v.orchestra!.fromSeq });
+    const passedAt = events.filter((e) => e.type === "verify.ended" && e.payload.outcome === "passed").map((e) => e.seq);
+    const failing: { title: string; childSessionId: string; checks: string; stuck?: string | undefined }[] = [];
+    // Each part is judged by its latest worker: a later attempt that passed settles it, one that failed is the failure.
+    const latest = new Map<string, (typeof workers)[number]>();
+    for (const w of workers) latest.set(w.title, w);
+    for (const w of latest.values()) {
+      const r = w.report!;
+      if (r.verified) continue;
+      const reportSeq = events.find((e) => e.type === "worker.reported" && e.payload.childSessionId === w.childSessionId)?.seq ?? w.seq;
+      const covered = r.covered === true && passedAt.some((s) => s > reportSeq);
+      if (!covered) failing.push({ title: w.title, childSessionId: w.childSessionId, checks: r.checks ?? "no checks ran", stuck: r.stuck });
+    }
+    return failing;
+  }
+
+  /**
+   * After the leader stops: the whole task is not done while a worker's checks still fail (D-P14-03). The leader is
+   * told, like a failing check, and the loop goes on with no ceiling; the same failing workers round after round with
+   * nothing moving stop it as no progress, and the card says failed and where it is stuck.
+   */
+  #workersGate(run: Run): Next | undefined {
+    const v = run.view;
+    if (!v.task || v.task.card) return undefined;
+    const failing = this.#failingWorkers(run);
+    if (failing.length === 0) return undefined;
+    const turnId = v.openTurn?.turnId ?? null;
+    const round = v.task.rounds + 1;
+    const signature = `w:${sha256Hex(failing.map((f) => `${f.title}\u0000${f.checks}`).join("\u0001")).slice(0, 16)}`;
+    const repeats = v.task.lastSignature === signature ? v.task.repeats + 1 : 1;
+    const limit = this.#noProgressRounds();
+    const list = failing.map((f) => `- "${f.title}" (session ${f.childSessionId}): ${f.checks}${f.stuck ? `. ${f.stuck}` : ""}`).join("\n");
+    if (repeats >= limit) {
+      this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "no_progress", failed: [], signature, repeats } }]);
+      const stuck = `Not done: ${failing.length === 1 ? "a worker's checks still fail" : `${failing.length} workers' checks still fail`}, and nothing changed in ${repeats} rounds.\n${list}\nNext step: give the part a better brief, a stronger model, or fix it yourself, then continue.`;
+      this.#writeCard(run, { stopped: "no_progress", stuck });
+      return this.#close(run, "checks_failed", stuck);
+    }
+    this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "fed_back", failed: [], signature, repeats } }]);
+    this.#close(run, "stop");
+    const next = this.#ulid();
+    const text = `[Cairn: the whole task is not done. ${failing.length === 1 ? "This worker's checks still fail" : "These workers' checks still fail"}:\n${list}\nGive each part to a worker again with a better brief, or fix it yourself. Do not report the task done until every part's checks pass.]`;
+    this.#write(run, [
+      { type: "turn.started", turnId: next, payload: { trigger: "check_failed" } },
+      { type: "message.user", turnId: next, payload: { text, attachments: [], lang: "en", source: "checks" } },
+    ]);
+    return "next";
+  }
+
+  /** The task's forecast beside its real cost, split by model (the leader's own requests and every worker's), §4.4. */
+  #orchestraResult(run: Pick<Run, "view" | "sessionId">): NewEvent | undefined {
+    const v = run.view;
+    const o = v.orchestra;
+    if (!o?.chosen || !o.offered || !v.task) return undefined;
+    const own = costByModel(this.#o.opened.events.read(run.sessionId, { fromSeq: o.offered.seq }));
+    const byModel = mergeCosts([own, ...o.workers.map((w) => w.report?.byModel ?? [])]);
+    const forecast = o.offered.options.find((x) => x.choice === o.chosen!.choice)?.cost ?? null;
+    const actual = Math.round(byModel.reduce((s, m) => s + m.cost, 0) * 1_000_000) / 1_000_000;
+    return {
+      type: "orchestra.result",
+      turnId: v.openTurn?.turnId ?? null,
+      payload: { choice: o.chosen.choice, forecast, actual, currency: o.offered.currency, byModel, workers: o.workers.length, failingWorkers: this.#failingWorkers(run).length },
+    };
   }
 
   // ─── Starting a run ──────────────────────────────────────────────────────────────────────────────────────────
 
-  async #create(action: Extract<SessionAction, { action: "start" }>): Promise<string> {
+  async #create(action: Extract<SessionAction, { action: "start" }>, child?: ChildSpec): Promise<string> {
     const { repos } = this.#o.opened;
     const model = this.#o.providers.modelFor(action.model.accountId, action.model.modelKey);
+    if (child) {
+      // P14: a worker works in its leader's own folders (the same environment, its rules, checks and gate) or in the
+      // folder its part belongs to; never in a worktree of its own, so its change is where the leader's checks run.
+      const session = repos.sessions.create({ title: action.title, mode: action.mode, modelId: model.id, environmentId: child.environmentId, parentSessionId: child.parentSessionId, brief: child.brief.slice(0, 100_000) });
+      const turnId = this.#ulid();
+      this.#write({ sessionId: session.id, view: new SessionView(), opts: { onQuestion: "stop" } }, [
+        { type: "session.created", payload: { environmentId: child.environmentId, folders: child.folders, title: action.title, mode: action.mode, modelId: model.id, parentSessionId: child.parentSessionId, brief: child.brief.slice(0, 100_000) } },
+        { type: "turn.started", turnId, payload: { trigger: "user" } },
+        { type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } },
+        ...this.#doneEvents(undefined, child.environmentId, turnId),
+      ]);
+      return session.id;
+    }
     // P11: a session runs in an environment: the one picked, or a single folder's default one (P7). Several folders
     // without an environment keep the shared "This computer" environment, in exactly those folders, as before.
     const envId = action.environmentId ?? (action.folders.length === 1 ? this.#environmentFor(action.folders).id : undefined);
@@ -984,6 +1409,8 @@ export class Agent {
     const skills = this.#skillsFor(v, passport.tier, firstMessage);
     if (skills.text) layers.slow.push(skills.text);
     if (!skills.list) keep.delete(LOAD_SKILL);
+    // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
+    if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
     const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
     const build = (state = currentState(v)) =>
@@ -1149,6 +1576,9 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
+    // P14: the orchestra's two tools are answered by the loop itself (the offer, the standing permission, a child session).
+    if (tool.name === SPLIT_TASK) return this.#split(run, call, input as SplitInput);
+    if (tool.name === SPAWN_WORKER) return this.#spawn(run, call, input as SpawnInput);
     const mode = run.view.mode as Mode;
     // P13, the architecture gate (D-P13-02): in a new, empty project a write waits for the architecture decision. It is
     // turned away before any permission question, in every mode, and recorded as `architecture.required`.
@@ -1344,6 +1774,10 @@ export class Agent {
     }
     const turnId = call.turnId;
     const stepId = call.stepId;
+    if (kind === "question" && call.tool === SPLIT_TASK) {
+      this.#write(run, [{ type: "question.answered", turnId, stepId, payload: { callId: call.callId, text: text.slice(0, 100_000), by: "user" } }]);
+      return this.#choose(run, call, parseChoice(text), "user");
+    }
     if (kind === "question") {
       this.#write(run, [
         { type: "question.answered", turnId, stepId, payload: { callId: call.callId, text, by: "user" } },
@@ -1602,4 +2036,68 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | "ca
       },
     );
   });
+}
+
+// ─── P14 helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+
+interface SplitInput {
+  parts: { title: string; brief: string; folder?: string | undefined; files?: string[] | undefined }[];
+  reason?: string | undefined;
+}
+interface SpawnInput {
+  title: string;
+  brief: string;
+  folder?: string | undefined;
+}
+
+/** The person's answer to the offer: a choice's words, its name, or "continue" (Ramin's word for accepting the orchestra). */
+export function parseChoice(text: string): Choice {
+  const t = text.trim().toLowerCase();
+  for (const c of CHOICES) if (t === c || t === CHOICE_WORDS[c].toLowerCase()) return c;
+  if (/^(continue|yes|orchestra|go)(\s|$|[.!,])/.test(t)) return "orchestra";
+  if (/cheap/.test(t)) return "cheap";
+  return "alone";
+}
+
+/** Whether `path` is the folder `root` or inside it (case-insensitive on Windows, as every folder comparison here). */
+export function inside(root: string, path: string): boolean {
+  const rel = relative(resolve(root), resolve(root, path));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/** What the standing permission covers, in the words the session shows (D-P14-01). */
+export function standingWords(folders: readonly string[]): string {
+  return `Starting this task's workers without asking again, in ${folders.join(", ")}. It does not change the mode, lift a guard, skip a question in a worker, or open the architecture gate.`;
+}
+
+/**
+ * The share of input this session's requests read from the provider's cache, from its own usage. A session's first
+ * request can never hit (nothing was sent before it), so it is left out; undefined until a second request has said.
+ */
+export function cacheRateOf(events: readonly StoredEvent[]): number | undefined {
+  let input = 0;
+  let cached = 0;
+  let seen = 0;
+  for (const e of events)
+    if (e.type === "usage.recorded" && seen++ > 0) {
+      input += e.payload.tokensIn;
+      cached += e.payload.tokensCached;
+    }
+  return input > 0 ? cached / input : undefined;
+}
+
+/** Tokens of the files a part names, read as sizes from disk (characters / 4), only inside its folder; a default when none. */
+export function readTokensOf(folder: string | undefined, files: readonly string[] | undefined): number {
+  if (!folder || !files || files.length === 0) return 1_500;
+  let chars = 0;
+  for (const f of files) {
+    if (!inside(folder, f)) continue;
+    try {
+      const st = statSync(resolve(folder, f));
+      if (st.isFile()) chars += st.size;
+    } catch {
+      /* a file the part will create */
+    }
+  }
+  return Math.max(200, Math.ceil(chars / 4));
 }

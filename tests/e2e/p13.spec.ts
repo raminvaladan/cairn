@@ -98,13 +98,21 @@ async function allowOnce(page: Page): Promise<void> {
   await q.getByRole("button", { name: "Allow once" }).click();
   await expect(q).toHaveCount(0, { timeout: 30_000 });
 }
+/**
+ * P14 (D): waits until the composer is bound to the new folder before anything is typed. The folder dialog answers
+ * through main; opening the folder re-keys the new session's view, and until P14 a message typed before that was lost
+ * with the old composer, leaving the send button disabled for good (13.7 minutes of retries in the supervisor's run).
+ */
 async function newSessionIn(app: CairnApp, page: Page, folder: string): Promise<void> {
   await answerFolderDialog(app, folder);
   await page.keyboard.press("Control+N");
   await page.getByTestId("empty-action").click();
+  await expect(page.locator("#composer"), "the composer did not bind to the folder").not.toHaveAttribute("placeholder", /Open a folder first/, { timeout: 15_000 });
 }
+/** A stuck send fails in seconds with a message, never after the test's whole time. */
 async function send(page: Page, text: string): Promise<void> {
   await page.locator("#composer").fill(text);
+  await expect(page.getByTestId("send-button"), "the send button stayed disabled after the message was typed").toBeEnabled({ timeout: 10_000 });
   await page.getByTestId("send-button").click();
 }
 

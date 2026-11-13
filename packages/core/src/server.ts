@@ -330,7 +330,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           return;
         }
         case "session.cancel": {
-          const a = running.get(msg.sessionId);
+          // P14: a worker runs inside its leader's run, so it is found by the agent that runs it.
+          const a = running.get(msg.sessionId) ?? [...agents.values()].find((x) => x.isRunning(msg.sessionId));
           const cancelled = a?.cancel(msg.sessionId) ?? false;
           opts.log.info("session cancel", { sessionId: msg.sessionId, cancelled });
           send({ v, kind: "ok", replyTo: msg.id });

@@ -161,9 +161,12 @@ most events. Keep this table and those schemas in step.
 | `architecture.required` | A write was turned away in a new, empty project (P13, D-P13-02) | `callId`, `tool`, `folder`, `reason` |
 | `architecture.answered` | The person answered the questionnaire | `answers[]` (`id`, `question`, `answer`, `assumption?`) |
 | `architecture.proposed` | The model's comparison, accepted or turned away by code | `accepted`, `reason?`, `assumptions[]`, `options[]`, `preferred?`, `spikes?`, `modelId` |
-| `architecture.challenged` | The challenge pass on the preferred option | `target`, `text`, `modelId` |
+| `architecture.challenged` | The challenge pass on the preferred option | `target`, `text`, `modelId` (the attacker), `writerModelId?`, `sameModel?` (P14) |
 | `architecture.decided` | The person confirmed (docs/DECISIONS.md written) or skipped | `outcome` (`decided`, `skipped`), `chosen?`, `path?`, `hash?` |
-| `worker.spawned` / `worker.reported` | Orchestration (P14) | `childSessionId`, `brief` / `childSessionId`, `claimed`, `verified` |
+| `worker.spawned` / `worker.reported` | Orchestration (P14): a worker started in a child session; how its checks judged it | `childSessionId`, `brief`, `callId?`, `title?`, `modelId?`, `folders?`, `environmentId?`, `by?` (`standing`, `user`) / `childSessionId`, `claimed`, `verified`, `verdict?`, `checks?`, `stuck?`, `changed?`, `covered?`, `byModel?`, `outcome?` |
+| `orchestra.offered` / `orchestra.chosen` | P14: the three-way offer with forecasts, and the choice | `callId`, `parts`, `leaderModelId`, `workerModelId`, `options` (3: `choice`, `cost`, `tokensIn`, `tokensOut`, `calls`, `note`), `currency`, `cheaper`, `recommended`, `basis` / `callId`, `choice`, `by` (`user`, `auto`), `reason?` |
+| `orchestra.permission` | P14: the task's standing permission to start workers, granted or taken back (D-P14-01) | `state`, `by`, `covers`, `folders` |
+| `orchestra.result` | P14: the forecast beside the real cost, split by model | `choice`, `forecast`, `actual`, `currency`, `byModel`, `workers`, `failingWorkers` |
 | `rewind.applied` | User returns to an earlier step | `toSeq`, `restored[]` (paths and hashes) |
 | `proof.card` | A task that changed files finishes (built from the log by `session/proof.ts`, P8) | `files[]`, `checks[]` (real results, `not_run` or `stopped`; `command?`, `exitCode?`, `unit?`, `countsFound?`, `durationMs?`, `seq?`), `build`, `screenshotRef?`, `verdict?` (`done`, `failed`, `not_verified`), `fileStats?[]`, `rounds?`, `ceiling?`, `fromSeq?`, `stopped?` (`no_progress`, `quota`, `stopped`, `error`, `limit`), `stuck?`, `screenshotAuto?` |
 | `error` | Anything fails | `where` (`provider`, `tool`, `core`, `db`), `code`, `message` (redacted), `retryable` |
@@ -539,3 +542,22 @@ model's git tools (packages/tools/git-tools.ts, kind "git") ──ToolServices.g
 | `packages/tools/src/skill-tool.ts` | `load_skill` (a `loop` tool, origin `skill`), `skillHeader` (skill content, its source, what it cannot do) |
 | `Agent` | `skills` (the slow layer gets the one skill or the list; `skill.loaded`), `architecture.blocked` (checked before the permission gate for write-like calls), `recordArchitecture` (only `architecture.*` events), the verify loop's signature and no-progress stop, `#autoShot` |
 | Renderer | `frame/Skills.tsx` (page, install dialog with warning, remove), `frame/Architecture.tsx` (session card, the steps' dialog, home line), timeline notices `skill` and `architecture`, the card's `stuck` block and "taken by Cairn Code" |
+
+## Orchestration (P14)
+
+- `packages/core/src/session/orchestra.ts`: the two tools' definitions (`split_task`, `spawn_worker`; the loop answers
+  both itself), the worker-model and second-model rules, the forecast (`forecastOffer`, its stated assumptions in
+  `FORECAST`), the worker's first message, the claim reader, cost by model. No I/O.
+- `Agent` (`session/agent.ts`): `#split` (the offer, then the question or the automatic choice), `#choose` (the
+  standing permission, or the model switch for one cheaper model), `#spawn` (where the part belongs, standing or asked,
+  a child session through `run(…, child)`, the leader's Stop passed on), `#judge` (the worker's card, or the checks
+  run in its session), `#workersGate` (the whole task is not done while a worker's checks fail), `#orchestraResult`,
+  `revokeStanding`. The orchestra's tools are hidden from the request unless the leader may orchestrate.
+- `SessionView.orchestra` is the task's offer, choice, permission and workers, rebuilt from the log; it ends with the
+  person's next message. A worker's view has `parentSessionId`; the sessions table has `parent_session_id` and `brief`
+  since P3.
+- A worker runs inside its leader's run: its events go out on the leader's stream with their own `sessionId` (the
+  window routes by it), its questions are answered by the usual `answer` action on the worker's id, and the server's
+  cancel finds a worker through the agent that runs it.
+- Ops: `orchestra.revoke`; `prefs`/`prefs.set` carry `orchestra` (`ask` | `auto` | `never`). The window:
+  `frame/Orchestra.tsx` (the offer, a worker's step, the banner, the result, the line back to the leader, the setting).

@@ -80,9 +80,26 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </ul>
         )}
       </div>
+      {card.workers && card.workers.length > 0 && (
+        // P14: an orchestrated task rests on its workers, each judged by its own checks.
+        <div className="border-t px-3.5 py-2.5" data-testid="proof-workers">
+          <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">{card.workers.length === 1 ? "1 worker" : `${card.workers.length} workers`}</p>
+          <ul className="mt-1 flex flex-col">
+            {card.workers.map((w) => (
+              <li key={w.sessionId} className="flex min-h-7 min-w-0 items-center gap-2.5 text-[12.5px]" data-testid="proof-worker" data-verified={String(w.verified)}>
+                <StateIcon state={w.verified ? "done" : w.verdict === "not_verified" ? "waiting" : "failed"} />
+                <span className="min-w-0 flex-1 truncate" dir="auto">
+                  {w.title}
+                </span>
+                <span className="shrink-0 text-[12px] text-muted-foreground">{w.verified ? "Its checks passed" : w.verdict === "not_verified" ? "Not verified" : "Its checks failed"}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="border-t px-3.5 py-2.5">
         <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">
-          {stats.length === 1 ? "1 file changed" : `${stats.length} files changed`}
+          {stats.length === 0 && card.workers?.length ? "No files changed by the leader itself: its workers' changes are in their own sessions" : stats.length === 1 ? "1 file changed" : `${stats.length} files changed`}
         </p>
         <ul className="mt-1 flex flex-col">
           {stats.slice(0, compact ? 6 : 50).map((f) => (

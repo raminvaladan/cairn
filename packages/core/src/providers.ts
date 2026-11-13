@@ -165,6 +165,18 @@ export class ProviderService {
     return this.model(accountId, modelKey);
   }
 
+  /** Every ticked model of every account, with its passport (P14: the worker model and the second model are chosen among them). */
+  enabledModels(): (Model & { passport: ModelPassport })[] {
+    const out: (Model & { passport: ModelPassport })[] = [];
+    for (const a of this.repos.providers.accounts())
+      for (const m of this.repos.providers.models(a.id)) {
+        if (!m.enabled) continue;
+        const p = ModelPassportSchema.safeParse(m.passport);
+        if (p.success) out.push({ ...m, passport: p.data });
+      }
+    return out;
+  }
+
   /** A model by its row id, the id a session records (P5). */
   modelById(id: string): Model & { passport: ModelPassport } {
     const row = this.repos.providers.getModel(id);

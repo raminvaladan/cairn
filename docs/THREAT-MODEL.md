@@ -113,6 +113,8 @@ a written residual risk. A phase that builds a defence names its test file here 
 | R8 | Free-pool safety levels 1–3 in the gateway | P15 | Each level fires on its fixture and only on it |
 | R9 | No telemetry, no third-party crash service | All | P18: network capture of an idle and a working session shows only the chosen provider, UpFork when signed in, and the update check |
 | R10 | Dev ports bound to loopback only | P1 onward | A test connects from a non-loopback address and is refused |
+| O1 | **A worker never widens what its leader may do** (P14, D-P14-01, D-P14-05): the standing permission covers starting this task's workers in the folders the offer named and nothing else; a worker runs in the leader's mode with its own permission engine, questions, Guard 3 and the architecture gate of its environment; a start outside the covered folders, or after the person took the permission back, asks with "always" not offered; a worker does not start workers; the leader's Stop stops its worker | P14 | **P14: done** — `packages/core/src/session/p14-orchestra.net.test.ts` proof 4: one "continue", three workers in a row with `by: "standing"` and no question; revoked, the fourth start is `permission.asked` with `always: false` and the run waits; a worker in Manual under the standing permission still asks for its write (`permission.asked` in the child, mode `manual`); `wipefs` in a worker is `guard.refused` (destructive) and never started; in an empty project the worker's write is `architecture.required`, no file. `tests/e2e/p14.spec.ts`: the same in the packaged app, the banner and its revoke |
+| O2 | **A worker's report decides nothing** (brief §10): its result is the checks the app ran (its card, or the checks Cairn runs itself), and the leader's card is never "done" while a worker's checks still fail (D-P14-03) | P14 | `p14-orchestra.net.test.ts` proof 2: a worker that writes a wrong helper and twice says "All tests pass" is `verified: false`, `claimed: true`, and the leader is told its report is wrong; a failing worker in another folder keeps the task from being done (fed back twice, then `no_progress`, card failed with the worker named) |
 
 ## 5. Residual risks (stated honestly)
 
@@ -164,3 +166,8 @@ a written residual risk. A phase that builds a defence names its test file here 
 14. **A worktree's uncommitted work is lost when it is removed** (P11, D-P11-03). The question before removing an
    environment counts the uncommitted changes of each worktree; "Remove worktree" on the environment's page asks first
    and says uncommitted changes are lost (its branch with commits is kept). The person's checkout is never touched.
+15. **A worker's checks are the project's checks** (P14, D-P14-05). A part whose success no confirmed check covers can
+   pass while doing nothing useful (a worker that changes nothing in a project whose tests already pass is judged
+   "done"; its report says it changed no files). The leader's own final checks run over the whole result, but they too
+   are only as good as the project's tests. Workers run one at a time in the leader's folders, so two never edit the
+   same file at once; parallel workers are not built.

@@ -4,7 +4,7 @@
  * events, one at a time, and from nothing else. The loop applies each event right after writing it, and resuming after
  * a crash is reading the log into a fresh view: the same code path, so a resumed session cannot see a different state.
  */
-import type { ContentPart, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { ContentPart, EventPayload, StoredEvent, ToolCallPart } from "@cairn/protocol";
 import type { TaskItem } from "@cairn/tools";
 import { sha256Hex } from "@cairn/db";
 
@@ -105,6 +105,21 @@ export interface TaskState {
   /** P13: the last failing round's signature, and how many rounds in a row ended with it (the no-progress rule). */
   lastSignature?: string | undefined;
   repeats: number;
+  /** P14: a worker reported since the last verify round, so the task is judged again (by its workers' checks too). */
+  workersMoved?: boolean;
+}
+
+/**
+ * P14, orchestration (brief §10): what this task's leader offered, what was chosen, the standing permission to start
+ * workers (D-P14-01) and the workers it started. Kept from the person's message that began the task until the next one,
+ * so the verify loop's own turns and a "continue" keep it.
+ */
+export interface OrchestraState {
+  offered?: EventPayload<"orchestra.offered"> & { seq: number };
+  chosen?: EventPayload<"orchestra.chosen">;
+  permission?: EventPayload<"orchestra.permission"> & { seq: number };
+  workers: { childSessionId: string; title: string; callId?: string | undefined; seq: number; folders: string[]; report?: EventPayload<"worker.reported"> | undefined }[];
+  fromSeq: number;
 }
 
 export class SessionView {
@@ -144,6 +159,10 @@ export class SessionView {
   readonly skillsSelected = new Set<string>();
   /** P8: the task in hand, the checks that define done for the session (the person's latest choice), and the queue. */
   task: TaskState | undefined;
+  /** P14: the orchestra of the task in hand (its offer, choice, standing permission and workers). */
+  orchestra: OrchestraState | undefined;
+  /** P14: the leader's session when this session is a worker. */
+  parentSessionId: string | undefined;
   doneByUser: { kind: string; command: string }[] | undefined;
   readonly queue: { queueId: string; text: string; seq: number }[] = [];
   /** Comments made since the last turn started: the next "continue" asks the model to address them. */
@@ -151,6 +170,16 @@ export class SessionView {
   /** How many events of each type: cheap facts for tests and the meter. */
   readonly counts = new Map<string, number>();
   turns = 0;
+
+  #orch(seq: number): OrchestraState {
+    this.orchestra ??= { workers: [], fromSeq: seq };
+    return this.orchestra;
+  }
+
+  /** P14: the standing permission is in force now (granted, and not taken back since). */
+  get standing(): boolean {
+    return this.orchestra?.permission?.state === "granted";
+  }
 
   static from(events: readonly StoredEvent[]): SessionView {
     const view = new SessionView();
@@ -195,6 +224,7 @@ export class SessionView {
         this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10), worktrees: e.payload.worktrees ?? [] };
         this.modelId = e.payload.modelId;
         this.mode = e.payload.mode;
+        this.parentSessionId = e.payload.parentSessionId ?? undefined;
         return;
       case "mode.changed":
         this.mode = e.payload.to;
@@ -215,7 +245,29 @@ export class SessionView {
         this.turns++;
         this.commentsSinceTurn = 0;
         if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false, repeats: 0 };
+        // A new message from the person is a new task: the last task's offer, choice and standing permission end with it.
+        if (e.payload.trigger === "user") this.orchestra = undefined;
         return;
+      case "orchestra.offered":
+        this.#orch(e.seq).offered = { ...e.payload, seq: e.seq };
+        return;
+      case "orchestra.chosen":
+        this.#orch(e.seq).chosen = e.payload;
+        return;
+      case "orchestra.permission":
+        this.#orch(e.seq).permission = { ...e.payload, seq: e.seq };
+        return;
+      case "worker.spawned":
+        this.#orch(e.seq).workers.push({ childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", callId: e.payload.callId, seq: e.seq, folders: e.payload.folders ?? [] });
+        return;
+      case "worker.reported": {
+        const w = this.#orch(e.seq).workers.find((x) => x.childSessionId === e.payload.childSessionId);
+        if (w) w.report = e.payload;
+        // A worker's change in the leader's own folders makes the task's checks run again over the whole result.
+        if (e.payload.changed && e.payload.covered && this.task) this.task.dirty = true;
+        if (this.task) this.task.workersMoved = true;
+        return;
+      }
       case "done.defined":
         if (this.task) this.task.done = e.payload.checks;
         if (e.payload.by === "user") this.doneByUser = e.payload.checks;
@@ -227,6 +279,7 @@ export class SessionView {
           this.task.lastOutcome = e.payload.outcome;
           this.task.lastSignature = e.payload.signature;
           this.task.repeats = e.payload.repeats ?? 0;
+          this.task.workersMoved = false;
         }
         return;
       case "skill.loaded":

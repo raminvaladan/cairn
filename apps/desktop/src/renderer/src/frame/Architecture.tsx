@@ -274,6 +274,14 @@ export function ArchitectureDialog({ sessionId, open, onClose }: { sessionId: st
                 <ShieldQuestion aria-hidden className="size-4 text-muted-foreground" />
                 The challenge to {challenge.target}
               </p>
+              {/* P14 (D-P14-02): which model wrote the comparison and which attacked it. */}
+              <p className="mt-1 text-[12px] text-muted-foreground" data-testid="architecture-challenge-models" data-same={challenge.sameModel === undefined ? undefined : String(challenge.sameModel)}>
+                {challenge.sameModel === undefined
+                  ? `Attacked by ${challenge.modelId}.`
+                  : challenge.sameModel
+                    ? `Written and attacked by ${challenge.modelId}: only one model is set up, so the same model did both.`
+                    : `Written by ${challenge.writerModelId ?? "the session's model"} · attacked by ${challenge.modelId}, a different model.`}
+              </p>
               <p className="mt-1.5 text-[12.5px] break-words whitespace-pre-wrap text-foreground/85" dir="auto">
                 {challenge.text}
               </p>

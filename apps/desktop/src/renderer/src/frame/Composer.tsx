@@ -5,7 +5,7 @@
  */
 import { ArrowUp, Bot, Check, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { CheckKind, CheckSpec, Mode } from "@cairn/protocol";
+import type { CheckKind, CheckSpec, Mode, OrchestraSetting } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
@@ -16,6 +16,7 @@ import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from ".
 import { cx } from "../ui/presence";
 import type { ContextSnapshot } from "../live/store";
 import { COLUMN } from "./TimelineRows";
+import { OrchestraMenu } from "./Orchestra";
 
 export const MODES: { id: Mode; hint: string }[] = [
   { id: "manual", hint: "Asks before every edit and every command" },
@@ -83,7 +84,16 @@ export interface ComposerProps {
   done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void } | undefined;
   learning: boolean;
   onLearning: (on: boolean) => void;
+  /** P14: before a task that could be split, always ask, automatic, or never (brief §10). */
+  orchestra?: OrchestraSetting | undefined;
+  onOrchestra?: ((v: OrchestraSetting) => void) | undefined;
 }
+
+/**
+ * A new session's message as it is being typed, kept outside the composer (P14, D-P14-06): opening a folder re-keys the
+ * new session's view, which made a fresh composer and lost what was typed before the folder dialog answered.
+ */
+let draftText = "";
 
 /** "Done when" (brief §5.7): which confirmed checks must pass for a task to be done; a themed menu, one tick per check. */
 function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
@@ -107,7 +117,11 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
 }
 
 export function Composer(p: ComposerProps) {
-  const [text, setText] = useState("");
+  const [text, setTextState] = useState(() => (p.timeline ? "" : draftText));
+  const setText = (t: string) => {
+    if (!p.timeline) draftText = t;
+    setTextState(t);
+  };
   const [bypassAsk, setBypassAsk] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const options = useMemo(() => modelOptions(p.models), [p.models]);
@@ -253,6 +267,7 @@ export function Composer(p: ComposerProps) {
             />
           </div>
           {p.done && p.done.confirmed.length > 0 && <DoneMenu done={p.done} />}
+          {p.orchestra && p.onOrchestra && <OrchestraMenu value={p.orchestra} onChange={p.onOrchestra} />}
           <IconButton
             size="sm"
             label={p.learning ? "Learning mode is on: after each task the model explains what it did. Turn it off" : "Turn on learning mode: after each task the model explains what it did and why"}

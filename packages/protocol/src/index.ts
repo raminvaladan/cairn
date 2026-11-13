@@ -181,6 +181,8 @@ export const SessionSummary = z.strictObject({
   verdict: z.enum(["done", "failed", "not_verified"]).optional(),
   /** How long the last finished turn took, ms. */
   lastTurnMs: z.number().nonnegative().optional(),
+  /** P14: the leader's session when this one is a worker (a child session). */
+  parentSessionId: z.string().max(64).optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 
@@ -281,6 +283,10 @@ export type HomeView = z.infer<typeof HomeView>;
 
 const touchAction = z.enum(["pinned", "unpinned", "dropped"]);
 
+/** P14 (brief §10): before a task that could be split, `ask` always offers the three ways, `auto` decides by the forecast, `never` keeps one model. */
+export const OrchestraSetting = z.enum(["ask", "auto", "never"]);
+export type OrchestraSetting = z.infer<typeof OrchestraSetting>;
+
 /** What the window asks of a session besides running it. Each is parsed where it enters (preload, main, core). */
 export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("list") }),
@@ -302,7 +308,11 @@ export const SessionOp = z.discriminatedUnion("op", [
     learning: z.boolean().optional(),
     /** A system notification when a run ends while the window is not in front (principle 6). */
     notify: z.boolean().optional(),
+    /** P14: before a task that could be split, always ask, decide automatically, or never orchestrate. */
+    orchestra: OrchestraSetting.optional(),
   }),
+  /** P14 (D-P14-01): take back the standing permission to start this task's workers; running workers go on. */
+  z.strictObject({ op: z.literal("orchestra.revoke"), sessionId }),
   // P8: the Changes tab, checks, "done", the queue, the home page.
   z.strictObject({ op: z.literal("changes"), sessionId }),
   z.strictObject({ op: z.literal("revert"), sessionId, path: z.string().min(1).max(4096), hunk: z.number().int().nonnegative().optional(), expectHash: Sha256.nullable() }),
@@ -359,7 +369,8 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean() }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting }),
+  z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
   z.strictObject({ op: z.literal("revert"), events: eventList }),
   z.strictObject({ op: z.literal("comment"), events: eventList }),

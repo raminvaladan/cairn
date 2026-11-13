@@ -1098,3 +1098,73 @@ await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
 // A loop proof that is not about learning mode
 new SettingsService(kit.opened.db).set("learning.mode", false);
 ```
+
+## P14.1 — Electron's GPU process idled at either ~61 or ~84 MiB between identical runs, in the old build and the new alike
+- kind: tools
+- rule: If an idle-memory total moves ~20 MiB between runs and all of it is the GPU process, measure the previous build beside the new one in the same hour before blaming the change.
+- applies_to: electron@>=45 <46 (Windows 11, packaged app, private bytes per process)
+- packages: electron@45.3.1
+- assumed: P13's one-session idle reading (272–286 MiB against P12's 258.1, the excess all in the GPU process) was something P13's code added.
+- happened: Six alternating runs of `budgets.spec.ts` (unpacked P12 build 596aba0, unpacked P13 build fcaa895), 20:03–20:25, on mains: with a 120-event session the GPU process read 85.1 / 60.8 / 60.7 MiB on P12 and 61.0 / 84.4 / 84.4 MiB on P13. Both builds show both levels; the same build flips between runs. Inside the whole e2e suite (installed build, after many tests) it read 97–110 MiB with one session, in P13 and P14 alike: a third level.
+- why: Not known. The step is in the GPU process alone (Chromium's compositor and tile memory), not in any process that runs Cairn's code.
+- fix: None to the app. The budget guard stays on the processes without the GPU process, and a memory claim is made only from same-hour side-by-side runs.
+- check: `node table.mjs budgets.log` over the six runs: without the GPU process, one session reads 171.9 / 171.2 / 171.0 (P12) and 175.0 / 172.2 / 179.0 MiB (P13), under the 190 budget; totals 231.7–263.4 MiB, under 300.
+- evidence: PROGRESS P14 "Idle memory", the table of the 18 readings.
+- snippet: n/a (measurement)
+
+## P14.2 — A message typed into a new session vanished when its folder arrived: the view's React key held the folder
+- kind: my-mistake
+- rule: If text typed into a form is gone after an async choice lands, look for a `key` that includes the chosen value: the subtree remounts and its state is lost. Keep the draft outside it.
+- applies_to: react@>=18 (any keyed subtree holding local state)
+- packages: react@19.3.1
+- assumed: P13's e2e failure (the send button disabled for 13.7 minutes after `fill`) was a slow machine.
+- happened: `newSession(folder)` sets the target `{ kind: "draft", folder }`, and the session view is keyed `draft:<environment>:<folder>`. The folder arrives from main's dialog after `fill` when the laptop is busy; the key changes, React makes a new `Composer`, and its `useState("")` starts empty. `canSend` needs text, so the button never enables.
+- why: State lives with the component instance; a new key is a new instance (React's documented reset-by-key behaviour, here unintended).
+- fix: The new session's message is kept in a module-level holder until it is sent (`Composer.tsx`, D-P14-06); tests wait for the composer to be bound (its placeholder) and fail a stuck send in 10 s.
+- check: `tests/e2e/p14.spec.ts` "D": the folder dialog answers 1.5 s late, the text is typed first: on the P13 build the text is lost (fails); on the P14 build it is kept and sent.
+- evidence: PROGRESS P14, "D: the flaky send".
+- snippet:
+```tsx
+// before: lost on remount
+const [text, setText] = useState("");
+// after: a new session's draft survives the re-key
+let draftText = "";
+const [text, setTextState] = useState(() => (p.timeline ? "" : draftText));
+```
+
+## P14.3 — Through this agent's Bash tool, `\\` inside a quoted heredoc reached Python as `\`: `\\b` became a backspace
+- kind: tools
+- rule: If a Python edit script fed by a heredoc writes a backspace, a real line break or "unterminated string" where you wrote `\\b`, `\\n` or `'\\'`, build the backslash with chr(92) or write the script with a file tool.
+- applies_to: other: Claude Code's Bash tool (Git Bash) on Windows, heredoc with a quoted delimiter
+- packages: other: Git Bash, Python 3
+- assumed: A quoted heredoc (`<<'PYEOF'`) passes its body byte for byte, so `'\\b'` in Python is the two characters `\b`.
+- happened: The written TypeScript held a raw 0x08 in a regex (`/^(continue|yes|orchestra|go)\x08/`), a `.join("` split by a real line break, and `bs='\\'` failed with "SyntaxError: unterminated string literal". Each time the `\\` had arrived as one `\`.
+- why: Not established; the backslash pair is collapsed before the shell's heredoc rule applies (seen only through this tool).
+- fix: `bs = chr(92)` in the edit script, or the Write and Edit tools for any text with backslashes.
+- check: `grep -c $'\x08' agent.ts` → 0 after the fix; the regex reads `(\s|$|[.!,])`; the core suite parses "continue" as the orchestra (17/17).
+- evidence: this phase's edit of `packages/core/src/session/agent.ts`; related P10.4, P12.2.
+- snippet:
+```python
+bs = chr(92)
+new = '... .join("' + bs + 'n") ...'
+```
+
+## P14.4 — With transitions already off, one run's dark captures still mixed light and dark tiles: keep the covered window rendering
+- kind: tools
+- rule: If a capturePage of a theme-switched window shows some rows in the old theme though transitions are off, turn off the webContents' background throttling for the capture, then turn it back on.
+- applies_to: electron@>=45 <46 (Windows, a window other windows cover)
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: P11.3's fix (transitions off, two animation frames, 400 ms) makes every theme-switched capture right.
+- happened: In the fourth run of `p14.spec.ts`, every dark shot (03, 05, 06, 07) had the sidebar's labels near-invisible, the selected row and the composer's buttons light, and some step titles gone, while other parts of the same frame were dark; the light shots were right, and the three runs before had right dark shots with the same code. The laptop was in use.
+- why: Not proven. A covered window is "hidden" to Chromium and stops producing frames; the capture then mixes tiles painted after the switch with tiles from before it.
+- fix: `shoot()` calls `webContents.setBackgroundThrottling(false)` and `invalidate()` before the captures and `setBackgroundThrottling(true)` after.
+- check: the next run and both whole e2e runs: all 18 P14 shots looked at, no stale tile; a light-pixel count in each dark shot's sidebar between 1,379 and 2,860 (text only, no light block).
+- evidence: `tests/e2e/p14.spec.ts` `throttling()`; PROGRESS P14, Screenshots.
+- snippet:
+```ts
+await app.evaluate((electron, value) => {
+  const win = electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("app://cairn/index.html"));
+  win?.webContents.setBackgroundThrottling(value);
+  if (!value) win?.webContents.invalidate();
+}, false);
+```

@@ -9,12 +9,14 @@
  *      that can be edited without touching code;
  *   2. the model's comparison of at least three candidate stacks, with every assumption — one answer alone is turned
  *      away by code, and the model is asked again once;
- *   3. a separate challenge pass whose only job is to attack the preferred option (P14 can give it to a second model);
+ *   3. a separate challenge pass whose only job is to attack the preferred option, on a second model when one is set
+ *      up (Ramin, D-P14-02), else on the same model, and the record says which wrote and which attacked;
  *   4. evidence: lessons recorded in the log (UpFork's arrive with P9; the hook is `lessons`), and the model is told it
  *      may build and measure two tiny spikes where the choice hangs on speed;
  *   5. the person confirms a choice; the app writes it to the project's own `docs/DECISIONS.md` and only then opens the
  *      write tools. The decision is shown on the project's home page.
  */
+import { secondModel } from "../session/orchestra.js";
 import type { Logger } from "@cairn/logging";
 import { ArchitectureQuestions, type ArchitectureQuestion, type ArchitectureRecord, type ArchitectureState, type EventPayload, type NewEvent, type StoredEvent } from "@cairn/protocol";
 import { createHash } from "node:crypto";
@@ -234,9 +236,16 @@ export class ArchitectureService {
       "",
       "Where does this break at ten times the users?",
     ].join("\n");
-    const { text, modelName } = await this.#ask(sessionId, system, prompt, 2500);
+    // D-P14-02: a different model attacks the preferred option when one is set up; with only one, the same model does
+    // both and the record says so. The writer is the model that wrote the comparison (the session's model then).
+    const view = this.#o.agent().view(sessionId);
+    const writer = this.#o.providers().modelById(view.modelId);
+    const second = secondModel(writer, this.#o.providers().enabledModels());
+    const { text, modelName } = await this.#ask(sessionId, system, prompt, 2500, second?.id);
     if (!text.trim()) throw new ArchitectureError("The challenge pass came back empty. Try it again.");
-    return this.#o.agent().recordArchitecture(sessionId, [{ type: "architecture.challenged", payload: { target: preferred.name, text: text.trim().slice(0, 20_000), modelId: modelName } }]);
+    return this.#o.agent().recordArchitecture(sessionId, [
+      { type: "architecture.challenged", payload: { target: preferred.name, text: text.trim().slice(0, 20_000), modelId: modelName, writerModelId: proposed.modelId, sameModel: second === undefined } },
+    ]);
   }
 
   // ── Step 5: the person's confirmation ──
@@ -273,9 +282,9 @@ export class ArchitectureService {
     return this.#o.agent().recordArchitecture(sessionId, [{ type: "architecture.decided", payload: { outcome: "skipped" } }]);
   }
 
-  async #ask(sessionId: string, system: string, prompt: string, maxOutputTokens: number): Promise<{ text: string; modelName: string }> {
+  async #ask(sessionId: string, system: string, prompt: string, maxOutputTokens: number, modelId?: string): Promise<{ text: string; modelName: string }> {
     const view = this.#o.agent().view(sessionId);
-    const model = this.#o.providers().modelById(view.modelId);
+    const model = this.#o.providers().modelById(modelId ?? view.modelId);
     let text = "";
     for await (const ev of this.#o.providers().chat({
       accountId: model.providerAccountId,
@@ -378,6 +387,12 @@ export function decisionMarkdown(d: {
     ...rejected.map((o) => `- **${o.name}**: not chosen. Where it breaks: ${o.breaks} Changing it later: ${o.changeCost}`),
     "",
     `### The challenge to ${d.challenge.target}`,
+    "",
+    d.challenge.sameModel === undefined
+      ? `Attacked by ${d.challenge.modelId}.`
+      : d.challenge.sameModel
+        ? `Attacked by ${d.challenge.modelId}, the same model that wrote the comparison: only one model is set up.`
+        : `Attacked by ${d.challenge.modelId}, a different model from ${d.challenge.writerModelId ?? d.proposal.modelId}, which wrote the comparison.`,
     "",
     d.challenge.text,
     "",

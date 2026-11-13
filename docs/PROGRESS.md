@@ -2843,3 +2843,220 @@ switch invisible in dark), P13.4 (a default that adds a model call changes every
 | Signature measured on real output (P13.1) and fixed; old-decision tests updated; DECISIONS, BRIEF, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS | ~17:25 | 17:36 |
 | Final pipeline: typecheck, lint, unit, package (17:36–17:45); whole e2e (17:45–18:06, P12 sample failed); P12 sample fixed; typecheck, lint, whole e2e twice, `test:resume` | 17:36 | 18:53 |
 | `budgets.spec.ts` alone twice more (memory spread); PROGRESS filled in; commit and push | 18:53 | ~19:10 |
+
+## P14 — Orchestration (2026-11-13)
+
+Started from `fcaa895` (P13, verified by the supervisor: e2e 48/49, the one failure the flaky send below), tree clean.
+One session, straight on `main`. Brief §10 in full, Ramin's three decisions for this phase (the standing permission
+to continue, the challenge by a second model, quality before tokens), and the two questions P13 left open, settled by
+measurement (the flaky send; idle memory with one session). No real provider or key: every model reply came from the
+scripted fake (7313), added in the e2e as an OpenAI-format account whose two listed ids are in the bundled catalog, so
+the passports are the catalog's (no price was typed by hand); no test reached the internet.
+
+### What was built
+
+- **The orchestra's two tools** (`packages/core/src/session/orchestra.ts`, D-P14-04, D-P14-05): `split_task` (the
+  leader describes the parts, each with a written brief, the files it touches and, when it belongs elsewhere, its
+  folder) and `spawn_worker` (one part to a worker). The loop answers both itself; they are shown only to a strong or
+  frontier leader with a cheaper, priced, tool-using model ticked, never in a worker, never with the setting on Never.
+- **The three-way offer with honest forecasts**: the strong model alone, one cheaper model for the whole task, the
+  orchestra, each with its cost (≈), calls, tokens and a note, the recommendation (the orchestra only when cheaper; one
+  cheaper model never recommended), and what the estimate rests on. The forecast reads the conversation's real size,
+  Cairn's fixed instructions and tools as each model would get them, the files' sizes on disk, the briefs, the
+  passports' prices, and the cache rate this session has seen in its own usage (assumed only when there is none yet).
+  "Not cheaper here" is said with the numbers when the orchestra is not cheaper.
+- **The setting** (`orchestra.mode`: Always ask by default, Automatic, Never): a themed picker in the composer. On
+  Automatic Cairn follows the forecast and records why; it never picks one cheaper model for everything.
+- **Workers** (`Agent.#spawn`, `#judge`): a child session (`parentSessionId`, `brief`) in a fresh context on the worker
+  model, in the leader's mode, in the leader's folders or the folder its part names; one at a time; the leader's Stop
+  stops it. Judged by its proof card's verdict (the checks the app ran after its last change), or by the checks Cairn
+  runs in its session when it has none; its last words are kept only to show when they were wrong (`claimed`).
+- **The standing permission** (Ramin, D-P14-01): granted when the person accepts the orchestra (or, on Automatic, by
+  Cairn's choice), written to the log with what it covers, shown above the composer with "Take it back"; revoked, the
+  next start asks (`always` not offered); running workers go on. It covers starting this task's workers in the named
+  folders and nothing else.
+- **Quality before tokens** (Ramin, D-P14-03): the leader's card is never "done" while a worker's checks fail; failing
+  workers are fed back to the leader with no ceiling of rounds; the same failure three rounds in a row (the
+  no-progress setting) stops with the worker named; a leader that stops without acting ends at once with the worker
+  named; a worker's change in the leader's folders makes the leader's checks run over the whole result.
+- **The challenge by a second model** (Ramin, D-P14-02): `ArchitectureService.challenge` sends the attack to the
+  strongest other ticked model; with one model the same model does both. The record and `docs/DECISIONS.md` say which
+  wrote and which attacked; the dialog shows it.
+- **The result** (`orchestra.result`, with the leader's card): the chosen option's forecast beside the real cost (every
+  request of the leader since the offer and of every worker), split by model.
+- **Window** (`frame/Orchestra.tsx`): the offer (three equal cards on a subgrid, each ending in its button), a worker's
+  step in the leader's timeline (model, where, how it was started, the checks, "its own report said it succeeded…",
+  cost, Open), the banner, the result card with cost by model, a worker's line back to its leader, the setting; the
+  sidebar nests workers under their leader; the proof card lists the workers.
+- **D: the flaky send** (D-P14-06), fixed in the product and in the tests (below).
+- **Tests**: `session/p14-orchestra.net.test.ts` (17), `tests/e2e/p14.spec.ts` (2); `p13.spec.ts`'s `newSessionIn` and
+  `send` wait on the real condition; `ops.net.test.ts` expects the new pref.
+
+### Checks (final code, 2026-11-13; laptop on mains)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (21:17, final code) |
+| `pnpm lint` | 0 problems (21:18) |
+| `pnpm test` | **646 passed**, 54 files, 5 min 26 s on the whole suite (629 at P13; new: `p14-orchestra.net.test.ts` 17) |
+| `pnpm build` + `pnpm package` | built (inside `pnpm package`, final package 21:03–21:10) |
+| `pnpm test:e2e`, whole suite, run 1 (final package, installed) | **51 / 51 passed**, 23.8 min (21:25–21:49); 49 at P13 + `p14.spec.ts` 2 |
+| `pnpm test:e2e`, whole suite, run 2 (same package) | **51 / 51 passed**, 23.2 min (21:49–22:13) |
+| `pnpm test:resume` | 6 kill points × 5 = **30 / 30** resumed |
+| P14 core proofs | 17 / 17 (24 s) |
+| D reproduced on the P13 build | `p14.spec.ts` "D" with `CAIRN_E2E_EXE` on the unpacked fcaa895 build: **failed** as P13's run did (the message lost, `#composer` value `""`); on P14: passed in every run (iterations, whole runs 1 and 2) |
+| New dependencies | none (`docs/STACK.md` unchanged) |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| (a) A scripted leader and two workers finish a three-part task | `p14-orchestra.net.test.ts` proof 1; `p14.spec.ts` | The offer with three priced options; "orchestra"; two child sessions under the leader on the worker model, each with its brief as a fresh first message (the leader's words absent from the worker's request); each worker `verified: true`, `verdict: done`, `test: 2 passed, 0 failed (exit 0)` and then 3; the leader's own third part; the leader's final checks over the whole result `4 passed, 0 failed`; card `done` listing both workers; the three files exactly as written. In the packaged app: four workers (one a retry), card done |
+| (b) A worker that lies about success is caught by its check | proof 2 (3 cases); `p14.spec.ts` | The worker writes a wrong helper and says "All tests pass": its card `failed`, `claimed: true`, `verified: false`, `test: 1 passed, 1 failed (exit 1)`; the leader is told "Its own report says it succeeded; that report is wrong: the checks decide."; the leader fixes it and only then is the task done. A failing worker in another folder: fed back twice, then `no_progress`, card failed naming the worker; a leader that stops without acting: card failed naming it. In the app: "Its own report said it succeeded. The checks say otherwise" on the worker's step, the worker's own session "Not done" |
+| (c) Forecast against the real cost | proof 3; `p14.spec.ts` | Core: the orchestra forecast at $0.0207 (alone $0.0670, one cheaper model $0.0056), real $0.0389 (+88 %), the leader $0.0371 over 3 requests and the workers $0.0018 over 4. App: forecast $0.14, real $0.36 (+166%), split GPT-6 Astra $0.32 (5 requests) and GPT-6.1 Sol $0.05 (9 requests). Why it differs, measured: one more worker than planned (the liar's retry), the liar's extra round, and the fake's prompt cache, which keeps only its previous request, so a leader whose requests alternate with its workers' never hits it (the forecast assumed the cache). The split adds up exactly to the `usage.recorded` events of the leader and its workers |
+| Not cheaper, said plainly; Automatic | proof 3 | With a worker almost as dear (2.8/14 against 3/15): `cheaper: false`, "Not cheaper here: $0.08 against $0.07 … The leader's own calls cost … each worker reads Cairn's instructions and its files again"; Automatic chose "alone" with its reason, no question, no worker. A cheap worker: Automatic chose the orchestra and granted the permission (`by: auto`). Never: neither tool in the request |
+| A: three workers in a row on one "continue"; revoked, the next asks | proof 4; `p14.spec.ts` | `worker.spawned.by` = standing ×3, `permission.answered.by` = standing ×3, no `permission.asked`; the person's revoke (a window op while the leader's next step was on its way) → the fourth start `permission.asked`, "Start a worker for "Add formatPrice" on Worker Model in …?", `always: false`, the run waits. In the app: the banner, "Take it back", the notice, the question, "Allow once" |
+| A never widens anything | proof 4 | A worker in Manual under the standing permission still asked for its write (`permission.asked` in the child, mode `manual`), and the leader was told it waits for the person; `wipefs` in a worker refused (`guard.refused`, destructive), never started; in an empty project the worker's write `architecture.required`, no file |
+| B: the challenge by a second model | proof 5 | Two models: the comparison request on lead-model, the attack on worker-model; `writerModelId: "Lead Model"`, `modelId: "Worker Model"`, `sameModel: false`; its usage recorded under the worker model; DECISIONS.md "Attacked by Worker Model, a different model from Lead Model, which wrote the comparison." One model: both on lead-model, `sameModel: true`, "…the same model that wrote the comparison: only one model is set up." |
+| C: quality before tokens | proofs 2, 4 | above; a worker's own verify loop is the P13 loop (no ceiling) |
+| D: the flaky send | `p14.spec.ts` "D" on the P13 build and on P14 | below |
+
+### D: the flaky send (P13's `p13.spec.ts:124`, line 186 → `send`, line 108)
+
+**Cause, found and reproduced.** `newSessionIn` presses Ctrl+N (a new session with no folder) and clicks "Open a
+folder…"; the folder comes back from main's dialog asynchronously, and `newSession(folder)` re-keys the session view
+(`draft:<environment>:<folder>`). React then makes a new `Composer`, whose `useState("")` starts empty. If `fill` landed
+before the folder came back, the typed message was thrown away with the old composer; `canSend` needs text, so the send
+button stayed disabled for good, and Playwright's `click` retried it until the test's 15-minute limit (about 970
+retries). On an idle laptop the folder returns before `fill`; with the person using the laptop's browser it did not.
+**How I know:** the new e2e "D" answers the folder dialog 1.5 s late and types first. On the P13 build
+(`CAIRN_E2E_EXE` on the unpacked fcaa895 build) it fails exactly so: the composer bound to the folder, `#composer`
+value `""` (expected the typed text). On the P14 build it passes: the text is kept and sent.
+**Product fix** (D-P14-06): the new session's message is kept outside the composer until it is sent. **Test fix**:
+`newSessionIn` waits for the composer to be bound to the folder (its placeholder), and `send` waits for the button
+(`toBeEnabled`, 10 s, "the send button stayed disabled after the message was typed"), so a stuck send fails in seconds.
+
+### Idle memory (E): P12 and P13 side by side, the same hour
+
+Measured with `budgets.spec.ts`'s idle test, alternating the unpacked P12 build (596aba0) and the unpacked P13 build
+(fcaa895), three runs each, 20:03–20:25, on mains, CPU load 11–35 % before each reading (one 71 %). Private MiB:
+
+| Build, run | No session: total / without GPU / GPU | 120-event session: total / without GPU / GPU | 5,000 events: total / without GPU / GPU |
+|---|---|---|---|
+| P12, run 1 | 226.8 / 162.6 / 64.2 | 257 / 171.9 / 85.1 | 234 / 175 / 59 |
+| P13, run 1 | 231.3 / 167.4 / 63.9 | 236 / 175 / 61 | 246 / 186.3 / 59.7 |
+| P12, run 2 | 229.4 / 166.7 / 62.7 | 232 / 171.2 / 60.8 | 266.5 / 183.6 / 82.9 |
+| P13, run 2 | 211.1 / 162.9 / 48.2 | 256.6 / 172.2 / 84.4 | 266.8 / 182.6 / 84.2 |
+| P12, run 3 | 225.6 / 162.8 / 62.8 | 231.7 / 171 / 60.7 | 262.6 / 179.2 / 83.4 |
+| P13, run 3 | 231.5 / 168.7 / 62.8 | 263.4 / 179 / 84.4 | 265.4 / 182 / 83.4 |
+
+**P13 did not add GPU memory.** The GPU process has two levels in both builds, about 61 and about 84 MiB, and flips
+between runs of the same build (P12: 85.1, 60.8, 60.7 with one session; P13: 61.0, 84.4, 84.4). P13's 272–286 MiB
+readings were runs at the upper level. Without the GPU process, one session reads 171.0–171.9 MiB on P12 and
+172.2–179.0 on P13 (+4 MiB on average: the core +2, from the skills service and the gate, and the renderer +1.5, from the
+Skills page and the gate's UI); every reading is under the 190 MiB budget without the GPU process and under 300 in
+total. Nothing to fix. (P12's first run failed the CPU check at 2.0 % against "under 2 %": I was compiling at the
+time; its memory readings are the table's.) The P14 build: installed, whole runs 1 and 2: no session 228.2 / 228.0 MiB (GPU 63.5 / 63.9); a 120-event session 284.7 / 272.0 (without the GPU process 174.3 / 174.6; GPU 110.4 / 97.4); 5,000 events 283.0 / 284.9 (without GPU 181.5 / 183.1); idle CPU 0–0.4 %. Inside the whole suite the GPU process reads 97–110 MiB with a session on screen, as P13's whole runs did (99–110): a third level that the alternating single-spec runs did not show, in the old build and the new alike. Every reading is under 300 MiB, and under 190 without the GPU process. The `p14` spec: idle 229.6 / 229.8 MiB after 60 s; after the orchestrated task (five sessions, heavy work, not limited by the budget) 474.1 / 457.3.
+
+### Screenshots (`artifacts/p14/`, light and dark of each, each opened and looked at)
+
+| File | What it shows |
+|---|---|
+| `01-orchestra-setting` | The composer's orchestra picker: Always ask (ticked), Automatic, Never, each with its one line |
+| `02-three-way-offer` | "How should this task be done?": the three parts, the three equal cards (≈ $0.35 GPT-6 Astra alone; ≈ $0.06 GPT-6.1 Sol with its quality note; ≈ $0.14 the orchestra, Recommended, "the leader's calls $0.07, the 3 workers $0.07"), each with its button, and the basis |
+| `03-standing-permission-in-force` | Workers judged by their checks (one failed, one passed), "Started under this task's standing permission", the banner with what it covers and "Take it back" |
+| `04-lying-worker-caught` | The lying worker: "Checks failed", `test: 2 passed, 1 failed (exit 1)`, "Its own report said it succeeded. The checks say otherwise, and the checks decide.", its cost |
+| `05-standing-revoked-next-asks` | "You took the standing permission back…", and the next start asked: "Start a worker for "Add makeLabel" on GPT-6.1 Sol in …?", medium risk, the brief and what still applies, Deny / Allow once |
+| `06-result-forecast-and-cost-by-model` | The leader's card (four workers, "no files changed by the leader itself") and "Forecast and real cost": $0.14, $0.36, +166 %, GPT-6 Astra 5 requests $0.32, GPT-6.1 Sol 9 requests $0.05 |
+| `07-parent-and-children-timeline` | The leader's timeline with its workers' steps, and the sidebar with the four workers nested under the leader |
+| `08-worker-session` | The lying worker's own session: its claim, round 1 failed, "Not done", and "A worker of … · Open the leader" |
+| `09-architecture-challenge-second-model` | From P13's e2e (two fake models ticked): the challenge "Written by fake-model · attacked by fake-other, a different model" |
+
+The shots were looked at after each run and led to these fixes: the orchestra's button label clipped (the button's own
+`whitespace-nowrap` won; now `whitespace-normal!` and "Use the orchestra", like the other two); the first card's
+two-line title pushed its price below the others (a subgrid now lines up every card's title, price, note and button;
+the card needed `grid-cols-1` so its column could not take its content's width); the worker line printed the whole
+temporary folder where "in this project" was meant; a worker's stuck note repeated words written for its own session;
+"0 files changed" on an orchestrated card; the setting's picker opened over the side panel with its hints cut. One run's
+dark shots mixed light and dark tiles (P14.4).
+
+### Departures
+
+- **Two tools, not one**: `split_task` carries the offer (the parts must be known before anyone can forecast);
+  `spawn_worker` is the brief's tool.
+- **Workers run one at a time**, in the leader's folders (or a named folder), not in parallel worktrees (D-P14-05).
+- **"Continue" is the offer's "Use the orchestra"** (or the word typed as the answer); the button reads like the
+  other two.
+- **Learning mode does not run in a worker** (the leader explains; a worker's last words stay its report).
+- **The P13 e2e's challenge now goes to its second fake model** (`fake-other`): the e2e ticks two models, and decision
+  B applies; its script is unchanged (the fake answers in order).
+
+### Known gaps
+
+- Workers do not run in parallel; a long part holds the leader's turn.
+- The leader's Changes tab shows only its own changes; the workers' are in their sessions (the card says so).
+- A worker's Changes tab shows its files as they are now, so a part that a later worker fixed reads fixed there.
+- The forecast's assumptions (4 calls a part, 350 tokens a call) are stated, not measured on real providers; the fake's
+  one-entry cache makes the real cost of an orchestrated task higher than it would be on a provider with a real cache.
+- A worker whose part no confirmed check covers can be judged "done" while doing nothing useful (its result says it
+  changed no files); THREAT-MODEL residual 15.
+- Cost split by model is shown for an orchestrated task's result; the session's status line still shows one total.
+- A crash while a worker runs: on resume the leader's `spawn_worker` is "interrupted" (D-P5-04), and the worker's own
+  session is resumed by itself; they are not re-joined.
+
+### Open questions for Ramin
+
+1. Should workers run in parallel, each in a worktree of its own, with the leader merging? (Built: one at a time, in
+   the leader's folders, so two never edit the same file.) Recommendation: yes as a later step, behind the same checks.
+2. The standing permission lasts for the task (until the person's next message). Should it last for the session?
+   Recommendation: the task, as built, because each task's parts and folders differ.
+3. With the setting on Automatic, Cairn's own choice of the orchestra grants the standing permission. Should Automatic
+   still ask before the first worker? Recommendation: no (the person chose Automatic), as built, and the banner shows it.
+4. Is "a worker does not start workers" right, or may a worker lead a sub-orchestra? Recommendation: keep it flat.
+5. One cheaper model for the whole task is shown but never recommended and never chosen automatically (quality
+   first). Right?
+6. The forecast's assumptions (4 model calls a part, 350 tokens per call) should be tuned from real tasks' results once a
+   real provider is used; who decides when?
+
+### Lessons used (preflight, 2026-11-13)
+
+UpFork's `preflight` answered this phase (10 lessons for React 19.3, Playwright 1.65, Vitest 5, Tailwind 4, ESLint 10,
+pnpm 12). Used:
+
+| Lesson | Used | Held |
+|---|---|---|
+| L-N221 (state stays with the instance; key by the item) | the shape of D's cause: the composer's state went with a re-keyed instance | yes (the inverse case) |
+| L-TPZF (one `expect` after a loop, not thousands) | the e2e waits on single conditions | yes |
+| L-VPZW (Vitest timeouts on a busy machine) | not needed: the P14 suite ran in 24 s | — |
+| P11.2–3 (capture with `capturePage`, transitions off) | `shoot()` | held, and needed P14.4 on top |
+| P11.1 / P12.1–2 (CRLF; escapes through scripts) | edit scripts kept line endings; the escape trap struck three times anyway (P14.3) | partly |
+| P3.3 (no hand-started Cairn before packaging) | checked before each package | yes |
+
+### Lessons recorded
+
+P14.1 (the GPU process's two levels, the same in P12 and P13), P14.2 (a typed message lost with a re-keyed composer),
+P14.3 (`\\` collapsed before Python saw it), P14.4 (a covered window's capture mixed stale tiles).
+
+### Handover for P15 (Gateway, in UpFork's private repository)
+
+- Cost by model is in every `usage.recorded` (`modelId`, tokens, `cost`); an orchestrated task's `orchestra.result`
+  sums the leader and its workers. The gateway's metering can be compared with it per session.
+- The forecast reads prices only from passports and the cache rate from the session's own usage; a gateway price or a
+  tier fallback that changes the model mid-task should be written as `model.switched` so the forecast and the split stay
+  true.
+- A worker is an ordinary session with `parentSessionId`: a key's stickiness (§9.3) should follow the session, and a
+  worker on a cheaper pool is a different session.
+
+### Stage times (2026-11-13, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, brief §4.4 §5.5–5.7 §10 §11, PLAN, the P13 handover, DECISIONS P13, LESSONS headings; preflight (answered) | ~19:45 | ~19:58 |
+| The P12 build for E (a worktree at 596aba0, offline install, Electron's binary copied, unpacked package) | ~19:58 | ~20:03 |
+| E: six alternating idle-memory runs, P12 and P13 unpacked (machine kept quiet; protocol, view, orchestra module written meanwhile) | 20:03 | 20:25 |
+| Core: agent (offer, choice, spawn, judge, workers gate, result, revoke), ops, server, the second-model challenge; DECISIONS, THREAT-MODEL, ARCHITECTURE | ~20:00 | ~20:35 |
+| Core proofs (17): four rounds of fixes (the backspace, the cache-aware forecast, the cold first request, the latest worker per part) | 20:25 | ~20:36 |
+| Window: Orchestra.tsx, timeline, rows, banner, sidebar, setting, draft text (D); typecheck and lint clean | ~20:10 | ~20:36 |
+| Unit suite (646); D reproduced on the P13 build; package; the P14 e2e and its shots, five rounds of fixes (P14.4 among them) | 20:36 | 21:16 |
+| Final: typecheck, lint, unit suite, `test:resume` | 21:17 | 21:25 |
+| Whole e2e twice on the final package; the final shots looked at; PROGRESS, LESSONS; commit and push | 21:25 | ~22:25 |

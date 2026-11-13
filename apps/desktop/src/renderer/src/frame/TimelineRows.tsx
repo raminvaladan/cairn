@@ -5,13 +5,14 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, Compass, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Compass, Network, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
+import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
 import { Content } from "../ui/content";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
@@ -38,6 +39,8 @@ export interface RowActions {
   onOpenTab?: ((tab: string) => void) | undefined;
   /** Lessons the log says were applied in this session (learning mode names them, or says none). */
   lessons?: readonly string[] | undefined;
+  /** P14: opens another session (a worker from its leader's timeline). */
+  onOpenSession?: ((id: string) => void) | undefined;
 }
 
 /** One timeline row. Memoised: a row re-renders when its own data changed (the projection replaces only those). */
@@ -59,6 +62,12 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
       return <Feedback row={row} open={a.open} onToggle={a.onToggle} />;
     case "proof":
       return <ProofRowView row={row} folders={a.folders} onOpenTab={a.onOpenTab} sessionId={a.sessionId} />;
+    case "result":
+      return (
+        <div className={cx(COLUMN, "py-1")} data-row="result">
+          <ResultCard row={row} modelName={a.modelName} />
+        </div>
+      );
   }
 });
 
@@ -198,7 +207,7 @@ function stepState(row: ToolRow): StepState {
   return row.state;
 }
 
-function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff, loadOutput, waiting, folders }: { row: ToolRow } & RowActions) {
+function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff, loadOutput, waiting, folders, modelName, onOpenSession }: { row: ToolRow } & RowActions) {
   const elapsed = useElapsed(row.startedAt, row.state === "running");
   const ms = row.durationMs ?? (row.state === "running" ? elapsed : undefined);
   const subject = toolSubject(row, folders);
@@ -218,9 +227,15 @@ function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff
       </div>
       {row.refused && <Refusal row={row} />}
       {asking && row.permission && <PermissionCard row={row} onAnswer={onAnswer} />}
-      {questioning && row.question && <QuestionCard question={row.question.question} options={row.question.options} onAnswer={onAnswer} />}
+      {row.offer ? (
+        // P14: the three-way offer replaces the plain question; the person answers with one of its buttons.
+        <OfferCard row={row} waiting={!!questioning} onAnswer={onAnswer} modelName={modelName} />
+      ) : (
+        questioning && row.question && <QuestionCard question={row.question.question} options={row.question.options} onAnswer={onAnswer} />
+      )}
+      {row.worker && <WorkerStep row={row} modelName={modelName} onOpenSession={onOpenSession} folders={folders} />}
       {!asking && row.permission?.decision && <Answered row={row} />}
-      {row.question?.answer !== undefined && row.question.by === "user" && (
+      {!row.offer && row.question?.answer !== undefined && row.question.by === "user" && (
         <p className="pl-10 text-[12.5px] text-muted-foreground">
           You answered: <span className="text-foreground" dir="auto">{row.question.answer}</span>
         </p>
@@ -319,7 +334,7 @@ function Refusal({ row }: { row: ToolRow }) {
 function Answered({ row }: { row: ToolRow }) {
   const p = row.permission!;
   const words =
-    p.by === "rule" ? "Allowed by a rule you saved for this folder." : p.decision === "allow" ? (p.remember ? "Allowed by you, and always allowed here from now on." : "Allowed by you, once.") : p.by === "user" ? "Not allowed by you." : "Not allowed in this mode.";
+    p.by === "standing" ? "Started under this task's standing permission: not asked again." : p.by === "rule" ? "Allowed by a rule you saved for this folder." : p.decision === "allow" ? (p.remember ? "Allowed by you, and always allowed here from now on." : "Allowed by you, once.") : p.by === "user" ? "Not allowed by you." : "Not allowed in this mode.";
   return (
     <p className="flex items-center gap-1.5 pl-10 text-[12px] text-muted-foreground" data-testid="permission-answered" data-decision={p.decision}>
       {p.decision === "allow" ? <ShieldCheck aria-hidden className="size-3.5" /> : <CircleStop aria-hidden className="size-3.5" />}
@@ -470,6 +485,7 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   learning: <GraduationCap aria-hidden className="size-3.5" />,
   skill: <Sparkles aria-hidden className="size-3.5" />,
   architecture: <Compass aria-hidden className="size-3.5" />,
+  orchestra: <Network aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {

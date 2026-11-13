@@ -9,6 +9,7 @@ import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { ORCHESTRA_KEY } from "./orchestra.js";
 import { checksView, confirmChecks } from "../checks/store.js";
 import { gitBranch } from "../checks/git.js";
 
@@ -67,6 +68,7 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
       state: sessionState(opened, s.id, running, running && agent.isWaiting(s.id)),
       pinned: pinned.has(s.id),
       ...boardFacts(opened, s.id),
+      ...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
     });
   }
   return out;
@@ -154,12 +156,15 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting() };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
       if (op.notify !== undefined) settings.set(NOTIFY_KEY, op.notify);
+      if (op.orchestra !== undefined) settings.set(ORCHESTRA_KEY, op.orchestra);
       return { op: "prefs.set" };
+    case "orchestra.revoke":
+      return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };
     case "changes":
       return { op: "changes", files: agent.changes(op.sessionId) };
     case "revert":

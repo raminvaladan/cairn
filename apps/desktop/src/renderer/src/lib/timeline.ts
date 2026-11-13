@@ -54,7 +54,7 @@ export interface PermissionView {
   detail: string;
   risk: Risk;
   decision?: "allow" | "deny";
-  by?: "user" | "rule" | "mode";
+  by?: "user" | "rule" | "mode" | "standing";
   remember?: boolean;
   /** D-P12-01: what happens, what is lost, whether it can be undone, for a destructive entry asked in every mode. */
   consequence?: string;
@@ -81,6 +81,16 @@ export interface ToolRow extends RowBase {
   refused?: { guard: "confinement" | "destructive"; reason: string };
   question?: { question: string; options: string[]; answer?: string; by?: "user" | "cancelled" };
   files: { path: string; added: number; removed: number }[];
+  /** P14: a `split_task` call carries the three-way offer and the choice. */
+  offer?: { offered: EventPayload<"orchestra.offered">; chosen?: EventPayload<"orchestra.chosen"> };
+  /** P14: a `spawn_worker` call carries its child session and, when it ended, how its checks judged it. */
+  worker?: { childSessionId: string; title: string; modelId?: string; by?: "standing" | "user"; folders: string[]; report?: EventPayload<"worker.reported"> };
+}
+
+/** P14: an orchestrated task's forecast beside its real cost, split by model. */
+export interface ResultRow extends RowBase {
+  kind: "result";
+  result: EventPayload<"orchestra.result">;
 }
 
 /** A check the verify loop ran (P8): its command, round, state, counts and the end of its output. */
@@ -114,7 +124,7 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra";
   tone: Tone;
   text: string;
   detail?: string;
@@ -122,7 +132,7 @@ export interface NoticeRow extends RowBase {
   modelId?: string;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow;
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -200,6 +210,10 @@ export class Timeline {
   architecture: { required: boolean; resolved: boolean } = { required: false, resolved: false };
   /** Line comments made since the last turn started: the model reads them in its next request. */
   pendingComments = 0;
+  /** P14: the leader's session when this one is a worker. */
+  parentSessionId: string | undefined;
+  /** P14: the standing permission of the task in hand (granted or taken back), shown above the composer while in force. */
+  standing: EventPayload<"orchestra.permission"> | undefined;
   /** The next model reply is learning mode's explanation. */
   #learningNext = false;
   readonly #checkRows = new Map<string, string>();
@@ -251,6 +265,7 @@ export class Timeline {
         this.mode = e.payload.mode;
         this.modelId = e.payload.modelId;
         this.createdAt = at;
+        this.parentSessionId = e.payload.parentSessionId ?? undefined;
         return true;
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
@@ -368,6 +383,26 @@ export class Timeline {
         this.architecture = { required: this.architecture.required, resolved: true };
         if (e.payload.outcome === "decided") this.#notice(e, at, "architecture", "success", `Architecture decided: ${e.payload.chosen ?? ""}. Written to ${e.payload.path ?? "docs/DECISIONS.md"}; writing is open.`, undefined);
         else this.#notice(e, at, "architecture", "neutral", "You skipped the architecture decision and will choose the stack yourself: writing is open.", undefined);
+        return true;
+      case "orchestra.offered":
+        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, offer: { offered: e.payload } }));
+        return true;
+      case "orchestra.chosen":
+        this.#call(e.payload.callId, e.seq, (r) => (r.offer ? { ...r, offer: { ...r.offer, chosen: e.payload } } : r));
+        return true;
+      case "orchestra.permission":
+        this.standing = e.payload;
+        if (e.payload.state === "granted") this.#notice(e, at, "orchestra", "info", e.payload.by === "user" ? "You gave standing permission: the leader starts this task's workers without asking again." : "Automatic: the leader starts this task's workers without asking again.", e.payload.covers);
+        else this.#notice(e, at, "orchestra", "neutral", "You took the standing permission back: running workers go on, and the next worker asks first.", undefined);
+        return true;
+      case "worker.spawned":
+        this.#call(e.payload.callId ?? "", e.seq, (r) => ({ ...r, worker: { childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", ...(e.payload.modelId ? { modelId: e.payload.modelId } : {}), ...(e.payload.by ? { by: e.payload.by } : {}), folders: e.payload.folders ?? [] } }));
+        return true;
+      case "worker.reported":
+        this.#call(e.payload.callId ?? "", e.seq, (r) => (r.worker ? { ...r, worker: { ...r.worker, report: e.payload } } : r));
+        return true;
+      case "orchestra.result":
+        this.#push({ kind: "result", id: `o:${e.id}`, seq: e.seq, lastSeq: e.seq, at, result: e.payload });
         return true;
       case "lesson.applied":
         this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];
@@ -620,6 +655,8 @@ export function listWords(items: readonly string[]): string {
 // ─── Words for a tool row (P7): what the step did, in plain words ──────────────────────────────────────────────
 
 const TOOL_TITLES: Record<string, string> = {
+  split_task: "Split the task",
+  spawn_worker: "Start a worker",
   read_file: "Read file",
   list_dir: "List folder",
   glob: "Find files",
@@ -668,7 +705,7 @@ export function shortPath(path: string, folders: readonly string[]): string {
 /** The one thing a step was about: its path, command, pattern or address. */
 export function toolSubject(row: Pick<ToolRow, "input">, folders: readonly string[] = []): string | undefined {
   const i = row.input;
-  for (const key of ["command", "path", "pattern", "url", "callId"]) {
+  for (const key of ["command", "path", "pattern", "url", "callId", "title"]) {
     const value = i[key];
     if (typeof value !== "string" || value === "") continue;
     const shown = key === "path" ? shortPath(value, folders) : value;
@@ -676,6 +713,7 @@ export function toolSubject(row: Pick<ToolRow, "input">, folders: readonly strin
   }
   // Browser actions name the element they act on, and for typing, what is typed (P10).
   if (typeof i["ref"] === "number") return typeof i["text"] === "string" ? `[${i["ref"]}] ${JSON.stringify(i["text"].length > 120 ? `${i["text"].slice(0, 120)}…` : i["text"])}${i["submit"] === true ? " + Enter" : ""}` : `element [${i["ref"]}]`;
+  if (Array.isArray(i["parts"])) return `${i["parts"].length} parts`;
   if (typeof i["invalidJson"] === "string") return "arguments that were not valid JSON";
   return undefined;
 }

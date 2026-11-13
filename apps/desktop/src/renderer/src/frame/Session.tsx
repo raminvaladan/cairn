@@ -13,6 +13,7 @@ import { Transcript } from "../ui/transcript";
 import { Composer } from "./Composer";
 import { COLUMN, TimelineRow } from "./TimelineRows";
 import { ChecksCard } from "./ChecksCard";
+import { ParentLine, StandingBanner } from "./Orchestra";
 import { ArchitectureCard, useArchitectureGate } from "./Architecture";
 
 const EMPTY: readonly string[] = [];
@@ -288,10 +289,11 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           folders={folders}
           onOpenTab={onOpenTab}
           lessons={lessons}
+          onOpenSession={onStarted}
         />
       );
     },
-    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons],
+    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted],
   );
   const rowKey = useCallback((i: number) => rows[i]!.id, [rows]);
 
@@ -384,6 +386,25 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         {body}
       </div>
       {timeline && <TaskStrip tasks={timeline.tasks} running={running} />}
+      {/* P14: a worker's line back to its leader; the leader's standing permission while it is in force (D-P14-01). */}
+      {timeline?.parentSessionId && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <ParentLine title={store.sessions.find((s) => s.id === timeline.parentSessionId)?.title} onOpen={() => onStarted(timeline.parentSessionId!)} />
+        </div>
+      )}
+      {sessionId && timeline?.standing?.state === "granted" && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <StandingBanner
+            permission={timeline.standing}
+            onRevoke={() => {
+              store
+                .op({ op: "orchestra.revoke", sessionId })
+                .then(() => toast("Standing permission taken back. Running workers go on; the next worker asks first."))
+                .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+            }}
+          />
+        </div>
+      )}
       {showGate && sessionId && (
         <div className={cx(COLUMN, "pb-2")}>
           <ArchitectureCard sessionId={sessionId} running={running} />
@@ -420,6 +441,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           onUnqueue={sessionId ? (queueId) => void store.op({ op: "queue.remove", sessionId, queueId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           done={done}
           learning={store.learning}
+          orchestra={store.orchestra}
+          onOrchestra={(v) => {
+            store.setPrefs({ orchestra: v }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+          }}
           onLearning={(on) => {
             store.setPrefs({ learning: on }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
             toast(on ? "Learning mode is on: after each task the model explains what it did and why." : "Learning mode is off.");

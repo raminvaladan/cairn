@@ -277,15 +277,20 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P14 — Orchestration
 
-- [ ] Tool: `spawn_worker`; child sessions with written briefs
-- [ ] Results judged by checks, not reports
-- [ ] Three-way offer with honest forecasts (alone, one cheap model, orchestra)
-- [ ] Setting: always ask, automatic, never
-- [ ] Parent and children in the timeline
-- [ ] Cost split by model
-- [ ] Proof: scripted leader and two workers finish a three-part task
-- [ ] Proof: a worker that lies about success is caught by its check
-- [ ] Proof: forecast compared with real cost in the result
+- [x] Tool: `spawn_worker`; child sessions with written briefs (and `split_task` for the offer)
+- [x] Results judged by checks, not reports
+- [x] Three-way offer with honest forecasts (alone, one cheap model, orchestra)
+- [x] Setting: always ask, automatic, never
+- [x] Parent and children in the timeline
+- [x] Cost split by model
+- [x] Standing permission to continue (Ramin, 2026-11-13, D-P14-01): visible, revocable, never widens the mode, a guard, a question or the gate
+- [x] Architecture challenge by a second model when there is one (Ramin, 2026-11-13, D-P14-02)
+- [x] Quality before tokens (Ramin, 2026-11-13, D-P14-03): a worker's loop has no ceiling; the leader is not done while a worker's checks fail
+- [x] Proof: scripted leader and two workers finish a three-part task
+- [x] Proof: a worker that lies about success is caught by its check
+- [x] Proof: forecast compared with real cost in the result
+- [x] Proof: three workers in a row under one "continue"; after revoking, the next start asks
+- [x] P13's flaky send found and fixed (D-P14-06); idle memory P12 against P13 measured side by side
 
 ## P15 — Gateway (in UpFork's private repository, not here)
 

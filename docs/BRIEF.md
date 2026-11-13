@@ -500,6 +500,13 @@ forecasts: the strong model alone, one cheap model for the whole task, or the or
 ask, automatic, never. Orchestration is not always cheaper (the leader costs, workers re-read files), and the forecast
 must say so honestly.
 
+*(Ramin's decisions of 2026-11-13, D-P14-01 to D-P14-03.)* Once the person accepts the orchestra for a task, the leader
+starts that task's workers without asking again, each where its part belongs; the standing permission is visible, can
+be taken back at any moment (running workers go on, the next start asks), and never widens the mode, a guard, a
+question or the architecture gate. The architecture challenge goes to a second model when one is set up, and the record
+says which model wrote and which attacked. Quality before tokens: a worker's verify loop has no ceiling, and the leader
+never reports the whole task done while a worker's checks still fail.
+
 ---
 
 ## §11 How a phase works

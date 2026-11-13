@@ -7,7 +7,7 @@
  * is already one per frame), so a fast stream costs one render per frame at most.
  */
 import { useSyncExternalStore } from "react";
-import type { AccountView, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import type { AccountView, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
@@ -109,6 +109,7 @@ export class LiveStore {
       this.favourites = p.favourites;
       this.learning = p.learning;
       this.notify = p.notify;
+      this.orchestra = p.orchestra;
     } catch {
       /* the core is not up yet: none */
     }
@@ -120,10 +121,13 @@ export class LiveStore {
   // On by default (Ramin, 2026-11-13, D-P13-06); the core's prefs replace it when they are read.
   learning = true;
   notify = true;
+  /** P14: before a task that could be split: always ask (the default), automatic, or never. */
+  orchestra: OrchestraSetting = "ask";
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting }): Promise<void> {
+    if (patch.orchestra !== undefined) this.orchestra = patch.orchestra;
     if (patch.learning !== undefined) this.learning = patch.learning;
     if (patch.notify !== undefined) this.notify = patch.notify;
     this.#changed();

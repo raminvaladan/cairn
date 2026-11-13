@@ -44,7 +44,7 @@ export function when(iso: string, now = Date.now()): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
-function SessionRow({ session, active, onOpen }: { session: SessionSummary; active: boolean; onOpen: () => void }) {
+function SessionRow({ session, active, onOpen, child = false }: { session: SessionSummary; active: boolean; onOpen: () => void; child?: boolean }) {
   return (
     <li>
       {/* Clickable anywhere on the row (house rule): the whole row is the button. */}
@@ -55,9 +55,12 @@ function SessionRow({ session, active, onOpen }: { session: SessionSummary; acti
         data-testid="session-row"
         data-session={session.id}
         data-state={session.state}
-        title={`${session.title} · ${STATE_WORDS[session.state]}`}
+        data-worker={child || undefined}
+        title={`${child ? "Worker · " : ""}${session.title} · ${STATE_WORDS[session.state]}`}
         className={cx(
           "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] tracking-[-0.01em] transition-colors duration-150",
+          // P14: a worker sits under its leader, indented, so parent and children read as one task.
+          child && "pl-5 text-[12.5px]",
           active ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
         )}
       >
@@ -129,6 +132,15 @@ export function Sidebar({
       const g = map.get(key) ?? { id: key, name: s.environmentName, folder: s.folders.length === 1 ? (s.sources?.[0] ?? s.folders[0]) : undefined, sessions: [] };
       g.sessions.push(s);
       map.set(key, g);
+    }
+    // P14: a leader's workers follow it in its environment (newest leader first, its workers in the order they began).
+    for (const g of map.values()) {
+      const ids = new Set(g.sessions.map((s) => s.id));
+      const kids = new Map<string, SessionSummary[]>();
+      for (const s of g.sessions) if (s.parentSessionId && ids.has(s.parentSessionId)) kids.set(s.parentSessionId, [...(kids.get(s.parentSessionId) ?? []), s]);
+      g.sessions = g.sessions
+        .filter((s) => !s.parentSessionId || !ids.has(s.parentSessionId))
+        .flatMap((s) => [s, ...(kids.get(s.id) ?? []).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))]);
     }
     return [...map.values()];
   }, [matching]);
@@ -255,7 +267,7 @@ export function Sidebar({
                   <div className="min-h-0 overflow-hidden" inert={!open || undefined}>
                     <ul className="relative ml-[1.05rem] flex flex-col gap-px border-l pt-px pb-1 pl-1.5">
                       {env.sessions.map((s) => (
-                        <SessionRow key={s.id} session={s} active={s.id === activeSession} onOpen={() => onOpenSession(s.id)} />
+                        <SessionRow key={s.id} session={s} active={s.id === activeSession} onOpen={() => onOpenSession(s.id)} child={s.parentSessionId !== undefined} />
                       ))}
                     </ul>
                   </div>

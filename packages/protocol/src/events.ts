@@ -153,7 +153,8 @@ export const EventPayloads = {
   "permission.answered": z.strictObject({
     callId: z.string().min(1).max(64),
     decision: z.enum(["allow", "deny"]),
-    by: z.enum(["user", "rule", "mode"]),
+    /** `standing`: a worker started under the task's standing permission (P14, D-P14-01). */
+    by: z.enum(["user", "rule", "mode", "standing"]),
     ruleId: Ulid.nullable().optional(),
     remember: z.boolean(),
   }),
@@ -416,7 +417,14 @@ export const EventPayloads = {
   "architecture.challenged": z.strictObject({
     target: z.string().max(200),
     text: z.string().max(20_000),
+    /** The model that attacked (its display name). */
     modelId: z.string().max(200),
+    /**
+     * P14 (Ramin, D-P14-02): the model that wrote the comparison, and whether the same model did both (only one model
+     * is set up). Absent in logs written before P14.
+     */
+    writerModelId: z.string().max(200).optional(),
+    sameModel: z.boolean().optional(),
   }),
   /** The person confirmed a choice (written to the project's docs/DECISIONS.md), or skipped and decides the stack themself. */
   "architecture.decided": z.strictObject({
@@ -425,14 +433,97 @@ export const EventPayloads = {
     path: z.string().max(4096).optional(),
     hash: Sha256.optional(),
   }),
+  /**
+   * P14, orchestration (brief §10): the leader started a worker, a child session with its own fresh context and a
+   * written brief. `by` says what allowed it: the standing permission of this task, or the person's yes to this one.
+   */
   "worker.spawned": z.strictObject({
     childSessionId: Ulid,
     brief: z.string().max(100_000),
+    callId: z.string().max(64).optional(),
+    title: z.string().max(400).optional(),
+    modelId: z.string().max(200).optional(),
+    folders: z.array(z.string().max(4096)).max(64).optional(),
+    environmentId: z.string().max(64).optional(),
+    by: z.enum(["standing", "user"]).optional(),
   }),
+  /**
+   * P14: how a worker ended, judged by the checks that ran and never by its report. `claimed` is what its own last words
+   * said (success or not); `verified` is true only when the checks that define done passed after its last change.
+   */
   "worker.reported": z.strictObject({
     childSessionId: Ulid,
     claimed: z.boolean(),
     verified: z.boolean(),
+    callId: z.string().max(64).optional(),
+    title: z.string().max(400).optional(),
+    verdict: z.enum(["done", "failed", "not_verified"]).optional(),
+    /** The checks as they ran, in one line ("test: 4 passed, 1 failed (exit 1)"). */
+    checks: z.string().max(2000).optional(),
+    /** Where the worker is stuck, in plain words (from its card), when it did not finish. */
+    stuck: z.string().max(4000).optional(),
+    /** The worker changed files; `covered`: in the leader's own folders, so the leader's final checks run over them too. */
+    changed: z.boolean().optional(),
+    covered: z.boolean().optional(),
+    /** What the worker cost, by model (from its own `usage.recorded`). */
+    byModel: z.array(z.strictObject({ modelId: z.string().max(200), cost: z.number().nonnegative(), tokensIn: z.number().int().nonnegative(), tokensOut: z.number().int().nonnegative(), requests: z.number().int().nonnegative(), priced: z.boolean() })).max(32).optional(),
+    outcome: z.string().max(64).optional(),
+  }),
+  /**
+   * P14: before a task that could be split, the three-way offer with its forecasts (brief §10): the strong model alone,
+   * one cheaper model for the whole task, the orchestra. Estimates, labelled as such, compared later with the real cost.
+   */
+  "orchestra.offered": z.strictObject({
+    callId: z.string().min(1).max(64),
+    parts: z.array(z.strictObject({ title: z.string().max(400), brief: z.string().max(20_000), folder: z.string().max(4096).optional(), files: z.array(z.string().max(4096)).max(64).optional() })).min(1).max(12),
+    leaderModelId: z.string().max(200),
+    workerModelId: z.string().max(200),
+    options: z
+      .array(
+        z.strictObject({
+          choice: z.enum(["alone", "cheap", "orchestra"]),
+          /** The forecast cost in `currency`; null when a model's price is not known. */
+          cost: z.number().nonnegative().nullable(),
+          tokensIn: z.number().int().nonnegative(),
+          tokensOut: z.number().int().nonnegative(),
+          calls: z.number().int().nonnegative(),
+          note: z.string().max(2000),
+        }),
+      )
+      .length(3),
+    currency: z.string().max(8),
+    /** False when the orchestra is not cheaper than the strong model alone (the forecast says so plainly). */
+    cheaper: z.boolean(),
+    recommended: z.enum(["alone", "cheap", "orchestra"]),
+    basis: z.string().max(2000),
+  }),
+  /** P14: how this task is done, chosen by the person or, with the setting on Automatic, by Cairn (with its reason). */
+  "orchestra.chosen": z.strictObject({
+    callId: z.string().min(1).max(64),
+    choice: z.enum(["alone", "cheap", "orchestra"]),
+    by: z.enum(["user", "auto"]),
+    reason: z.string().max(2000).optional(),
+  }),
+  /**
+   * P14 (Ramin, D-P14-01): the standing permission to start this task's workers without asking again. Granted when the
+   * orchestra is accepted; taken back by the person at any moment (running workers go on; the next start asks).
+   * It covers starting workers only, in the folders named: it never widens the mode, a guard, a question or the gate.
+   */
+  "orchestra.permission": z.strictObject({
+    state: z.enum(["granted", "revoked"]),
+    by: z.enum(["user", "auto"]),
+    covers: z.string().max(2000),
+    folders: z.array(z.string().max(4096)).max(64),
+  }),
+  /** P14: the orchestrated task's forecast beside its real cost, with the real cost split by model (leader and workers). */
+  "orchestra.result": z.strictObject({
+    choice: z.enum(["alone", "cheap", "orchestra"]),
+    forecast: z.number().nonnegative().nullable(),
+    actual: z.number().nonnegative(),
+    currency: z.string().max(8),
+    byModel: z.array(z.strictObject({ modelId: z.string().max(200), cost: z.number().nonnegative(), tokensIn: z.number().int().nonnegative(), tokensOut: z.number().int().nonnegative(), requests: z.number().int().nonnegative(), priced: z.boolean() })).max(32),
+    workers: z.number().int().nonnegative(),
+    failingWorkers: z.number().int().nonnegative(),
   }),
   "rewind.applied": z.strictObject({
     toSeq: z.number().int().nonnegative(),
@@ -486,6 +577,8 @@ export const EventPayloads = {
     screenshotAuto: z.boolean().optional(),
     /** The first event of the task the card is about. */
     fromSeq: z.number().int().nonnegative().optional(),
+    /** P14: the workers of an orchestrated task, each judged by its own checks. */
+    workers: z.array(z.strictObject({ sessionId: Ulid, title: z.string().max(400), verified: z.boolean(), verdict: z.enum(["done", "failed", "not_verified"]) })).max(64).optional(),
   }),
   "error": z.strictObject({
     where: z.enum(["provider", "tool", "core", "db"]),
