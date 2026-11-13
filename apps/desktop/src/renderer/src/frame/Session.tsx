@@ -1,4 +1,5 @@
-import { ListChecks } from "lucide-react";
+import { FolderGit2, FolderOpen, ListChecks, Plus } from "lucide-react";
+import { PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CheckKind, Mode } from "@cairn/protocol";
 import { CairnMark } from "../brand/CairnMark";
@@ -16,7 +17,7 @@ import { ChecksCard } from "./ChecksCard";
 const EMPTY: readonly string[] = [];
 
 /** What the centre shows: an existing session, or a new one being set up (its folder chosen or not yet). */
-export type SessionTarget = { kind: "session"; id: string } | { kind: "draft"; folder: string | null };
+export type SessionTarget = { kind: "session"; id: string } | { kind: "draft"; folder: string | null; environmentId?: string };
 
 export function folderName(path: string): string {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
@@ -125,11 +126,14 @@ export interface SessionProps {
   target: SessionTarget;
   onStarted: (sessionId: string) => void;
   onPickFolder: () => void;
+  /** P11: a new session in this environment (from the composer's picker), and the editor for a new one. */
+  onPickEnvironment: (environmentId: string, folder: string | null) => void;
+  onNewEnvironment: () => void;
   onOpenTab: (tab: string) => void;
 }
 
 /** The centre of the frame: the session's timeline, its task list and the composer, all from the live store. */
-export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionProps) {
+export function Session({ target, onStarted, onPickFolder, onPickEnvironment, onNewEnvironment, onOpenTab }: SessionProps) {
   const store = useLive();
   const toast = useToast();
   const sessionId = target.kind === "session" ? target.id : undefined;
@@ -209,10 +213,11 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
     try {
       if (!sessionId) {
         const folder = target.kind === "draft" ? target.folder : null;
+        const environmentId = target.kind === "draft" ? target.environmentId : undefined;
         const model = resolve(draftModel);
-        if (!folder || !model) return;
+        if ((!folder && !environmentId) || !model) return;
         const title = text.split("\n")[0]!.trim().slice(0, 80) || "New session";
-        const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: [folder], mode: draftMode, text });
+        const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, text });
         if (draftModel === AUTO) setSessionAuto(id, true);
         onStarted(id);
         return;
@@ -303,8 +308,45 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
     }
   };
 
-  const folder = target.kind === "draft" ? target.folder : (summary?.folders[0] ?? timeline?.folders[0] ?? null);
-  const folderLabel = sessionId ? (summary?.environmentName ?? (folder ? folderName(folder) : "This computer")) : folder ? folderName(folder) : "";
+  // P11: a draft in an environment works in its folders; a session in a worktree has its checks from the person's folder.
+  const draftEnv = target.kind === "draft" && target.environmentId ? store.environments.find((e) => e.id === target.environmentId) : undefined;
+  const folder = target.kind === "draft" ? (target.folder ?? draftEnv?.folders[0]?.path ?? null) : (summary?.sources?.[0] ?? summary?.folders[0] ?? timeline?.folders[0] ?? null);
+  const folderLabel = sessionId ? (summary?.environmentName ?? (folder ? folderName(folder) : "This computer")) : draftEnv ? draftEnv.name : folder ? folderName(folder) : "";
+  useEffect(() => {
+    if (target.kind === "draft" && !store.environmentsLoaded) store.refreshEnvironments().catch(() => undefined);
+  }, [target.kind, store]);
+  const environmentPicker =
+    target.kind === "draft" ? (
+      <Picker
+        label="Environment"
+        testId="folder-picker"
+        value={target.environmentId ?? store.environments.find((e) => e.folders.length === 1 && target.folder !== null && e.folders[0]!.path.toLowerCase() === target.folder.toLowerCase())?.id ?? ""}
+        onChange={(id) => {
+          if (id === "__open") onPickFolder();
+          else if (id === "__new") onNewEnvironment();
+          else onPickEnvironment(id, store.environments.find((e) => e.id === id)?.folders[0]?.path ?? null);
+        }}
+        searchPlaceholder="Search environments"
+        width={360}
+        options={[
+          ...store.environments
+            .filter((e) => e.folders.length > 0)
+            .map((e) => ({
+              id: e.id,
+              label: e.name,
+              hint: e.folders.map((f) => folderName(f.path)).join(", ") + (e.folders.some((f) => f.worktree) ? " · a worktree per session" : ""),
+              keywords: e.folders.map((f) => f.path).join(" "),
+              group: "Environments",
+              icon: <FolderGit2 aria-hidden className="size-4" />,
+              testId: "environment-option",
+            })),
+          { id: "__open", label: "Open a folder…", group: "More", icon: <FolderOpen aria-hidden className="size-4" />, testId: "environment-open-folder" },
+          { id: "__new", label: "New environment…", hint: "Several folders, worktrees, variables", group: "More", icon: <Plus aria-hidden className="size-4" />, testId: "environment-option-new" },
+        ]}
+        trigger={<TriggerLabel icon={folder ? <FolderGit2 aria-hidden className="size-3.5" /> : <FolderOpen aria-hidden className="size-3.5" />}>{folder ? folderLabel : "Choose where to work…"}</TriggerLabel>}
+        triggerClassName={cx(PICKER_TRIGGER, "min-w-[4.5rem] shrink")}
+      />
+    ) : undefined;
   const context = sessionId ? store.contexts.get(sessionId) : undefined;
   const checks = folder ? store.checks.get(folder) : undefined;
   useEffect(() => {
@@ -350,6 +392,7 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
           folder={folder}
           folderLabel={folderLabel}
           onPickFolder={target.kind === "draft" ? onPickFolder : undefined}
+          environmentPicker={environmentPicker}
           models={models}
           favourites={store.favourites}
           onFavourites={(ids) => void store.setFavourites(ids)}

@@ -13,9 +13,11 @@ export * from "./events.js";
 export * from "./model.js";
 // The browser pane (P10).
 export * from "./browser.js";
+export * from "./environments.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
+import { EnvironmentSave, EnvironmentView, FolderView, RemovalPlan, RemovalReport, VariableValue } from "./environments.js";
 
 /** Bumped on any incompatible change. A peer that sees another number refuses the message. */
 export const PROTOCOL_VERSION = 1 as const;
@@ -121,6 +123,8 @@ export const SessionAction = z.discriminatedUnion("action", [
     title: z.string().min(1).max(400),
     model: modelRef,
     folders: z.array(z.string().min(1).max(4096)).max(64),
+    /** P11: run in this environment (its folders, worktrees and variables); `folders` is then ignored. */
+    environmentId: z.string().min(1).max(64).optional(),
     mode: Mode,
     text: z.string().min(1).max(1_000_000),
   }),
@@ -156,6 +160,10 @@ export const SessionSummary = z.strictObject({
   environmentId: z.string().max(64).nullable(),
   environmentName: z.string().max(200),
   folders: z.array(z.string().max(4096)).max(64),
+  /** P11: the person's own folder behind each of `folders` (the same path where no worktree is used). */
+  sources: z.array(z.string().max(4096)).max(64).optional(),
+  /** P11: the worktree branch of each worktree folder. */
+  branches: z.array(z.string().max(300)).max(64).optional(),
   mode: Mode,
   modelId: z.string().max(200),
   createdAt: z.string().max(40),
@@ -301,6 +309,14 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("home"), environmentId: z.string().min(1).max(64) }),
   /** A screenshot this session took in the browser pane (P10), by its hash; only hashes its own log names. */
   z.strictObject({ op: z.literal("image"), sessionId, hash: Sha256 }),
+  // P11: environments (brief §6.5).
+  z.strictObject({ op: z.literal("environments") }),
+  z.strictObject({ op: z.literal("environment.save"), environment: EnvironmentSave }),
+  z.strictObject({ op: z.literal("environment.reveal"), environmentId: z.string().min(1).max(64), name: z.string().min(1).max(128) }),
+  z.strictObject({ op: z.literal("environment.removal"), environmentId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("environment.remove"), environmentId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("folder.probe"), path: z.string().min(1).max(4096) }),
+  z.strictObject({ op: z.literal("worktree.remove"), sessionId }),
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -345,6 +361,13 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("queue.add"), events: eventList }),
   z.strictObject({ op: z.literal("queue.remove"), events: eventList }),
   z.strictObject({ op: z.literal("home"), home: HomeView, sessions: z.array(SessionSummary).max(100_000) }),
+  z.strictObject({ op: z.literal("environments"), environments: z.array(EnvironmentView).max(10_000) }),
+  z.strictObject({ op: z.literal("environment.save"), environment: EnvironmentView }),
+  z.strictObject({ op: z.literal("environment.reveal"), value: VariableValue }),
+  z.strictObject({ op: z.literal("environment.removal"), plan: RemovalPlan }),
+  z.strictObject({ op: z.literal("environment.remove"), report: RemovalReport }),
+  z.strictObject({ op: z.literal("folder.probe"), folder: FolderView }),
+  z.strictObject({ op: z.literal("worktree.remove"), report: RemovalReport }),
 ]);
 export type SessionOpResult = z.infer<typeof SessionOpResult>;
 

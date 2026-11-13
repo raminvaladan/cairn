@@ -2243,3 +2243,188 @@ backspace and `\\n` into a line break.
 | Whole unit suite (577), typecheck; docs (DECISIONS, THREAT-MODEL, LESSONS, ARCHITECTURE, PLAN) while the final pipeline ran | 08:04 | ~08:28 |
 | Final lint, build, package; whole e2e (45/46, the bridge-keys expectation), fixed; whole e2e twice (46/46, 44/46); `test:resume` 30/30 (twice) | 08:07 | 09:01 |
 | `budgets.spec.ts` alone 5 times (5/5); PROGRESS; commit and push | 09:00 | ~09:35 |
+
+## P11 — Environments and worktrees (2026-11-13)
+
+Started from `2617a1d` (P10, verified by the supervisor: 577 unit, whole e2e green), tree clean. One session, straight on
+`main`. No new dependency (STACK unchanged): worktrees are `git` run as a child process, variables use P3's secret store.
+
+### What was built
+
+- **Environments in full** (brief §6.5, D-P11-06, D-P11-10): an Environments page (sidebar, palette "Show environments"
+  and "New environment…") with a search over names, folders and variable names; an editor with the name, "Runs in: This
+  computer" (shown honestly as the only place in this release), the folders (each with its Worktree tick and a sentence
+  under it), the variables, the worktrees of its sessions, "New session here" and "Remove environment…". The composer's
+  folder button became a searchable environment picker (environments, "Open a folder…", "New environment…"). P7's
+  single-folder default environment stays and is editable like any other.
+- **Variables through secure storage** (D-P11-07, D-P11-08): migration 5's `environment_variables` holds the name and
+  the secret's name; the value is in the P3 secret store (AES-256-GCM under the `safeStorage` key). Values reach
+  `run_command` and the confirmed checks of that environment only, layered on P6's short child environment; the screen
+  shows names, and a value only on "Show". Every tool result, streamed chunk (a value split across chunks included),
+  stored output and check output is masked: `[value of NAME hidden]`. `CAIRN_…` names are refused.
+- **Worktrees** (D-P11-01 to D-P11-05): a ticked folder gives each session its own `git worktree` under
+  `<data folder>/worktrees/<repo>-<hash>/`, branch `cairn/<title words>-<6 letters>` from `HEAD`; the worktree path
+  takes the folder's place in the session's `folders`, and `session.created` records `worktrees: [{ source, path,
+  branch, base }]`. Reuse when the session runs again (kept, restored from its branch, or rebuilt from its base);
+  clean-up on request (a question first) or with the environment; a branch with the session's commits is kept. A folder
+  that is not a repository's top folder, a repository with no commit, or a machine without git refuses the tick with
+  its own sentence.
+- **Guards scoped**: the session's roots are its environment's folders with a worktree in place of each ticked one, so
+  Guard 1, the rewind and the Changes tab work on the worktree, never the person's checkout (proof 1).
+- **Removal** (D-P11-09): asked first with a plain list of what goes and what stays; refused while a session in it
+  runs; removes its worktrees (only under `worktrees/`, path checked first), its variables from secure storage, its
+  confirmed checks and rules, then the row. Main then closes its pane, clears its partition and deletes the partition
+  folder, or (Chromium still holding it) lists it and deletes it at the next start (`BrowserPanes.forget`, LESSONS
+  P11.4). A removed environment's pane is never made again in that run; its sessions keep their history (under "This
+  computer"), their Browser tab says the browser went with it, and running one that had a worktree is refused in plain
+  words. The person's folders are never deleted.
+- **Header**: a session in a worktree shows its branch beside the environment's name.
+- **A test race fixed** (P2b's `brand.spec.ts`): its log helper now matches this launch's line by process id (Known gaps).
+- **Tests**: core `environments/environments.net.test.ts` (8: naming, the refused tick, proof 1, reuse, proof 2,
+  variables in secure storage, masking across chunks, proof 3); main `partition-cleanup.test.ts` (3); db tests updated
+  for migration 5 and the two new tables in the no-secret guard; e2e `p11.spec.ts` (proof 4 on the packaged app).
+
+### Checks (final code, 2026-11-13)
+
+Machine: this laptop, on mains, other sessions running.
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (four projects) |
+| `pnpm lint` | 0 problems (`--max-warnings 0`) |
+| `pnpm test` | **588 passed**, 48 files (P10: 577), 186 s; new: core `environments.net.test.ts` 8, main `partition-cleanup.test.ts` 3; db tests changed for migration 5 |
+| `pnpm build`, `pnpm package` | built; installer and portable written (`release\`), package 4 min 30 s |
+| `p11.spec.ts` alone (last iteration's package) | **1 / 1**, 2.4 min (earlier rounds: see Stage times); also green in both whole runs below |
+| `pnpm test:e2e`, whole suite, run 1 on the final build | **46 / 47**, 16.9 min: `brand.spec.ts` (P2b) "changing the theme repaints every open window" read the caption buttons' pixel as `#2e2e2f` for `#0e0e0f`; every P11 test and both budgets tests passed |
+| `pnpm test:e2e`, whole suite, run 2 on the final build | **45 / 47**, 16.4 min: the same `brand.spec.ts` test (caption pixel `#4c4c4d`) and "the scrim dims the whole window, Windows' caption buttons included" (top-bar sample `#`, nothing read); the rest passed |
+| `pnpm test:resume` | **30 / 30** abrupt ends resumed correctly (6 points × 5) |
+
+### The proofs
+
+1. **Two sessions on two worktrees of one repository** (`environments.net.test.ts` "proof 1", the real loop, tools and
+   permission engine against the fake): session A writes `colour = blue`, session B `colour = green` into the same
+   `app.txt`; each worktree holds only its own line; the person's checkout is byte for byte as before (every file
+   hashed), at the same commit, `git status` empty. A's `read_file` of B's worktree and of the checkout, and its
+   `write_file` into the checkout, are three `guard.refused` (confinement); its own file reads `colour = blue`. B's
+   `write_file` into A's worktree is refused; A's file is unchanged.
+2. **Removing an environment leaves no orphan** (unit "proof 2" with two folders, two sessions, a variable; and the
+   packaged app): every worktree folder gone from disk, `git worktree list --porcelain` lists only the main checkout,
+   no `cairn/*` branch, no `env:<id>:…` row in `secrets`, no variable or worktree row; both of the person's folders byte
+   for byte as before; in the packaged app also no pane left and the partition folder gone (after one relaunch: Chromium
+   held it, LESSONS P11.4).
+3. **Variables never in clear** (unit "proof 3" and the packaged app): a placeholder marker set as `DEMO_TOKEN`, a session
+   runs `node show.js`, which prints the value raw and its SHA-256. The events hold `sha:<the value's hash>` (the command
+   received it) and `raw:[value of DEMO_TOKEN hidden]`; the marker is in no event, no log line, neither JSONL export, no
+   request the fake received, and no file of the data folder (the database and its WAL after a checkpoint, the backups
+   and stored outputs, the logs: 75 files searched in the packaged run; the partition folder excluded, it is deleted).
+4. **Packaged app** (`tests/e2e/p11.spec.ts`): an environment made on screen with two folders (the repository ticked;
+   the plain folder's tick disabled with "This folder is not a git repository, so a session cannot have a worktree of
+   it."), a variable, search, the value hidden and shown on request; a session started from the composer's environment
+   picker runs scripted (edit `src/greeting.ts`, run `show.js`); the change is only in the worktree under the data
+   folder; the environment's browser opens a page that sets a cookie and local storage; removal shows what goes ("1
+   variable (DEMO_TOKEN), removed from secure storage.", "1 uncommitted change in it will be lost.", "Its browser: …")
+   and what stays (each folder, the session), then everything above is checked from outside the app.
+
+### Idle memory (§7.4)
+
+Private bytes of every Cairn process, on the installed final build, the pane never opened.
+
+| What | Reading | P10 |
+|---|---|---|
+| No session, 60 s after the window is usable (p11 spec) | **227.5 MiB** (final run 2); 233.2 in an earlier round | 225.8 / 224.2 (budgets) |
+| No session (`budgets.spec.ts`, runs 1 and 2) | **224.1 / 222.6 MiB** | 225.8 / 224.2 |
+| One session on screen, 30 s after it ended (p11 spec, after adding the fake account) | **303.2 MiB** (final run 2); 279.9 in an earlier round — a live run 30 s earlier with a command and git children, not the budget test's idle minute | 284.7 / 268.1 (budgets, 120 events) |
+| A 120-event session on screen (`budgets.spec.ts`, runs 1 and 2) | **259.9 / 258.8 MiB** (5,000 events: 260.2 / 259.5) | 284.7 / 268.1 |
+
+### Screenshots (artifacts/p11/, each opened and looked at)
+
+| File (light and dark) | What it shows |
+|---|---|
+| `*-01-environments-empty.png` | the Environments page before any: title, line, "New environment", the search, the empty sentence |
+| `*-02-new-environment-folders-and-variable.png` | the editor: name, "Runs in: This computer", the repository ticked, the plain folder's tick disabled with its reason, the new variable's name and hidden value |
+| `*-03-environments-list.png` | the list with "Greeting site", its folders, "1 variable · 0 sessions", the Worktrees badge |
+| `*-04-environment-editor-value-hidden.png` | the saved environment: the value as dots, Show and Remove, "Remove environment…" |
+| `*-05-environment-editor-value-shown.png` | the value shown on request |
+| `*-06-composer-environment-picker.png` | the composer's picker open: the environment with its folders and "a worktree per session", "Open a folder…", "New environment…" |
+| `*-07-session-in-worktree.png` | the finished session: header with the environment and the branch, the timeline, the Changes tab with the worktree's diff |
+| `*-08-environment-editor-worktrees.png` | the editor with "Worktrees of its sessions": the session, branch, path, "Remove worktree" |
+| `*-09-remove-environment-question.png` | the removal question: what goes, what stays, Cancel, "Remove environment" |
+| `*-10-session-after-removal.png` | the session afterwards, under "This computer"; its Browser tab: "This session's environment was removed, and its browser with it." |
+
+### Departures from the brief or the task, and why
+
+- **"When the session is removed"**: Cairn has no way to remove a session (sessions are archived, never deleted, D-P3-12),
+  so a session's worktree is cleaned up when the person asks ("Remove worktree", asked first) or with its environment.
+  `EnvironmentService.removeSessionWorktrees` is the hook a later session removal calls.
+- **Worktrees under the data folder, not in the project** (D-P11-01), and **from `HEAD` only** (D-P11-04): P12 brings
+  the branch picker.
+- **All variables are treated as secret** (D-P11-07): the brief says variables *may* hold secrets; one rule is simpler and
+  safer than a per-variable switch. A "not secret" switch (shown in clear, not masked) is a small addition if wanted.
+- **Values shorter than 4 characters are not masked** (D-P11-08), and a value printed transformed is not caught; both
+  stated in THREAT-MODEL risk 13.
+
+### Known gaps
+
+- **Whole-suite runs failed P2b's screen-pixel tests** of the Windows caption buttons (run 1: one test, run 2: two); P11's diff does not touch the window, the theme or the caption code. `brand.spec.ts` alone 5 times: the caption and scrim tests passed **5 / 5**; "the theme choice survives a restart" failed 2 of 5 ("light" read for "system", "system" for "dark") while the stored choice and main's `themeSource` were right in the same rounds: its log helper took the previous launch's line (a 1 s time slack). Fixed in the test (match the line by the launch's main process id, LESSONS P11.7); then **5 / 5** alone. The caption pixel tests sample the real screen, which other windows on this busy laptop covered (as in LESSONS P11.2–3); recorded here, not re-run as a whole (BUILD-RULES, Time).
+- A worktree is made from the repository's current commit; uncommitted changes in the person's checkout are not carried
+  into it (by design: the checkout is never touched).
+- Two windows editing one environment at once: the last save wins.
+- The renderer can ask for any environment's variable by name (`environment.reveal`); a compromised renderer could read
+  them. It is the same trust as THREAT-MODEL risks 10 and 12 (the window is trusted with what it shows); binding reveal
+  to a person's gesture in main is a P18 hardening item.
+- A worktree's `node_modules` is not shared with the checkout: a project that needs installed packages needs an install
+  in the worktree first (the model runs it like any command).
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **Where worktrees live**: in Cairn's data folder (as built: the project stays untouched) or beside the project
+   (`<project>/.cairn/worktrees`, easier to find in an editor, needs a `.gitignore` line)?
+2. **Which commit a worktree starts from**: the checkout's current commit (as built), or always the default branch?
+3. **"Not secret" variables**: should a variable be markable as plain (shown in clear, not masked), e.g. a port number?
+4. **Uncommitted work on removal**: lost after the question (as built), or kept as a commit on the session's branch
+   before the worktree goes?
+
+### UpFork lessons (preflight at the start)
+
+`preflight` with the phase sentence and the desktop package's dependencies returned 10 lessons, none about git
+worktrees, secure storage or partitions: L-X0AC and L-N221 (React state and memo), L-TPZF (Playwright `expect` cost in
+loops), L-VPZW (Vitest timeouts under load), L-GATW, L-TGAH, L-AJE7, L-5TKJ (shadcn, Next.js, Tailwind sources),
+L-H8MN (mounting a dialog's panel a frame later), L-R5Y4 (favicon 404). `search_lessons` for "git worktree remove
+windows" returned one unrelated hit (L-BM2N, NULs in a file). Used: L-N221's point held — the editor is keyed by the
+environment id (`key={page.id ?? "new"}`) so moving from one environment to another never carries its state over; L-TPZF
+did not apply (no long loops of `expect`). The rest were not about this phase.
+
+### Lessons recorded
+
+`docs/LESSONS.md` P11.1–P11.7: a working copy in CRLF that git stores as LF broke multi-line edit anchors; Playwright's
+`page.screenshot` of an Electron window hung until the test timeout while `capturePage` answered; colour transitions
+frozen half-way in captures of an unpainted window; an Electron partition folder cannot be deleted in the same run
+after clearing it (deleted at the next start); a branch slug cut inside a word; masking a secret split across streamed
+chunks; a log-line check with a time slack that read the previous launch's line.
+
+### Handover for P12 (Git and GitHub)
+
+- **Worktrees exist**: a session may work in `<data folder>/worktrees/<repo>-<hash>/<name>` on branch `cairn/<name>`
+  (`session.created.worktrees`, `SessionSummary.sources`/`branches`). P12's status, diff, stage, commit, branch and push
+  should run in the session's folder (the worktree), and its "push" pushes `cairn/<name>`. A branch with commits is kept
+  when a worktree is removed (D-P11-03); P12's PR flow can offer to open a PR from it.
+- **Git runner**: `packages/core/src/environments/git.ts` runs git with no shell, prompts off (`GIT_TERMINAL_PROMPT=0`,
+  `GCM_INTERACTIVE=never`), bounded; reuse it (with P12's credential handling) rather than starting another.
+- **Variables**: `EnvironmentService.variablesFor(id)` gives the values for commands; anything P12 runs as a command for
+  the person in a session should get them the same way and mask its output (`Masker`).
+- **The home page** reads the branch from the environment's first folder (the person's checkout), not a worktree.
+- **Tests**: `tests/e2e/p11.spec.ts` `shoot()` captures through `capturePage` with transitions off (LESSONS P11.2–3).
+
+### Stage times (2026-11-13, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: BUILD-RULES, brief §5.6 §6, PLAN, P10 handover, D-P7-05, P3 secret store; preflight and a lesson search; reading the agent, server, ops, protocol, repositories, the pane, the frame | 09:52 | ~10:00 |
+| Migration 5 and repositories; protocol (`environments.ts`, ops, `session.created.worktrees`); core `git.ts`, `worktrees.ts`, `mask.ts`, `service.ts`; the agent (start in an environment, reuse, variables, masking) and the server | ~10:00 | ~10:07 |
+| Core proofs 1–3 (8 green on the first run) | 10:08 | 10:09 |
+| Main (`forget`, partition clean-up), the screens (`Environments.tsx`, picker, frame, sidebar) | ~10:09 | ~10:15 |
+| Affected suites: 26 failures (a folder check P7 never had; db expectations for migration 5), fixed; 202 green | 10:16 | ~10:25 |
+| Package (4 min) and the P11 spec: a branch-name expectation, then a slug cut mid-word (LESSONS P11.5); a run that hung on `page.screenshot` (P11.2); frozen transitions in dark captures (P11.3); passed; screenshots reviewed and fixed (folder rows, header, field widths, the worktree question) | 10:28 | ~11:04 |
+| Docs (DECISIONS, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS) while the final pipeline ran | ~10:40 | ~11:25 |
+| Final pipeline: typecheck, lint, unit, package, whole e2e twice, `test:resume` | 11:05 | 11:48 |
+| `brand.spec.ts` alone 5 times (3 / 5), the log-helper race found and fixed, the test alone 5 times (5 / 5); PROGRESS; commit and push | 11:48 | ~12:15 |

@@ -238,13 +238,13 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P11 — Environments and worktrees
 
-- [ ] Environments: create, edit, pick, search (name, runs in, folders, variables)
-- [ ] Variables through secure storage
-- [ ] Worktree tick per folder: creation, naming, reuse, clean-up
-- [ ] Guards scoped to the environment's folders
-- [ ] Proof: two sessions on two worktrees of one repository edit the same file independently
-- [ ] Proof: removing an environment leaves no orphan worktree
-- [ ] Proof: variables never in a log or the database in clear
+- [x] Environments: create, edit, pick, search (name, runs in, folders, variables)
+- [x] Variables through secure storage
+- [x] Worktree tick per folder: creation, naming, reuse, clean-up
+- [x] Guards scoped to the environment's folders
+- [x] Proof: two sessions on two worktrees of one repository edit the same file independently
+- [x] Proof: removing an environment leaves no orphan worktree
+- [x] Proof: variables never in a log or the database in clear
 
 ## P12 — Git and GitHub
 

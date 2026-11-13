@@ -1,4 +1,4 @@
-import { ChevronDown, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { Boxes, ChevronDown, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -94,6 +94,7 @@ export function Sidebar({
   onSettings,
   onBoard,
   onHome,
+  onEnvironments,
   activePage,
 }: {
   sessions: SessionSummary[];
@@ -101,13 +102,15 @@ export function Sidebar({
   error: string | undefined;
   onOpenSession: (id: string) => void;
   onNewSession: () => void;
-  onNewIn: (folder: string) => void;
+  onNewIn: (folder: string | null, environmentId?: string) => void;
+  /** P11: the Environments page. */
+  onEnvironments: () => void;
   onPalette: () => void;
   onSettings: () => void;
   /** P8: the overnight board, and an environment's home page. */
   onBoard: () => void;
   onHome: (environmentId: string) => void;
-  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | undefined;
+  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | undefined;
 }) {
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -120,7 +123,7 @@ export function Sidebar({
     const map = new Map<string, EnvGroup>();
     for (const s of matching) {
       const key = s.environmentId ?? "none";
-      const g = map.get(key) ?? { id: key, name: s.environmentName, folder: s.folders.length === 1 ? s.folders[0] : undefined, sessions: [] };
+      const g = map.get(key) ?? { id: key, name: s.environmentName, folder: s.folders.length === 1 ? (s.sources?.[0] ?? s.folders[0]) : undefined, sessions: [] };
       g.sessions.push(s);
       map.set(key, g);
     }
@@ -145,6 +148,16 @@ export function Sidebar({
           <Moon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Overnight board</span>
           {busy > 0 && <span className="shrink-0 rounded-full bg-info-soft px-1.5 text-[11px] font-medium text-info tabular-nums">{busy}</span>}
+        </button>
+        <button
+          type="button"
+          onClick={onEnvironments}
+          aria-current={activePage?.kind === "environments" || activePage?.kind === "environment" ? "page" : undefined}
+          data-testid="environments-button"
+          className={cx(ROW, activePage?.kind === "environments" || activePage?.kind === "environment" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <Boxes aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Environments</span>
         </button>
         <div className="relative">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -220,7 +233,7 @@ export function Sidebar({
                     </IconButton>
                   )}
                   {env.folder && (
-                    <IconButton size="sm" label={`New session in ${env.name}`} onClick={() => onNewIn(env.folder!)}>
+                    <IconButton size="sm" label={`New session in ${env.name}`} onClick={() => onNewIn(env.folder ?? null, env.id !== "none" ? env.id : undefined)}>
                       <Plus aria-hidden className="size-3.5" />
                     </IconButton>
                   )}

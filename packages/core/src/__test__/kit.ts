@@ -5,6 +5,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { EnvironmentService } from "../environments/service.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -106,16 +107,21 @@ export interface Kit {
   agent: Agent;
   accountId: string;
   files: Map<string, string>;
+  /** P11: the environment service over the kit's database and secret store (with `environments: true`). */
+  environments: EnvironmentService;
+  /** Every log line the kit's logger wrote (P11 searches them for a variable's value). */
+  logLines: string[];
   /** Another agent over the same database: what a restarted core is. */
   restart(): Agent;
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"] } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
-  const log = createLogger({ name: "core", src: "core", echo: () => {} });
+  const logLines: string[] = [];
+  const log = createLogger({ name: "core", src: "core", echo: (line) => logLines.push(line) });
   const providers = new ProviderService({ opened, secrets: () => secrets, catalog: Catalog.bundled(), systemProxy: async () => ({ kind: "direct" }), log });
   const models = o.models ?? ["fake-model"];
   fake.load({ acceptKeys: [KEY], models: models.map((id) => ({ id })) });
@@ -132,7 +138,10 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   const realToolExtras = o.realTools
     ? { tools: createDefaultTools({ background: new BackgroundProcesses() }), backups: new BackupStore(join(dir, "backups")) }
     : { tools: testTools(files), gate: allowAll };
-  const make = (): Agent => new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
+  let agentRef: Agent | undefined;
+  const environments = new EnvironmentService({ opened, secrets: () => secrets, dataDir: dir, isRunning: (id) => agentRef?.isRunning(id) ?? false, log });
+  const envExtras = o.environments ? { dataDir: dir, variables: (id: string) => environments.variablesFor(id) } : {};
+  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...envExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) }));
   return {
     dir,
     opened,
@@ -140,6 +149,8 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
     agent: make(),
     accountId,
     files,
+    environments,
+    logLines,
     restart: make,
     close: () => {
       opened.db.close();

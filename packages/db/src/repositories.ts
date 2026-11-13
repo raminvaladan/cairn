@@ -94,9 +94,110 @@ class EnvironmentsRepo {
 
   folders(environmentId: string): EnvironmentFolder[] {
     return this.c.db
-      .all<Row>("SELECT * FROM environment_folders WHERE environment_id = ? ORDER BY created_at ASC", environmentId)
+      .all<Row>("SELECT * FROM environment_folders WHERE environment_id = ? ORDER BY created_at ASC, rowid ASC", environmentId)
       .map(mapFolder);
   }
+
+  rename(id: string, name: string): void {
+    this.c.write("UPDATE environments SET name = ?, updated_at = ? WHERE id = ?", name, this.c.now(), id);
+  }
+
+  setFolderWorktree(folderId: string, worktree: boolean): void {
+    this.c.write("UPDATE environment_folders SET worktree = ? WHERE id = ?", bit(worktree), folderId);
+  }
+
+  removeFolder(folderId: string): void {
+    this.c.write("DELETE FROM environment_folders WHERE id = ?", folderId);
+  }
+
+  /** Removes the environment row; its folders, variables, worktree rows and rules go with it (cascade). */
+  delete(id: string): void {
+    this.c.write("DELETE FROM environments WHERE id = ?", id);
+  }
+
+  /** The variables' names and secret names, never a value (the values are in the secret store). */
+  variables(environmentId: string): EnvironmentVariable[] {
+    return this.c.db
+      .all<Row>("SELECT * FROM environment_variables WHERE environment_id = ? ORDER BY name ASC", environmentId)
+      .map((r) => ({ id: str(r["id"]), environmentId: str(r["environment_id"]), name: str(r["name"]), secretRef: str(r["secret_ref"]), createdAt: str(r["created_at"]), updatedAt: str(r["updated_at"]) }));
+  }
+
+  /** Records that `name` exists (its value is stored by the caller under `secretRef`). */
+  upsertVariable(input: { environmentId: string; name: string; secretRef: string }): void {
+    const now = this.c.now();
+    this.c.write(
+      `INSERT INTO environment_variables (id, environment_id, name, secret_ref, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(environment_id, name) DO UPDATE SET secret_ref = excluded.secret_ref, updated_at = excluded.updated_at`,
+      this.c.ulid(),
+      input.environmentId,
+      input.name,
+      input.secretRef,
+      now,
+      now,
+    );
+  }
+
+  deleteVariable(environmentId: string, name: string): void {
+    this.c.write("DELETE FROM environment_variables WHERE environment_id = ? AND name = ?", environmentId, name);
+  }
+
+  // Worktrees (P11): one per session and folder.
+  worktrees(filter: { environmentId?: string; sessionId?: string }): WorktreeRow[] {
+    const rows = filter.sessionId
+      ? this.c.db.all<Row>("SELECT * FROM worktrees WHERE session_id = ? ORDER BY created_at ASC, rowid ASC", filter.sessionId)
+      : this.c.db.all<Row>("SELECT * FROM worktrees WHERE environment_id = ? ORDER BY created_at ASC, rowid ASC", filter.environmentId ?? "");
+    return rows.map((r) => ({
+      id: str(r["id"]),
+      environmentId: str(r["environment_id"]),
+      sessionId: str(r["session_id"]),
+      sourcePath: str(r["source_path"]),
+      path: str(r["path"]),
+      branch: str(r["branch"]),
+      baseCommit: str(r["base_commit"]),
+      createdAt: str(r["created_at"]),
+    }));
+  }
+
+  addWorktree(input: Omit<WorktreeRow, "id" | "createdAt">): WorktreeRow {
+    const id = this.c.ulid();
+    const now = this.c.now();
+    this.c.write(
+      "INSERT INTO worktrees (id, environment_id, session_id, source_path, path, branch, base_commit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      id,
+      input.environmentId,
+      input.sessionId,
+      input.sourcePath,
+      input.path,
+      input.branch,
+      input.baseCommit,
+      now,
+    );
+    return { ...input, id, createdAt: now };
+  }
+
+  removeWorktree(id: string): void {
+    this.c.write("DELETE FROM worktrees WHERE id = ?", id);
+  }
+}
+
+export interface EnvironmentVariable {
+  id: string;
+  environmentId: string;
+  name: string;
+  secretRef: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorktreeRow {
+  id: string;
+  environmentId: string;
+  sessionId: string;
+  sourcePath: string;
+  path: string;
+  branch: string;
+  baseCommit: string;
+  createdAt: string;
 }
 
 const mapEnvironment = (r: Row): Environment => ({

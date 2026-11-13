@@ -11,6 +11,8 @@ export {
   type Repositories,
   type Environment,
   type EnvironmentFolder,
+  type EnvironmentVariable,
+  type WorktreeRow,
   type Session,
   type ProviderAccount,
   type Model,

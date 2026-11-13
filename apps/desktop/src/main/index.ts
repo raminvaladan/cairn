@@ -17,6 +17,7 @@ import { resolveDataDir } from "./data-dir.js";
 import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 import { BrowserPanes } from "./browser-pane.js";
+import { removePendingPartitions } from "./partition-cleanup.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const RENDERER_DIR = join(here, "../renderer");
@@ -169,6 +170,9 @@ async function onReady(): Promise<void> {
   Menu.setApplicationMenu(null);
   hardenSession();
   registerAppProtocol();
+  // P11: browser storage of environments removed in an earlier run whose folder Chromium still held then.
+  const pendingGone = removePendingPartitions(app.getPath("userData"));
+  if (pendingGone > 0) log.info("removed browser storage left from an earlier run", { folders: pendingGone });
 
   // The system proxy is Chromium's resolution of Windows' settings (PAC included); the core asks for it per address.
   panes = new BrowserPanes({
@@ -476,7 +480,18 @@ function registerIpc(core: CoreSupervisor): void {
   });
   const sessionHandlers = createSessionHandlers(
     {
-      op: (op) => core.sessionOp(dir, op),
+      op: async (op) => {
+        const result = await core.sessionOp(dir, op);
+        // P11: a removed environment's browser goes with it: the pane closes and its partition is cleared.
+        if (op.op === "environment.remove" && result.op === "environment.remove" && panes) {
+          const gone = await panes.forget(op.environmentId, dir).catch((error: unknown) => {
+            log.warn("browser storage of a removed environment not cleared", { error });
+            return { cleared: false, folderGone: false };
+          });
+          if (!gone.cleared) result.report.problems.push("Its browser storage could not be cleared.");
+        }
+        return result;
+      },
       run: (run) => core.runSession(dir, run),
       cancel: (sessionId) => core.cancelSession(sessionId),
       pickFolder: async () => {

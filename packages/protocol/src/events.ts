@@ -66,6 +66,11 @@ export const EventPayloads = {
     modelId: z.string().max(200),
     parentSessionId: Ulid.nullable().optional(),
     brief: z.string().max(100_000).optional(),
+    /**
+     * P11: the worktrees this session works in. Each `path` is also in `folders` (in the place of its `source`), so the
+     * guards are scoped to the worktree, never the person's own checkout. Names and paths only; never a variable.
+     */
+    worktrees: z.array(z.strictObject({ source: z.string().max(4096), path: z.string().max(4096), branch: z.string().max(300), base: z.string().max(64) })).max(64).optional(),
   }),
   "session.resumed": z.strictObject({
     lastSeq: z.number().int().nonnegative(),

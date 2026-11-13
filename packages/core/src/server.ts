@@ -17,6 +17,9 @@ import { ProviderService } from "./providers.js";
 import { Agent, SessionBusyError, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
+import { EnvironmentService } from "./environments/service.js";
+import { EnvironmentError } from "./environments/errors.js";
+import { ensureLock } from "./environments/lock.js";
 import { CORE_VERSION } from "./version.js";
 
 export interface CoreServerOptions {
@@ -161,11 +164,34 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       const background = new BackgroundProcesses();
       backgrounds.set(dir, background);
       const tools = opts.tools ?? createDefaultTools({ background });
-      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, backups: new BackupStore(join(dir, "backups")), tools, ...(browser ? { browser } : {}), ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
+      a = new Agent({
+        opened: database(dir),
+        providers: providers(dir),
+        log: opts.log,
+        backups: new BackupStore(join(dir, "backups")),
+        tools,
+        dataDir: dir,
+        variables: (environmentId) => environments(dir).variablesFor(environmentId),
+        ...(browser ? { browser } : {}),
+        ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
+      });
       agents.set(dir, a);
     }
     return a;
   }
+  // P11: environments, their variables (secure storage) and their sessions' worktrees.
+  const envServices = new Map<string, EnvironmentService>();
+  function environments(dir: string): EnvironmentService {
+    let e = envServices.get(dir);
+    if (!e) {
+      e = new EnvironmentService({ opened: database(dir), secrets: () => secretStore(dir), dataDir: dir, isRunning: (id) => agent(dir).isRunning(id), log: opts.log });
+      envServices.set(dir, e);
+    }
+    return e;
+  }
+  /** One environment change at a time per data directory (two removals of one worktree would race in git). */
+  const envLocks = new Map<string, Promise<unknown>>();
+
   /** Which data directory each running session belongs to, so a cancel finds it. */
   const running = new Map<string, Agent>();
 
@@ -237,7 +263,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
             });
             send({ v, kind: "session.outcome", replyTo: msg.id, sessionId: done.sessionId, outcome: done.outcome });
           } catch (error) {
-            if (error instanceof SessionBusyError || (error instanceof Error && /^(No such session|Nothing in this session|No such model|This session)/.test(error.message))) {
+            if (error instanceof SessionBusyError || error instanceof EnvironmentError || (error instanceof Error && /^(No such session|Nothing in this session|No such model|This session)/.test(error.message))) {
               opts.log.warn("session run refused", { reason: error.message });
               send({ v, kind: "error", replyTo: msg.id, code: "internal", message: error.message.slice(0, 500) });
               return;
@@ -252,7 +278,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
           let result;
           try {
-            result = runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
+            result = await environmentOp(msg.dir, msg.op) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);
             opts.log.warn("session op refused", { op: msg.op.op, reason: words });
@@ -339,6 +365,29 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     }
   }
 
+  /** The environment ops (P11), async because they run git; undefined for every other op. */
+  async function environmentOp(dir: string, op: Parameters<typeof runSessionOp>[2]): Promise<ReturnType<typeof runSessionOp> | undefined> {
+    const e = (): EnvironmentService => environments(dir);
+    switch (op.op) {
+      case "environments":
+        return { op: "environments", environments: await e().list() };
+      case "folder.probe":
+        return { op: "folder.probe", folder: await e().folderView("", op.path, false) };
+      case "environment.reveal":
+        return { op: "environment.reveal", value: e().reveal(op.environmentId, op.name) };
+      case "environment.removal":
+        return { op: "environment.removal", plan: await e().removalPlan(op.environmentId) };
+      case "environment.save":
+        return ensureLock(envLocks, dir, async () => ({ op: "environment.save" as const, environment: await e().save(op.environment) }));
+      case "environment.remove":
+        return ensureLock(envLocks, dir, async () => ({ op: "environment.remove" as const, report: await e().remove(op.environmentId) }));
+      case "worktree.remove":
+        return ensureLock(envLocks, dir, async () => ({ op: "worktree.remove" as const, report: await e().removeSessionWorktrees(op.sessionId) }));
+      default:
+        return undefined;
+    }
+  }
+
   return {
     info,
     handle,
@@ -358,6 +407,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     for (const { db } of databases.values()) db.close();
     databases.clear();
     secretStores.clear();
+    envServices.clear();
     running.clear();
     agents.clear();
     services.clear();

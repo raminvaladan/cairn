@@ -17,7 +17,7 @@
  */
 import type { Logger } from "@cairn/logging";
 import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, ContextItemView, FileChange, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
@@ -33,8 +33,11 @@ import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
 import { proofCard } from "./proof.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
-import { CHECK_TIMEOUT_MS, runCheck } from "../checks/run.js";
+import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
 import { confirmedChecks } from "../checks/store.js";
+import { EnvironmentError } from "../environments/errors.js";
+import { Masker } from "../environments/mask.js";
+import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
 
 /** The settings key of learning mode (brief §6.2 principle 8): off unless the person turns it on (D-P8-06). */
 export const LEARNING_KEY = "learning.mode";
@@ -113,6 +116,13 @@ export interface AgentOptions {
    * Absent under the CLI and in tests that need no pane; the browser tools then say there is none.
    */
   browser?: (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
+  /** The data directory (P11): where session worktrees are made. Without it a worktree folder cannot be used. */
+  dataDir?: string;
+  /**
+   * An environment's variables with their values (P11), read from secure storage for a command the agent runs in it.
+   * Absent: no variables (the CLI, tests that need none).
+   */
+  variables?: (environmentId: string) => Record<string, string>;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -198,6 +208,7 @@ export class Agent {
   /** What the core injects into a tool: confinement roots, the backup store, the shell (P5 Handover). */
   #servicesFor(run: Pick<Run, "view"> & { sessionId?: string }): ToolServices {
     const roots = run.view.created?.folders ?? [];
+    const envId = run.view.created?.environmentId;
     return {
       roots,
       cwd: roots[0] ?? process.cwd(),
@@ -206,7 +217,8 @@ export class Agent {
         return this.#o.backups.put(bytes);
       },
       shell: this.#shell,
-      commandEnv: {},
+      // The environment's variables reach the commands run in it and nothing else (P11); every tool result is masked.
+      commandEnv: envId && this.#o.variables ? this.#o.variables(envId) : {},
       allowPrivateNetwork: false,
       ...this.#browserFor(run),
     };
@@ -217,6 +229,8 @@ export class Agent {
     const environmentId = run.view.created?.environmentId;
     const sessionId = run.sessionId;
     if (!call || !environmentId || !sessionId) return {};
+    // P11: a removed environment has no browser: asking for it would make its storage again.
+    if (!this.#o.opened.repos.environments.get(environmentId)) return {};
     return { browser: { call: (request, signal) => call({ environmentId, sessionId, request }, signal) } };
   }
 
@@ -389,12 +403,15 @@ export class Agent {
         return { sessionId: action.sessionId, outcome: await active.promise };
       }
     }
-    const sessionId = action.action === "start" ? this.#create(action) : action.sessionId;
+    if (action.action !== "start" && this.#active.has(action.sessionId)) throw new SessionBusyError();
+    const sessionId = action.action === "start" ? await this.#create(action) : action.sessionId;
     if (this.#active.has(sessionId)) throw new SessionBusyError();
     const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts };
     if (run.view.lastSeq < 0) throw new Error("No such session.");
     this.#active.set(sessionId, run);
     try {
+      // P11: the session's worktrees are used as they are, or made again where they were (reuse).
+      if (action.action !== "start") await this.#ensureWorktrees(run);
       opts.onAccepted?.(sessionId);
       // The events that opened the session were written before its id was known to anyone: told now, in order.
       if (action.action === "start") for (const e of this.#o.opened.events.read(sessionId)) this.#emit(run, e);
@@ -579,8 +596,12 @@ export class Agent {
       const checkId = this.#ulid();
       const stepId = this.#ulid();
       this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round } }]);
-      const r = await runCheck({ command: c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs });
-      const clean = stripAnsi(r.output).replace(/\r\n/g, "\n");
+      const vars = this.#servicesFor(run).commandEnv;
+      const masker = new Masker(vars);
+      const env = checkEnvironment();
+      for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
+      const r = await runCheck({ command: c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+      const clean = masker.mask(stripAnsi(r.output).replace(/\r\n/g, "\n"));
       const counts = parseCounts(c.kind, clean, r.exitCode);
       const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
       const ok = !r.stopped && r.exitCode === 0;
@@ -622,20 +643,77 @@ export class Agent {
 
   // ─── Starting a run ──────────────────────────────────────────────────────────────────────────────────────────
 
-  #create(action: Extract<SessionAction, { action: "start" }>): string {
+  async #create(action: Extract<SessionAction, { action: "start" }>): Promise<string> {
     const { repos } = this.#o.opened;
     const model = this.#o.providers.modelFor(action.model.accountId, action.model.modelKey);
-    const env = this.#environmentFor(action.folders);
+    // P11: a session runs in an environment: the one picked, or a single folder's default one (P7). Several folders
+    // without an environment keep the shared "This computer" environment, in exactly those folders, as before.
+    const envId = action.environmentId ?? (action.folders.length === 1 ? this.#environmentFor(action.folders).id : undefined);
+    let env: { id: string };
+    let folders: string[];
+    const worktrees: WorktreeSpec[] = [];
+    if (envId) {
+      const found = repos.environments.get(envId);
+      if (!found) throw new EnvironmentError("This environment does not exist any more.");
+      env = found;
+      const own = repos.environments.folders(envId);
+      if (own.length === 0) throw new EnvironmentError("This environment has no folder yet. Add one, then start the session.");
+      folders = [];
+      const token = this.#ulid();
+      try {
+        for (const f of own) {
+          if (!f.worktree) {
+            folders.push(f.path);
+            continue;
+          }
+          if (!existsSync(f.path)) throw new EnvironmentError(`The folder ${f.path} is not on this computer any more.`);
+          if (!this.#o.dataDir) throw new EnvironmentError("Worktrees are not available here (no data folder).");
+          const w = await createWorktree({ dataDir: this.#o.dataDir, source: f.path, title: action.title, token });
+          worktrees.push(w);
+          folders.push(w.path);
+        }
+      } catch (error) {
+        // Nothing half-made is left behind: the worktrees made so far go again.
+        for (const w of worktrees) await removeWorktree(this.#o.dataDir ?? "", w).catch(() => undefined);
+        throw error instanceof EnvironmentError ? error : new EnvironmentError(error instanceof Error ? error.message : String(error));
+      }
+    } else {
+      env = this.#environmentFor(action.folders);
+      folders = [...action.folders];
+    }
     const session = repos.sessions.create({ title: action.title, mode: action.mode, modelId: model.id, environmentId: env.id });
+    for (const w of worktrees) repos.environments.addWorktree({ environmentId: env.id, sessionId: session.id, sourcePath: w.source, path: w.path, branch: w.branch, baseCommit: w.base });
+    if (worktrees.length > 0) this.#o.log.info("worktrees made", { sessionId: session.id, count: worktrees.length });
     const turnId = this.#ulid();
     const view = new SessionView();
     this.#write({ sessionId: session.id, view, opts: { onQuestion: "stop" } }, [
-      { type: "session.created", payload: { environmentId: env.id, folders: action.folders, title: action.title, mode: action.mode, modelId: model.id } },
+      { type: "session.created", payload: { environmentId: env.id, folders, title: action.title, mode: action.mode, modelId: model.id, ...(worktrees.length > 0 ? { worktrees } : {}) } },
       { type: "turn.started", turnId, payload: { trigger: "user" } },
       { type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } },
       ...this.#doneEvents(undefined, env.id, turnId),
     ]);
     return session.id;
+  }
+
+  /** Reuse (P11): each worktree of the session is there, or made again at its place from its branch. */
+  async #ensureWorktrees(run: Run): Promise<void> {
+    const created = run.view.created;
+    const wts = created?.worktrees ?? [];
+    if (!created || wts.length === 0) return;
+    const { repos } = this.#o.opened;
+    if (!repos.environments.get(created.environmentId)) throw new EnvironmentError("This session's environment was removed, and its worktree with it. Start a new session to work there again.");
+    if (!this.#o.dataDir) throw new EnvironmentError("This session works in a worktree, and worktrees are not available here.");
+    const rows = repos.environments.worktrees({ sessionId: run.sessionId });
+    for (const w of wts) {
+      let how;
+      try {
+        how = await ensureWorktree(this.#o.dataDir, w);
+      } catch (error) {
+        throw new EnvironmentError(error instanceof Error ? error.message : String(error));
+      }
+      if (!rows.some((r) => folderKey(r.path) === folderKey(w.path))) repos.environments.addWorktree({ environmentId: created.environmentId, sessionId: run.sessionId, sourcePath: w.source, path: w.path, branch: w.branch, baseCommit: w.base });
+      if (how !== "kept") this.#o.log.info("worktree made again", { sessionId: run.sessionId, how });
+    }
   }
 
   /**
@@ -1012,7 +1090,8 @@ export class Agent {
     const started = performance.now();
     const signal = run.abort.signal;
     const services = this.#servicesFor(run);
-    const emitOutput = this.#outputEmitter(run, turnId, stepId, call.callId);
+    const masker = new Masker(services.commandEnv);
+    const emitOutput = this.#outputEmitter(run, turnId, stepId, call.callId, masker);
     let outcome: ToolOutcome | "cancelled";
     try {
       outcome = await raceAbort(
@@ -1023,7 +1102,7 @@ export class Agent {
       if (signal.aborted) outcome = "cancelled";
       else {
         const message = error instanceof Error ? error.message : String(error);
-        this.#write(run, [result(false, `${call.tool} failed: ${message}`, "failed", performance.now() - started)]);
+        this.#write(run, [result(false, masker.mask(`${call.tool} failed: ${message}`), "failed", performance.now() - started)]);
         return "next";
       }
     }
@@ -1038,6 +1117,8 @@ export class Agent {
       return "next";
     }
     const max = this.#limits.maxResultChars;
+    // P11: a variable's value never reaches the log or the model, whatever the tool printed.
+    if (!masker.empty) outcome = { ...outcome, output: masker.mask(outcome.output), ...(outcome.fullOutput ? { fullOutput: masker.mask(outcome.fullOutput) } : {}) };
     const output = outcome.output.length > max ? `${outcome.output.slice(0, max - 80)}\n[Output cut at ${max} characters when it was recorded.]` : outcome.output;
 
     // Guard 2: a backup is recorded (event + index row) before the file.changed it protects.
@@ -1090,13 +1171,23 @@ export class Agent {
   }
 
   /** Coalesces a command's output into `tool.output.delta` events by size, not by time (like model text, D-P5-03). */
-  #outputEmitter(run: Run, turnId: string | null, stepId: string | null, callId: string) {
+  #outputEmitter(run: Run, turnId: string | null, stepId: string | null, callId: string, masker: Masker) {
     let buf = "";
     let last: "stdout" | "stderr" = "stdout";
-    const flush = (): void => {
+    const send = (text: string): void => {
+      if (text.length > 0) this.#write(run, [{ type: "tool.output.delta", turnId, stepId, payload: { callId, stream: last, text, truncated: false } }]);
+    };
+    // P11: a value split across two chunks is still hidden: the tail that could start one waits for the next chunk.
+    const flush = (final = true): void => {
       if (buf.length === 0) return;
-      this.#write(run, [{ type: "tool.output.delta", turnId, stepId, payload: { callId, stream: last, text: buf, truncated: false } }]);
-      buf = "";
+      if (final || masker.empty) {
+        send(masker.mask(buf));
+        buf = "";
+        return;
+      }
+      const { now, held } = masker.streamed(buf);
+      send(now);
+      buf = held;
     };
     return {
       push: (stream: "stdout" | "stderr", text: string): void => {
@@ -1105,9 +1196,9 @@ export class Agent {
           last = stream;
         }
         buf += text;
-        if (buf.length >= this.#limits.coalesceChars) flush();
+        if (buf.length >= this.#limits.coalesceChars) flush(false);
       },
-      flush,
+      flush: (): void => flush(),
     };
   }
 
@@ -1224,7 +1315,7 @@ function writeAtomic(real: string, bytes: Uint8Array): void {
 }
 
 /** A folder compared as Windows compares it: separators and case do not matter. */
-function folderKey(path: string): string {
+export function folderKey(path: string): string {
   const p = path.replace(/[\\/]+/g, "/").replace(/\/$/, "");
   return process.platform === "win32" ? p.toLowerCase() : p;
 }

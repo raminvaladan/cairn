@@ -219,6 +219,8 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
   const rows = (sessionId ? store.timelines.get(sessionId)?.rows : undefined) ?? [];
   const tools = rows.filter((r): r is ToolRow => r.kind === "tool");
   const environmentId = sessionId ? store.timelines.get(sessionId)?.environmentId || undefined : undefined;
+  // P11: a session whose environment was removed has no browser any more (the list's environment is then null).
+  const removed = sessionId !== undefined && store.sessions.find((s) => s.id === sessionId)?.environmentId === null;
   const none = (icon: ReactNode) => (
     <Empty icon={icon} title="No session open">
       Open or start a session to see it here.
@@ -249,7 +251,11 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
             none(<FileDiffIcon aria-hidden className="size-4" />)
           ))}
         {tab === "browser" &&
-          (environmentId ? (
+          (removed ? (
+            <Empty icon={<Globe aria-hidden className="size-4" />} title="No browser">
+              This session's environment was removed, and its browser with it.
+            </Empty>
+          ) : environmentId ? (
             <BrowserTab key={environmentId} environmentId={environmentId} />
           ) : (
             <Empty icon={<Globe aria-hidden className="size-4" />} title="No session open">

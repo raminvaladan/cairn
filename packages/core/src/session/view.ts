@@ -107,7 +107,7 @@ export interface TaskState {
 export class SessionView {
   sessionId = "";
   lastSeq = -1;
-  created: { title: string; folders: string[]; mode: string; modelId: string; environmentId: string; date: string } | undefined;
+  created: { title: string; folders: string[]; mode: string; modelId: string; environmentId: string; date: string; worktrees: { source: string; path: string; branch: string; base: string }[] } | undefined;
   /** The model row id the session uses now (after any switch). */
   modelId = "";
   /** The permission mode now: the session's first, then the latest `mode.changed` (P7). */
@@ -187,7 +187,7 @@ export class SessionView {
     this.counts.set(e.type, (this.counts.get(e.type) ?? 0) + 1);
     switch (e.type) {
       case "session.created":
-        this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10) };
+        this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10), worktrees: e.payload.worktrees ?? [] };
         this.modelId = e.payload.modelId;
         this.mode = e.payload.mode;
         return;

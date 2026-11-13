@@ -259,5 +259,41 @@ const providerAccountsP4: Migration = {
   },
 };
 
+/**
+ * Migration 5 (P11): environments in full (brief §6.5). A variable row holds only its **name** and the name of its
+ * secret (`secret_ref`): the value lives in `secrets` as ciphertext, never in a column. A worktree row is one session's
+ * git worktree of one folder: where it was made from, where it is, its branch and the commit it started at. Both go
+ * with their environment (`ON DELETE CASCADE`), after the app has removed the worktrees and the secrets themselves.
+ */
+const environmentsP11: Migration = {
+  version: 5,
+  name: "environment variables and worktrees",
+  up(db) {
+    db.exec(`
+      CREATE TABLE environment_variables (
+        id              TEXT PRIMARY KEY,
+        environment_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        name            TEXT NOT NULL,
+        secret_ref      TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        UNIQUE (environment_id, name)
+      );
+      CREATE TABLE worktrees (
+        id              TEXT PRIMARY KEY,
+        environment_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        session_id      TEXT NOT NULL,
+        source_path     TEXT NOT NULL,
+        path            TEXT NOT NULL,
+        branch          TEXT NOT NULL,
+        base_commit     TEXT NOT NULL,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_worktrees_env ON worktrees(environment_id);
+      CREATE INDEX idx_worktrees_session ON worktrees(session_id);
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11];

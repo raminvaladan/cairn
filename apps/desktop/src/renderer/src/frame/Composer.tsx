@@ -4,7 +4,7 @@
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
 import { ArrowUp, Bot, Check, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, Mode } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
@@ -60,6 +60,8 @@ export interface ComposerProps {
   folder: string | null;
   folderLabel: string;
   onPickFolder?: (() => void) | undefined;
+  /** P11: for a new session, the searchable environment picker (brief §6.5), in the place of the folder button. */
+  environmentPicker?: ReactNode;
   models: PickModel[];
   favourites: string[];
   onFavourites: (ids: string[]) => void;
@@ -198,7 +200,9 @@ export function Composer(p: ComposerProps) {
         />
         <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
-            {p.onPickFolder ? (
+            {p.environmentPicker ? (
+              p.environmentPicker
+            ) : p.onPickFolder ? (
               <button type="button" onClick={p.onPickFolder} className={cx(PICKER_TRIGGER, "min-w-[4.5rem] shrink")} data-testid="folder-picker" title={p.folder ?? "Open a folder"}>
                 <TriggerLabel icon={p.folder ? <FolderGit2 aria-hidden className="size-3.5" /> : <FolderOpen aria-hidden className="size-3.5" />}>{p.folder ? p.folderLabel : "Open a folder…"}</TriggerLabel>
               </button>

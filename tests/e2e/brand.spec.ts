@@ -72,9 +72,10 @@ async function freshLog(launched: Launched, msg: string): Promise<Record<string,
   await expect
     .poll(
       () =>
-        (found = logLines(launched.dataDir, "main").find(
-          (l) => l["msg"] === msg && Date.parse(String(l["ts"])) >= launched.launchedAt - 1000,
-        )) !== undefined,
+        // This launch's line only: by its main process id. A time filter with a 1 s slack also let the previous
+        // launch's line through when a round closed and relaunched within a second (P11: twice in five runs, "light"
+        // read back for "system" while the stored choice and main's themeSource were right).
+        (found = logLines(launched.dataDir, "main").find((l) => l["msg"] === msg && l["pid"] === launched.app.pid)) !== undefined,
       { timeout: 20_000 },
     )
     .toBe(true);

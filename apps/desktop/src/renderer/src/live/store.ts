@@ -7,7 +7,7 @@
  * is already one per frame), so a fast stream costs one render per frame at most.
  */
 import { useSyncExternalStore } from "react";
-import type { AccountView, CheckSpec, ChecksView, ContextItemView, FileChange, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import type { AccountView, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
@@ -32,6 +32,9 @@ export class LiveStore {
   error: string | undefined;
   sessions: SessionSummary[] = [];
   accounts: AccountView[] = [];
+  /** P11: every environment (names of variables only), read when the picker or the Environments page needs them. */
+  environments: EnvironmentView[] = [];
+  environmentsLoaded = false;
   favourites: string[] = [];
   readonly timelines = new Map<string, Timeline>();
   /** Runs accepted by the core and not yet ended, as this window saw them. */
@@ -83,6 +86,13 @@ export class LiveStore {
       this.error = error instanceof Error ? error.message : String(error);
     }
     this.#changed();
+  }
+
+  async refreshEnvironments(): Promise<EnvironmentView[]> {
+    this.environments = (await this.op({ op: "environments" })).environments;
+    this.environmentsLoaded = true;
+    this.#changed();
+    return this.environments;
   }
 
   async refreshAccounts(): Promise<void> {

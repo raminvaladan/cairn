@@ -795,3 +795,134 @@ spawnSync("pnpm", ["install", "--offline", "--ignore-scripts"], { cwd: dir, shel
 - fix: rewrote the lines with the Edit tool; later scripts went into files with String.raw.
 - check: `pnpm lint` and `pnpm typecheck` clean after the fix.
 - evidence: the lint and tsc errors quoted above (packages/tools/src/index.ts line 51, tests/e2e/site.ts line 59).
+
+## P11.1 — An edit script's multi-line anchor was "missing" in a file git stores as LF: the working copy was CRLF
+- kind: tools
+- rule: If an exact-text edit script says a multi-line anchor is missing but you can see it, run `git ls-files --eol <file>`; `w/crlf` means normalize `\r\n` to `\n` before matching.
+- applies_to: other: Git for Windows working trees with `text=auto eol=lf`; scripted string edits
+- packages: git 2.52.0.windows.1, node 22.23.1
+- assumed: every source file in this repository is LF on disk, because `.gitattributes` says `eol=lf` and the index holds LF.
+- happened: a node script doing `s.includes(anchor)` on `packages/core/src/server.ts` threw `missing: let result; try { result = runSessionOp(database…` for a three-line anchor copied from the file; one-line anchors in the same file matched. `git ls-files --eol packages/core/src/server.ts` printed `i/lf w/crlf attr/text=auto eol=lf`. Git Bash's `grep -c $'\r'` on the file printed 0, which hid it.
+- why: the working copy had been written with CRLF line ends (by an earlier tool) while git normalizes on commit, so `git diff` shows nothing; any anchor spanning a line break carries `\n` where the file has `\r\n`.
+- fix: every edit script reads `readFileSync(f, "utf8").replace(/\r\n/g, "\n")` before matching and writes LF back (git's own normal form here).
+- check: the same script then applied all its replacements; `git ls-files --eol` showed `w/lf` for the file afterwards and `git diff` held only the intended lines.
+- evidence: the error text above; `i/lf w/crlf` before, `i/lf w/lf` after.
+- snippet:
+```js
+// before
+let s = readFileSync(f, "utf8");
+// after
+let s = readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+```
+
+## P11.2 — Playwright's page.screenshot of an Electron window hung until the test's 600 s timeout; capturePage answered at once
+- kind: tools
+- rule: If `page.screenshot` on an Electron window stops after "fonts loaded" and never returns, capture with `BrowserWindow.webContents.capturePage()` through `app.evaluate`, bounded in time.
+- applies_to: @playwright/test@>=1.65 <2, electron@>=45 <46
+- packages: @playwright/test 1.65.0, electron 45.3.1
+- assumed: `page.screenshot` works on the packaged app as it did in the previous run of the same spec 20 minutes earlier.
+- happened: the first `page.screenshot` of the run never returned; the test ended at its 600 s limit with `Error: page.screenshot: Target page, context or browser has been closed`, call log `taking page screenshot - waiting for fonts to load... - fonts loaded`. Nothing in the app had crashed.
+- why: not proven. The window was covered by other windows on a busy laptop at the time; Playwright's screenshot waits for a new compositor frame, which a window that is not being painted may never produce. `capturePage` reads what the view has.
+- fix: `shoot()` in `tests/e2e/p11.spec.ts` captures through `app.evaluate(… win.webContents.capturePage())`, inside `bounded(…, 30_000)`.
+- check: the spec then passed alone (2.4 min) and in both whole-suite runs on the final build, 20 captures each time.
+- evidence: the failing run's error context (`test-results/p11-…/error-context.md`, "Test timeout of 600000ms exceeded") and the passing runs.
+- snippet:
+```ts
+const png = await bounded(`capture ${name}`, 30_000, () =>
+  app.evaluate(async (electron) => {
+    const win = electron.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("app://cairn/"));
+    return win ? (await win.webContents.capturePage()).toPNG().toString("base64") : undefined;
+  }),
+);
+```
+
+## P11.3 — Dark-theme captures showed light buttons and faint labels: colour transitions froze half-way in an unpainted window
+- kind: tools
+- rule: If a theme-switched capture shows light backgrounds only on elements with `transition-colors`, the window was not animating: turn transitions off (`* { transition: none !important }`) while capturing.
+- applies_to: electron@>=45 <46, @playwright/test@>=1.65 <2
+- packages: electron 45.3.1, @playwright/test 1.65.0, tailwindcss 4.3.5
+- assumed: 400 ms after switching `nativeTheme.themeSource` and the emulated colour scheme is enough for 150 ms colour transitions to end.
+- happened: in `dark-02` and `dark-04` the sidebar's labels were nearly invisible, the selected row and two buttons kept their light backgrounds, and the "Worktree" label stayed dim; every element without a transition was correct. The light shots of the same run were right.
+- why: Chromium does not advance CSS transitions for a window that is not producing frames (the same covered window as P11.2), so the transitions that started at the theme switch were still at their first frame.
+- fix: `shoot()` adds a style element turning transitions and animations off before the two captures and removes it after.
+- check: re-run: `dark-04-environment-editor-value-hidden.png` shows the dark card, the dark button and full-strength labels; all 20 captures looked at.
+- evidence: the two `dark-04` captures, before and after (described above).
+- snippet:
+```ts
+await page.evaluate(() => {
+  const s = document.createElement("style");
+  s.id = "no-transitions";
+  s.textContent = "*,*::before,*::after{transition:none!important;animation-duration:0s!important}";
+  document.head.append(s);
+});
+```
+
+## P11.4 — An environment's partition folder could not be deleted in the same run after clearStorageData and closing its view
+- kind: not-in-docs
+- rule: If you must delete an Electron `persist:` partition's folder on Windows, clear it with `clearStorageData()` now and delete the folder at the next start, before any view uses that partition.
+- applies_to: electron@>=45 <46 (Windows)
+- packages: electron 45.3.1
+- assumed: once the pane's `webContents` is closed and `session.clearStorageData()`, `clearCache()`, `clearAuthCache()` and `clearHostResolverCache()` have resolved, `rmSync(folder, { recursive: true, force: true, maxRetries: 3 })` removes `Partitions/env-<id>`.
+- happened: the folder was still there afterwards (rmSync did not throw past its retries; `existsSync` was true). Electron has no API to close a session object, so its files stay open for the rest of the run.
+- why: the `Session` for a partition lives until the app quits; Chromium keeps its databases open.
+- fix: `main/partition-cleanup.ts`: delete now if possible, otherwise list the folder in `pending-partition-removals.json` and delete it at the next start before any pane exists; and never make a pane for that environment again in the run (that would reopen the storage).
+- check: `tests/e2e/p11.spec.ts`: after removal and quit, the folder was listed; one relaunch on the same data folder and quit; the folder was gone (metric `relaunchedForPartition: true`, both proof runs).
+- evidence: `test-results/p1-metrics.json` `p11.idleMemory.relaunchedForPartition = true`.
+- snippet:
+```ts
+if (!removePartitionFolder(userData, folder)) { /* listed; removePendingPartitions(userData) at the next start */ }
+```
+
+## P11.5 — A 32-character branch slug cut inside a word ("…-say-hello-worl") read as a typo: cut at the last word boundary
+- kind: design
+- rule: If you shorten a title into a branch or folder name, cut at the last "-" before the limit (keep one long word whole up to the limit), never mid-word.
+- applies_to: other: generated git branch and folder names shown to people
+- packages: git 2.52.0.windows.1
+- assumed: `slug.slice(0, 32)` was a fine way to bound a branch name.
+- happened: the first e2e run named the branch `cairn/make-the-greeting-say-hello-worl-m0dgm8`; on the header and in `git branch` "worl" looks like a mistake.
+- why: a hard character cut lands inside a word most of the time.
+- fix: `slugOf` cuts at the last "-" before 32 characters when the next character is not already "-" ("make-the-greeting-say-hello").
+- check: unit test `slugOf("Make the greeting say Hello, world and check the token")` is `make-the-greeting-say-hello`; a 40-letter single word gives 32 letters; e2e branch `cairn/make-the-greeting-say-hello-ynnfyz`.
+- evidence: the two branch names above.
+- snippet:
+```ts
+let words = all.slice(0, 32);
+if (all.length > 32 && all[32] !== "-" && words.includes("-")) words = words.slice(0, words.lastIndexOf("-"));
+```
+
+## P11.6 — Hiding a secret in streamed output: a value split across two chunks passes a per-chunk replace
+- kind: design
+- rule: If you mask secrets in streamed output, mask the buffer, then hold back its last (longest secret − 1) characters until the next chunk or the end.
+- applies_to: other: streamed command output recorded to a log
+- packages: node 22.23.1
+- assumed: replacing each value in each coalesced chunk before writing it is enough.
+- happened: a value whose first half ends one chunk and second half starts the next is in neither chunk whole, so neither replace sees it (unit test: chunks "xx abcd" and "efgh yy" with the value "abcdefgh").
+- why: masking is a substring match; chunk boundaries are where the child's pipe happened to split.
+- fix: `Masker.streamed(text)` masks, then returns `now` (safe to send) and `held` (the tail that could start a value); the agent prepends `held` to the next chunk and masks the whole rest on the final flush.
+- check: `environments.net.test.ts` "mask a value split across streamed chunks": the joined output is `xx [value of T hidden] yy`; proof 3 finds the value in no event while the command printed it raw.
+- evidence: the unit test and proof 3.
+- snippet:
+```ts
+const masked = this.mask(text);
+const hold = this.longest - 1;
+return { now: masked.slice(0, masked.length - hold), held: masked.slice(masked.length - hold) };
+```
+
+## P11.7 — A "fresh log line" check with a 1 s time slack read the previous launch's line after a quick restart
+- kind: my-mistake
+- rule: If a test reads "this launch's" log line by time with a slack, match it by the launch's process id instead: a restart within the slack lets the old line through.
+- applies_to: other: e2e tests that relaunch an app on the same data folder and read its log
+- packages: @playwright/test 1.65.0, electron 45.3.1
+- assumed: `ts >= launchedAt - 1000` picks only lines the new launch wrote.
+- happened: `brand.spec.ts` "the theme choice survives a restart" failed 2 of 5 lone runs with `Expected: "system" Received: "light"` and `Expected: "dark" Received: "system"` at `expect(loaded["choice"])`, while the same round's stored choice and `nativeTheme.themeSource` were right.
+- why: each round chooses a theme, closes and relaunches within about a second; the previous launch's "theme choice loaded" line also passed the time filter, and `.find` returned it first.
+- fix: `freshLog` matches `l.pid === launched.app.pid` (the log records the main process id).
+- check: the test alone 5 times after the fix: 5 / 5 (28.6–38.1 s each).
+- evidence: the two failing runs' messages above; the five passing runs.
+- snippet:
+```ts
+// before
+logLines(dir, "main").find((l) => l.msg === msg && Date.parse(l.ts) >= launchedAt - 1000)
+// after
+logLines(dir, "main").find((l) => l.msg === msg && l.pid === launched.app.pid)
+```

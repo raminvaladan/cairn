@@ -125,6 +125,9 @@ describe("structural no-secret guard (brief §5.8)", () => {
       lessons_applied: () => repos.lessons.record({ sessionId: "s", lessonNumber: KEY, trigger: "preflight" }),
       ratings: () => repos.ratings.create({ targetType: "session", targetId: KEY, rating: 1 }),
       permission_rules: () => repos.permissionRules.create({ environmentId: "e", tool: "run", pattern: KEY, decision: "allow" }),
+      // P11: a variable row holds its name and secret name only; a value-shaped name is refused like any column.
+      environment_variables: () => repos.environments.upsertVariable({ environmentId: "e", name: KEY, secretRef: "env:e:var:X" }),
+      worktrees: () => repos.environments.addWorktree({ environmentId: "e", sessionId: "s", sourcePath: "C:/r", path: "C:/w", branch: KEY, baseCommit: "a" }),
       settings: () => settings.set("some-key", KEY),
     };
 

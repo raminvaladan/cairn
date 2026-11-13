@@ -39,7 +39,12 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
   const out: SessionSummary[] = [];
   for (const s of repos.sessions.list()) {
     const created = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND seq = 0", s.id);
-    const folders = created ? stringList((JSON.parse(created.payload) as { folders?: unknown }).folders) : [];
+    const createdPayload = created ? (JSON.parse(created.payload) as { folders?: unknown; worktrees?: { source?: unknown; path?: unknown; branch?: unknown }[] }) : {};
+    const folders = stringList(createdPayload.folders);
+    // P11: the person's own folder behind each worktree, and its branch.
+    const wts = Array.isArray(createdPayload.worktrees) ? createdPayload.worktrees : [];
+    const sources = folders.map((p) => String(wts.find((w) => w.path === p)?.source ?? p));
+    const branches = wts.length > 0 ? folders.map((p) => String(wts.find((w) => w.path === p)?.branch ?? "")) : undefined;
     const modeRow = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'mode.changed' ORDER BY seq DESC LIMIT 1", s.id);
     const modeParsed = Mode.safeParse(modeRow ? (JSON.parse(modeRow.payload) as { to?: unknown }).to : s.mode);
     const modelRow = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'model.switched' ORDER BY seq DESC LIMIT 1", s.id);
@@ -53,6 +58,7 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
       environmentId: s.environmentId,
       environmentName: (s.environmentId && envNames.get(s.environmentId)) || "This computer",
       folders,
+      ...(wts.length > 0 ? { sources, branches } : {}),
       mode: modeParsed.success ? modeParsed.data : "manual",
       modelId,
       createdAt: s.createdAt,
@@ -175,5 +181,14 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "queue.remove", events: agent.queueRemove(op.sessionId, op.queueId) };
     case "home":
       return { op: "home", home: homeView(opened, op.environmentId), sessions: listSessions(opened, agent).filter((s) => s.environmentId === op.environmentId) };
+    case "environments":
+    case "environment.save":
+    case "environment.reveal":
+    case "environment.removal":
+    case "environment.remove":
+    case "folder.probe":
+    case "worktree.remove":
+      // Async (they run git and read secure storage): the core server answers these before this function (P11).
+      throw new Error("That environment request was not handled.");
   }
 }

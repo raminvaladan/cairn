@@ -25,6 +25,7 @@ import { BrowserWindow, WebContentsView, session as electronSession, type Sessio
 import { PROTOCOL_VERSION, type BrowserDownloadAsk, type BrowserReply, type BrowserRequest, type BrowserState, type PaneBounds } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 import { Ring, consoleText, networkText, normalizeTyped, pageText, paneMayLoad, partitionFor, safeFileName, type AxNode, type ConsoleEntry, type RequestEntry } from "./browser-text.js";
+import { partitionFolder, removePartitionFolder } from "./partition-cleanup.js";
 
 export interface PaneDeps {
   log: Logger;
@@ -355,6 +356,8 @@ export class BrowserPanes {
   readonly #approved = new Map<string, string>();
   /** Downloads in progress, held until they end: a DownloadItem nothing references can be collected, and its "done" with it. */
   readonly #saving = new Set<Electron.DownloadItem>();
+  /** P11: environments removed in this run; their pane is never made again (that would recreate their storage). */
+  readonly #forgotten = new Set<string>();
 
   constructor(deps: PaneDeps) {
     this.#deps = deps;
@@ -472,6 +475,7 @@ export class BrowserPanes {
 
   /** The Browser tab is showing this environment's pane over `bounds` (created on first show). */
   show(environmentId: string, bounds: PaneBounds): void {
+    if (this.#forgotten.has(environmentId)) return;
     this.#pane(environmentId);
     this.#shown = { environmentId, bounds };
     this.#layout();
@@ -516,6 +520,7 @@ export class BrowserPanes {
 
   /** The person's chrome: the address bar, back, forward, reload, stop. */
   async nav(environmentId: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string): Promise<BrowserState> {
+    if (this.#forgotten.has(environmentId)) return this.state(environmentId);
     const pane = this.#pane(environmentId);
     pane.actor = "person";
     switch (action) {
@@ -549,6 +554,7 @@ export class BrowserPanes {
 
   /** A model tool (through the core). Every call is the model's, shown on the chrome as such. */
   async call(environmentId: string, request: BrowserRequest): Promise<BrowserReply> {
+    if (this.#forgotten.has(environmentId)) return { ok: false, text: "This session's environment was removed, and its browser with it." };
     if (request.op === "state") {
       const pane = this.#panes.get(environmentId);
       return { ok: true, text: "", url: pane ? pane.wc.getURL() : "" };
@@ -590,6 +596,34 @@ export class BrowserPanes {
     } finally {
       this.#deps.broadcast("state", pane.state());
     }
+  }
+
+  /**
+   * P11: the environment was removed. Its pane closes, and everything its partition kept (cookies, storage, cache,
+   * service workers, sign-ins) is cleared, then its folder is deleted (now, or at the next start if Chromium still
+   * holds a file). A partition that was never used is not created just to be cleared.
+   */
+  async forget(environmentId: string, userData: string): Promise<{ cleared: boolean; folderGone: boolean }> {
+    this.#forgotten.add(environmentId);
+    const pane = this.#panes.get(environmentId);
+    if (pane) {
+      pane.close();
+      this.#panes.delete(environmentId);
+      if (this.#shown?.environmentId === environmentId) this.#shown = undefined;
+      this.#layout();
+    }
+    for (const [id, d] of this.#downloads) if (d.environmentId === environmentId) this.#downloads.delete(id);
+    const folder = partitionFolder(userData, environmentId);
+    if (!pane && !folder) return { cleared: true, folderGone: true };
+    const ses = electronSession.fromPartition(partitionFor(environmentId));
+    await ses.clearStorageData();
+    await ses.clearCache();
+    await ses.clearAuthCache();
+    await ses.clearHostResolverCache();
+    const at = folder ?? partitionFolder(userData, environmentId);
+    const folderGone = at ? removePartitionFolder(userData, at) : true;
+    this.#deps.log.info("pane forgotten", { environmentId, folderGone });
+    return { cleared: true, folderGone };
   }
 
   closeAll(): void {

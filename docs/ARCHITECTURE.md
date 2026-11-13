@@ -478,3 +478,28 @@ main ─▶ every window: cairn:browser-state, cairn:browser-download-ask, cairn
 
 A pane is created on first use and lives until the app quits; hidden, its page keeps running. Nothing of it exists in a
 run that never opens the browser.
+
+## Environments and worktrees (P11)
+
+```
+renderer: Environments page / editor / composer picker
+   │ session.op: environments · environment.save · environment.reveal · environment.removal · environment.remove
+   │             folder.probe · worktree.remove                 (values cross only in save and in reveal's answer)
+main ──▶ core/server.ts ──▶ environments/service.ts ── secret store (values, ciphertext)   ── repos (names, rows)
+   ▲                         environments/worktrees.ts ── git (execFile, no shell, prompts off, bounded)
+   └─ after environment.remove: BrowserPanes.forget(id): close the pane, clear the partition, delete its folder
+      (or list it in pending-partition-removals.json and delete it at the next start)
+
+session.run start { environmentId } ─▶ Agent.#create: a worktree per ticked folder ─▶ session.created
+   { folders: [worktree path in place of each ticked folder], worktrees: [{ source, path, branch, base }] }
+send / continue / resume ─▶ Agent.#ensureWorktrees (reuse: kept, restored from the branch, or rebuilt)
+each tool call ─▶ ToolServices.commandEnv = the environment's variables ─▶ run_command (and checks) only
+             ─▶ Masker over every tool result, streamed chunk, stored output and check output
+```
+
+| Part | Where |
+|---|---|
+| Core | `environments/service.ts` (`EnvironmentService`: list, save, reveal, variables for commands, removal plan, remove, a session's worktrees), `worktrees.ts` (naming, create, ensure, facts, remove; never deletes outside `<data folder>/worktrees`), `git.ts` (the git runner, `probeRepo`, `samePath`), `mask.ts` (`Masker`), `lock.ts` (one change at a time), `errors.ts` |
+| Database | Migration 5: `environment_variables` (name and secret name only) and `worktrees` (one row per session and folder); both cascade with the environment |
+| Main | `main/partition-cleanup.ts` (find, delete or defer the partition folder), `BrowserPanes.forget` (and no pane again for a removed environment in that run) |
+| Renderer | `frame/Environments.tsx` (`EnvironmentsPage`, `EnvironmentEditor`, the removal and worktree questions); the composer's environment `Picker` in `frame/Session.tsx`; `Frame.tsx` pages `environments` and `environment` |

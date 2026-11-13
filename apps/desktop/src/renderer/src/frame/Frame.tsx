@@ -1,4 +1,4 @@
-import { FolderOpen, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { Boxes, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -11,11 +11,12 @@ import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
 import { Session, folderName, type SessionTarget } from "./Session";
+import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
 import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
 
 /** A page shown in the centre instead of a session (P8). */
-type Page = { kind: "board" } | { kind: "home"; environmentId: string };
+type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -169,7 +170,8 @@ export function Frame() {
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
   const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
-  const title = page?.kind === "board" ? "Overnight board" : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
+  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -181,10 +183,10 @@ export function Frame() {
     setTarget({ kind: "session", id });
     setSidebarDrawer(false);
   };
-  const newSession = useCallback((folder: string | null = null) => {
+  const newSession = useCallback((folder: string | null = null, environmentId?: string) => {
     placed.current = true;
     setPage(undefined);
-    setTarget({ kind: "draft", folder });
+    setTarget(environmentId ? { kind: "draft", folder, environmentId } : { kind: "draft", folder });
     setSidebarDrawer(false);
     requestAnimationFrame(() => document.getElementById("composer")?.focus());
   }, []);
@@ -240,6 +242,8 @@ export function Frame() {
       { id: "sidebar", group: "Actions", label: "Toggle the sidebar", shortcut: "Ctrl B", icon: <PanelLeft aria-hidden className="size-4" />, run: toggleSidebar },
       { id: "panel", group: "Actions", label: "Toggle the right panel", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel },
       { id: "board", group: "Actions", label: "Show the overnight board", icon: <Moon aria-hidden className="size-4" />, run: () => setPage({ kind: "board" }) },
+      { id: "environments", group: "Actions", label: "Show environments", keywords: "worktree variables folders", icon: <Boxes aria-hidden className="size-4" />, run: () => setPage({ kind: "environments" }) },
+      { id: "environment-new", group: "Actions", label: "New environment…", keywords: "worktree variables folders", icon: <Boxes aria-hidden className="size-4" />, run: () => setPage({ kind: "environment", id: null }) },
       {
         id: "learning",
         group: "Actions",
@@ -270,8 +274,12 @@ export function Frame() {
       error={store.error}
       onOpenSession={openSession}
       onNewSession={() => newSession()}
-      onNewIn={(folder) => newSession(folder)}
+      onNewIn={(folder, environmentId) => newSession(folder, environmentId)}
       onPalette={() => setPaletteOpen(true)}
+      onEnvironments={() => {
+        setPage({ kind: "environments" });
+        setSidebarDrawer(false);
+      }}
       onSettings={() => setSettingsOpen(true)}
       onBoard={() => {
         setPage({ kind: "board" });
@@ -323,7 +331,16 @@ export function Frame() {
               {session.environmentName}
             </span>
           )}
-          {target.kind === "draft" && target.folder && (
+          {session && !page && session.environmentId !== null && session.branches?.some(Boolean) && (
+            <span className="hidden min-w-0 shrink items-center gap-1 truncate font-mono text-[11.5px] text-muted-foreground lg:inline-flex" title={`Works in its own worktree: ${session.folders.join(", ")}`} data-testid="session-worktree">
+              <GitBranch aria-hidden className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">{session.branches.filter(Boolean).join(", ")}</span>
+            </span>
+          )}
+          {target.kind === "draft" && !page && target.environmentId && (
+            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline">{store.environments.find((e) => e.id === target.environmentId)?.name ?? ""}</span>
+          )}
+          {target.kind === "draft" && !target.environmentId && target.folder && (
             <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={target.folder}>
               {folderName(target.folder)}
             </span>
@@ -364,10 +381,19 @@ export function Frame() {
         <div className="min-h-0 flex-1">
           {page?.kind === "board" ? (
             <BoardPage onOpenSession={openSession} />
+          ) : page?.kind === "environments" ? (
+            <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
+          ) : page?.kind === "environment" ? (
+            <EnvironmentEditor
+              key={page.id ?? "new"}
+              id={page.id}
+              onClose={() => setPage({ kind: "environments" })}
+              onNewSession={(environmentId) => newSession(store.environments.find((e) => e.id === environmentId)?.folders[0]?.path ?? null, environmentId)}
+            />
           ) : page?.kind === "home" ? (
             <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
           ) : (
-            <Session key={target.kind === "session" ? target.id : `draft:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onOpenTab={openTab} />
+            <Session key={target.kind === "session" ? target.id : `draft:${target.environmentId ?? ""}:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} />
           )}
         </div>
       </main>
