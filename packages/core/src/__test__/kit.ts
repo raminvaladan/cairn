@@ -6,6 +6,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { EnvironmentService } from "../environments/service.js";
+import { GitService } from "../git/service.js";
+import { GitHubService, type GitHubConfig } from "../git/github.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -111,12 +113,15 @@ export interface Kit {
   environments: EnvironmentService;
   /** Every log line the kit's logger wrote (P11 searches them for a variable's value). */
   logLines: string[];
+  /** P12: git and GitHub over the kit's database and secret store (with `github`). */
+  git: GitService;
+  secrets: SecretStore;
   /** Another agent over the same database: what a restarted core is. */
   restart(): Agent;
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
@@ -141,7 +146,9 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   let agentRef: Agent | undefined;
   const environments = new EnvironmentService({ opened, secrets: () => secrets, dataDir: dir, isRunning: (id) => agentRef?.isRunning(id) ?? false, log });
   const envExtras = o.environments ? { dataDir: dir, variables: (id: string) => environments.variablesFor(id) } : {};
-  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...envExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) }));
+  const git = new GitService({ opened, agent: () => agentRef!, github: new GitHubService({ opened, secrets: () => secrets, log, ...(o.github ? { config: o.github } : {}) }), providers: () => providers, variables: (id) => environments.variablesFor(id), log });
+  const gitExtras = o.github ? { git: (sid: string) => git.hostFor(sid) } : {};
+  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...envExtras, ...gitExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) }));
   return {
     dir,
     opened,
@@ -150,6 +157,8 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
     accountId,
     files,
     environments,
+    git,
+    secrets,
     logLines,
     restart: make,
     close: () => {

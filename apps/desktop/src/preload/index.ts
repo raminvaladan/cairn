@@ -26,6 +26,7 @@ import {
   PickFolderReply,
   SessionCancelRequest,
   SessionOpReply,
+  OpenExternalRequest,
   SessionOpRequest,
   SessionRunReply,
   SessionRunRequest,
@@ -146,6 +147,7 @@ const bridge: CairnBridge = {
     run: (run) => call(Channel.sessionRun, SessionRunRequest, { v: PROTOCOL_VERSION, run }, SessionRunReply),
     cancel: (sessionId) => call(Channel.sessionCancel, SessionCancelRequest, { v: PROTOCOL_VERSION, sessionId }, DoneReply),
     pickFolder: () => call(Channel.pickFolder, EmptyRequest, { v: PROTOCOL_VERSION }, PickFolderReply),
+    openExternal: (url: string) => call(Channel.openExternal, OpenExternalRequest, { v: PROTOCOL_VERSION, url }, DoneReply),
     onStream(listener: (batch: SessionStreamBatch) => void) {
       if (typeof listener !== "function") throw new TypeError("listener must be a function");
       const handler = (_event: IpcRendererEvent, raw: unknown) => {

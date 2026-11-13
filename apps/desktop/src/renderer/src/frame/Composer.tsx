@@ -340,7 +340,8 @@ export function Composer(p: ComposerProps) {
         <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-5 text-[13px] marker:text-muted-foreground" data-testid="bypass-on">
           <li>File tools stay inside the session's folder.</li>
           <li>A backup before every write, so any step can be rewound.</li>
-          <li>Destructive commands are always refused.</li>
+          <li>Wiping a whole disk or a drive root is always refused.</li>
+          <li>Other commands that cannot be undone (formatting, partitions, shutdown, registry or credential edits, a push that rewrites history) still ask, with what they would cost. No saved rule covers them.</li>
           <li>A file that looks like credentials is asked about before it is read.</li>
         </ul>
       </Dialog>

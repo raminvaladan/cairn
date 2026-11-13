@@ -21,6 +21,7 @@ import {
   PickFolderReply,
   SessionCancelRequest,
   SessionOpReply,
+  OpenExternalRequest,
   SessionOpRequest,
   SessionRunReply,
   SessionRunRequest,
@@ -158,6 +159,8 @@ export interface SessionBackend {
   run(run: SessionAction): Promise<string>;
   cancel(sessionId: string): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** P12: opens a page of the GitHub site in the system browser; throws for any other address. */
+  openExternal(url: string): Promise<void>;
   /** Events an op wrote go out on the stream like a run's, so every window applies them the same way. */
   published(events: readonly EventEnvelope[]): void;
 }
@@ -198,6 +201,10 @@ export function createSessionHandlers(backend: SessionBackend, log: Logger): Rec
       return { v, ok: true as const };
     }),
     [Channel.pickFolder]: make(Channel.pickFolder, EmptyRequest, PickFolderReply, async () => ({ v, ok: true as const, path: await backend.pickFolder() })),
+    [Channel.openExternal]: make(Channel.openExternal, OpenExternalRequest, DoneReply, async (r) => {
+      await backend.openExternal(r.url);
+      return { v, ok: true as const };
+    }),
   };
 }
 

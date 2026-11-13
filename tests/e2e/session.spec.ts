@@ -174,7 +174,7 @@ test("a scripted session in the packaged app: edit and diff, command and output,
   const bypass = page.getByTestId("bypass-dialog");
   await expect(bypass).toBeVisible();
   await expect(bypass.getByTestId("bypass-off")).toContainText("Questions before commands");
-  await expect(bypass.getByTestId("bypass-on")).toContainText("Destructive commands are always refused");
+  await expect(bypass.getByTestId("bypass-on")).toContainText("Wiping a whole disk or a drive root is always refused");
   await bypass.getByRole("button", { name: "Switch to Bypass" }).click();
   await expect(page.getByTestId("mode-picker")).toContainText("Bypass");
   await expect(page.locator("[data-row=notice][data-notice=mode]")).toContainText("Bypass");

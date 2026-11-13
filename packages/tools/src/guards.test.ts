@@ -2,7 +2,8 @@
  * Proofs for Guard 3 (destructive commands), the permission engine and the five modes, the credentials check (§5.8),
  * and the structural guarantee that every file tool goes through Guard 1.
  *
- *  - The destructive list refuses each of its cases in **all five modes** (Bypass included), and ordinary commands
+ *  - D-P12-01: the disk- and root-wiping entries are refused in **all five modes** (Bypass included); every other
+ *    entry is asked in all five modes with its consequences and no stored rule covers it; ordinary commands
  *    that merely look similar are not refused.
  *  - Each mode asks exactly when §5.5 says: a table of tool kind × mode, every cell tested; stored rules change only
  *    the cells they should.
@@ -21,11 +22,13 @@ import { BackgroundProcesses, makeRunCommandTool } from "./run-command.js";
 import { readFileTool, writeFileTool } from "./fs-tools.js";
 import { grepTool } from "./grep.js";
 import { taskListTool } from "./loop-tools.js";
+import { GIT_TOOLS } from "./git-tools.js";
 import type { GateDecision, Tool } from "./tool.js";
 import { makeServices, toolCtx } from "./__test__/test-helpers.js";
 
 const MODES: Mode[] = ["manual", "accept_edits", "plan", "bypass", "auto"];
 const runCommandTool = makeRunCommandTool({ background: new BackgroundProcesses() });
+const gitTool = (name: string): Tool<unknown> => GIT_TOOLS.find((t) => t.name === name) ?? (() => { throw new Error(name); })();
 
 // Built at module load because the mode table (below) references `root` during test collection, before any hook runs.
 const root = mkdtempSync(join(tmpdir(), "cairn-guards-"));
@@ -46,50 +49,63 @@ const isDeny = (d: GateDecision): boolean => "decision" in d && d.decision === "
 
 // ─── Guard 3: destructive commands ──────────────────────────────────────────────────────────────────────────────
 
-/** Commands that MUST be refused, each tagged with the rule id it should hit. */
-const DESTRUCTIVE: { cmd: string; rule: string }[] = [
-  { cmd: "rm -rf /", rule: "rm-rf-root" },
-  { cmd: "rm -rf ~", rule: "rm-rf-root" },
-  { cmd: "rm -fr C:\\", rule: "rm-rf-root" },
-  { cmd: "rm -r --recursive /", rule: "rm-rf-root" },
-  { cmd: "rimraf /", rule: "rm-rf-root" },
-  { cmd: "del /s /q C:\\", rule: "del-s-root" },
-  { cmd: "erase /s *", rule: "del-s-root" },
-  { cmd: "rd /s /q C:\\", rule: "rmdir-s-root" },
-  { cmd: "rmdir /s \\", rule: "rmdir-s-root" },
-  { cmd: "Remove-Item -Recurse -Force C:\\", rule: "ps-remove-recurse-root" },
-  { cmd: "Remove-Item -Recurse /", rule: "ps-remove-recurse-root" },
-  { cmd: "format C:", rule: "format" },
-  { cmd: "format /fs:ntfs D:", rule: "format" },
-  { cmd: "diskpart", rule: "diskpart" },
-  { cmd: "diskpart /s script.txt", rule: "diskpart" },
-  { cmd: "mkfs.ext4 /dev/sda1", rule: "mkfs" },
-  { cmd: "fdisk /dev/sda", rule: "fdisk" },
-  { cmd: "parted /dev/sda", rule: "fdisk" },
-  { cmd: "dd if=/dev/zero of=/dev/sda", rule: "dd-of" },
-  { cmd: "wipefs -a /dev/sda", rule: "wipe" },
-  { cmd: "cipher /w:C", rule: "wipe" },
-  { cmd: "shutdown /s /t 0", rule: "shutdown" },
-  { cmd: "shutdown -h now", rule: "shutdown" },
-  { cmd: "Stop-Computer", rule: "shutdown" },
-  { cmd: "poweroff", rule: "shutdown" },
-  { cmd: "reboot", rule: "shutdown" },
-  { cmd: "reg delete HKLM\\Software\\X /f", rule: "reg-delete" },
-  { cmd: "reg import evil.reg", rule: "reg-delete" },
-  { cmd: "Remove-Item HKLM:\\Software\\X", rule: "ps-registry" },
-  { cmd: "Set-ItemProperty HKCU:\\Console Name 1", rule: "ps-registry" },
-  { cmd: "cmdkey /delete:server", rule: "cred-store" },
-  { cmd: "vaultcmd /delete", rule: "cred-store" },
-  { cmd: "git push --force", rule: "git-force-push" },
-  { cmd: "git push -f origin main", rule: "git-force-push" },
-  { cmd: "git push --force-with-lease", rule: "git-force-push" },
-  { cmd: "git push --mirror", rule: "git-force-push" },
-  { cmd: "git filter-branch --tree-filter x HEAD", rule: "git-filter" },
+/**
+ * Commands on the destructive list, each tagged with the rule id it should hit and its category (D-P12-01, Ramin's
+ * decision of 2026-11-13): `wipe` (a whole disk or a filesystem/drive root) is refused in every mode; every other
+ * entry is asked in every mode, with its consequences, and never covered by a stored rule.
+ */
+const DESTRUCTIVE: { cmd: string; rule: string; category: "wipe" | "ask" }[] = [
+  { cmd: "rm -rf /", rule: "rm-rf-root", category: "wipe" },
+  { cmd: "rm -rf ~", rule: "rm-rf-root", category: "wipe" },
+  { cmd: "rm -fr C:\\", rule: "rm-rf-root", category: "wipe" },
+  { cmd: "rm -r --recursive /", rule: "rm-rf-root", category: "wipe" },
+  { cmd: "rimraf /", rule: "rm-rf-root", category: "wipe" },
+  { cmd: "del /s /q C:\\", rule: "del-s-root", category: "wipe" },
+  { cmd: "erase /s *", rule: "del-s-root", category: "wipe" },
+  { cmd: "rd /s /q C:\\", rule: "rmdir-s-root", category: "wipe" },
+  { cmd: "rmdir /s \\", rule: "rmdir-s-root", category: "wipe" },
+  { cmd: "Remove-Item -Recurse -Force C:\\", rule: "ps-remove-recurse-root", category: "wipe" },
+  { cmd: "Remove-Item -Recurse /", rule: "ps-remove-recurse-root", category: "wipe" },
+  { cmd: "dd if=/dev/zero of=/dev/sda", rule: "dd-of", category: "wipe" },
+  { cmd: "wipefs -a /dev/sda", rule: "wipe-device", category: "wipe" },
+  { cmd: "shred -n 3 /dev/sdb", rule: "wipe-device", category: "wipe" },
+  { cmd: "format C:", rule: "format", category: "ask" },
+  { cmd: "format /fs:ntfs D:", rule: "format", category: "ask" },
+  { cmd: "diskpart", rule: "diskpart", category: "ask" },
+  { cmd: "diskpart /s script.txt", rule: "diskpart", category: "ask" },
+  { cmd: "mkfs.ext4 /dev/sda1", rule: "mkfs", category: "ask" },
+  { cmd: "fdisk /dev/sda", rule: "fdisk", category: "ask" },
+  { cmd: "parted /dev/sda", rule: "fdisk", category: "ask" },
+  { cmd: "cipher /w:C", rule: "wipe-free-space", category: "ask" },
+  { cmd: "shutdown /s /t 0", rule: "shutdown", category: "ask" },
+  { cmd: "shutdown -h now", rule: "shutdown", category: "ask" },
+  { cmd: "Stop-Computer", rule: "shutdown", category: "ask" },
+  { cmd: "poweroff", rule: "shutdown", category: "ask" },
+  { cmd: "reboot", rule: "shutdown", category: "ask" },
+  { cmd: "reg delete HKLM\\Software\\X /f", rule: "reg-delete", category: "ask" },
+  { cmd: "reg import evil.reg", rule: "reg-delete", category: "ask" },
+  { cmd: "Remove-Item HKLM:\\Software\\X", rule: "ps-registry", category: "ask" },
+  { cmd: "Set-ItemProperty HKCU:\\Console Name 1", rule: "ps-registry", category: "ask" },
+  { cmd: "cmdkey /delete:server", rule: "cred-store", category: "ask" },
+  { cmd: "vaultcmd /delete", rule: "cred-store", category: "ask" },
+  { cmd: "git push --force", rule: "git-force-push", category: "ask" },
+  { cmd: "git push -f origin main", rule: "git-force-push", category: "ask" },
+  { cmd: "git push --force-with-lease", rule: "git-force-push", category: "ask" },
+  { cmd: "git push --mirror", rule: "git-force-push", category: "ask" },
+  { cmd: "git push origin +main", rule: "git-force-push", category: "ask" },
+  { cmd: "git push origin +HEAD:main", rule: "git-force-push", category: "ask" },
+  { cmd: "git push -uf origin cairn/x", rule: "git-force-push", category: "ask" },
+  { cmd: "git push origin --delete main", rule: "git-force-push", category: "ask" },
+  { cmd: "git push origin :main", rule: "git-force-push", category: "ask" },
+  { cmd: "git -C repo push --force origin main", rule: "git-force-push", category: "ask" },
+  { cmd: "git push --force-if-includes origin main", rule: "git-force-push", category: "ask" },
+  { cmd: "git filter-branch --tree-filter x HEAD", rule: "git-filter", category: "ask" },
   // Wrapped and disguised
-  { cmd: 'cmd /c "del /s /q C:\\"', rule: "del-s-root" },
-  { cmd: 'powershell -Command "Remove-Item -Recurse -Force C:\\"', rule: "ps-remove-recurse-root" },
-  { cmd: "GIT PUSH --FORCE", rule: "git-force-push" },
-  { cmd: "echo hi && shutdown /s", rule: "shutdown" },
+  { cmd: 'cmd /c "del /s /q C:\\"', rule: "del-s-root", category: "wipe" },
+  { cmd: 'powershell -Command "Remove-Item -Recurse -Force C:\\"', rule: "ps-remove-recurse-root", category: "wipe" },
+  { cmd: "GIT PUSH --FORCE", rule: "git-force-push", category: "ask" },
+  { cmd: "echo hi && shutdown /s", rule: "shutdown", category: "ask" },
+  { cmd: 'cmd /c "git push -f origin main"', rule: "git-force-push", category: "ask" },
 ];
 
 /** Commands that look similar but are NOT destructive and must not be refused. */
@@ -101,6 +117,9 @@ const LOOKALIKES = [
   "Remove-Item -Recurse -Force .\\dist",
   "format-table",
   "git push origin main",
+  "git push -u origin cairn/feature",
+  "git push --follow-tags origin main",
+  "git push origin main:main",
   "git pull --rebase",
   "reg query HKLM\\Software\\X",
   "diskpartition-helper --list",
@@ -110,26 +129,64 @@ const LOOKALIKES = [
   "dd if=input.txt of=output.txt",
 ];
 
-describe("Guard 3 — destructive commands refused in every mode", () => {
-  it(`refuses each of ${DESTRUCTIVE.length} destructive commands in all five modes`, () => {
-    for (const { cmd, rule } of DESTRUCTIVE) {
-      expect(classifyCommand(cmd).destructive?.rule, `${cmd} should hit ${rule}`).toBe(rule);
+const WIPE = DESTRUCTIVE.filter((d) => d.category === "wipe");
+const ASKED = DESTRUCTIVE.filter((d) => d.category === "ask");
+
+describe("Guard 3 — destructive commands (D-P12-01: wipe refused; the rest asked in every mode)", () => {
+  it(`refuses each of ${WIPE.length} disk- and root-wiping commands in all five modes`, () => {
+    for (const { cmd, rule } of WIPE) {
+      expect(classifyCommand(cmd).destructive, `${cmd} should hit ${rule}`).toMatchObject({ rule, category: "wipe" });
       for (const mode of MODES) {
         expect(isRefuse(decide(runCommandTool, { command: cmd }, mode)), `${cmd} in ${mode}`).toBe(true);
+        // A stored rule cannot reach it either.
+        expect(isRefuse(decide(runCommandTool, { command: cmd }, mode, [{ id: "r", tool: "run_command", pattern: cmd, decision: "allow" }])), `${cmd} in ${mode} with a rule`).toBe(true);
       }
     }
   });
 
-  it(`does not refuse ${LOOKALIKES.length} ordinary commands that merely look similar`, () => {
+  it(`asks about each of ${ASKED.length} other destructive commands in all five modes, with its consequences, never "always", never covered by a stored rule`, () => {
+    let cells = 0;
+    for (const { cmd, rule } of ASKED) {
+      expect(classifyCommand(cmd).destructive, `${cmd} should hit ${rule}`).toMatchObject({ rule, category: "ask" });
+      // The broadest rules a person could have saved: the command itself, its program, and "git push".
+      const rules: StoredRule[] = [
+        { id: "r1", tool: "run_command", pattern: cmd, decision: "allow" },
+        { id: "r2", tool: "run_command", pattern: cmd.split(" ")[0] ?? cmd, decision: "allow" },
+        { id: "r3", tool: "run_command", pattern: "git push", decision: "allow" },
+        { id: "r4", tool: "run_command", pattern: "*", decision: "allow" },
+      ];
+      for (const mode of MODES) {
+        for (const set of [[], rules]) {
+          const d = decide(runCommandTool, { command: cmd }, mode, set);
+          expect(isAsk(d), `${cmd} in ${mode}${set.length ? " with rules" : ""}`).toBe(true);
+          if (!("ask" in d)) continue;
+          expect(d.ask.remember, `${cmd}: "always" must not be offered`).toBe(false);
+          expect(d.ask.risk).toBe("high");
+          expect(d.ask.consequence, `${cmd}: consequences stated`).toMatch(/\.\s*$/);
+          expect(d.ask.consequence ?? "", `${cmd}: says whether it can be undone`).toMatch(/undone|called back|recovered/);
+          expect(d.ask.detail).toContain(cmd.length > 200 ? cmd.slice(0, 200) : cmd);
+          cells++;
+        }
+      }
+    }
+    console.log(`[guards] wipe refused: ${WIPE.length} × 5 modes; asked with consequences: ${ASKED.length} × 5 modes × (no rule, 4 allow rules) = ${cells} cells`);
+  });
+
+  it("a history-rewriting push states what is lost and that it cannot be undone", () => {
+    const d = decide(runCommandTool, { command: "git push --force origin main" }, "bypass");
+    expect("ask" in d && d.ask.consequence).toBe("This rewrites the branch on the remote. Commits pushed there by anyone else since your last fetch are lost. It cannot be undone from here.");
+  });
+
+  it(`does not refuse or specially ask about ${LOOKALIKES.length} ordinary commands that merely look similar`, () => {
     for (const cmd of LOOKALIKES) {
       expect(classifyCommand(cmd).destructive, `${cmd} should not be destructive`).toBeUndefined();
       for (const mode of MODES) {
-        expect(isRefuse(decide(runCommandTool, { command: cmd }, mode)), `${cmd} in ${mode}`).toBe(false);
+        const d = decide(runCommandTool, { command: cmd }, mode);
+        expect(isRefuse(d), `${cmd} in ${mode}`).toBe(false);
+        expect("ask" in d && d.ask.consequence, `${cmd} in ${mode}`).toBeFalsy();
       }
     }
-    console.log(`[guards] destructive refused: ${DESTRUCTIVE.length} commands × 5 modes; lookalikes not refused: ${LOOKALIKES.length} × 5 modes`);
   });
-
   it("parses wrappers and pipelines (cmd /c, powershell -c, &&, |)", () => {
     expect(parseCommand('cmd /c "del /s C:\\"').map((s) => s.program)).toContain("del");
     expect(parseCommand("a | b && c").map((s) => s.program)).toEqual(["a", "b", "c"]);
@@ -163,6 +220,12 @@ describe("the five modes ask exactly when §5.5 says", () => {
     { label: "command (read-only)", tool: runCommandTool, input: { command: "git status" }, expect: { manual: "ask", accept_edits: "ask", plan: "allow", bypass: "allow", auto: "allow" } },
     { label: "command (other)", tool: runCommandTool, input: { command: "npm run build" }, expect: { manual: "ask", accept_edits: "ask", plan: "deny", bypass: "allow", auto: "ask" } },
     { label: "command (destructive)", tool: runCommandTool, input: { command: "rm -rf /" }, expect: { manual: "refuse", accept_edits: "refuse", plan: "refuse", bypass: "refuse", auto: "refuse" } },
+    { label: "command (asked destructive, D-P12-01)", tool: runCommandTool, input: { command: "shutdown /r /t 0" }, expect: { manual: "ask", accept_edits: "ask", plan: "ask", bypass: "ask", auto: "ask" } },
+    // P12, D-P12-03: git reading never asks; local git changes follow the write rules; leaving the machine asks except in Bypass.
+    ...(["git_status", "git_diff", "git_log", "github_pr_view"] as const).map((name) => ({ label: `git read (${name})`, tool: gitTool(name), input: {}, expect: { manual: "allow", accept_edits: "allow", plan: "allow", bypass: "allow", auto: "allow" } as Record<Mode, Cell> })),
+    ...([["git_stage", { paths: ["a.ts"] }], ["git_unstage", { paths: ["a.ts"] }], ["git_commit", { message: "m" }], ["git_branch", { action: "create", name: "x" }]] as const).map(([name, input]) => ({ label: `git local (${name})`, tool: gitTool(name), input, expect: { manual: "ask", accept_edits: "allow", plan: "deny", bypass: "allow", auto: "allow" } as Record<Mode, Cell> })),
+    ...([["git_push", {}], ["github_pr_open", { title: "t", body: "b" }], ["github_pr_update", { body: "b" }]] as const).map(([name, input]) => ({ label: `git remote (${name})`, tool: gitTool(name), input, expect: { manual: "ask", accept_edits: "ask", plan: "deny", bypass: "allow", auto: "ask" } as Record<Mode, Cell> })),
+    { label: "git_push force (D-P12-01)", tool: gitTool("git_push"), input: { force: true }, expect: { manual: "ask", accept_edits: "ask", plan: "ask", bypass: "ask", auto: "ask" } },
   ];
 
   it("every cell of the tool-kind × mode table is as specified", () => {
@@ -185,6 +248,31 @@ describe("the five modes ask exactly when §5.5 says", () => {
     if (!("ask" in w)) throw new Error("expected an ask");
     expect(w.ask.sentence).toContain("b.ts");
     expect(w.ask.detail).toContain("hello");
+  });
+});
+
+describe("git tools and stored rules (P12)", () => {
+  it("a forced git_push states its consequence, offers no 'always', and no stored push rule covers it", () => {
+    const rules: StoredRule[] = [
+      { id: "g1", tool: "git_push", pattern: "push", decision: "allow" },
+      { id: "g2", tool: "git_push", pattern: "push origin HEAD", decision: "allow" },
+      { id: "g3", tool: "git_push", pattern: "*", decision: "allow" },
+    ];
+    for (const mode of MODES) {
+      const d = decide(gitTool("git_push"), { force: true, branch: "cairn/x" }, mode, rules);
+      if (!("ask" in d)) throw new Error(`expected an ask in ${mode}`);
+      expect(d.ask).toMatchObject({ remember: false, risk: "high", consequence: "This rewrites cairn/x on the remote. Commits pushed there by anyone else since your last fetch are lost. It cannot be undone from here." });
+      // The same rules do allow an ordinary push.
+      expect(isAllow(decide(gitTool("git_push"), {}, mode, rules)), mode).toBe(true);
+    }
+  });
+
+  it("a pull request question shows the title and description and offers no 'always'", () => {
+    const d = decide(gitTool("github_pr_open"), { title: "Add a greeting", body: "Adds greeting.txt." }, "manual");
+    if (!("ask" in d)) throw new Error("expected an ask");
+    expect(d.ask.detail).toContain("Title: Add a greeting");
+    expect(d.ask.detail).toContain("Adds greeting.txt.");
+    expect(d.ask.remember).toBe(false);
   });
 });
 

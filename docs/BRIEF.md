@@ -262,8 +262,12 @@ what will happen, shows the exact command or diff beneath it, and carries a risk
 1. **Folder confinement** for every file tool: resolved real paths only, so `..`, symlinks, junctions, UNC paths,
    alternate data streams, short 8.3 names and case differences cannot step outside the environment's folders.
 2. **A backup before every write**, content-addressed, in the app's data directory. Rewind restores from it.
-3. **Destructive commands are always refused**: a maintained list (recursive deletes at a root, disk and partition
-   tools, shutdown, registry and credential-store edits, history-rewriting pushes, and so on).
+3. **Destructive commands are guarded**: a maintained list. *(Changed by Ramin's decision of 2026-11-13, D-P12-01.)*
+   Wiping a whole disk or a filesystem/drive root is **always refused**, in every mode. Every other entry (disk
+   formatting and partition tools, shutdown and restart, registry and credential-store edits, history-rewriting pushes,
+   and so on) is **always asked**, in every mode, Bypass, Auto and stored "always allow" rules included, and runs only
+   on a yes. Before asking, the question tells the person in plain words what will happen, what is lost and whether it
+   can be undone; "always" is not offered for these.
 
 Be honest in code and in docs about the limit: a shell command cannot be confined by reading its text. Guard 1 is a
 real guarantee for file tools. For commands, safety is the permission gate, the classification of read-only commands,
@@ -619,7 +623,7 @@ orphan worktree; variables never appear in a log or the database in clear.
 permission gate; GitHub sign-in by device flow with the token in secure storage; open, view and update a pull request;
 the branch and PR state on the project home. Pushing and opening a PR always ask, in every mode except Bypass.
 *Proof:* against a local bare remote and a recorded GitHub API: commit, push, PR flow end to end; a rewritten-history
-push is refused.
+push is always asked, with its consequences, in every mode (D-P12-01, Ramin, 2026-11-13; it was "refused").
 
 **P13 — Skills.** The `SKILL.md` loader, the bundled approved set, manual install with its warning, selection by tier
 (§8). *Proof:* an existing public-format skill loads unchanged; a lower-tier scripted session receives exactly one

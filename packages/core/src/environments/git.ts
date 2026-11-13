@@ -15,8 +15,11 @@ export interface GitResult {
 
 const KEEP = ["PATH", "Path", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec", "TEMP", "TMP", "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "LANG", "LC_ALL"];
 
-function gitEnv(): Record<string, string> {
+function gitEnv(extra: Readonly<Record<string, string>> = {}): Record<string, string> {
   const env: Record<string, string> = {};
+  // P12: an environment's variables reach a git command the way they reach any command (never a CAIRN_* one); the
+  // prompt and editor switches below are set after them, so no variable can turn a prompt back on.
+  for (const [k, v] of Object.entries(extra)) if (!/^CAIRN_/i.test(k)) env[k] = v;
   for (const k of KEEP) {
     const v = process.env[k];
     if (v !== undefined) env[k] = v;
@@ -30,9 +33,9 @@ function gitEnv(): Record<string, string> {
 }
 
 /** Runs `git <args>` in `cwd`. Never throws: a missing git or a timeout is an `ok: false` result with plain words. */
-export function git(args: readonly string[], cwd: string, timeoutMs = 30_000): Promise<GitResult> {
+export function git(args: readonly string[], cwd: string, timeoutMs = 30_000, extraEnv?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<GitResult> {
   return new Promise((resolve) => {
-    execFile("git", [...args], { cwd, env: gitEnv(), windowsHide: true, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("git", [...args], { cwd, env: gitEnv(extraEnv), windowsHide: true, timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, ...(signal ? { signal } : {}) }, (error, stdout, stderr) => {
       const err = error as (NodeJS.ErrnoException & { code?: number | string }) | null;
       if (err && err.code === "ENOENT") {
         resolve({ ok: false, stdout: "", stderr: "Git is not installed or not on the PATH.", code: null });

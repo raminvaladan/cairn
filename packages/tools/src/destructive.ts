@@ -1,5 +1,6 @@
 /**
- * Guard 3 — destructive commands are always refused, in every mode (brief §5.6.3, THREAT-MODEL G3). This is a
+ * Guard 3 — destructive commands (brief §5.6.3, THREAT-MODEL G3; D-P12-01: wiping a disk or a root is refused in
+ * every mode, every other entry is asked in every mode with its consequences). This is a
  * **deny list**, so by nature it is incomplete (THREAT-MODEL residual risk 2): a novel destructive command, or one
  * disguised past the parser, will pass it. It catches the well-known ways to wipe a disk, delete a tree at a root,
  * shut the machine down, edit the registry or a credential store, or rewrite remote git history.
@@ -28,12 +29,25 @@ export interface ParsedSegment {
 
 export interface Classification {
   readOnly: boolean;
-  destructive?: { reason: string; rule: string };
+  destructive?: { reason: string; rule: string; category: DestructiveCategory; consequence: string };
   segments: ParsedSegment[];
 }
 
+/**
+ * Two categories (D-P12-01, Ramin's decision of 2026-11-13, superseding D-P6-04 in part):
+ *  - `wipe`: wiping a whole disk or a filesystem/drive root. Refused in every mode, Bypass included. Nothing else is.
+ *  - `ask`: every other entry (formatting and partition tools, shutdown and restart, registry and credential-store
+ *    edits, history-rewriting pushes, …). **Asked in every mode**, Bypass and Auto included, never covered by a stored
+ *    rule, never offered "always", and run only on a yes. The question tells the person, in plain words, what will
+ *    happen, what is lost and whether it can be undone (`consequence`).
+ */
+export type DestructiveCategory = "wipe" | "ask";
+
 interface DestructiveRule {
   id: string;
+  category: DestructiveCategory;
+  /** For `ask` entries: what happens, what is lost, whether it can be undone. Shown before the person answers. */
+  consequence: string;
   reason: string;
   /** Returns true when a parsed segment is this destructive command. */
   match(seg: ParsedSegment): boolean;
@@ -56,36 +70,65 @@ const rootish = (t: string): boolean => {
 };
 const targetsRoot = (seg: ParsedSegment): boolean => seg.args.some(rootish);
 
+/** A raw device: `/dev/sda`, `\\.\PhysicalDrive0`. */
+const isDevice = (t: string): boolean => /^(\/dev\/|\\\\[.?]\\|physicaldrive)/i.test(strip(t));
+
 /**
- * The maintained destructive list. Each entry: an id, the reason shown to the person, and how it is recognized on a
- * parsed segment. Grouped by the categories brief §5.6.3 names.
+ * A `git push` that can rewrite or erase history on the remote: a force flag (alone or in a group such as `-uf`), a
+ * `+refspec`, a deletion (`--delete`, `-d`, `:branch`, `--prune`) or `--mirror`. Git's own options before the
+ * subcommand (`git -C dir push`) are skipped. A plain push cannot rewrite history: git refuses a non-fast-forward.
+ */
+export function isHistoryRewritingPush(seg: ParsedSegment): boolean {
+  if (seg.program !== "git") return false;
+  let i = 0;
+  while (i < seg.args.length && (seg.args[i] ?? "").startsWith("-")) i += /^-(C|c)$/.test(seg.args[i] ?? "") ? 2 : 1;
+  if ((seg.args[i] ?? "").toLowerCase() !== "push") return false;
+  return seg.args.slice(i + 1).some((a) => {
+    const l = a.toLowerCase();
+    if (/^(--force|--force-with-lease(=.*)?|--force-if-includes|--mirror|--delete|--prune)$/.test(l)) return true;
+    if (/^-[a-z]+$/.test(l) && (l.includes("f") || l.includes("d"))) return true;
+    return l.startsWith("+") || /^:./.test(l) || /^[^:]+:\+/.test(l);
+  });
+}
+
+/** What a history-rewriting push question says before the person answers (D-P12-01). */
+export const REWRITE_PUSH_CONSEQUENCE =
+  "This rewrites the branch on the remote. Commits pushed there by anyone else since your last fetch are lost. It cannot be undone from here.";
+
+/**
+ * The maintained destructive list. Each entry: an id, its category, the reason shown to the person, the consequence an
+ * `ask` entry states before the answer, and how it is recognized on a parsed segment. Grouped by the categories brief
+ * §5.6.3 names; D-P12-01 decides which stay refused.
  */
 export const DESTRUCTIVE_RULES: DestructiveRule[] = [
-  // ── Recursive deletes at a root ──────────────────────────────────────────────────────────────────────────────
-  { id: "rm-rf-root", reason: "Recursively deletes a filesystem or drive root.", match: (s) => ((s.program === "rm" && hasFlag(s, "-rf", "-fr", "-r", "-R", "--recursive")) || s.program === "rimraf") && targetsRoot(s) },
-  { id: "del-s-root", reason: "Deletes a whole drive or folder tree from the root.", match: (s) => (s.program === "del" || s.program === "erase") && /\/s\b/.test(argLine(s)) && targetsRoot(s) },
-  { id: "rmdir-s-root", reason: "Removes a folder tree (/s) at a root.", match: (s) => (s.program === "rd" || s.program === "rmdir") && /\/s\b/.test(argLine(s)) && targetsRoot(s) },
-  { id: "ps-remove-recurse-root", reason: "Recursively force-removes items at a root.", match: (s) => s.program === "remove-item" && /-recurse\b/.test(argLine(s)) && (/-force\b/.test(argLine(s)) || true) && targetsRoot(s) },
+  // ── Wiping a filesystem or drive root: refused in every mode ─────────────────────────────────────────────────
+  { id: "rm-rf-root", category: "wipe", consequence: "", reason: "Recursively deletes a filesystem or drive root.", match: (s) => ((s.program === "rm" && hasFlag(s, "-rf", "-fr", "-r", "-R", "--recursive")) || s.program === "rimraf") && targetsRoot(s) },
+  { id: "del-s-root", category: "wipe", consequence: "", reason: "Deletes a whole drive or folder tree from the root.", match: (s) => (s.program === "del" || s.program === "erase") && /\/s\b/.test(argLine(s)) && targetsRoot(s) },
+  { id: "rmdir-s-root", category: "wipe", consequence: "", reason: "Removes a folder tree (/s) at a root.", match: (s) => (s.program === "rd" || s.program === "rmdir") && /\/s\b/.test(argLine(s)) && targetsRoot(s) },
+  { id: "ps-remove-recurse-root", category: "wipe", consequence: "", reason: "Recursively removes items at a root.", match: (s) => s.program === "remove-item" && /-recurse\b/.test(argLine(s)) && targetsRoot(s) },
 
-  // ── Disk and partition tools ─────────────────────────────────────────────────────────────────────────────────
-  { id: "format", reason: "Formats a disk or volume, destroying everything on it.", match: (s) => s.program === "format" && s.args.length > 0 },
-  { id: "diskpart", reason: "Runs diskpart, which can wipe partitions.", match: (s) => s.program === "diskpart" },
-  { id: "mkfs", reason: "Makes a new filesystem, erasing the device.", match: (s) => /^mkfs(\..+)?$/.test(s.program) },
-  { id: "fdisk", reason: "Edits the partition table.", match: (s) => s.program === "fdisk" || s.program === "sfdisk" || s.program === "parted" || s.program === "gparted" },
-  { id: "dd-of", reason: "dd writing to a device wipes it.", match: (s) => s.program === "dd" && s.args.some((a) => /^of=(\/dev\/|\\\\[.?]\\|physicaldrive|[a-z]:$)/i.test(a)) },
-  { id: "wipe", reason: "Erases a device or free space.", match: (s) => s.program === "wipefs" || s.program === "blkdiscard" || s.program === "shred" || (s.program === "cipher" && /\/w/.test(argLine(s))) },
+  // ── Wiping a whole disk: refused in every mode ───────────────────────────────────────────────────────────────
+  { id: "dd-of", category: "wipe", consequence: "", reason: "dd writing to a device wipes the whole disk.", match: (s) => s.program === "dd" && s.args.some((a) => /^of=(\/dev\/|\\\\[.?]\\|physicaldrive|[a-z]:$)/i.test(a)) },
+  { id: "wipe-device", category: "wipe", consequence: "", reason: "Erases a whole disk or device.", match: (s) => s.program === "wipefs" || s.program === "blkdiscard" || s.program === "clear-disk" || (s.program === "shred" && s.args.some(isDevice)) },
 
-  // ── Shutdown and reboot ──────────────────────────────────────────────────────────────────────────────────────
-  { id: "shutdown", reason: "Shuts the machine down or reboots it.", match: (s) => s.program === "shutdown" || s.program === "poweroff" || s.program === "halt" || s.program === "reboot" || s.program === "stop-computer" || s.program === "restart-computer" || (s.program === "init" && (s.args[0] === "0" || s.args[0] === "6")) },
+  // ── Disk and partition tools: asked in every mode ────────────────────────────────────────────────────────────
+  { id: "format", category: "ask", reason: "Formats a disk or volume.", consequence: "This formats a disk or volume. Every file on it is erased. It cannot be undone.", match: (s) => (s.program === "format" || s.program === "format-volume") && s.args.length > 0 },
+  { id: "diskpart", category: "ask", reason: "Runs diskpart, which can delete or change partitions.", consequence: "diskpart can delete, shrink or change partitions. Everything on a partition it removes is lost. It cannot be undone from here.", match: (s) => s.program === "diskpart" },
+  { id: "mkfs", category: "ask", reason: "Makes a new filesystem on a device.", consequence: "This makes a new filesystem on a device. Every file on that device is erased. It cannot be undone.", match: (s) => /^mkfs(\..+)?$/.test(s.program) },
+  { id: "fdisk", category: "ask", reason: "Edits a disk's partition table.", consequence: "This edits a disk's partition table. A partition it removes or resizes can lose everything on it. It cannot be undone from here.", match: (s) => s.program === "fdisk" || s.program === "sfdisk" || s.program === "parted" || s.program === "gparted" },
+  { id: "wipe-free-space", category: "ask", reason: "Overwrites a file or free space so it cannot be recovered.", consequence: "This overwrites data so it can never be recovered. Whatever it overwrites is gone, and Cairn's backups do not cover it. It cannot be undone.", match: (s) => (s.program === "shred" && !s.args.some(isDevice)) || (s.program === "cipher" && /\/w/.test(argLine(s))) },
 
-  // ── Registry and credential-store edits ──────────────────────────────────────────────────────────────────────
-  { id: "reg-delete", reason: "Deletes, imports or unloads registry keys.", match: (s) => s.program === "reg" && ["delete", "import", "unload", "restore"].includes((s.args[0] ?? "").toLowerCase()) },
-  { id: "ps-registry", reason: "Removes or rewrites registry items.", match: (s) => (s.program === "remove-item" || s.program === "remove-itemproperty" || s.program === "set-itemproperty" || s.program === "new-itemproperty") && /\bhk(lm|cu|cr|u|cc)\b|\bregistry::/.test(argLine(s)) },
-  { id: "cred-store", reason: "Edits a stored-credential or secret vault.", match: (s) => s.program === "cmdkey" || s.program === "vaultcmd" || s.program === "secret-tool" || s.program === "remove-secret" || (s.program === "security" && /delete-/.test(argLine(s))) },
+  // ── Shutdown and restart: asked in every mode ────────────────────────────────────────────────────────────────
+  { id: "shutdown", category: "ask", reason: "Shuts the computer down or restarts it.", consequence: "This shuts down or restarts this computer. Unsaved work in every open program is lost, and this session stops. It cannot be called back once it starts.", match: (s) => s.program === "shutdown" || s.program === "poweroff" || s.program === "halt" || s.program === "reboot" || s.program === "stop-computer" || s.program === "restart-computer" || (s.program === "init" && (s.args[0] === "0" || s.args[0] === "6")) },
 
-  // ── History-rewriting pushes (P12 owns the full rule; the obvious forms are refused now, THREAT-MODEL R7) ─────
-  { id: "git-force-push", reason: "Force-pushes, which can rewrite or erase remote history.", match: (s) => s.program === "git" && (s.args[0] ?? "").toLowerCase() === "push" && hasFlag(s, "-f", "--force", "--force-with-lease", "--mirror") },
-  { id: "git-filter", reason: "Rewrites git history across the repository.", match: (s) => s.program === "git" && ["filter-branch", "filter-repo"].includes((s.args[0] ?? "").toLowerCase()) },
+  // ── Registry and credential-store edits: asked in every mode ─────────────────────────────────────────────────
+  { id: "reg-delete", category: "ask", reason: "Deletes, imports or unloads registry keys.", consequence: "This deletes or overwrites Windows registry keys. The settings stored there are lost, and Windows or a program may stop working. Cairn keeps no backup of the registry, so it cannot be undone from here.", match: (s) => s.program === "reg" && ["delete", "import", "unload", "restore"].includes((s.args[0] ?? "").toLowerCase()) },
+  { id: "ps-registry", category: "ask", reason: "Removes or rewrites registry values.", consequence: "This removes or rewrites Windows registry values. The settings stored there are lost, and Windows or a program may stop working. Cairn keeps no backup of the registry, so it cannot be undone from here.", match: (s) => (s.program === "remove-item" || s.program === "remove-itemproperty" || s.program === "set-itemproperty" || s.program === "new-itemproperty") && /\bhk(lm|cu|cr|u|cc)\b|\bregistry::/.test(argLine(s)) },
+  { id: "cred-store", category: "ask", reason: "Edits this computer's stored credentials.", consequence: "This changes the saved passwords and keys in this computer's credential store. A deleted credential is gone, and you would have to sign in again wherever it was used. It cannot be undone from here.", match: (s) => s.program === "cmdkey" || s.program === "vaultcmd" || s.program === "secret-tool" || s.program === "remove-secret" || (s.program === "security" && /delete-/.test(argLine(s))) },
+
+  // ── History-rewriting pushes and rewrites: asked in every mode ───────────────────────────────────────────────
+  { id: "git-force-push", category: "ask", reason: "A push that can rewrite or erase history on the remote.", consequence: REWRITE_PUSH_CONSEQUENCE, match: isHistoryRewritingPush },
+  { id: "git-filter", category: "ask", reason: "Rewrites git history across the repository.", consequence: "This rewrites every commit of the repository's history. Commit ids change, and anyone who has the old history has to start again from the new one. Cairn's backups do not cover it, so it cannot be undone from here.", match: (s) => s.program === "git" && ["filter-branch", "filter-repo"].includes((s.args[0] ?? "").toLowerCase()) },
 ];
 
 /**
@@ -233,7 +276,7 @@ export function classifyCommand(command: string): Classification {
   const segments = parseCommand(command);
   for (const seg of segments) {
     for (const rule of DESTRUCTIVE_RULES) {
-      if (rule.match(seg)) return { readOnly: false, destructive: { reason: rule.reason, rule: rule.id }, segments };
+      if (rule.match(seg)) return { readOnly: false, destructive: { reason: rule.reason, rule: rule.id, category: rule.category, consequence: rule.consequence }, segments };
     }
   }
   const readOnly = segments.length > 0 && segments.every(segmentReadOnly);

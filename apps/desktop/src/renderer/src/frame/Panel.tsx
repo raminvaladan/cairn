@@ -1,12 +1,13 @@
 import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, SquareTerminal } from "lucide-react";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ContextItemView } from "@cairn/protocol";
 import { formatDuration, shortPath, taskState, toolSubject, type ToolRow } from "../lib/timeline";
 import { Changes as SessionChanges } from "./Changes";
 import { ProofCard } from "./ProofCard";
 import { useLive } from "../live/store";
-import { ContextChip, ContextMeter, StateIcon, Tabs, formatTokens } from "../ui/controls";
+import { ContextChip, ContextMeter, Segmented, StateIcon, Tabs, formatTokens } from "../ui/controls";
 import { BrowserTab } from "./Browser";
+import { GitTab } from "./Git";
 import { useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 
@@ -214,8 +215,14 @@ function Proof({ sessionId, onOpenTab }: { sessionId: string; onOpenTab: (tab: s
 }
 
 /** The right panel (brief §6.1): Changes, Browser, Context, Tasks, Output, Proof, for the open session. */
+const CHANGES_VIEWS = [
+  { value: "session", label: "This session" },
+  { value: "git", label: "Git" },
+] as const;
+
 export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined }) {
   const store = useLive();
+  const [changesView, setChangesView] = useState<"session" | "git">("session");
   const rows = (sessionId ? store.timelines.get(sessionId)?.rows : undefined) ?? [];
   const tools = rows.filter((r): r is ToolRow => r.kind === "tool");
   const environmentId = sessionId ? store.timelines.get(sessionId)?.environmentId || undefined : undefined;
@@ -239,14 +246,24 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
       <div className="h-full overflow-y-auto outline-offset-[-2px]" tabIndex={0} role="region" aria-label={`${PANEL_TABS.find((t) => t.id === tab)?.label ?? ""} panel`}>
         {tab === "changes" &&
           (sessionId ? (
-            <SessionChanges
-              sessionId={sessionId}
-              onEmpty={
-                <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
-                  Every file this session changes shows here as one diff, from before the session to now.
-                </Empty>
-              }
-            />
+            <>
+              {/* P12: the session's own diff, or its repository (git and the pull request), one switch above both. */}
+              <div className="flex justify-center border-b px-3 py-2">
+                <Segmented label="Show" options={CHANGES_VIEWS} value={changesView} onChange={setChangesView} testId="changes-view" />
+              </div>
+              {changesView === "git" ? (
+                <GitTab key={sessionId} sessionId={sessionId} />
+              ) : (
+                <SessionChanges
+                  sessionId={sessionId}
+                  onEmpty={
+                    <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
+                      Every file this session changes shows here as one diff, from before the session to now.
+                    </Empty>
+                  }
+                />
+              )}
+            </>
           ) : (
             none(<FileDiffIcon aria-hidden className="size-4" />)
           ))}

@@ -50,7 +50,7 @@ export interface CallState {
   requestedEventId: string;
   started: boolean;
   result?: ResultEntry;
-  permission?: { asked: boolean; decision?: "allow" | "deny" };
+  permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean };
   question?: { question: string; options: string[]; answered: boolean };
 }
 
@@ -282,12 +282,12 @@ Their comment: ${e.payload.text}]`,
       }
       case "permission.asked": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.permission = { asked: true };
+        if (c) c.permission = { asked: true, ...(e.payload.always === false ? { always: false } : {}) };
         return;
       }
       case "permission.answered": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.permission = { asked: c.permission?.asked ?? false, decision: e.payload.decision };
+        if (c) c.permission = { ...c.permission, asked: c.permission?.asked ?? false, decision: e.payload.decision };
         return;
       }
       case "question.asked": {

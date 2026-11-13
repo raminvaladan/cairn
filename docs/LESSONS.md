@@ -948,3 +948,79 @@ await expect.poll(() => corePid(page)).not.toBe(before);
 await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
 const after = await corePid(page);
 ```
+
+## P12.1 — A `node -e` string replace with "\n" did nothing on files git had checked out with CRLF (core.autocrlf=true)
+- kind: my-mistake
+- rule: If a scripted multi-line replace "succeeds" but the file is unchanged, check for CRLF (`grep -c $'\r$' f`) and match with the file's own line ending.
+- applies_to: other: Node string replace over a Windows checkout with core.autocrlf=true
+- packages: node@22, git for Windows (core.autocrlf=true)
+- assumed: the source files use LF, as the repository stores them.
+- happened: three single-line replaces applied and every multi-line one silently did not; `git diff --stat` showed 2 changed lines in a file meant to change by 6, and the type check still passed because the missing part was an optional field.
+- why: with core.autocrlf=true the working copy has CRLF (`grep -c $'\r$' timeline.ts` → 663 of 663 lines); `"a;\n}"` never matches `"a;\r\n}"`, and `String.replace` with no match returns the string unchanged without an error.
+- fix: edits go through a small script that reads the file's line ending, converts each pattern to it, and throws when a pattern is not found.
+- check: the same edits through the script: every replace found or an error; `git diff --stat` matched the intended lines.
+- evidence: `apps/desktop/src/renderer/src/lib/timeline.ts | 2 +-` for an edit meant to add 4 lines and change 1.
+- snippet:
+```js
+const nl = s.includes("\r\n") ? "\r\n" : "\n";
+const from = a.split("\n").join(nl);
+if (!s.includes(from)) throw new Error(`not found: ${a.slice(0, 80)}`);
+s = s.replace(from, b.split("\n").join(nl));
+```
+
+## P12.2 — Inline `node -e` under Git Bash turned `\b` into a real backspace and ran backticks as commands
+- kind: tools
+- rule: If an inline `node -e "…"` edit leaves odd bytes (0x08) or "command not found" lines, put the script in a file: bash's double quotes rewrite `\`, `$` and backticks first.
+- applies_to: other: Git Bash (MSYS) + `node -e` with double-quoted JavaScript
+- packages: Git for Windows bash, node@22
+- assumed: `"\\b"` inside the shell's double quotes reaches Node as the two characters `\b` of a regex.
+- happened: the written regex held byte 0x08 (`od -c` showed `\b` as a control character), so `/\b(git|…)\b/` matched nothing; in another edit the template literals' backticks ran as commands (`bash: x-access-token:${token}\: No such file or directory`) and left `Buffer.from(, "utf8")` in the file.
+- why: in double quotes bash removes one level of backslashes and performs command substitution on backticks before Node sees the text; JavaScript then reads `"\b"` as a backspace.
+- fix: every edit script is a file in the scratchpad run with `node file.mjs`; the broken bytes were replaced (`s.split(String.fromCharCode(8)).join("\b")`).
+- check: `grep -c $'\x08' packages/tools/src/*.ts` → no file listed; the type check and the git-tool relevance test pass.
+- evidence: `0000000 i f ( / \b ( g i t |` in `od -c` of the line.
+- snippet:
+```sh
+# before: node -e "s=s.replace('core.add(n);', '... /\\b(git)\\b/ ...')"
+# after:  write edit.mjs with the Write tool, then: node edit.mjs
+```
+
+## P12.3 — lucide-react 1.x has no GitHub icon: brand logos were removed, so `import { Github }` does not exist
+- kind: newer
+- rule: If a brand icon import from lucide-react 1.x fails, it is gone on purpose: use a neutral icon (LogIn, GitPullRequest) or the brand's own asset under its terms.
+- applies_to: lucide-react@>=1.0 <2
+- packages: lucide-react@1.72.0
+- assumed: `Github` is still exported, as in lucide-react 0.x.
+- happened: `apps/desktop/node_modules/lucide-react/dist/esm/icons/` has no `github*.mjs`; `git-pull-request.mjs`, `log-in.mjs` and the rest are there.
+- why: lucide dropped brand icons (trademarks) in its 1.0 line.
+- fix: the sign-in buttons use `LogIn`; the pull-request card `GitPullRequest`.
+- check: `ls …/icons | grep -i ^github` → nothing; the renderer type check passes with `LogIn`.
+- evidence: the listing above (2026-11-13).
+- snippet:
+```tsx
+// before
+import { Github } from "lucide-react";
+// after
+import { LogIn } from "lucide-react";
+```
+
+## P12.4 — A polling effect that listed the parent's callback in its deps restarted on every parent render and never polled
+- kind: my-mistake
+- rule: If a timer-driven effect never fires while the screen re-renders often, check its deps for an inline callback from the parent: keep the callback in a ref.
+- applies_to: react@>=18
+- packages: react@19.3.1
+- assumed: the device-flow dialog's effect runs once when the dialog opens.
+- happened: the packaged-app test showed the code and "Waiting for you to approve it on GitHub." for 30 s; the stand-in, set to approve on the third poll, never got one. The parent passed `onSignedIn={() => …}`, a new function on every render, and the parent re-renders on every store change (`useSyncExternalStore`), more often than the 1 s poll interval, so each render's cleanup cleared the pending timer.
+- why: an effect re-runs when any dep changes identity; an inline arrow is a new identity each render.
+- fix: `const signedIn = useRef(onSignedIn)` updated in a dep-less effect; the flow's effect depends on `[open, attempt, store]` only.
+- check: `tests/e2e/p12.spec.ts` on the rebuilt package: the sign-in reaches "Signed in as upfork-tester" (see PROGRESS P12 checks).
+- evidence: `error-context.md` of the failed run: `status: Waiting for you to approve it on GitHub.` at the 30 s timeout.
+- snippet:
+```tsx
+// before
+useEffect(() => { /* start flow, setTimeout(poll) … onSignedIn() */ }, [open, attempt, store, onSignedIn]);
+// after
+const signedIn = useRef(onSignedIn);
+useEffect(() => { signedIn.current = onSignedIn; });
+useEffect(() => { /* … signedIn.current() */ }, [open, attempt, store]);
+```

@@ -20,6 +20,8 @@ import { runSessionOp } from "./session/ops.js";
 import { EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
 import { ensureLock } from "./environments/lock.js";
+import { GitService } from "./git/service.js";
+import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
 
 export interface CoreServerOptions {
@@ -172,6 +174,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         tools,
         dataDir: dir,
         variables: (environmentId) => environments(dir).variablesFor(environmentId),
+        git: (sessionId) => gits(dir).hostFor(sessionId),
         ...(browser ? { browser } : {}),
         ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
       });
@@ -188,6 +191,17 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       envServices.set(dir, e);
     }
     return e;
+  }
+  // P12: git and GitHub per data directory (the token lives in its secret store).
+  const gitServices = new Map<string, GitService>();
+  function gits(dir: string): GitService {
+    let g = gitServices.get(dir);
+    if (!g) {
+      const github = new GitHubService({ opened: database(dir), secrets: () => secretStore(dir), log: opts.log });
+      g = new GitService({ opened: database(dir), agent: () => agent(dir), github, providers: () => providers(dir), variables: (id) => environments(dir).variablesFor(id), log: opts.log });
+      gitServices.set(dir, g);
+    }
+    return g;
   }
   /** One environment change at a time per data directory (two removals of one worktree would race in git). */
   const envLocks = new Map<string, Promise<unknown>>();
@@ -278,7 +292,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
           let result;
           try {
-            result = await environmentOp(msg.dir, msg.op) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
+            result = (await environmentOp(msg.dir, msg.op)) ?? (await gits(msg.dir).op(msg.op)) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);
             opts.log.warn("session op refused", { op: msg.op.op, reason: words });
@@ -408,6 +422,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     databases.clear();
     secretStores.clear();
     envServices.clear();
+    gitServices.clear();
     running.clear();
     agents.clear();
     services.clear();

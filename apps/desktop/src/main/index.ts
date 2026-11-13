@@ -7,11 +7,12 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
 import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { isGitHubPage } from "./github-link.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
 import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
@@ -503,6 +504,10 @@ function registerIpc(core: CoreSupervisor): void {
       },
       published: (events) => {
         for (const e of events) batcher.event(e);
+      },
+      openExternal: async (url) => {
+        if (!isGitHubPage(url)) throw new Error("Cairn opens only pages of the GitHub site from here.");
+        await shell.openExternal(url);
       },
     },
     log,

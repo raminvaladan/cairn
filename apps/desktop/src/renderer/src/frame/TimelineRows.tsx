@@ -306,7 +306,7 @@ function Refusal({ row }: { row: ToolRow }) {
     <div className="mt-1 mb-1 ml-8 flex items-start gap-2 rounded-lg bg-danger-soft px-3 py-2 text-[12.5px]" data-testid="refusal" role="note">
       <ShieldAlert aria-hidden className="mt-px size-4 shrink-0 text-danger" />
       <div className="min-w-0">
-        <p className="font-medium text-danger">{r.guard === "destructive" ? "Cairn refused to run this: it is on the list of destructive commands." : "Cairn refused this: it is outside the session's folder."}</p>
+        <p className="font-medium text-danger">{r.guard === "destructive" ? "Cairn refused to run this destructive command: wiping a whole disk or a drive root is refused in every mode." : "Cairn refused this: it is outside the session's folder."}</p>
         <p className="mt-0.5 text-foreground/80" dir="auto">
           {r.reason}
         </p>
@@ -374,15 +374,25 @@ export function PermissionCard({ row, onAnswer }: { row: ToolRow; onAnswer: (tex
         </div>
       )}
       {credentials && <p className="mt-2 font-mono text-[12px] break-all">{p.detail}</p>}
+      {p.consequence && (
+        <div className="mt-2.5 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5" data-testid="permission-consequence">
+          <p className="text-[12px] font-medium text-danger">What happens if you allow it</p>
+          <p className="mt-0.5 text-[13px] text-foreground" dir="auto">
+            {p.consequence}
+          </p>
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
         <Button size="sm" variant={credentials ? "secondary" : "ghost"} onClick={() => answer("deny")} disabled={sent}>
           {credentials ? "Don't read it" : "Deny"}
         </Button>
-        <Button size="sm" onClick={() => answer("always")} disabled={sent}>
-          {credentials ? "Always allow this file" : "Always allow here"}
-        </Button>
-        <Button size="sm" variant={credentials ? "danger" : "primary"} onClick={() => answer("allow")} disabled={sent}>
-          Allow once
+        {p.always !== false && (
+          <Button size="sm" onClick={() => answer("always")} disabled={sent}>
+            {credentials ? "Always allow this file" : "Always allow here"}
+          </Button>
+        )}
+        <Button size="sm" variant={credentials || p.consequence ? "danger" : "primary"} onClick={() => answer("allow")} disabled={sent} data-testid="permission-allow">
+          {p.consequence ? "Yes, run it" : "Allow once"}
         </Button>
       </div>
     </section>

@@ -56,6 +56,10 @@ export interface PermissionView {
   decision?: "allow" | "deny";
   by?: "user" | "rule" | "mode";
   remember?: boolean;
+  /** D-P12-01: what happens, what is lost, whether it can be undone, for a destructive entry asked in every mode. */
+  consequence?: string;
+  /** False when "always allow" is not offered. */
+  always?: boolean;
 }
 
 export interface ToolRow extends RowBase {
@@ -391,7 +395,7 @@ export class Timeline {
         return true;
       }
       case "permission.asked":
-        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, permission: { sentence: e.payload.sentence, detail: e.payload.detail, risk: e.payload.risk } }));
+        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, permission: { sentence: e.payload.sentence, detail: e.payload.detail, risk: e.payload.risk, ...(e.payload.consequence ? { consequence: e.payload.consequence } : {}), ...(e.payload.always === false ? { always: false } : {}) } }));
         this.waiting = { callId: e.payload.callId, kind: "permission" };
         return true;
       case "permission.answered":
@@ -606,6 +610,17 @@ const TOOL_TITLES: Record<string, string> = {
   browser_console: "Read console",
   browser_network: "Read requests",
   browser_screenshot: "Screenshot",
+  git_status: "Git status",
+  git_diff: "Git diff",
+  git_log: "Git log",
+  git_stage: "Stage files",
+  git_unstage: "Unstage files",
+  git_commit: "Commit",
+  git_branch: "Branch",
+  git_push: "Push",
+  github_pr_view: "Read pull request",
+  github_pr_open: "Open pull request",
+  github_pr_update: "Update pull request",
 };
 
 export function toolTitle(row: Pick<ToolRow, "tool">): string {

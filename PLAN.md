@@ -248,14 +248,16 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P12 — Git and GitHub
 
-- [ ] Status, diff, stage, commit, branch, push from the app
-- [ ] Same as model tools behind the permission gate
-- [ ] GitHub sign-in by device flow, token in secure storage
-- [ ] Open, view and update a pull request
-- [ ] Branch and PR state on the project home
-- [ ] Push and open PR always ask except in Bypass
-- [ ] Rewritten-history push refused (G3)
-- [ ] Proof: local bare remote and recorded GitHub API: commit, push, PR end to end; rewritten-history push refused
+- [x] Status, diff, stage, commit, branch, push from the app
+- [x] Same as model tools behind the permission gate
+- [x] GitHub sign-in by device flow, token in secure storage
+- [x] Open, view and update a pull request
+- [x] Branch and PR state on the project home
+- [x] Push and open PR always ask except in Bypass
+- [x] Rewritten-history push always asked, with its consequences, in every mode (G3, changed by Ramin 2026-11-13, D-P12-01; was "refused")
+- [x] Refused list changed (D-P12-01): only wiping a disk or a root refused in every mode; the other entries asked in every mode, never covered by a rule
+- [x] Proof: local bare remote and recorded GitHub API: commit, push, PR end to end; rewritten-history push asked in all five modes, "no" leaves the remote unchanged
+- [x] Proof: the GitHub token only in secure storage and the Authorization header
 
 ## P13 — Skills
 

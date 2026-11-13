@@ -14,6 +14,7 @@ import { Session, folderName, type SessionTarget } from "./Session";
 import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
 import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
+import { GitHubSettingsRow } from "./Git";
 
 /** A page shown in the centre instead of a session (P8). */
 type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null };
@@ -430,7 +431,7 @@ export function Frame() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         title="Settings"
-        description="Network and keys arrive with the phases that need them."
+        description="How Cairn Code looks, and the accounts it uses."
         testId="settings-dialog"
         actions={
           <Button variant="primary" onClick={() => setSettingsOpen(false)}>
@@ -458,6 +459,9 @@ export function Frame() {
           />
         </div>
         {!theme.saved && <p className="mt-3 text-[12.5px] text-warning">Applied for now, but it could not be saved for the next start.</p>}
+        <div className="mt-4 border-t pt-4">
+          <GitHubSettingsRow />
+        </div>
       </Dialog>
 
       <Dialog

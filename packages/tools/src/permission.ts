@@ -17,10 +17,10 @@
  */
 import type { Mode, Risk } from "@cairn/protocol";
 import { Confiner, underRoot } from "./confine.js";
-import { classifyCommand } from "./destructive.js";
+import { REWRITE_PUSH_CONSEQUENCE, classifyCommand } from "./destructive.js";
 import { looksLikeCredentials } from "./secrets.js";
 import { isLocalAddress } from "./browser-tools.js";
-import type { GateDecision, GateRequest, PermissionGate, Tool } from "./tool.js";
+import type { GateAsk, GateDecision, GateRequest, PermissionGate, Tool } from "./tool.js";
 import { closeSync, fstatSync, readSync } from "node:fs";
 
 export interface StoredRule {
@@ -39,6 +39,8 @@ export interface PermissionEngineOptions {
    * text acts on this page, so the question names it and Auto mode allows it only on this machine's own pages.
    */
   paneUrl?: string | undefined;
+  /** The session folder's current git branch (P12), so a push question and its rule name the branch it pushes. */
+  gitBranch?: string | undefined;
 }
 
 const WIN = process.platform === "win32";
@@ -47,10 +49,12 @@ export class PermissionEngine implements PermissionGate {
   readonly #rules: readonly StoredRule[];
   readonly #confiner: Confiner;
   readonly #paneUrl: string | undefined;
+  readonly #gitBranch: string | undefined;
 
   constructor(options: PermissionEngineOptions = {}) {
     this.#rules = options.rules ?? [];
     this.#paneUrl = options.paneUrl;
+    this.#gitBranch = options.gitBranch;
     this.#confiner = new Confiner(options.roots ?? []);
   }
 
@@ -62,8 +66,18 @@ export class PermissionEngine implements PermissionGate {
       const command = commandOf(input);
       if (command !== undefined) {
         const cls = classifyCommand(command);
-        if (cls.destructive) return { refuse: { guard: "destructive", reason: `${cls.destructive.reason} Cairn refuses this command in every mode.` } };
+        if (cls.destructive) {
+          // D-P12-01: only wiping a disk or a root is refused; every other entry is asked in every mode, with its
+          // consequences, never covered by a stored rule and never offered "always".
+          if (cls.destructive.category === "wipe") return { refuse: { guard: "destructive", reason: `${cls.destructive.reason} Cairn refuses this command in every mode.` } };
+          return { ask: dangerousAsk(cls.destructive.reason, cls.destructive.consequence, command) };
+        }
       }
+    }
+    // A git tool whose own input rewrites history (P12's `git_push` with `force`) is the same case.
+    if (tool.kind === "git") {
+      const danger = gitDanger(tool.name, input, this.#gitBranch);
+      if (danger) return { ask: dangerousAsk(danger.reason, danger.consequence, danger.detail) };
     }
 
     // ── Credentials check (§5.8): a credentials-looking file is asked about in every mode, before mode logic. ──
@@ -99,6 +113,39 @@ export class PermissionEngine implements PermissionGate {
         return this.#commandByMode(tool, input, mode);
       case "browser":
         return this.#browserByMode(tool, input, mode);
+      case "git":
+        return this.#gitByMode(tool, input, mode);
+    }
+  }
+
+  /**
+   * Git and GitHub (P12, D-P12-03): reading (status, diff, log, a pull request) never asks; staging, committing and
+   * branching follow the mode's write rules (they change only the session's own checkout or worktree, and a commit can
+   * be undone); pushing and opening or updating a pull request leave the machine, so they ask in every mode but
+   * Bypass, and Plan mode refuses them. A history-rewriting push was decided above, before this, in every mode.
+   */
+  #gitByMode(tool: Tool<unknown>, input: unknown, mode: Mode): GateDecision {
+    const effect = GIT_EFFECT[tool.name] ?? "remote";
+    if (effect === "read") return { decision: "allow", by: "mode" };
+    if (effect === "local") {
+      switch (mode) {
+        case "accept_edits":
+        case "auto":
+        case "bypass":
+          return { decision: "allow", by: "mode" };
+        case "plan":
+          return { decision: "deny", by: "mode", reason: "Plan mode is read-only. Switch to Manual, Accept edits or Auto to let Cairn stage, commit or switch branches." };
+        case "manual":
+          return { ask: gitAsk(tool.name, input, this.#gitBranch) };
+      }
+    }
+    switch (mode) {
+      case "bypass":
+        return { decision: "allow", by: "mode" };
+      case "plan":
+        return { decision: "deny", by: "mode", reason: "Plan mode only reads. Pushing or opening a pull request sends your work off this computer: switch mode to do it." };
+      default:
+        return { ask: gitAsk(tool.name, input, this.#gitBranch) };
     }
   }
 
@@ -190,7 +237,7 @@ export class PermissionEngine implements PermissionGate {
   // ── Stored-rule matching ──
 
   #ruleFor(tool: Tool<unknown>, input: unknown): StoredRule | undefined {
-    const subject = subjectOf(tool, input, this.#paneUrl);
+    const subject = subjectOf(tool, input, this.#paneUrl, this.#gitBranch);
     if (subject === undefined) return undefined;
     for (const rule of this.#rules) {
       if (rule.tool !== tool.name) continue;
@@ -238,12 +285,102 @@ export class PermissionEngine implements PermissionGate {
   }
 }
 
+/** What each git tool does, for the mode table (D-P12-03). A git tool not listed is treated as leaving the machine. */
+export const GIT_EFFECT: Readonly<Record<string, "read" | "local" | "remote">> = {
+  git_status: "read",
+  git_diff: "read",
+  git_log: "read",
+  github_pr_view: "read",
+  git_stage: "local",
+  git_unstage: "local",
+  git_commit: "local",
+  git_branch: "local",
+  git_push: "remote",
+  github_pr_open: "remote",
+  github_pr_update: "remote",
+};
+
+/** The question for a git tool, one plain sentence with the exact subject beneath (brief §5.5). */
+function gitAsk(name: string, input: unknown, current?: string): GateAsk {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const str = (k: string): string => (typeof i[k] === "string" ? (i[k] as string) : "");
+  const paths = Array.isArray(i["paths"]) ? (i["paths"] as unknown[]).filter((p): p is string => typeof p === "string") : [];
+  const n = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+  switch (name) {
+    case "git_stage":
+      return { sentence: `Cairn wants to stage ${n(paths.length, "file")} for the next commit.`, detail: paths.join("\n"), risk: "low", remember: true };
+    case "git_unstage":
+      return { sentence: `Cairn wants to unstage ${n(paths.length, "file")}.`, detail: paths.join("\n"), risk: "low", remember: true };
+    case "git_commit":
+      return { sentence: "Cairn wants to commit the staged changes with this message.", detail: str("message").slice(0, 4000), risk: "low", remember: true };
+    case "git_branch":
+      return str("action") === "switch"
+        ? { sentence: `Cairn wants to switch to the branch ${str("name")}.`, detail: `git switch ${str("name")}`, risk: "low", remember: true }
+        : { sentence: `Cairn wants to create the branch ${str("name")} and switch to it.`, detail: `git switch -c ${str("name")}`, risk: "low", remember: true };
+    case "git_push": {
+      const remote = str("remote") || "origin";
+      const branch = str("branch") || current || "the session's branch";
+      return { sentence: `Cairn wants to push ${branch} to ${remote}, which sends its commits off this computer.`, detail: `git push ${remote} ${branch}`, risk: "medium", remember: true };
+    }
+    case "github_pr_open":
+      return { sentence: "Cairn wants to open a pull request on GitHub with this title and description.", detail: `Title: ${str("title")}\nBase: ${str("base") || "the repository's default branch"}\n\n${str("body")}`.slice(0, 8000), risk: "medium", remember: false };
+    case "github_pr_update":
+      return { sentence: typeof i["number"] === "number" ? `Cairn wants to update pull request #${i["number"]} on GitHub.` : `Cairn wants to update the pull request of ${current ?? "this branch"} on GitHub.`, detail: [str("title") && `Title: ${str("title")}`, str("base") && `Base: ${str("base")}`, str("body") && `\n${str("body")}`].filter(Boolean).join("\n").slice(0, 8000), risk: "medium", remember: false };
+    default:
+      return { sentence: `Cairn wants to run ${name}.`, detail: JSON.stringify(input).slice(0, 4000), risk: "medium", remember: false };
+  }
+}
+
+/** The subject a stored rule for a git tool matches: the push's target, or the tool's action. None for a pull request. */
+function gitSubject(name: string, input: unknown, current?: string): string | undefined {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const s = (k: string): string => (typeof i[k] === "string" ? (i[k] as string) : "");
+  switch (name) {
+    case "git_push":
+      return `push ${s("remote") || "origin"} ${s("branch") || current || "HEAD"}`;
+    case "git_branch":
+      return `${s("action") || "create"} ${s("name")}`;
+    case "git_stage":
+    case "git_unstage":
+    case "git_commit":
+      return name.replace("git_", "");
+    default:
+      return undefined;
+  }
+}
+
+/** The question for a destructive entry asked in every mode (D-P12-01): high risk, its consequence, no "always". */
+function dangerousAsk(reason: string, consequence: string, detail: string): GateAsk {
+  return {
+    sentence: `Cairn wants to run something that cannot be undone: ${reason.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase())}.`,
+    detail: detail.length > 4000 ? `${detail.slice(0, 4000)}\n[…]` : detail,
+    risk: "high",
+    remember: false,
+    consequence,
+  };
+}
+
+/** A git tool call that rewrites history on the remote: `git_push` with `force` (D-P12-01). */
+export function gitDanger(toolName: string, input: unknown, current?: string): { reason: string; consequence: string; detail: string } | undefined {
+  if (toolName !== "git_push") return undefined;
+  const i = input as { force?: unknown; remote?: unknown; branch?: unknown };
+  if (i.force !== true) return undefined;
+  const remote = typeof i.remote === "string" && i.remote ? i.remote : "origin";
+  const branch = typeof i.branch === "string" && i.branch ? i.branch : current || "the session's branch";
+  return {
+    reason: "A push that can rewrite or erase history on the remote.",
+    consequence: REWRITE_PUSH_CONSEQUENCE.replace("the branch", `${branch}`),
+    detail: `git push --force-with-lease ${remote} ${branch}`,
+  };
+}
+
 /**
  * The subject a stored rule matches against: the command for a command tool, the path for a file tool, and for a
  * browser action the site it acts on (the address's origin), so "always" allows that one site and no other.
  */
-export function subjectOf(tool: Tool<unknown>, input: unknown, paneUrl?: string): string | undefined {
+export function subjectOf(tool: Tool<unknown>, input: unknown, paneUrl?: string, gitBranch?: string): string | undefined {
   if (tool.kind === "command") return commandOf(input);
+  if (tool.kind === "git") return gitSubject(tool.name, input, gitBranch);
   if (tool.kind === "browser") {
     const target = tool.name === "browser_open" ? (input as { url?: unknown }).url : paneUrl;
     return typeof target === "string" ? originOrUndefined(target) : undefined;
@@ -253,8 +390,8 @@ export function subjectOf(tool: Tool<unknown>, input: unknown, paneUrl?: string)
 }
 
 /** The pattern Cairn stores when the person says "always allow this": the exact subject, so it cannot over-allow. */
-export function rulePatternFor(tool: Tool<unknown>, input: unknown, paneUrl?: string): string | undefined {
-  const subject = subjectOf(tool, input, paneUrl);
+export function rulePatternFor(tool: Tool<unknown>, input: unknown, paneUrl?: string, gitBranch?: string): string | undefined {
+  const subject = subjectOf(tool, input, paneUrl, gitBranch);
   return subject === undefined ? undefined : normalize(subject);
 }
 

@@ -130,7 +130,7 @@ most events. Keep this table and those schemas in step.
 | `message.model.abandoned` | A streamed message will not complete (P5) | `messageId`, `reason` (`restart`, `crash`, `failed`), `attempt?` |
 | `thinking.delta` | Thinking text arrives, coalesced | `text`, `modelId`, `redacted` (bool) |
 | `tool.call.requested` | The model asks for a tool | `callId`, `tool`, `input` (secrets redacted), `modelId` |
-| `permission.asked` | The gate needs the user | `callId`, `sentence` (plain), `detail` (command or diff), `risk` (`low`, `medium`, `high`), `mode` |
+| `permission.asked` | The gate needs the user | `callId`, `sentence` (plain), `detail` (command or diff), `risk` (`low`, `medium`, `high`), `mode`; P12: `consequence` (what happens, what is lost, whether it can be undone) and `always: false` for the destructive entries asked in every mode (D-P12-01) and pull requests |
 | `permission.answered` | User or rule answers | `callId`, `decision` (`allow`, `deny`), `by` (`user`, `rule`, `mode`), `ruleId?`, `remember` |
 | `guard.refused` | A guard of §5.6 refuses | `callId`, `guard` (`confinement`, `destructive`), `reason` |
 | `tool.started` | The tool begins running | `callId`, `pid?` |
@@ -503,3 +503,22 @@ each tool call ─▶ ToolServices.commandEnv = the environment's variables ─�
 | Database | Migration 5: `environment_variables` (name and secret name only) and `worktrees` (one row per session and folder); both cascade with the environment |
 | Main | `main/partition-cleanup.ts` (find, delete or defer the partition folder), `BrowserPanes.forget` (and no pane again for a removed environment in that run) |
 | Renderer | `frame/Environments.tsx` (`EnvironmentsPage`, `EnvironmentEditor`, the removal and worktree questions); the composer's environment `Picker` in `frame/Session.tsx`; `Frame.tsx` pages `environments` and `environment` |
+
+## Git and GitHub (P12)
+
+```
+window (Git tab, PR card, sign-in, home) ──session.op git.* / github.*──▶ main ──▶ core/server.ts ──▶ git/service.ts
+model's git tools (packages/tools/git-tools.ts, kind "git") ──ToolServices.git──────────────────────┘     │
+                                                                git/repo.ts ── environments/git.ts (P11 runner)
+                                                                git/github.ts ── fetch to GitHub (device flow, REST)
+                                                                              └─ secret store: github:token
+```
+
+| Where | What |
+|---|---|
+| Protocol | `git.ts`: `GitTarget` (a session or an environment), `GitStatus`, `GitFile`, `GitCommit`, `GitHubAccount` (login only, never the token), device-flow start/poll, `PullRequest`/`PullRequestView`/`PullRequestDraft`, and the 16 `git.*`/`github.*` session ops; `Channel.openExternal` (GitHub's origin only, main checks) |
+| Tools | `git-tools.ts`: `git_status`, `git_diff`, `git_log`, `git_stage`, `git_unstage`, `git_commit`, `git_branch`, `git_push`, `github_pr_view`, `github_pr_open`, `github_pr_update`, all calling `ToolServices.git`; `permission.ts`: the `git` kind's mode table (`GIT_EFFECT`), the forced push as D-P12-01's case; `destructive.ts`: `category` `wipe`/`ask` and each entry's `consequence` |
+| Core | `git/repo.ts` (`GitRepo`: status, diff, log, stage, unstage, commit, branch, push, base and commits of a branch; every output masked), `git/github.ts` (`GitHubService`: device flow, the token in secure storage, the REST calls, check runs), `git/service.ts` (`GitService`: the folder of a target, the window's ops, the model's `GitHost`, the PR draft by the session's model, `pushEnvFor`) |
+| Main | `github-link.ts` (which addresses may open in the system browser) |
+| Renderer | `frame/Git.tsx`: the Git tab, file groups with diffs, the commit box, the branch picker and new-branch dialog, the PR card and its dialog (the model's draft), the sign-in dialog, the Settings row, the home page's git line |
+| Tests | `tests/e2e/github-standin.ts` (the recorded GitHub stand-in on 7312, shared by the core net test and the e2e), `packages/core/src/git/git.net.test.ts`, `tests/e2e/p12.spec.ts` |

@@ -14,6 +14,8 @@ export * from "./model.js";
 // The browser pane (P10).
 export * from "./browser.js";
 export * from "./environments.js";
+export * from "./git.js";
+import { GitOpResults, GitOps } from "./git.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
@@ -317,6 +319,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("environment.remove"), environmentId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("folder.probe"), path: z.string().min(1).max(4096) }),
   z.strictObject({ op: z.literal("worktree.remove"), sessionId }),
+  ...GitOps,
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -368,6 +371,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("environment.remove"), report: RemovalReport }),
   z.strictObject({ op: z.literal("folder.probe"), folder: FolderView }),
   z.strictObject({ op: z.literal("worktree.remove"), report: RemovalReport }),
+  ...GitOpResults,
 ]);
 export type SessionOpResult = z.infer<typeof SessionOpResult>;
 
@@ -556,6 +560,8 @@ export const Channel = {
   sessionRun: "cairn:session-run",
   sessionCancel: "cairn:session-cancel",
   pickFolder: "cairn:pick-folder",
+  /** P12: open a GitHub page (the device-flow page, a pull request) in the system browser; main allows GitHub's site only. */
+  openExternal: "cairn:open-external",
   /** Main -> every window: events as they are written, and how runs ended, batched per frame (brief §3.3). */
   sessionStream: "cairn:session-stream",
   /** The browser pane (P10): show it over the page area, hide it, the chrome, its state, and the download question. */
@@ -651,6 +657,7 @@ export type NetworkReply = z.infer<typeof NetworkReply>;
 export const SessionOpRequest = z.strictObject({ v, op: SessionOp });
 export const SessionRunRequest = z.strictObject({ v, run: SessionAction });
 export const SessionCancelRequest = z.strictObject({ v, sessionId });
+export const OpenExternalRequest = z.strictObject({ v, url: z.string().min(1).max(2000) });
 export const SessionOpReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), result: SessionOpResult }), failed]);
 export const SessionRunReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), sessionId }), failed]);
 export const PickFolderReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), path: z.string().max(4096).nullable() }), failed]);
@@ -701,6 +708,8 @@ export interface CairnBridge {
     run(run: SessionAction): Promise<SessionRunReply>;
     cancel(sessionId: string): Promise<DoneReply>;
     pickFolder(): Promise<PickFolderReply>;
+    /** P12: opens a page of the GitHub site in the system browser (main refuses any other address). */
+    openExternal(url: string): Promise<DoneReply>;
     /** Returns a function that stops listening. */
     onStream(listener: (batch: SessionStreamBatch) => void): () => void;
   };

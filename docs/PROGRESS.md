@@ -2459,3 +2459,196 @@ inside the test's read more often now than in P6–P10 was not bisected: the cau
 | `pnpm test:e2e`, whole suite, final package | **46 / 47**, 17.4 min: the core-kill test passed; P2b's "the scrim dims the whole window, Windows' caption buttons included" read the light caption at `#dedede` for `#ffffff` after the palette closed. That test alone `--repeat-each 5` right after: **5 / 5**. It samples the real screen's caption buttons; the shades it read in this phase's runs (`#dedede` light, `#2e2e2f` and `#4c4c4d` dark) look like hovered caption buttons, but that is not proven (the pointer was elsewhere when checked afterwards). P11's diff does not touch the window, the theme or the scrim. Recorded, not re-run as a whole (BUILD-RULES, Time). |
 
 Lesson recorded: P11.8.
+
+## P12 — Git and GitHub (2026-11-13)
+
+Git in the app and as model tools behind the permission gate, GitHub sign-in by the device flow with the token in
+secure storage, pull requests opened, viewed and updated, the branch and PR on the project home page, and Ramin's
+decision of 2026-11-13 on the refused list applied first. No real provider, GitHub account, token or network call:
+every model reply came from the scripted fake (7313), GitHub was a local recorded stand-in (7312), every token a
+made-up placeholder, every remote a bare repository in a temp folder, removed after. No git command changed anything
+in this repository except this phase's own commit and push.
+
+### Ramin's decision applied first (D-P12-01, supersedes D-P6-04 in part)
+
+- **Refused in every mode: only wiping a whole disk or a filesystem/drive root** (`rm -rf /`, `del /s`/`rd /s` at a
+  root, `Remove-Item -Recurse` at a root, `dd of=<device>`, `wipefs`, `blkdiscard`, `shred` of a device).
+- **Asked in every mode, Bypass and Auto included, with the consequences first**: formatting and partition tools,
+  shutdown and restart, registry and credential-store edits, history-rewriting pushes (`--force`, `-f` in any flag
+  group, `--force-with-lease`, `--force-if-includes`, `+ref`, `--delete`/`-d`, `:ref`, `--mirror`, `--prune`, also
+  behind `git -C dir`), `git filter-branch`/`filter-repo`, unrecoverable overwrites (`shred` of a file, `cipher /w`).
+  Checked before stored rules, so no "always allow" rule covers them; "Always allow" is not offered and an "always"
+  answer stores no rule; runs only on a yes. Each entry carries its `consequence` (what happens, what is lost, whether
+  it can be undone); `permission.asked` carries `consequence` and `always: false`; the card shows it in a red block
+  with "Yes, run it". The model's `git_push` with `force` is the same case.
+- Changed with it: `destructive.ts` (categories, consequences, the full history-rewriting push rule), the engine, the
+  mode table and its tests, the Bypass dialog ("Wiping a whole disk or a drive root is always refused." and a line for
+  the asked ones), the refusal row's words, DECISIONS (D-P12-01), THREAT-MODEL (G3, R7), and BRIEF §5.6 and §12 P12.
+
+### What was built
+
+- **Core** (`packages/core/src/git/`): `repo.ts` — status (`--porcelain=v2 --branch -z`, renames, untracked,
+  conflicts), diff (staged / unstaged with new files), log, stage, unstage (also before the first commit), commit,
+  branch create/switch (names checked by git), push (`-u`, `--porcelain`, `--force-with-lease` only after a yes),
+  default base and a branch's own commits; on the P11 runner (no shell, prompts off, bounded), every output masked with
+  the environment's variables and the token. `github.ts` — the device flow (start, poll with `slow_down`, expiry,
+  denial), the token in secure storage, the REST calls (find, get, open, update a PR; check runs), API version
+  `2026-03-10` (GitHub docs read 2026-11-13). `service.ts` — the session's folder (its worktree when it has one), the
+  window's 16 git/GitHub ops, the model's `GitHost`, the PR draft by the session's model, `pushEnvFor` (the token for a
+  push to the GitHub origin only, through `GIT_CONFIG_*`).
+- **Tools**: a `git` tool kind and 11 tools (`git_status`, `git_diff`, `git_log`, `git_stage`, `git_unstage`,
+  `git_commit`, `git_branch`, `git_push`, `github_pr_view`, `github_pr_open`, `github_pr_update`); their mode table
+  (D-P12-03); push and PR questions name the branch the session's folder is on (read from `.git/HEAD`), and a push
+  rule names that branch; a small model is shown them only when the task is about git.
+- **Protocol**: `git.ts` (status, files, commits, account, device flow, PR view and draft, the ops), the
+  `permission.asked` fields, `Channel.openExternal`.
+- **Main**: `github-link.ts` — the window may open pages of the GitHub origin only (device-flow page, a PR).
+- **Window** (`frame/Git.tsx`): the Changes tab gets a switch "This session / Git" (a seventh panel tab did not fit:
+  "Proof" was cut at the default width). Git shows the branch (picker to switch, + for a new branch), ahead/behind and
+  Push; Staged and Changes with a diff per file on click and stage/unstage per file or all; the commit box; the pull
+  request card (state, checks, commits, View on GitHub, Edit; or why there is none, the branch's commits and "Open pull
+  request" / "Sign in to GitHub"); the PR dialog with the model's draft in editable fields ("Drafted by fake-model.
+  Nothing has been sent yet."); the sign-in dialog (code, copy, Open GitHub, the mark at rest while it waits); Settings'
+  GitHub row (who, sign in, sign out); the home page's git line (clean or changed, to push/pull, the PR with its state
+  and checks). Step names for the git tools in the timeline.
+- **Tests**: `tests/e2e/github-standin.ts` (the recorded stand-in, shared), `packages/core/src/git/git.net.test.ts`
+  (proofs 1–3 through the loop, units), `guards.test.ts` (D-P12-01 and the git mode table), `github-link.test.ts`,
+  `tests/e2e/p12.spec.ts` (the packaged app).
+
+### Checks (final code, 2026-11-13; laptop on mains, CPU 12–20 % before runs)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **600 passed**, 50 files, 205 s (588 at P11; new: `git.net.test.ts` 6, `github-link.test.ts` 2, guards' D-P12-01 and git cases) |
+| `pnpm build` + `pnpm package` | built (inside `pnpm package`, 15:21–15:26) |
+| `pnpm test:e2e`, whole suite, run 1 (final package) | **48 / 48 passed**, 20.1 min (brand.spec included) |
+| `pnpm test:e2e`, whole suite, run 2 (same package) | **48 / 48 passed**, 19.2 min |
+| `pnpm test:resume` | 6 kill points × 5 = **30 / 30** resumed (`[P5] … 5/5` each) |
+| `tests/e2e/p12.spec.ts` alone, before the final round | passed (3.4 min) |
+| `packages/core/src/git/git.net.test.ts` | 6 / 6 (proofs 1–3, the push mode table through the loop, 3 units) |
+| New dependencies | none (`docs/STACK.md` unchanged) |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| 1. Commit, push, PR end to end | `git.net.test.ts` (loop) and `tests/e2e/p12.spec.ts` (packaged app) | Loop: branch, write, stage, commit, push, open PR, write, stage, commit, push, update PR, all `ok`; the bare remote has exactly `main` and `feature/greeting`, whose log is `Say hello to the world`, `Add a greeting`, `first`, its head the work tree's head; the stand-in received exactly the 11 expected calls in order (device code, 2 polls, user, create, get, check runs, find, patch, get, check runs) with the expected bodies. App: sign-in from Settings, the session in Auto (commit not asked; push and PR asked and allowed), the second commit and the update, then the person's own diff, stage, commit and push in the Git tab, a new branch with a commit, the model's draft (not sent); the bare remote's `feature/greeting` log is exactly `Greet the whole world, plainly`, `Say hello to the world`, `Add a greeting`, `first`, `main` is `first`, no other branch; the stand-in's writes are exactly device code, 3 polls, create, patch, with the expected bodies; its 21 reads were all of the four read endpoints (the window reads again on each change, so their number is not fixed) |
+| 2. Rewritten-history push | `git.net.test.ts`; `guards.test.ts`; `p12.spec.ts` | `git_push` with `force` and `git push --force origin feature/x` as a command, each in all five modes: asked, `always: false`, high risk, the consequence sentence; "no" leaves the bare remote byte for byte unchanged (26 files compared); four stored rules (`git_push` "push origin HEAD", "push"; `run_command` "git push", "git") did not cover it; "always" pushed once (`8ed007d` on the remote) and stored no rule. App: the question with its red consequence block, no "Always" button, "Yes, run it"; Deny; the remote unchanged |
+| 3. The token | `git.net.test.ts`; `p12.spec.ts` | A marker placeholder token after a full session: 0 files under the data folder (database, WAL, backups, logs, Chromium's files in the app), 0 log lines, 0 events, 0 in the events and chat exports, 0 requests to the fake provider, 0 request bodies, paths or other headers at the stand-in; every stand-in API request carried it as `Bearer`; one `secrets` row by name (ciphertext); not in the repository's config; sign-out removed it |
+| 4. The changed refused list | `guards.test.ts` | 16 wipe commands refused × 5 modes, with and without an allow rule; 34 other entries asked × 5 modes × (no rule, 4 broad allow rules) = 340 cells, each without "always", high risk, its consequence saying whether it can be undone; 17 lookalikes neither refused nor specially asked; mode table 21 rows × 5 modes = 105 cells |
+| 5. Screenshots | `artifacts/p12/` | Below, every file opened and looked at |
+| Ordinary push in the modes | `git.net.test.ts` | Manual ask, Accept edits ask, Plan deny, Bypass allow, Auto ask |
+
+### Idle memory (pane never opened; private bytes of every Cairn process, installed final build)
+
+| What | P12 | P11 |
+|---|---|---|
+| No session (`budgets.spec.ts`) | **229.4 MiB** (main 76.8, GPU 62.5, network 11.1, core 34.4, renderer 44.6) | 224.1 / 222.6 |
+| A 120-event session on screen (`budgets.spec.ts`) | **258.1 MiB** (5,000 events: 263.9) | 259.9 / 258.8 (260.2 / 259.5) |
+| No session, 60 s after usable: p12 spec in the final e2e runs 1 and 2 (an earlier round 232.3; the p11 spec on this build 234.8) | **228.2 / 229.1 MiB** | 227.5 (233.2 in an earlier round) |
+| One session, 30 s after its turn: p12 spec in the final runs 1 and 2 (the p11 spec on this build 313.8) | **309.2 / 310.0 MiB** | 303.2 (279.9 in an earlier round) |
+| After everything in the p12 spec (Git tab, dialogs, home page), for the record, runs 1 and 2 | 362.8 / 381.8 MiB (GPU 136.8 / 154.7, renderer 91.8 / 91.5) | — |
+
+The one-session figures are at P11's level (budgets 258.1 against 259.9 / 258.8). With no session the p12 spec read
+228.2 and 229.1 MiB in the two final runs, P11's level (227.5); `budgets` read 229.4 in one run against P11's 224.1 /
+222.6, about 5 MiB more and inside the spread P11 recorded for the same state (227.5 and 233.2). By process the
+no-session state is main ~75, GPU ~63, network 11, core ~34, renderer ~45 MiB in every reading; the Git view is in
+the window's bundle from the start. A second `budgets` run was not made (Time rule); listed under Known gaps.
+
+### Screenshots (`artifacts/p12/`, light and dark of each, each opened and looked at)
+
+| File | What it shows |
+|---|---|
+| `01-settings-github-signed-out` | Settings: theme, and GitHub "Not signed in. Needed to open pull requests." with Sign in |
+| `02-github-signin-code` | The device-flow dialog: the code `WDJB-MJHT`, copy, "Waiting for you to approve it on GitHub." with the resting mark, Open GitHub |
+| `04-settings-github-signed-in` | "Signed in as upfork-tester on 127.0.0.1:7312." and Sign out |
+| `05-push-question` | Auto mode: branch, write, stage, commit done without a question; "Cairn wants to push feature/greeting to origin, which sends its commits off this computer." with `git push origin feature/greeting` |
+| `06-pull-request-question` | "…open a pull request on GitHub with this title and description." with title, base and body; no "Always" |
+| `07-session-timeline-git` | The second turn: Write file, Stage files, Commit, Push, Update pull request, each with how it was allowed |
+| `08-git-tab-pull-request` | Changes → Git: `feature/greeting`, 0 to push / 0 to pull, Staged/Changes empty, commit box, the PR #1 Open with "All 1 check passed" and its 2 commits |
+| `09-git-changes-diff` | A changed file opened: its diff under the row |
+| `10-git-staged-commit` | The file staged, a commit message typed, Commit enabled |
+| `11-git-pushed` | "Pushed feature/greeting to origin.", 0 to push |
+| `12-new-branch-dialog` | New branch `feature/other` |
+| `13-git-no-pull-request` | `feature/other` not pushed: "This branch has not been pushed yet, and has no pull request.", its commits, Open pull request |
+| `14-pull-request-draft` | The PR dialog with the model's draft, "Drafted by fake-model. Nothing has been sent yet.", base `main`, Draft again / Cancel / Open pull request |
+| `15-force-push-question` | "Cairn wants to run something that cannot be undone: a push that can rewrite or erase history on the remote." `git push --force-with-lease origin feature/greeting`, the red "What happens if you allow it" block, Deny / Yes, run it |
+| `16-bypass-dialog` | Bypass: "Wiping a whole disk or a drive root is always refused." and the line for the commands still asked |
+| `17-home-branch-and-pull-request` | Home: `feature/greeting`, "Clean · 1 to push, 1 to pull", "#1 Add a greeting · Open · checks passed" |
+
+(The first round's shots were looked at and led to four fixes: the seventh panel tab cut "Proof" → the switch inside
+Changes; "Github pr open" → step names for the git tools; "Drafted by 01M7AAB…" (an internal id) → the model's name; a
+"03 sign-in done" shot that in fact showed the closed dialog → removed.)
+
+### Departures
+
+- **G3 changed** by Ramin's decision (D-P12-01): a rewritten-history push is asked, not refused; the brief's §5.6 and
+  §12 P12 were edited to say so.
+- **Git is a switch inside the Changes tab, not a seventh tab**: the brief lists six panel tabs and a seventh did not
+  fit at the default width.
+- **No GitHub OAuth app ships** (D-P12-04): sign-in works only in a build given `CAIRN_GITHUB_CLIENT_ID`.
+- **The stand-in's reads are counted by endpoint, not fixed in number, in the app test**: the window re-reads the PR on
+  each change. The core test fixes every call, reads included.
+
+### Known gaps
+
+- No-session idle memory: `budgets` 229.4 MiB in one run against P11's 224.1 / 222.6 (the p12 spec's 228.2 / 229.1 match P11's 227.5); a second `budgets` run was not made.
+- GitHub calls go straight out with Node's `fetch`: the proxy settings of P4 (which route model requests) are not
+  applied to GitHub yet.
+- The token reaches a push to the GitHub origin through the git child's environment (D-P12-05): readable by other
+  processes of the same Windows account for that moment, like any credential helper.
+- A push to a GitHub remote over https with the token was not exercised against a real GitHub (no real account may be
+  used); the header's form is unit-tested and follows git's documented `http.<url>.extraHeader`.
+- The PR's commit list is the local branch's (an amended local commit shows before it is pushed).
+- Merging and closing a pull request from the app are not in P12's list and are not built.
+
+### Open questions for Ramin
+
+1. D-P12-01's reading where the decision did not say: `cipher /w` (overwrites free space; no file lost) and `shred` of
+   a file are **asked**; `shred` of a device is a disk wipe and **refused**. Right?
+2. Which GitHub OAuth app (client id, under UpFork's account) should Cairn Code ship with for the device flow, and is
+   the `repo` scope acceptable (needed for private repositories' PRs and checks)?
+3. Should the person's own push from the Git tab ever ask (it does not: their click is the decision), and should "Merge"
+   / "Close" a PR be added later?
+
+### Lessons used (preflight, 2026-11-13)
+
+| Lesson | Used | Held |
+|---|---|---|
+| L-VPZW (Vitest 20 s timeout on a busy machine) | already in `vitest.config.ts`; the git net tests set their own longer limits | yes |
+| L-TPZF (Playwright `expect` cost in loops) | the e2e checks the reads once after the run, not per call | yes |
+| L-N221 / L-X0AC (React state with the instance; memo) | the Git view and its file diffs are keyed by session and path | yes |
+| LESSONS P11.2–3 (capture with `capturePage`, transitions off) | `shoot()` in `p12.spec.ts` | yes |
+| LESSONS P7.4 / P10.4 (scripts in files, not heredocs or `node -e`) | broken twice before following it (P12.1, P12.2) | yes, once followed |
+
+### Lessons recorded
+
+P12.1 (CRLF working copies and scripted replaces), P12.2 (Git Bash rewriting an inline `node -e`), P12.3 (lucide 1.x
+has no brand icons), P12.4 (a polling effect restarted by a parent's inline callback).
+
+### Handover for P13 (Skills)
+
+- **The permission engine** now has a `git` tool kind and D-P12-01's two destructive categories. A skill can never
+  widen permissions (U6): note that the destructive `ask` entries are checked before stored rules, so nothing a skill
+  installs can pre-allow them either.
+- **`ToolServices.git`** is how a tool reaches git; any new tool needing git goes through `GitService.hostFor`.
+- **`tests/e2e/github-standin.ts`** serves GitHub's device flow and PR endpoints on 7312 for any later test.
+- **The Changes tab** holds a two-way switch; a new panel view should not be an eighth tab without re-measuring the
+  tab row at the default width.
+
+### Stage times (2026-11-13, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, brief §5.4–§6.2 and P12, PLAN, P11 handover, P6 and P3 sections; preflight; GitHub docs read | ~13:52 | ~14:00 |
+| D-P12-01: `destructive.ts`, engine, protocol, agent, card, Bypass dialog; guard tests (one consequence missing "undone", fixed) | ~14:00 | 14:06 |
+| Protocol, core `repo.ts` / `github.ts` / `service.ts`, tools, server and agent wiring | ~14:06 | ~14:16 |
+| Stand-in and core proofs (5 of 6 first run; an export call fixed) | ~14:16 | 14:20 |
+| Window: Git view, PR card and dialog, sign-in, Settings row, home line, open-external channel; lint, unit (600 green) | ~14:20 | ~14:36 |
+| Package and the packaged-app spec: sign-in never polled (P12.4), push question without the branch, PR update wording; fixed, repackaged, passed | ~14:36 | ~14:57 |
+| Screenshots reviewed (four fixes), Changes switch; p12, p11 and budgets specs for memory | ~14:57 | ~15:16 |
+| DECISIONS, BRIEF, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS, PROGRESS while the final pipeline ran | ~15:00 | ~16:10 |
+| Final pipeline: typecheck, lint, unit, package, whole e2e twice, `test:resume` | 15:17 | 16:06 |
+| PROGRESS filled in; commit and push | 16:07 | ~16:12 |

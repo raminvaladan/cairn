@@ -190,5 +190,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "worktree.remove":
       // Async (they run git and read secure storage): the core server answers these before this function (P11).
       throw new Error("That environment request was not handled.");
+    default:
+      // Git and GitHub (P12) are async and answered by the core server's GitService before this function.
+      throw new Error("That git request was not handled.");
   }
 }

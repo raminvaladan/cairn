@@ -142,6 +142,13 @@ export const EventPayloads = {
     detail: z.string().max(100_000),
     risk: Risk,
     mode: Mode,
+    /**
+     * D-P12-01: a destructive entry asked in every mode states its consequences (what happens, what is lost, whether it
+     * can be undone) before the answer. Absent for every other question.
+     */
+    consequence: z.string().max(2000).optional(),
+    /** False when "always allow" is not offered (the destructive entries, a pull request). Absent means it is offered. */
+    always: z.boolean().optional(),
   }),
   "permission.answered": z.strictObject({
     callId: z.string().min(1).max(64),

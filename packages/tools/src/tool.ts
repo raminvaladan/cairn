@@ -56,6 +56,16 @@ export interface ToolServices {
    * tests that do not need one): the browser tools then say so and do nothing.
    */
   browser?: BrowserHost;
+  /**
+   * Git and GitHub for the session's folder (its worktree when it has one), P12. The core implements it on the P11
+   * runner with the environment's variables and masks every output. Absent where there is none (some tests).
+   */
+  git?: GitHost;
+}
+
+/** Git and GitHub as a tool sees them: one named operation, one plain-words answer. */
+export interface GitHost {
+  call(name: string, input: unknown, signal: AbortSignal): Promise<{ ok: boolean; output: string }>;
 }
 
 /** The pane as a tool sees it: one request, one reply, cancellable. */
@@ -67,7 +77,7 @@ export interface BrowserHost {
  * What a tool does, for the permission gate (P6 builds the modes on it). `loop` tools belong to the loop itself
  * (`task_list`, `ask_user`, `read_output`): they touch nothing outside the session.
  */
-export type ToolKind = "loop" | "read" | "write" | "command" | "browser";
+export type ToolKind = "loop" | "read" | "write" | "command" | "browser" | "git";
 
 /** Where a tool's output comes from (brief §5.8): everything but `app` is untrusted content. */
 export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson";
@@ -147,7 +157,21 @@ export type GateDecision =
   /** A guard of §5.6 refuses, in every mode (Guard 3, destructive commands): the loop records `guard.refused`. */
   | { refuse: { guard: "destructive"; reason: string } }
   /** The person must decide: the loop records `permission.asked` with these words and waits for the answer. */
-  | { ask: { sentence: string; detail: string; risk: Risk; remember?: boolean } };
+  | { ask: GateAsk };
+
+/** A permission question (brief §5.5). */
+export interface GateAsk {
+  sentence: string;
+  detail: string;
+  risk: Risk;
+  /** Whether "always allow" may be offered (false for the destructive entries asked in every mode, D-P12-01). */
+  remember?: boolean;
+  /**
+   * For a destructive entry asked in every mode (D-P12-01): in plain words what will happen, what is lost and whether it
+   * can be undone. Shown before the person answers. Its presence also means: no stored rule, no mode and no "always".
+   */
+  consequence?: string;
+}
 
 export interface PermissionGate {
   check(request: GateRequest): GateDecision | Promise<GateDecision>;

@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
-import { Confiner, LOOP_TOOLS, lineCounts, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, LOOP_TOOLS, lineCounts, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -37,6 +37,7 @@ import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
 import { confirmedChecks } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
+import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
 
 /** The settings key of learning mode (brief §6.2 principle 8): off unless the person turns it on (D-P8-06). */
@@ -123,6 +124,8 @@ export interface AgentOptions {
    * Absent: no variables (the CLI, tests that need none).
    */
   variables?: (environmentId: string) => Record<string, string>;
+  /** Git and GitHub for a session's folder (P12): the model's git tools call it. Absent: the git tools say so. */
+  git?: (sessionId: string) => GitHost;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -170,6 +173,8 @@ export class Agent {
   readonly #active = new Map<string, Run>();
   /** The page a browser action was asked about, by call id, so an "always" answer stores that site (P10). */
   readonly #paneAt = new Map<string, string>();
+  /** P12: the branch a git call was gated on, so an "always" rule names that branch, not any. */
+  readonly #branchAt = new Map<string, string>();
 
   constructor(options: AgentOptions) {
     this.#o = options;
@@ -186,11 +191,11 @@ export class Agent {
   }
 
   /** The gate for a run: the injected one (tests), or a fresh engine from the session's folders and stored rules. */
-  #gateFor(run: Pick<Run, "view">, paneUrl?: string): PermissionGate {
+  #gateFor(run: Pick<Run, "view">, paneUrl?: string, gitBranch?: string): PermissionGate {
     if (this.#gate) return this.#gate;
     const created = run.view.created;
     const rules = created ? this.#o.opened.repos.permissionRules.byEnvironment(created.environmentId).map((r) => ({ id: r.id, tool: r.tool, pattern: r.pattern, decision: r.decision as "allow" | "deny" })) : [];
-    return new PermissionEngine({ rules, roots: created?.folders ?? [], paneUrl });
+    return new PermissionEngine({ rules, roots: created?.folders ?? [], paneUrl, gitBranch });
   }
 
   /** Where the environment's pane is now, for a click or a typed text (the gate names that page). Bounded. */
@@ -221,6 +226,7 @@ export class Agent {
       commandEnv: envId && this.#o.variables ? this.#o.variables(envId) : {},
       allowPrivateNetwork: false,
       ...this.#browserFor(run),
+      ...(this.#o.git && run.sessionId ? { git: this.#o.git(run.sessionId) } : {}),
     };
   }
 
@@ -1060,7 +1066,11 @@ export class Agent {
       // A click or a typed text acts on whatever page the pane shows now, so the gate is told which (P10).
       const paneUrl = tool.kind === "browser" && tool.name !== "browser_open" ? await this.#paneUrl(run, run.abort.signal) : undefined;
       if (paneUrl) this.#paneAt.set(call.callId, paneUrl);
-      const decision = await this.#gateFor(run, paneUrl).check({ callId: call.callId, tool, input, mode });
+      // P12: a push question and its rule name the branch the session's folder is on (read from .git/HEAD, no git process).
+      const folder = run.view.created?.folders[0];
+      const branch = tool.kind === "git" && folder ? (gitBranch(folder) ?? undefined) : undefined;
+      if (branch) this.#branchAt.set(call.callId, branch);
+      const decision = await this.#gateFor(run, paneUrl, branch).check({ callId: call.callId, tool, input, mode });
       // Guard 3 (and any guard the gate enforces): refused in every mode, recorded as `guard.refused`.
       if ("refuse" in decision) {
         this.#write(run, [
@@ -1070,7 +1080,7 @@ export class Agent {
         return "next";
       }
       if ("ask" in decision) {
-        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode } }]);
+        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode, ...(decision.ask.consequence ? { consequence: decision.ask.consequence } : {}), ...(decision.ask.remember === false ? { always: false } : {}) } }]);
         return "next";
       }
       if (decision.decision === "deny") {
@@ -1234,8 +1244,11 @@ export class Agent {
       ]);
     } else {
       // "always" (or "always allow") allows and remembers: a rule is stored for this environment (brief §5.5).
-      const remember = /^\s*always(\s+allow)?\s*$/i.test(text);
-      const decision = remember || /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
+      // A question that did not offer "always" (D-P12-01: the destructive entries asked in every mode; a pull request)
+      // never stores a rule: "always" there is a yes for this one call only.
+      const remember = call.permission?.always !== false && /^\s*always(\s+allow)?\s*$/i.test(text);
+      const said = /^\s*always(\s+allow)?\s*$/i.test(text);
+      const decision = said || /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
       let ruleId: string | undefined;
       if (decision === "allow" && remember) ruleId = this.#rememberRule(run, call);
       this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(ruleId ? { ruleId } : {}) } }]);
@@ -1248,7 +1261,7 @@ export class Agent {
     const created = run.view.created;
     const tool = this.#tools.get(call.tool);
     if (!created || !tool) return undefined;
-    const pattern = rulePatternFor(tool, call.input, this.#paneAt.get(call.callId));
+    const pattern = rulePatternFor(tool, call.input, this.#paneAt.get(call.callId), this.#branchAt.get(call.callId));
     if (pattern === undefined) return undefined;
     return this.#o.opened.repos.permissionRules.create({ environmentId: created.environmentId, tool: call.tool, pattern, decision: "allow" }).id;
   }

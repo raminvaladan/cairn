@@ -12,6 +12,7 @@ import { Badge, Button, StateIcon } from "../ui/controls";
 import { useToast } from "../ui/dialog";
 import { ChecksCard } from "./ChecksCard";
 import { when } from "./Sidebar";
+import { HomeGit } from "./Git";
 
 const STATE_WORDS: Record<SessionState, string> = {
   new: "New",
@@ -116,6 +117,7 @@ export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmen
               <GitBranch aria-hidden className="size-3.5" />
               {h.branch ?? "Not a git repository"}
             </p>
+            <HomeGit environmentId={environmentId} />
           </div>
           {folder && (
             <Button variant="primary" onClick={() => onNewIn(folder)}>
