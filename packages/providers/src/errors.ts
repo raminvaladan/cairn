@@ -62,3 +62,41 @@ export function parseRetryAfter(value: string | undefined, now = Date.now()): nu
   const date = Date.parse(trimmed);
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
+
+/**
+ * P14b: what a failure calls for (Ramin's decision of 2026-11-13), decided by code, never by the model.
+ *  - `path_closed`: no internet, the name did not resolve, the connection was refused, reset or timed out, the stream
+ *    was cut: waiting fixes it, so the session waits with no time limit and resumes the same request by itself.
+ *  - `refused_here`: the provider answered 403 or 451: it refuses this request from here (a country or an IP, or this key
+ *    lacks access; the provider's words say which when they can). Retrying from the same network fixes nothing, so the
+ *    session waits for the network to change.
+ *  - `sign_in`: the key was not accepted (401): the session waits for the person to enter it again.
+ *  - `busy`: the provider's own fault or a rate limit, after the runner's bounded retries: it stops, and says so.
+ *  - `negative`: a negative answer (quota, a malformed request, an unknown model, too long, a content refusal): it stops
+ *    at once and says what is needed, because waiting fixes nothing.
+ */
+export type FailureClass = "path_closed" | "refused_here" | "sign_in" | "busy" | "negative" | "cancelled";
+
+export function classifyFailure(f: Pick<ProviderFailure, "kind" | "status" | "code">): FailureClass {
+  switch (f.kind) {
+    case "network":
+    case "timeout":
+      return "path_closed";
+    case "auth":
+      return "sign_in";
+    case "refused":
+      return f.status === 403 || f.status === 451 ? "refused_here" : "negative";
+    case "provider":
+    case "rate_limited":
+      return "busy";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "negative";
+  }
+}
+
+/** Words in a provider's 403 that say it is about where the request comes from (not a guess then). */
+export function saysRegion(message: string): boolean {
+  return /\b(region|country|countries|territor(y|ies)|location|unsupported_country|not available in your|geo)/i.test(message);
+}

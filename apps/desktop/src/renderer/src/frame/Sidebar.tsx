@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
 import { cx } from "../ui/presence";
-import { CoreStatusRow } from "./CoreStatus";
+import { ConnectionRow, CoreStatusRow } from "./CoreStatus";
 
 /** UpFork's side-menu row (frontend/src/components/sidebar/sidebar-parts.tsx): icon and label on a soft pill when current. */
 const ROW = "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] font-medium tracking-[-0.01em] transition-colors duration-150";
@@ -15,7 +15,7 @@ const STATE_WORDS: Record<SessionState, string> = {
   interrupted: "Did not finish",
   done: "Done",
   stopped: "Stopped at a limit",
-  failed: "Something went wrong",
+  failed: "Stopped on an error",
   cancelled: "Stopped",
 };
 
@@ -284,6 +284,7 @@ export function Sidebar({
           <span className="min-w-0 flex-1 truncate">Settings</span>
           <Kbd>Ctrl ,</Kbd>
         </button>
+        <ConnectionRow />
         <CoreStatusRow />
       </div>
     </nav>

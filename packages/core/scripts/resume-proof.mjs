@@ -18,6 +18,8 @@ import { FakeProvider, testPassport } from "@cairn/providers/fake";
 import { CoreChild, cliMasterKeyHex } from "../dist/index.js";
 
 const HOST = fileURLToPath(new URL("./proof-host.mjs", import.meta.url));
+// P14b: the core's internet check goes to a local port where nothing listens (never a real address).
+process.env.CAIRN_INTERNET_PROBE = "http://127.0.0.1:7312/";
 const REPEATS = Number(process.env.RESUME_REPEATS ?? 5);
 const KEY = "PLACEHOLDER.p5.resume.key.not.real";
 
@@ -35,6 +37,9 @@ const POINTS = [
   { name: "inside the tool", at: "tool.started", delayMs: 300, turns: (f) => [call("mark", { file: f, tag: "A", ms: 3_000 }, "c1"), say("Done after the restart.")] },
   { name: "after the result, next model call in flight", at: "tool.result", delayMs: 150, turns: (f) => [call("mark", { file: f, tag: "A", ms: 0 }, "c1"), say("never seen", { headersDelayMs: 4_000 }), say("Done after the restart.")] },
   { name: "waiting for the person", at: "question.asked", delayMs: 100, turns: () => [call("ask_user", { question: "Go ahead?" }, "q1"), say("Went ahead.")] },
+  // P14b: the path to the model is closed (the fake stops listening) and the session waits; the core is killed then.
+  // After the restart the session waits again, and goes on by itself when the path opens.
+  { name: "waiting for the connection", at: "connection.waiting", delayMs: 300, cut: true, turns: () => [say("never seen", { headersDelayMs: 4_000 }), say("Answered after the cut and the restart.")] },
 ];
 
 async function startCore(dir) {
@@ -66,6 +71,7 @@ async function trial(point, n) {
     const run = core
       .request({ kind: "session.run", dir, onQuestion: "wait", run: { action: "start", title: "resume", model: { accountId, modelKey: "fake-model" }, folders: [], mode: "manual", text: "Do the thing" } }, (m) => {
         if (m.kind === "session.accepted") sessionId = m.sessionId;
+        if (point.cut && m.kind === "session.event" && m.event.type === "message.user") setTimeout(() => void fake.cut(), 200);
         if (m.kind === "session.event" && m.event.type === point.at && !killedAt) {
           killedAt = m.event.type;
           setTimeout(() => void core.stop(true), point.delayMs);
@@ -81,7 +87,14 @@ async function trial(point, n) {
 
     // A new process on the same data directory resumes the session.
     core = await startCore(dir);
-    let outcome = await core.request({ kind: "session.run", dir, onQuestion: "stop", run: { action: "resume", sessionId } });
+    let waitedAgain = false;
+    let outcome = await core.request({ kind: "session.run", dir, onQuestion: "stop", run: { action: "resume", sessionId } }, (m) => {
+      // P14b: still cut after the restart, the session waits again; then the path opens.
+      if (point.cut && m.kind === "session.event" && m.event.type === "connection.waiting" && !waitedAgain) {
+        waitedAgain = true;
+        setTimeout(() => void fake.restore(), 1_000);
+      }
+    });
     if (outcome.kind === "session.outcome" && outcome.outcome.status === "needs_user") {
       outcome = await core.request({ kind: "session.run", dir, onQuestion: "stop", run: { action: "answer", sessionId, text: "yes" } });
     }
@@ -97,7 +110,9 @@ async function trial(point, n) {
     const interrupted = after.filter((e) => e.type === "tool.result" && e.payload.code === "interrupted").length;
     const abandoned = after.filter((e) => e.type === "message.model.abandoned" && e.payload.reason === "crash").length;
     const resumed = after.find((e) => e.type === "session.resumed")?.payload;
+    const waits = after.filter((e) => e.type === "connection.waiting").length;
     const ok =
+      (!point.cut || (waits === 2 && waitedAgain && after.some((e) => e.type === "connection.resumed" && e.payload.how === "path_open"))) &&
       integrity.ok &&
       lost.length === 0 &&
       starts <= 1 &&
@@ -105,8 +120,9 @@ async function trial(point, n) {
       outcome.outcome.status === "done" &&
       (state.running ? interrupted === 1 : interrupted === 0) &&
       (state.partial ? abandoned === 1 : abandoned === 0);
-    return { point: point.name, n, ok, lastBefore, state: state.words, resumed: resumed?.reason, did: whatResumeDid(after, before.length), toolRuns: starts, interrupted, abandoned, lost: lost.length, integrity: integrity.ok, events: `${before.length}→${after.length}` };
+    return { point: point.name, n, ok, ...(point.cut ? { waits } : {}), lastBefore, state: state.words, resumed: resumed?.reason, did: whatResumeDid(after, before.length), toolRuns: starts, interrupted, abandoned, lost: lost.length, integrity: integrity.ok, events: `${before.length}→${after.length}` };
   } finally {
+    await fake.restore();
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -121,7 +137,8 @@ function describe(events) {
   const lastEnd = events.findLastIndex((e) => e.type === "message.model.completed" || e.type === "message.model.abandoned");
   const partial = lastDelta > lastEnd;
   const asked = events.some((e) => e.type === "question.asked") && !events.some((e) => e.type === "question.answered");
-  const words = running ? "a call running (started, no result)" : partial ? "a model message half streamed" : asked ? "a question waiting" : "between steps";
+  const waiting = events.findLastIndex((e) => e.type === "connection.waiting") > events.findLastIndex((e) => e.type === "connection.resumed");
+  const words = running ? "a call running (started, no result)" : partial ? "a model message half streamed" : asked ? "a question waiting" : waiting ? "waiting for the connection" : "between steps";
   return { running, partial, asked, words };
 }
 

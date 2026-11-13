@@ -51,13 +51,13 @@ export class GitService {
     let worktree = false;
     if ("sessionId" in target) {
       const created = this.#o.agent().view(target.sessionId).created;
-      if (!created) throw new Error("No such session.");
+      if (!created) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
       folder = created.folders[0];
       environmentId = created.environmentId;
       worktree = folder !== undefined && created.worktrees.some((w) => samePath(w.path, folder!));
     } else {
       const env = this.#o.opened.repos.environments.get(target.environmentId);
-      if (!env) throw new Error("No such environment.");
+      if (!env) throw new Error("No such environment: it is not in Cairn's records (it may have been removed). Cairn did nothing. Pick another environment.");
       folder = this.#o.opened.repos.environments.folders(target.environmentId)[0]?.path;
       environmentId = target.environmentId;
     }

@@ -338,6 +338,7 @@ describe("renderer→main boundary: provider handlers (P4)", () => {
     test: async () => ({ ok: true, summary: "ok", steps: [] }),
     setModels: async () => {},
     remove: async () => {},
+    setKey: async () => ({ ok: true, summary: "ok", steps: [] }),
     getNetwork: async () => ({ proxy: { mode: "system" as const }, timeouts: { connectMs: 1, firstByteMs: 1, idleMs: 1, totalMs: 1 }, maxAttempts: 1 }),
     setNetwork: async (s: never) => s,
   };

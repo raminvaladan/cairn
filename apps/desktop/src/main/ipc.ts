@@ -15,6 +15,7 @@ import {
   ProvidersAddRequest,
   ProvidersListReply,
   ProvidersSetModelsRequest,
+  ProvidersSetKeyRequest,
   ProvidersTestReply,
   RendererPing,
   EmptyRequest,
@@ -99,6 +100,8 @@ export interface ProviderBackend {
   test(accountId: string): Promise<ConnectionReport>;
   setModels(accountId: string, modelKeys: string[]): Promise<void>;
   remove(accountId: string): Promise<void>;
+  /** P14b: an account's key entered again; the report says whether it worked (stored only then). */
+  setKey(accountId: string, apiKey: string): Promise<ConnectionReport>;
   getNetwork(): Promise<NetworkSettings>;
   setNetwork(settings: NetworkSettings): Promise<NetworkSettings>;
 }
@@ -110,6 +113,10 @@ type Handler = (raw: unknown) => Promise<unknown>;
  * (logging only paths and codes, never values: `add` carries a key), calls the core, and parses its own reply before
  * it goes back, so no reply can carry anything its schema does not allow (none has a field for a key).
  */
+/** P14b, the warning rule: what happened, why, what Cairn did, what you can do — never a bare "failed". */
+const UNEXPECTED = "The core's answer did not match what Cairn expects, so it was not shown (a fault in Cairn, written to the log). Nothing was changed. Try again; if it happens again, restart Cairn.";
+const FAILED = "The request did not complete, and the core gave no reason (a fault in Cairn, written to the log). Nothing was changed. Try again; if it happens again, restart Cairn.";
+
 export function createProviderHandlers(backend: ProviderBackend, log: Logger): Record<string, Handler> {
   const v = PROTOCOL_VERSION;
   const rejected = { v, ok: false as const, error: "Request rejected: it does not match the protocol." };
@@ -124,13 +131,13 @@ export function createProviderHandlers(backend: ProviderBackend, log: Logger): R
         const out = reply.safeParse(await run(parsed.data));
         if (!out.success) {
           log.error("core answer failed its schema; not sent to the window", { channel, issues: issueSummary(out.error) });
-          return { v, ok: false, error: "The core answered with something unexpected." };
+          return { v, ok: false, error: UNEXPECTED };
         }
         return out.data;
       } catch (error) {
         // Plain words to the window; the log gets the error (redacted by @cairn/logging), never the request.
         log.warn("provider request failed", { channel, error });
-        return { v, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : "The request failed." };
+        return { v, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : FAILED };
       }
     };
   }
@@ -146,6 +153,7 @@ export function createProviderHandlers(backend: ProviderBackend, log: Logger): R
       await backend.remove(r.accountId);
       return { v, ok: true as const };
     }),
+    [Channel.providersSetKey]: make(Channel.providersSetKey, ProvidersSetKeyRequest, ProvidersTestReply, async (r) => ({ v, ok: true as const, report: await backend.setKey(r.accountId, r.apiKey) })),
     [Channel.networkGet]: make(Channel.networkGet, EmptyRequest, NetworkReply, async () => ({ v, ok: true as const, settings: await backend.getNetwork() })),
     [Channel.networkSet]: make(Channel.networkSet, NetworkSetRequest, NetworkReply, async (r) => ({ v, ok: true as const, settings: await backend.setNetwork(r.settings) })),
   };
@@ -180,12 +188,12 @@ export function createSessionHandlers(backend: SessionBackend, log: Logger): Rec
         const out = reply.safeParse(await run(parsed.data));
         if (!out.success) {
           log.error("core answer failed its schema; not sent to the window", { channel, issues: issueSummary(out.error) });
-          return { v, ok: false, error: "The core answered with something unexpected." };
+          return { v, ok: false, error: UNEXPECTED };
         }
         return out.data;
       } catch (error) {
         log.warn("session request failed", { channel, error });
-        return { v, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : "The request failed." };
+        return { v, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : FAILED };
       }
     };
   }

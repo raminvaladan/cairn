@@ -26,6 +26,7 @@ import { ArchitectureService } from "./architecture/service.js";
 import { skillOp } from "./skills/ops.js";
 import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
+import { Connectivity, type ConnectivityOptions } from "./connectivity.js";
 
 export interface CoreServerOptions {
   runtime: CoreInfo["runtime"];
@@ -48,6 +49,8 @@ export interface CoreServerOptions {
   agentLimits?: Partial<AgentLimits>;
   /** The bundled skills' folder (tests); else the app's resources or this checkout (P13). */
   skillsDir?: string;
+  /** P14b: overrides of the connection checks (tests: an injected clock, probe, backoff or internet targets). */
+  connectivity?: Partial<Omit<ConnectivityOptions, "log" | "onStatus">>;
 }
 
 type AgentBrowser = (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
@@ -64,6 +67,8 @@ export interface CoreServer {
   providers(dir: string): ProviderService;
   /** The agent of a data directory (P5). */
   agent(dir: string): Agent;
+  /** P14b: the network as the core sees it (one per process). */
+  readonly connectivity: Connectivity;
 }
 
 /** Thrown when a stored key is needed before main has given the master key. */
@@ -151,11 +156,14 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   const systemProxy = opts.systemProxy ?? (opts.runtime === "electron" ? askMain : envProxyResolver(process.env));
   const catalog = Catalog.bundled();
 
+  // P14b: one view of the network for the whole process; its status goes to main for the indicator.
+  const connectivity = new Connectivity({ ...opts.connectivity, log: opts.log, onStatus: (status) => send({ v: PROTOCOL_VERSION, kind: "connectivity.status", status }) });
+
   const services = new Map<string, ProviderService>();
   function providers(dir: string): ProviderService {
     let service = services.get(dir);
     if (!service) {
-      service = new ProviderService({ opened: database(dir), secrets: () => secretStore(dir), catalog, systemProxy, log: opts.log });
+      service = new ProviderService({ opened: database(dir), secrets: () => secretStore(dir), catalog, systemProxy, log: opts.log, onCredentialsChanged: (id) => connectivity.credentialsChanged(id) });
       services.set(dir, service);
     }
     return service;
@@ -183,6 +191,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         // P13: skills (text only, U6) and the architecture gate in front of the write tools.
         skills: skills(dir),
         architecture: { blocked: (environmentId, folder) => architectures(dir).blocked(environmentId, folder) },
+        connectivity,
         ...(browser ? { browser } : {}),
         ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
       });
@@ -378,6 +387,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         case "providers.add": {
           // `msg.input.apiKey` is the key: it goes to the provider's own address and into secure storage, nowhere else.
           const outcome = await providers(msg.dir).add(msg.input);
+          // P14b: a key that was just tested answered from here: the indicator knows the provider without another check.
+          if (outcome.ok) connectivity.report({ accountId: outcome.account.id, label: outcome.account.label }, { ok: true });
           send({ v, kind: "providers.add.result", replyTo: msg.id, outcome });
           return;
         }
@@ -395,6 +406,20 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         case "settings.network.get":
           send({ v, kind: "settings.network.result", replyTo: msg.id, settings: providers(msg.dir).network() });
           return;
+        case "net.signal": {
+          // P14b: the operating system's signal (through main), or a fresh check of the providers in use.
+          if (msg.signal === "check") {
+            const p = msg.dir ? providers(msg.dir) : undefined;
+            const ids = p?.accountsInUse() ?? [];
+            await Promise.all(ids.map(async (id) => connectivity.check(await p!.probeTarget(id))));
+            connectivity.nudge();
+          } else connectivity.signal(msg.signal);
+          send({ v, kind: "ok", replyTo: msg.id });
+          return;
+        }
+        case "providers.key.set":
+          send({ v, kind: "providers.test.result", replyTo: msg.id, report: await providers(msg.dir).setKey(msg.accountId, msg.apiKey) });
+          return;
         case "settings.network.set":
           send({ v, kind: "settings.network.result", replyTo: msg.id, settings: providers(msg.dir).setNetwork(msg.settings) });
           return;
@@ -402,7 +427,10 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     } catch (error) {
       // The error object goes to the log (redacted by @cairn/logging); main gets only plain words.
       opts.log.error("request failed", { kind: msg.kind, error });
-      const message = error instanceof SecureStorageLockedError ? error.message : "The core could not handle the request.";
+      const message =
+        error instanceof SecureStorageLockedError
+          ? error.message
+          : `The core could not do this (${msg.kind}): an unexpected fault in Cairn, written to its log. Cairn did not change anything for it. Try again; if it happens again, restart Cairn and send the log to UpFork.`;
       send({ v, kind: "error", replyTo: msg.id, code: "internal", message });
     }
   }
@@ -435,6 +463,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     handle,
     providers,
     agent,
+    connectivity,
     hello: () => send({ v: PROTOCOL_VERSION, kind: "hello", core: info }),
     close: closeAll,
   };

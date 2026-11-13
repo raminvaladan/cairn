@@ -14,6 +14,8 @@ import { Composer } from "./Composer";
 import { COLUMN, TimelineRow } from "./TimelineRows";
 import { ChecksCard } from "./ChecksCard";
 import { ParentLine, StandingBanner } from "./Orchestra";
+import { WaitingBanner } from "./Waiting";
+import { SignInEndsSoonLive } from "./KeepAwake";
 import { ArchitectureCard, useArchitectureGate } from "./Architecture";
 
 const EMPTY: readonly string[] = [];
@@ -373,7 +375,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const showGate = sessionId !== undefined && timeline?.architecture.required === true && !timeline.architecture.resolved && gate?.gated === true;
 
   let body;
-  if (loadError) body = <Empty state="empty" title="This session could not be opened" line={loadError} />;
+  if (loadError) body = <Empty state="empty" title="This session could not be opened" line={`${loadError.replace(/\.?$/, ".")} Its log is kept and nothing was changed. Try again, or open another session.`} />;
   else if (sessionId && !timeline) body = <Empty state="loading" title="Opening the session" line="Reading its log." />;
   else if (rows.length === 0 && target.kind === "draft" && !target.folder)
     body = <Empty state="empty" title="Open a folder to start" line="Cairn works inside the folder you open, and only there." action={{ label: "Open a folder…", run: onPickFolder }} />;
@@ -390,6 +392,17 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       {timeline?.parentSessionId && (
         <div className={cx(COLUMN, "pb-2")}>
           <ParentLine title={store.sessions.find((s) => s.id === timeline.parentSessionId)?.title} onOpen={() => onStarted(timeline.parentSessionId!)} />
+        </div>
+      )}
+      {/* P14b: waiting, not stopped: for the connection, a different network or a sign-in. */}
+      {sessionId && running && timeline?.connection && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <WaitingBanner connection={timeline.connection} />
+        </div>
+      )}
+      {!running && (
+        <div className={cx(COLUMN, "empty:hidden pb-2")}>
+          <SignInEndsSoonLive />
         </div>
       )}
       {sessionId && timeline?.standing?.state === "granted" && (

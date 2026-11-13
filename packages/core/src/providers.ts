@@ -33,6 +33,7 @@ import {
   type AttemptRecord,
   type Catalog,
   type Endpoint,
+  type Route,
   type StreamEvent,
   type SystemProxyResolver,
 } from "@cairn/providers";
@@ -48,6 +49,8 @@ export interface ProviderServiceOptions {
   catalog: Catalog;
   systemProxy: SystemProxyResolver;
   log: Logger;
+  /** P14b: told when an account's key is entered again, so sessions waiting for a sign-in go on. */
+  onCredentialsChanged?: (accountId: string) => void;
 }
 
 /** The name a key is stored under: random, so it says nothing, and recorded on the account as `secret_ref`. */
@@ -123,7 +126,7 @@ export class ProviderService {
   /** The stored key and base address of an account, for one request. */
   private endpoint(accountId: string): { account: ProviderAccount; endpoint: Endpoint } {
     const account = this.repos.providers.getAccount(accountId);
-    if (!account) throw new Error("No such provider account.");
+    if (!account) throw new Error("No such provider account: it is not in Cairn's records (it may have been removed). Cairn did nothing. Add the key again, or pick another model.");
     const apiKey = account.secretRef ? this.o.secrets().get(secretName(account)) : undefined;
     if (apiKey === undefined) throw new Error("This account has no stored key.");
     return { account, endpoint: { baseUrl: account.baseUrl ?? "", apiKey } };
@@ -136,6 +139,46 @@ export class ProviderService {
     const report = await testConnection({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
     this.o.log.info("connection test", { accountId, ok: report.ok, route: route.kind, kind: report.failure?.kind, code: report.failure?.code, steps: report.steps.map((s) => `${s.step}:${s.ok ? "ok" : "fail"}:${s.ms}`) });
     return report;
+  }
+
+  /**
+   * P14b: an account's key entered again (a sign-in that ended). It is tested against the provider first and stored only
+   * when it works, under the same account, so the sessions on it keep their model and go on by themselves.
+   */
+  async setKey(accountId: string, apiKey: string, signal?: AbortSignal): Promise<ConnectionReport> {
+    const account = this.repos.providers.getAccount(accountId);
+    if (!account) throw new Error("No such provider account: it is not in Cairn's records (it may have been removed). Cairn did nothing. Add the key again, or pick another model.");
+    const settings = this.network();
+    const baseUrl = account.baseUrl ?? "";
+    const route = await resolveRoute(baseUrl, settings.proxy, this.o.systemProxy);
+    const report = await testConnection({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint: { baseUrl, apiKey }, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
+    if (!report.ok) {
+      this.o.log.warn("key not replaced: the test failed", { accountId, kind: report.failure?.kind, code: report.failure?.code });
+      return report;
+    }
+    if (!account.secretRef) throw new Error("This account has no stored key to replace. Remove it and add it again.");
+    this.o.secrets().set(account.secretRef, apiKey);
+    this.o.log.info("provider key entered again", { accountId });
+    this.o.onCredentialsChanged?.(accountId);
+    return report;
+  }
+
+  /** P14b: the name an account is shown and spoken of by (its label). */
+  accountLabel(accountId: string): string {
+    return this.repos.providers.getAccount(accountId)?.label ?? "the provider";
+  }
+
+  /** P14b: what the connection check reaches for an account: its base address, by the route its calls take. No key. */
+  async probeTarget(accountId: string): Promise<{ accountId: string; label: string; baseUrl: string; route: Route }> {
+    const account = this.repos.providers.getAccount(accountId);
+    const baseUrl = account?.baseUrl ?? "";
+    const route = await resolveRoute(baseUrl, this.network().proxy, this.o.systemProxy);
+    return { accountId, label: account?.label ?? "the provider", baseUrl, route };
+  }
+
+  /** P14b: every account with a ticked model (what the indicator checks). */
+  accountsInUse(): string[] {
+    return this.repos.providers.accounts().filter((a) => this.repos.providers.models(a.id).some((m) => m.enabled)).map((a) => a.id);
   }
 
   setModels(accountId: string, modelKeys: readonly string[]): void {
@@ -156,7 +199,7 @@ export class ProviderService {
 
   private model(accountId: string, modelKey: string): Model & { passport: ModelPassport } {
     const row = this.repos.providers.models(accountId).find((m) => m.modelKey === modelKey);
-    if (!row) throw new Error("No such model on this account.");
+    if (!row) throw new Error("No such model on this account: the provider no longer lists it, or it was never added. Cairn did nothing. Pick another model.");
     return { ...row, passport: ModelPassportSchema.parse(row.passport) };
   }
 
@@ -208,7 +251,7 @@ export class ProviderService {
    * One model call (P5 drives it): streams events, and records each attempt's usage and cost — in the usage table and,
    * for a session, as a `usage.recorded` event (brief §4.4). The model id recorded is the `models` row id.
    */
-  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean }): AsyncGenerator<StreamEvent> {
+  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean; interrupt?: () => AbortSignal | undefined }): AsyncGenerator<StreamEvent> {
     const { account, endpoint } = this.endpoint(opts.accountId);
     const model = this.model(opts.accountId, opts.modelKey);
     const settings = this.network();
@@ -223,6 +266,7 @@ export class ProviderService {
       retry: { maxAttempts: settings.maxAttempts, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 },
       ...(opts.stream !== undefined ? { stream: opts.stream } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.interrupt ? { interrupt: opts.interrupt } : {}),
     });
     for await (const event of events) {
       if (event.type === "done" || event.type === "failed") {

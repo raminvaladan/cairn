@@ -291,7 +291,8 @@ describe("a failed model call never loses the turn (brief §4.5)", () => {
     fake.load({ turns: [calls({ name: "echo", args: { text: "before the failure" } }), { reply: { kind: "error", error: "quota" } }] });
     const first = await start(k, "Start on model one");
     expect(first.outcome).toMatchObject({ status: "failed", reason: "error", failure: { kind: "quota" } });
-    expect(first.outcome.detail).toMatch(/^The model call failed: .+ Nothing is lost: you can retry, switch to another model and continue/);
+    // P14b: the four parts (what, what Cairn does, what you can do), not a bare failure.
+    expect(first.outcome.detail).toMatch(/^The model call failed: .+ the work so far is kept\. .+switch to another model and continue/);
     fake.load({ turns: [say("Carried on from model two.")] });
     const second = await k.agent.run({ action: "continue", sessionId: first.sessionId, switchTo: { accountId: k.accountId, modelKey: "fake-model-2" }, reason: "quota on model one" }, { onQuestion: "stop" });
     expect(second.outcome).toMatchObject({ status: "done", lastText: "Carried on from model two." });

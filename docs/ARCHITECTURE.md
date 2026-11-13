@@ -561,3 +561,28 @@ model's git tools (packages/tools/git-tools.ts, kind "git") ──ToolServices.g
   cancel finds a worker through the agent that runs it.
 - Ops: `orchestra.revoke`; `prefs`/`prefs.set` carry `orchestra` (`ask` | `auto` | `never`). The window:
   `frame/Orchestra.tsx` (the offer, a worker's step, the banner, the result, the line back to the leader, the setting).
+
+## Staying alive (P14b)
+
+- **`@cairn/providers`**: `classifyFailure` (path closed, refused here, sign-in, busy, negative); the transport's
+  `interrupt` signal (a network change drops the connection at once, code `network_changed`); the runner sends a call
+  dropped so again at once, outside its retry budget. The fake gains `cut()`, `restore()`, `blockedHere` and `setKeys`.
+- **`packages/core/src/connectivity.ts`**: `Connectivity`, one per core process: the OS signals from main, the
+  network-generation signal handed to every call, the two measurements (internet; each provider from here), the waits
+  (`waitUntil`: connection, provider_refused, sign_in) with backoff on an injectable `Clock`, and the status pushed to
+  main (`connectivity.status`). `notices.ts` builds the four-part words.
+- **The loop** (`Agent.#modelStep` → `#waitForPath`): a failed call whose class is waitable writes
+  `message.model.abandoned` (`connection`) and `connection.waiting`, waits, writes `connection.resumed`, and lets the
+  loop rebuild and send the same request. A failed command's result carries `#networkNote` when its output shows a
+  network error.
+- **Main**: `network-watch.ts` (`net.isOnline()` and the interface addresses every 3 s, powerMonitor suspend/resume,
+  `app.emit("cairn-network", kind)` for tests) → `net.signal`; `keep-awake.ts` (powerSaveBlocker while a run is in
+  flight on mains); the supervisor relays `connectivity.status` to the windows and resumes, after a core restart, the
+  sessions that were waiting for the connection.
+- **Window**: `ConnectionRow` beside "Core running", `WaitingBanner` above the composer (with the key re-entry),
+  `NoticeParts` (the four parts, everywhere a notice carries them), the pauses line on the proof card and the
+  orchestrated result, `KeepAwakeToggle` in the composer.
+- **Events added**: `connection.waiting` (reason, account, provider, failure, notice), `connection.resumed` (reason,
+  waitedMs, checks, how); `error.notice`; `proof.card.pauses` and `orchestra.result.pauses`; the abandoned reason
+  `connection`. **Messages added**: `net.signal`, `providers.key.set` (main → core), `connectivity.status` (core → main);
+  channels `connection*`, `providersSetKey`, `power*`.

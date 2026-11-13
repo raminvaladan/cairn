@@ -158,7 +158,8 @@ describe("P7 session operations", () => {
     const list = op({ op: "list" });
     expect(list.op === "list" && list.sessions[0]).toMatchObject({ pinned: true, title: "Renamed" });
     // P14: the prefs carry the orchestra setting too, "ask" by default (D-P14-05).
-    expect(op({ op: "prefs" })).toEqual({ op: "prefs", favourites: ["m1", "m2"], learning: true, notify: true, orchestra: "ask" });
+    // P14b: and keep-awake, off by default.
+    expect(op({ op: "prefs" })).toEqual({ op: "prefs", favourites: ["m1", "m2"], learning: true, notify: true, orchestra: "ask", keepAwake: false });
     const callId = (events.find((e) => e.type === "tool.call.requested")!.payload as { callId: string }).callId;
     const out = op({ op: "output", sessionId: run.sessionId, callId });
     expect(out.op === "output" && out.text).toContain("hello-from-the-command");

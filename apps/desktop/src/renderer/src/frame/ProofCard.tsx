@@ -5,9 +5,9 @@
  * one is shown only when the event carries its hash (P10). Since P13 the app takes it itself (D-P13-07), and a task the
  * verify loop could not finish says where it is stuck (D-P13-05).
  */
-import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon } from "lucide-react";
-import type { EventPayload } from "@cairn/protocol";
-import { CHECK_NAMES, formatDuration, shortPath } from "../lib/timeline";
+import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, WifiOff } from "lucide-react";
+import type { EventPayload, Pauses } from "@cairn/protocol";
+import { CHECK_NAMES, formatDuration, shortPath, waitedWords } from "../lib/timeline";
 import { Button, StateIcon } from "../ui/controls";
 import { cx } from "../ui/presence";
 import { Screenshot } from "./Screenshot";
@@ -97,6 +97,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </ul>
         </div>
       )}
+      {card.pauses && <PausesLine pauses={card.pauses} />}
       <div className="border-t px-3.5 py-2.5">
         <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">
           {stats.length === 0 && card.workers?.length ? "No files changed by the leader itself: its workers' changes are in their own sessions" : stats.length === 1 ? "1 file changed" : `${stats.length} files changed`}
@@ -133,5 +134,20 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         )}
       </footer>
     </section>
+  );
+}
+
+/** P14b: the waits of a task, as the proof card and an orchestrated result say them. */
+export function pausesWords(p: Pauses): string {
+  const reasons = p.byReason.map((r) => `${r.count === 1 ? "once" : `${r.count} times`} for ${r.reason === "connection" ? "the connection" : r.reason === "provider_refused" ? "a different network" : "a sign-in"}`);
+  return `Waited ${reasons.join(", ")}, ${waitedWords(p.totalMs)} in all; the work went on by itself each time.`;
+}
+
+export function PausesLine({ pauses }: { pauses: Pauses }) {
+  return (
+    <p className="flex min-w-0 items-start gap-2 border-t px-3.5 py-2 text-[12.5px] text-muted-foreground" data-testid="proof-pauses" data-count={pauses.count} data-ms={pauses.totalMs}>
+      <WifiOff aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 break-words">{pausesWords(pauses)}</span>
+    </p>
   );
 }

@@ -8,7 +8,7 @@
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
-import { LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
 import { checksView, confirmChecks } from "../checks/store.js";
 import { gitBranch } from "../checks/git.js";
@@ -94,7 +94,7 @@ function boardFacts(opened: OpenedDatabase, sessionId: string): Pick<SessionSumm
 export function homeView(opened: OpenedDatabase, environmentId: string): HomeView {
   const { repos, db } = opened;
   const env = repos.environments.get(environmentId);
-  if (!env) throw new Error("No such environment.");
+  if (!env) throw new Error("No such environment: it is not in Cairn's records (it may have been removed). Cairn did nothing. Pick another environment.");
   const folders = repos.environments.folders(environmentId).map((f) => f.path);
   const lastResults: HomeView["lastResults"] = [];
   const seen = new Set<string>();
@@ -125,7 +125,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "list":
       return { op: "list", sessions: listSessions(opened, agent) };
     case "read":
-      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session.");
+      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
       return { op: "read", events: opened.events.read(op.sessionId) };
     case "mode":
       return { op: "mode", events: agent.setMode(op.sessionId, op.mode) };
@@ -146,22 +146,23 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "diff":
       return { op: "diff", files: agent.diff(op.sessionId, op.callId) };
     case "pin": {
-      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session.");
+      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
       const now = stringList(settings.get(PINNED_KEY)).filter((id) => id !== op.sessionId);
       settings.set(PINNED_KEY, op.pinned ? [op.sessionId, ...now] : now);
       return { op: "pin" };
     }
     case "rename":
-      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session.");
+      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting() };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
       if (op.notify !== undefined) settings.set(NOTIFY_KEY, op.notify);
       if (op.orchestra !== undefined) settings.set(ORCHESTRA_KEY, op.orchestra);
+      if (op.keepAwake !== undefined) settings.set(KEEP_AWAKE_KEY, op.keepAwake);
       return { op: "prefs.set" };
     case "orchestra.revoke":
       return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };
@@ -196,9 +197,9 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "folder.probe":
     case "worktree.remove":
       // Async (they run git and read secure storage): the core server answers these before this function (P11).
-      throw new Error("That environment request was not handled.");
+      throw new Error("That environment request was not handled: this version of the core does not know it (a fault in Cairn). Cairn did nothing. Restart Cairn; if it happens again, tell UpFork.");
     default:
       // Git and GitHub (P12), skills and the architecture gate (P13) are answered by the core server before this function.
-      throw new Error("That request was not handled.");
+      throw new Error("That request was not handled: this version of the core does not know it (a fault in Cairn). Cairn did nothing. Restart Cairn; if it happens again, tell UpFork.");
   }
 }

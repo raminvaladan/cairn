@@ -7,8 +7,10 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
-import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
+import { NetworkWatch } from "./network-watch.js";
+import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
@@ -200,6 +202,7 @@ async function onReady(): Promise<void> {
   supervisor.start();
   unlockSecureStorage(supervisor);
   registerIpc(supervisor);
+  watchNetwork(supervisor);
 
   // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
   await loadThemeChoice(supervisor);
@@ -373,6 +376,77 @@ function forkCore(): CoreChild {
   return child as unknown as CoreChild;
 }
 
+/**
+ * P14b: the OS's network and power signals go to the core (a change drops the calls in flight and wakes waiting
+ * sessions); its connection status goes to every window; and keep-awake holds while a task runs on mains power.
+ */
+function watchNetwork(core: CoreSupervisor): void {
+  const dir = app.getPath("userData");
+  const send = (signal: NetSignalKind): void => {
+    core.netSignal(signal, signal === "check" ? dir : undefined).catch((error: unknown) => log.warn("network signal not passed to the core", { signal, error }));
+  };
+  const watch = new NetworkWatch({ isOnline: () => net.isOnline(), send, log: (m, f) => log.info(m, f) });
+  watch.start();
+  powerMonitor.on("suspend", () => watch.raise("suspend"));
+  powerMonitor.on("resume", () => watch.raise("resume"));
+  // The same signals raised by hand (a test simulating a VPN switch or a wake): `app.emit("cairn-network", kind)`.
+  (app as unknown as NodeJS.EventEmitter).on("cairn-network", (kind: unknown) => {
+    const k = NetSignalKind.safeParse(kind);
+    if (k.success) watch.raise(k.data);
+  });
+  // Each ready core learns whether the OS is online and checks the providers in use once (no model call, no key).
+  core.onStatus((s) => {
+    if (s.state !== "ready") return;
+    if (!watch.online) send("offline");
+    send("check");
+  });
+  core.onConnection((status) => {
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(Channel.connectionStatus, status);
+  });
+  const trusted = (event: Electron.IpcMainInvokeEvent): boolean => isTrustedSender(event.senderFrame?.url, DEV_SERVER);
+  ipcMain.handle(Channel.getConnectionStatus, (event) => {
+    if (!trusted(event)) throw new Error("Not allowed.");
+    return ConnectionReply.parse({ v: PROTOCOL_VERSION, status: core.getConnection() ?? null });
+  });
+  ipcMain.handle(Channel.connectionCheck, async (event) => {
+    if (!trusted(event)) throw new Error("Not allowed.");
+    await core.netSignal("check", dir).catch((error: unknown) => log.warn("connection check failed", { error }));
+    return ConnectionReply.parse({ v: PROTOCOL_VERSION, status: core.getConnection() ?? null });
+  });
+
+  // Keep awake (off by default): the person's choice is stored with the other preferences in the core.
+  const awake = new KeepAwake({
+    start: () => powerSaveBlocker.start("prevent-app-suspension"),
+    stop: (id) => powerSaveBlocker.stop(id),
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    publish: (state) => {
+      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(Channel.powerState, PowerState.parse(state));
+    },
+    log: (m, f) => log.info(m, f),
+  });
+  core.onRuns((n) => awake.setRunning(n));
+  powerMonitor.on("on-ac", () => awake.powerChanged());
+  powerMonitor.on("on-battery", () => awake.powerChanged());
+  core.onStatus((s) => {
+    if (s.state !== "ready") return;
+    core
+      .sessionOp(dir, { op: "prefs" })
+      .then((r) => r.op === "prefs" && awake.setOn(r.keepAwake))
+      .catch((error: unknown) => log.warn("keep-awake preference not read", { error }));
+  });
+  ipcMain.handle(Channel.powerGet, (event) => {
+    if (!trusted(event)) throw new Error("Not allowed.");
+    return PowerState.parse(awake.state());
+  });
+  ipcMain.handle(Channel.powerSet, async (event, raw: unknown) => {
+    if (!trusted(event)) throw new Error("Not allowed.");
+    const r = PowerSetRequest.safeParse(raw);
+    if (!r.success) throw new Error("Request rejected: it does not match the protocol.");
+    await core.sessionOp(dir, { op: "prefs.set", keepAwake: r.data.keepAwake });
+    return PowerState.parse(awake.setOn(r.data.keepAwake));
+  });
+}
+
 function registerIpc(core: CoreSupervisor): void {
   ipcMain.handle(Channel.ping, async (event, raw: unknown) => {
     if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) {
@@ -436,6 +510,7 @@ function registerIpc(core: CoreSupervisor): void {
       test: (accountId) => core.testProvider(dir, accountId),
       setModels: (accountId, keys) => core.setProviderModels(dir, accountId, keys),
       remove: (accountId) => core.removeProvider(dir, accountId),
+      setKey: (accountId, apiKey) => core.setProviderKey(dir, accountId, apiKey),
       getNetwork: () => core.getNetwork(dir),
       setNetwork: (settings) => core.setNetwork(dir, settings),
     },

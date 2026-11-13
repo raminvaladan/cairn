@@ -64,23 +64,28 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
 }
 
 /** What the header says a session is doing; the motions are the mark's eight (D-P2b-10), mapped to real events (D-P7-07). */
-type HeaderState = "thinking" | "working" | "waiting" | "done" | "notdone" | "failed" | "stopped" | "interrupted";
+type HeaderState = "thinking" | "working" | "waiting" | "connection" | "provider_refused" | "sign_in" | "done" | "notdone" | "failed" | "stopped" | "interrupted";
 
 const STATUS: Record<HeaderState, { motion: MarkMotion | undefined; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
   thinking: { motion: "thinking", tone: "info", text: "Thinking" },
   working: { motion: "working", tone: "info", text: "Working" },
   waiting: { motion: "waiting", tone: "warning", text: "Waiting for you" },
+  // P14b: waiting, not stopped.
+  connection: { motion: "waiting", tone: "warning", text: "Waiting for the connection" },
+  provider_refused: { motion: "waiting", tone: "warning", text: "Waiting for a different network" },
+  sign_in: { motion: "waiting", tone: "warning", text: "Waiting for you to sign in again" },
   done: { motion: "done", tone: "success", text: "Done" },
   // P13: the checks still fail when the work stopped (no progress): the work is not done, nothing "went wrong".
   notdone: { motion: "failed", tone: "danger", text: "Not done" },
-  failed: { motion: "failed", tone: "danger", text: "Something went wrong" },
+  // P14b: never "Something went wrong": the transcript's last row says what, why and what to do.
+  failed: { motion: "failed", tone: "danger", text: "Stopped on an error" },
   stopped: { motion: undefined, tone: "neutral", text: "Stopped" },
   interrupted: { motion: undefined, tone: "warning", text: "Did not finish" },
 };
 
 /** The header's state, from the live run and the last turn. */
-function headerState(running: boolean, summary: SessionState | undefined, waiting: boolean, toolRunning: boolean, lastReason?: string): HeaderState | undefined {
-  if (running) return waiting ? "waiting" : toolRunning ? "working" : "thinking";
+function headerState(running: boolean, summary: SessionState | undefined, waiting: boolean, toolRunning: boolean, lastReason?: string, connection?: HeaderState): HeaderState | undefined {
+  if (running) return waiting ? "waiting" : connection ? connection : toolRunning ? "working" : "thinking";
   switch (summary) {
     case "done":
       return "done";
@@ -172,7 +177,7 @@ export function Frame() {
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
-  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason) : undefined;
+  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
   const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
@@ -464,7 +469,7 @@ export function Frame() {
             value={theme.choice}
             testId="theme-choice"
             onChange={(choice) =>
-              void theme.setChoice(choice).catch(() => toast("The theme could not be changed.", { tone: "danger" }))
+              void theme.setChoice(choice).catch((e: unknown) => toast(`The theme was not changed: ${e instanceof Error ? e.message.replace(/\.$/, "") : "the core did not answer"}. Cairn keeps the current one. Try again; if it happens again, restart Cairn.`, { tone: "danger" }))
             }
           />
         </div>

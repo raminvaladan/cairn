@@ -213,6 +213,23 @@ Timeouts, resets and throttling are the ordinary case for many users. Every mode
 with backoff and jitter, and a resume path. A failed call never loses the turn: the session log holds everything up to
 the failure and the user can retry, switch model, or continue. Switching model mid-session keeps the conversation.
 
+**Staying alive (Ramin's decision, 2026-11-13; phase P14b).** A cut in the internet, the token running out, or the
+user's IP changing (turning a VPN on, for example) must not disturb the model's work. A cut does disturb it, but the
+moment the connection is back the model goes on with its work by itself. An IP change causes no break at all, unless
+the provider gives no access from that IP, and then a clear message says the connection to the model is cut. A
+three-hour task started at night must not be found in the morning stopped since a ten-minute cut at two. So code tells
+two kinds of failure apart. **The path is closed** (no internet, DNS does not answer, the connection reset or timed out
+mid-stream, the machine slept): the session waits, visibly, with no time limit, checks cheaply every few seconds with
+backoff (no model tokens), and the moment the path is open sends the same request again from the same point; a
+half-received reply is discarded, and a local command already running is not stopped. **A negative answer came** (key
+invalid, quota spent, access forbidden, bad request): it stops at once and says what is needed, because waiting fixes
+nothing. A network change drops the old connections at once and retries the request in flight. A provider that refuses
+this network is named, with its status, a guess called a guess; the session waits and resumes when the network
+changes. A sign-in that ends mid-task pauses the session until the person signs in again, and nothing is lost.
+**Warnings matter a great deal, for the AI and for the person alike**: every warning or error says what happened, why
+(only if the app knows; a guess is named a guess), what Cairn is doing about it now, and what the person can do; never a
+bare "Something went wrong". The model gets the same exact cause, so it does not change code to fix a network cut.
+
 ---
 
 ## §5 The agent
@@ -412,6 +429,11 @@ Requirements, each with a test, not aspirations.
    plainly what is wrong. After the first successful sign-in the app opens and works with the user's own keys even
    when upfork.dev cannot be reached: the session is kept in secure storage and refreshed in the background, and the
    app never locks a signed-in user out because a refresh failed. Tested by blocking upfork.dev after sign-in.
+9. **A cut is not the end of a task** (Ramin, 2026-11-13; §4.5, P14b). A cut, a sleep, a VPN switched on or off, or
+   a sign-in that ends never stops a task for good: the session waits visibly and resumes by itself from the same
+   point. A standing indicator says whether there is internet and whether the provider answers from here. A setting
+   keeps the computer awake until a long task ends (off by default, on mains power only). Every warning in the app
+   says what happened, why (a guess named a guess), what Cairn is doing, and what the person can do.
 
 ---
 

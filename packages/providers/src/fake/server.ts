@@ -52,6 +52,12 @@ export class FakeProvider {
   readonly requests: RecordedRequest[] = [];
   /** Every request since the server was made (never cleared). */
   readonly history: RecordedRequest[] = [];
+  /**
+   * P14b: the provider refuses this network. While true, every request (a chat, the model list, Cairn's keyless check)
+   * gets the format's 403 "country, region, or territory not supported", as a provider that blocks an IP does.
+   */
+  blockedHere = false;
+  #lastStart: { port: number; host: string; tls?: { key: string; cert: string } | undefined } | undefined;
 
   constructor(options: FakeProviderOptions) {
     this.script = FakeScript.parse(options.script);
@@ -82,6 +88,7 @@ export class FakeProvider {
 
   /** Listens on `port`; with `tls` (a PEM key and certificate) it speaks HTTPS, as a real provider does. */
   async start(port: number, host = "127.0.0.1", tls?: { key: string; cert: string }): Promise<void> {
+    this.#lastStart = { port, host, tls };
     const handler = (req: IncomingMessage, res: ServerResponse): void => void this.handle(req, res);
     const server: Server = tls ? createTlsServer(tls, handler) : createServer(handler);
     this.secure = tls !== undefined;
@@ -106,6 +113,30 @@ export class FakeProvider {
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  /**
+   * P14b: the path to the provider closes: the server stops listening and every open connection is cut (a stream
+   * mid-reply included), so a new connection is refused, as with no internet. {@link restore} opens it again.
+   */
+  async cut(): Promise<void> {
+    await this.stop();
+  }
+
+  /** P14b: listens again where it last listened, with the same script and its turns where they were. */
+  async restore(): Promise<void> {
+    if (this.server || !this.#lastStart) return;
+    const { port, host, tls } = this.#lastStart;
+    await this.start(port, host, tls);
+  }
+
+  /** P14b: the keys the fake accepts from now on, without restarting the script (a key revoked, then entered again). */
+  setKeys(keys: string[]): void {
+    this.script = { ...this.script, acceptKeys: [...keys] };
+  }
+
+  get listening(): boolean {
+    return this.server !== undefined;
   }
 
   private nextTurn(): FakeTurn {
@@ -140,6 +171,7 @@ export class FakeProvider {
       if (!res.writableFinished) record.clientAborted = true;
     });
 
+    if (this.blockedHere) return writeWhole(res, renderReply(format === "unknown" ? "openai" : format, { kind: "error", error: "region" }, false, 8, { requestNumber: 0, inputChars: 0, cachedChars: 0 }));
     if (format === "unknown") return writeWhole(res, { status: 404, headers: { "content-type": "application/json" }, body: '{"error":"not found"}' });
     if (!keyAccepted) return writeWhole(res, renderAuthError(format));
     if (req.method === "GET" && path.endsWith("/models")) {

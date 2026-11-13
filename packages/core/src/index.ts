@@ -14,3 +14,5 @@ export { POLICY_DRAFT, POLICY_DRAFT_STATUS } from "./prompt/policy.draft.js";
 export { ProviderService } from "./providers.js";
 export { PROTOCOL_VERSION, type RunOutcome, type SessionAction, type StoredEvent, type AccountView, type CoreToMain } from "@cairn/protocol";
 export { defineTool, type Tool, type ToolOutcome, type PermissionGate } from "@cairn/tools";
+export { Connectivity, realClock, defaultProbe, internetTargets, type Clock, type ConnectivityOptions, type NetSignal, type ProbeResult, type ProbeTarget } from "./connectivity.js";
+export { connectionNotice, refusedNotice, signInNotice, stopNotice } from "./notices.js";

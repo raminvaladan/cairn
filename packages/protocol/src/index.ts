@@ -310,6 +310,8 @@ export const SessionOp = z.discriminatedUnion("op", [
     notify: z.boolean().optional(),
     /** P14: before a task that could be split, always ask, decide automatically, or never orchestrate. */
     orchestra: OrchestraSetting.optional(),
+    /** P14b: keep the computer awake until the task ends (off by default; mains power only). */
+    keepAwake: z.boolean().optional(),
   }),
   /** P14 (D-P14-01): take back the standing permission to start this task's workers; running workers go on. */
   z.strictObject({ op: z.literal("orchestra.revoke"), sessionId }),
@@ -369,7 +371,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean() }),
   z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
   z.strictObject({ op: z.literal("revert"), events: eventList }),
@@ -399,6 +401,46 @@ export const CoreSessionOp = z.strictObject({ v, kind: z.literal("session.op"), 
  */
 export const CoreShutdown = z.strictObject({ v, kind: z.literal("shutdown"), id });
 
+// ─── P14b: the network as the core sees it ─────────────────────────────────────────────────────────────────────
+
+/** One provider as the last real call or check found it: it answers, it refuses this network, or nothing came back. */
+export const ProviderReach = z.strictObject({
+  accountId: z.string().max(64),
+  label: z.string().max(200),
+  state: z.enum(["answers", "refuses", "unreachable", "unknown"]),
+  status: z.number().int().optional(),
+  code: z.string().max(64).optional(),
+  checkedAt: z.number(),
+  /** When a sign-in this account depends on is known to end (UpFork's, from P9); absent: no known end (a key). */
+  signInEndsAt: z.number().optional(),
+});
+export type ProviderReach = z.infer<typeof ProviderReach>;
+
+/** Two separate measurements (Ramin, 2026-11-13): internet at all, and each provider from here. */
+export const ConnectionStatus = z.strictObject({
+  internet: z.enum(["up", "down", "unknown"]),
+  /** Why "down" is said, in plain words; a guess says it is one. */
+  internetWhy: z.string().max(400).optional(),
+  /** What the operating system last said (null: nothing yet). */
+  osOnline: z.boolean().nullable(),
+  asleep: z.boolean(),
+  providers: z.array(ProviderReach).max(64),
+  /** Sessions waiting for the connection, a provider or a sign-in now. */
+  waiting: z.number().int().nonnegative(),
+  generation: z.number().int().nonnegative(),
+});
+export type ConnectionStatus = z.infer<typeof ConnectionStatus>;
+
+/**
+ * A signal from the operating system, passed on by main (P14b): `changed` is a network change (a VPN, new Wi-Fi),
+ * `suspend` and `resume` the machine sleeping and waking; `check` asks for a fresh check of `dir`'s providers.
+ */
+export const NetSignalKind = z.enum(["online", "offline", "changed", "suspend", "resume", "check"]);
+export type NetSignalKind = z.infer<typeof NetSignalKind>;
+export const CoreNetSignal = z.strictObject({ v, kind: z.literal("net.signal"), id, signal: NetSignalKind, dir: dir.optional() });
+/** P14b: an account's key entered again (a sign-in that ended): tested first, stored only when it works. */
+export const CoreProvidersSetKey = z.strictObject({ v, kind: z.literal("providers.key.set"), id, dir, accountId, apiKey: z.string().min(1).max(4096) });
+
 export const MainToCore = z.discriminatedUnion("kind", [
   CoreSessionRun,
   CoreSessionCancel,
@@ -418,6 +460,8 @@ export const MainToCore = z.discriminatedUnion("kind", [
   CoreNetworkSet,
   CoreProxyResolved,
   CoreBrowserResult,
+  CoreNetSignal,
+  CoreProvidersSetKey,
 ]);
 export type MainToCore = z.infer<typeof MainToCore>;
 
@@ -532,6 +576,9 @@ export const CoreSessionOutcome = z.strictObject({ v, kind: z.literal("session.o
 
 export const CoreSessionOpResult = z.strictObject({ v, kind: z.literal("session.op.result"), replyTo: id, result: SessionOpResult });
 
+/** P14b: the connection status changed (pushed; no reply). */
+export const CoreConnectivity = z.strictObject({ v, kind: z.literal("connectivity.status"), status: ConnectionStatus });
+
 export const CoreToMain = z.discriminatedUnion("kind", [
   CoreSessionAccepted,
   CoreSessionOpResult,
@@ -549,6 +596,7 @@ export const CoreToMain = z.discriminatedUnion("kind", [
   CoreProxyResolve,
   CoreBrowserCall,
   CoreError,
+  CoreConnectivity,
 ]);
 export type CoreToMain = z.infer<typeof CoreToMain>;
 
@@ -593,6 +641,14 @@ export const Channel = {
   browserDownloadAnswer: "cairn:browser-download-answer",
   /** Main → every window: the model used a pane, so its tab comes to the front. */
   browserReveal: "cairn:browser-reveal",
+  /** P14b: the connection indicator (main → every window), a fresh check, an account's key entered again, keep awake. */
+  connectionStatus: "cairn:connection-status",
+  getConnectionStatus: "cairn:get-connection-status",
+  connectionCheck: "cairn:connection-check",
+  providersSetKey: "cairn:providers-set-key",
+  powerGet: "cairn:power-get",
+  powerSet: "cairn:power-set",
+  powerState: "cairn:power-state",
   /** Preload → main only: the preload rejected a message and main writes it to the log. */
   reportRejection: "cairn:report-rejection",
 } as const;
@@ -656,6 +712,17 @@ export const ProvidersAddRequest = z.strictObject({ v, input: AddAccountInput })
 export const ProvidersAccountRequest = z.strictObject({ v, accountId });
 export const ProvidersSetModelsRequest = z.strictObject({ v, accountId, modelKeys: z.array(z.string().min(1).max(200)).max(1000) });
 export const NetworkSetRequest = z.strictObject({ v, settings: NetworkSettings });
+export const ProvidersSetKeyRequest = z.strictObject({ v, accountId, apiKey: z.string().min(1).max(4096) });
+
+/**
+ * P14b: "Keep this computer awake until the task ends" (off by default). Main holds it only while a task runs and only
+ * on mains power (Electron's powerSaveBlocker); `holding` says whether it is in force now, `onBattery` why it is not.
+ */
+export const PowerState = z.strictObject({ v, keepAwake: z.boolean(), holding: z.boolean(), onBattery: z.boolean() });
+export type PowerState = z.infer<typeof PowerState>;
+export const PowerSetRequest = z.strictObject({ v, keepAwake: z.boolean() });
+export const ConnectionReply = z.strictObject({ v, status: ConnectionStatus.nullable() });
+export type ConnectionReply = z.infer<typeof ConnectionReply>;
 
 /** What main answers a provider request with: the result, or plain words when the core could not do it. */
 const failed = z.strictObject({ v, ok: z.literal(false), error: z.string().max(500) });
@@ -713,6 +780,20 @@ export interface CairnBridge {
     test(accountId: string): Promise<ProvidersTestReply>;
     setModels(accountId: string, modelKeys: string[]): Promise<DoneReply>;
     remove(accountId: string): Promise<DoneReply>;
+    /** P14b: enter an account's key again (a sign-in that ended); waiting sessions on it go on by themselves. */
+    setKey(accountId: string, apiKey: string): Promise<ProvidersTestReply>;
+  };
+  /** P14b: the connection indicator's status, a fresh check, and changes as they happen. */
+  connection: {
+    get(): Promise<ConnectionReply>;
+    check(): Promise<ConnectionReply>;
+    onStatus(listener: (status: ConnectionStatus) => void): () => void;
+  };
+  /** P14b: keep the computer awake until the task ends (mains power only). */
+  power: {
+    get(): Promise<PowerState>;
+    set(keepAwake: boolean): Promise<PowerState>;
+    onState(listener: (state: PowerState) => void): () => void;
   };
   /** Network settings (brief §7.2). */
   network: {

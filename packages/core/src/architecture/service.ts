@@ -122,7 +122,7 @@ export class ArchitectureService {
 
   #context(sessionId: string): { environmentId: string; folder: string | undefined; modelId: string } {
     const view = this.#o.agent().view(sessionId);
-    if (!view.created) throw new ArchitectureError("No such session.");
+    if (!view.created) throw new ArchitectureError("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
     return { environmentId: view.created.environmentId, folder: view.created.folders[0], modelId: view.modelId };
   }
 

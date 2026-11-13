@@ -16,11 +16,13 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, ContextItemView, EventPayload, FileChange, FileDiff, Mode, ModelPassport, NewEvent, OrchestraSetting, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, Notice, ContextItemView, EventPayload, FileChange, FileDiff, Mode, ModelPassport, NewEvent, OrchestraSetting, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
-import { layoutContext } from "@cairn/providers";
+import { classifyFailure, layoutContext } from "@cairn/providers";
+import type { Connectivity } from "../connectivity.js";
+import { connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
 import { Confiner, LOAD_SKILL, LOOP_TOOLS, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
@@ -31,7 +33,7 @@ import { SessionView, toolCalls, type CallState } from "./view.js";
 import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
-import { proofCard } from "./proof.js";
+import { mergePauses, pausesOf, proofCard } from "./proof.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
 import { confirmedChecks } from "../checks/store.js";
@@ -68,6 +70,8 @@ import {
 export const LEARNING_KEY = "learning.mode";
 /** The settings key of the "work ended" notification (principle 6): on unless the person turns it off (D-P8-08). */
 export const NOTIFY_KEY = "notify.workEnded";
+/** P14b: keep the computer awake until the task ends (main reads it; off by default). */
+export const KEEP_AWAKE_KEY = "power.keepAwake";
 
 /** What learning mode asks of the model after a task's proof card (P8). The lessons used are read from the log, not from this reply. */
 export const LEARNING_PROMPT =
@@ -164,6 +168,12 @@ export interface AgentOptions {
    * project is turned away. Absent: no gate (the CLI, tests that do not test it).
    */
   architecture?: { blocked(environmentId: string, folder: string | undefined): { folder: string; reason: string } | undefined };
+  /**
+   * P14b: the network as the core sees it. With it, a model call whose path is closed waits (no time limit) and resumes
+   * by itself, a refusal from this network waits for the network to change, an ended sign-in waits for the key again,
+   * and a network change drops and retries the call in flight. Absent: a failed call ends the turn (P5's behaviour).
+   */
+  connectivity?: Connectivity;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -194,6 +204,8 @@ interface Run {
   /** Resolves a waiting call when {@link Agent.answer} is called. */
   waiting?: ((text: string) => void) | undefined;
   promise?: Promise<RunOutcome> | undefined;
+  /** P14b: model calls cut in a row while the provider answered Cairn's check at once (a guard against a tight loop). */
+  quickCuts?: number;
 
 }
 
@@ -336,7 +348,7 @@ export class Agent {
     const run = this.#active.get(sessionId);
     if (run) return run;
     const view = this.view(sessionId);
-    if (view.lastSeq < 0) throw new Error("No such session.");
+    if (view.lastSeq < 0) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
     return { sessionId, view, opts: { onQuestion: "stop" } };
   }
 
@@ -460,7 +472,7 @@ export class Agent {
     const sessionId = action.action === "start" ? await this.#create(action, child) : action.sessionId;
     if (this.#active.has(sessionId)) throw new SessionBusyError();
     const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts };
-    if (run.view.lastSeq < 0) throw new Error("No such session.");
+    if (run.view.lastSeq < 0) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
     this.#active.set(sessionId, run);
     try {
       // P11: the session's worktrees are used as they are, or made again where they were (reuse).
@@ -484,7 +496,7 @@ export class Agent {
   /** Every file the session changed, from before its first change to now, as hunks (the Changes tab). */
   changes(sessionId: string): FileChange[] {
     const events = this.#o.opened.events.read(sessionId);
-    if (events.length === 0) throw new Error("No such session.");
+    if (events.length === 0) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
     const roots = SessionView.from(events.slice(0, 1)).created?.folders ?? [];
     return changedFiles(events).map((f) => fileChange(f, fileState(f, roots, this.#o.backups)));
   }
@@ -1121,10 +1133,12 @@ export class Agent {
     const byModel = mergeCosts([own, ...o.workers.map((w) => w.report?.byModel ?? [])]);
     const forecast = o.offered.options.find((x) => x.choice === o.chosen!.choice)?.cost ?? null;
     const actual = Math.round(byModel.reduce((s, m) => s + m.cost, 0) * 1_000_000) / 1_000_000;
+    // P14b: the waits of the leader since the offer and of every worker, together.
+    const pauses = mergePauses([pausesOf(this.#o.opened.events.read(run.sessionId, { fromSeq: o.offered.seq })), ...o.workers.map((w) => (w.childSessionId ? pausesOf(this.#o.opened.events.read(w.childSessionId)) : undefined))]);
     return {
       type: "orchestra.result",
       turnId: v.openTurn?.turnId ?? null,
-      payload: { choice: o.chosen.choice, forecast, actual, currency: o.offered.currency, byModel, workers: o.workers.length, failingWorkers: this.#failingWorkers(run).length },
+      payload: { choice: o.chosen.choice, forecast, actual, currency: o.offered.currency, byModel, workers: o.workers.length, failingWorkers: this.#failingWorkers(run).length, ...(pauses ? { pauses } : {}) },
     };
   }
 
@@ -1256,6 +1270,14 @@ export class Agent {
       // A call that is only waiting for the person (ask_user) was not cut off by anything.
       const interrupted = v.partial !== undefined || v.pendingCalls().some((c) => c.started && !c.question);
       this.#write(run, [{ type: "session.resumed", payload: { lastSeq: v.lastSeq, reason: interrupted ? "crash" : "restart" } }]);
+      // P14b: a wait the core was stopped in is closed with the time it lasted until now; the loop waits again if the
+      // path is still closed, so the card counts both waits.
+      const log = this.#o.opened.events.read(run.sessionId);
+      const lastWait = log.findLast((e) => e.type === "connection.waiting");
+      if (lastWait?.type === "connection.waiting" && !log.some((e) => e.seq > lastWait.seq && e.type === "connection.resumed")) {
+        const waitedMs = Math.max(0, Date.now() - Date.parse(lastWait.ts));
+        this.#write(run, [{ type: "connection.resumed", turnId: lastWait.turnId, payload: { reason: lastWait.payload.reason, waitedMs, checks: 0, how: "restart" } }]);
+      }
     };
     switch (action.action) {
       case "resume":
@@ -1264,7 +1286,7 @@ export class Agent {
         return undefined;
       case "answer": {
         const waiting = v.pendingCalls().find((c) => (c.question && !c.question.answered) || (c.permission?.asked && c.permission.decision === undefined));
-        if (!open || !waiting) throw new Error("Nothing in this session is waiting for an answer.");
+        if (!open || !waiting) throw new Error("Nothing in this session is waiting for an answer: the question was already answered or the turn ended. Cairn did nothing. Send a new message instead.");
         // Nothing was cut off: the turn was only waiting, so the answer is all that is written.
         run.answer = action.text;
         return undefined;
@@ -1469,7 +1491,10 @@ export class Agent {
       if (events.length > 0) this.#write(run, events);
     };
 
-    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: run.abort.signal });
+    const conn = this.#o.connectivity;
+    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: run.abort.signal, ...(conn ? { interrupt: () => conn.interrupt() } : {}) });
+    const label = this.#o.providers.accountLabel(model.providerAccountId);
+    try {
     for await (const ev of stream) {
       switch (ev.type) {
         case "text":
@@ -1484,10 +1509,15 @@ export class Agent {
         case "tool_call":
           flush(true);
           break;
-        case "retry":
+        case "retry": {
           flush(true);
-          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: ev.failure.message, retryable: true } }]);
+          const changed = ev.failure.code === "network_changed";
+          const notice = changed
+            ? { what: "The network changed while the model was answering (a VPN, another Wi-Fi, or the computer waking).", doing: "Cairn dropped the old connection at once and sent the same request again; nothing is lost.", can: "Nothing: the work goes on." }
+            : { what: `A call to ${label} failed: ${ev.failure.message}`, doing: `Cairn is trying again in ${Math.max(1, Math.round(ev.waitMs / 1000))} s; nothing is lost.`, can: "Nothing, if you can wait. Or press Stop." };
+          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: changed ? "network_changed" : ev.failure.kind, message: noticeText(notice), retryable: true, notice } }]);
           break;
+        }
         case "resumed":
           if (ev.mode === "restart") {
             flush(true);
@@ -1498,6 +1528,8 @@ export class Agent {
           break;
         case "done": {
           flush(true);
+          run.quickCuts = 0;
+          conn?.report({ accountId: model.providerAccountId, label }, { ok: true });
           // Call ids must be unique in the session (results are matched by them); a model that repeats one gets a
           // suffixed id, stored in the message itself so the conversation sent back stays consistent.
           const used = new Set(v.calls.keys());
@@ -1523,16 +1555,105 @@ export class Agent {
             if (kept) this.#write(run, [{ type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: "cancelled", content: [{ type: "text", text: shown + text }] } }]);
             return this.#close(run, "cancelled", "Cancelled by the person.");
           }
+          const cls = classifyFailure(ev.failure);
+          if (conn && (cls === "path_closed" || cls === "refused_here" || cls === "sign_in")) {
+            // P14b: waiting fixes it. A half-received reply is discarded (never kept as if whole), and does not count as a step.
+            this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "connection" } }]);
+            return this.#waitForPath(run, model, ev.failure, cls === "path_closed" ? "connection" : cls === "refused_here" ? "provider_refused" : "sign_in", turnId);
+          }
           // Written even when nothing was shown: it is what counts the failed call as a step of the turn.
           this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "failed" } }]);
-          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: ev.failure.message, retryable: false } }]);
-          const words = ev.failure.kind === "quota" ? quotaWords(ev.failure, v) : failureWords(ev.failure);
+          const notice = stopNotice(label, ev.failure, cls === "busy" ? "busy" : "negative", ev.attempts.length);
+          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: noticeText(notice), retryable: false, notice } }]);
+          const words = ev.failure.kind === "quota" ? quotaWords(stopWords(notice), v) : stopWords(notice);
           return this.#close(run, "error", words, ev.failure);
         }
       }
     }
+    } catch (error) {
+      // The key cannot be read (secure storage locked, the key gone): a sign-in that ended, not a reason to lose the task.
+      const words = error instanceof Error ? error.message : String(error);
+      if (conn && !run.abort.signal.aborted && /^(Secure storage is not available|This account has no stored key)/.test(words)) {
+        const failure: ProviderFailure = { kind: "auth", message: words.slice(0, 500), code: "key_unreadable" };
+        return this.#waitForPath(run, model, failure, "sign_in", turnId, true);
+      }
+      throw error;
+    }
     // The stream ended with neither done nor failed: the runner promises it never does.
     return this.#close(run, "error", "The model call ended without a result.");
+  }
+
+  /**
+   * P14b: the note a failed command's result carries when its output shows a network error: what Cairn's own check of
+   * the network found at that moment, and that it is not about the code. Undefined when the output shows none.
+   */
+  async #networkNote(run: Run, text: string): Promise<string | undefined> {
+    const conn = this.#o.connectivity;
+    const line = networkErrorLine(text);
+    if (!conn || !line) return undefined;
+    let model;
+    try {
+      model = this.#o.providers.modelById(run.view.modelId);
+    } catch {
+      return undefined;
+    }
+    const target = await this.#o.providers.probeTarget(model.providerAccountId);
+    const probe = await conn.check(target, run.abort.signal);
+    const st = conn.status();
+    if (st.internet === "down") {
+      const why = st.internetWhy ?? "no address Cairn checked answered";
+      return `[Cairn: the network was down when this command ran. The error above ("${line}") is about the network: ${why.replace(/\.$/, "")}. This is not about the code: do not change code to fix it. Cairn waits for the connection before your next step by itself; run the command again then.]`;
+    }
+    if (probe.state !== "answers" && st.internet !== "up") return undefined;
+    return `[Cairn: this command failed on a network error ("${line}"). Cairn's own check finds the internet working now, so the cut was brief, or only that address does not answer from here. It is a network problem, not about the code: do not change code to fix it. Run the command again; if it fails the same way, that address is unreachable from this network.]`;
+  }
+
+  /**
+   * P14b: the session waits, with the task kept where it was, until the work can go on; then the same request is sent
+   * again (the loop rebuilds it from the log, which ends where it ended). No time limit; Stop ends it at once.
+   */
+  async #waitForPath(run: Run, model: ReturnType<ProviderService["modelById"]>, failure: ProviderFailure, reason: "connection" | "provider_refused" | "sign_in", turnId: string | null, locked = false): Promise<RunOutcome | undefined> {
+    const conn = this.#o.connectivity!;
+    const target = await this.#o.providers.probeTarget(model.providerAccountId);
+    let notice: Notice;
+    if (reason === "connection") {
+      const first = await conn.check(target, run.abort.signal);
+      if (run.abort.signal.aborted) return this.#close(run, "cancelled", "Cancelled by the person.");
+      if (first.state === "answers") {
+        // The provider answers Cairn's check at once: the cut was brief. Try again now, but not forever in a tight loop.
+        run.quickCuts = (run.quickCuts ?? 0) + 1;
+        if (run.quickCuts >= 3) {
+          const stop: Notice = {
+            what: `${target.label} answers Cairn's checks, but its answer to the model call was cut ${run.quickCuts} times in a row (${failure.code ?? failure.kind}).`,
+            why: "The connection works; the provider's answers are being cut on its side or on the way.",
+            guess: true,
+            doing: "Cairn has stopped this task here, so it does not pay for answers that never arrive; the work so far is kept.",
+            can: "Continue to try again, or switch to another model and continue.",
+          };
+          this.#write(run, [{ type: "error", turnId, payload: { where: "provider", code: failure.code ?? failure.kind, message: noticeText(stop), retryable: false, notice: stop } }]);
+          return this.#close(run, "error", stopWords(stop), failure);
+        }
+        const brief: Notice = { what: `The connection to ${target.label} was cut (${failure.code ?? failure.kind}), and it answers again.`, doing: "Cairn is sending the same request again now; nothing is lost.", can: "Nothing: the work goes on." };
+        this.#write(run, [{ type: "error", turnId, payload: { where: "provider", code: failure.code ?? failure.kind, message: noticeText(brief), retryable: true, notice: brief } }]);
+        return undefined;
+      }
+      const st = conn.status();
+      notice = connectionNotice(target.label, failure, pathWhy(target.label, first, { state: st.internet, why: st.internetWhy }));
+    } else if (reason === "provider_refused") {
+      conn.report(target, { ok: false, state: "refuses", ...(failure.status !== undefined ? { status: failure.status } : {}) });
+      notice = refusedNotice(target.label, failure);
+    } else {
+      notice = signInNotice(target.label, failure, locked);
+    }
+    this.#write(run, [{ type: "connection.waiting", turnId, payload: { reason, accountId: model.providerAccountId, provider: target.label, failure, notice } }]);
+    this.#o.log.info("session waiting", { sessionId: run.sessionId, reason, code: failure.code ?? failure.kind });
+    const since = conn.now();
+    const end = await conn.waitUntil(target, reason, run.abort.signal);
+    const waitedMs = Math.max(0, conn.now() - since);
+    this.#write(run, [{ type: "connection.resumed", turnId, payload: { reason, waitedMs, checks: end.checks, how: end.how } }]);
+    this.#o.log.info("session wait over", { sessionId: run.sessionId, reason, how: end.how, waitedMs, checks: end.checks });
+    if (end.how === "stopped") return this.#close(run, "cancelled", "Cancelled by the person.");
+    return undefined;
   }
 
   /** `tool.call.requested` for each call; calls that code refuses get their result in the same write. */
@@ -1657,7 +1778,13 @@ export class Agent {
     const max = this.#limits.maxResultChars;
     // P11: a variable's value never reaches the log or the model, whatever the tool printed.
     if (!masker.empty) outcome = { ...outcome, output: masker.mask(outcome.output), ...(outcome.fullOutput ? { fullOutput: masker.mask(outcome.fullOutput) } : {}) };
-    const output = outcome.output.length > max ? `${outcome.output.slice(0, max - 80)}\n[Output cut at ${max} characters when it was recorded.]` : outcome.output;
+    let output = outcome.output.length > max ? `${outcome.output.slice(0, max - 80)}\n[Output cut at ${max} characters when it was recorded.]` : outcome.output;
+    // P14b: a command that failed on a network error gets the exact cause, measured by Cairn, so the model does not
+    // start changing code to fix a network cut.
+    if (!outcome.ok && !outcome.refusedGuard) {
+      const note = await this.#networkNote(run, outcome.fullOutput ?? outcome.output);
+      if (note) output = `${output}\n\n${note}`;
+    }
 
     // Guard 2: a backup is recorded (event + index row) before the file.changed it protects.
     const events: NewEvent[] = [];
@@ -2001,14 +2128,19 @@ function reasonWords(reason: string): string {
 }
 
 /** Quota or credit ran out (the provider said so), P13: where the work stands and what the next step is. */
-function quotaWords(f: ProviderFailure, v: SessionView): string {
-  // The provider's own words first (they say it is the quota or credit); inside a verify loop, where the work stands.
-  if (!v.task || v.task.lastOutcome !== "fed_back") return failureWords(f);
-  return `${failureWords(f)} The checks were still failing after round ${v.task.rounds}, so the task is not done. Next step: add credit or wait for the quota to renew, or switch to another model, then continue.`;
+/** P14b: the first line of a command's output that shows a network error (npm, git, curl, pip, Node), shortened. */
+export function networkErrorLine(text: string): string | undefined {
+  const re = /(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|getaddrinfo|Could not resolve host|Temporary failure in name resolution|Network is unreachable|No such host is known|socket hang up|network request failed|Failed to establish a new connection|unable to access '[^']*': )/i;
+  for (const raw of stripAnsi(text).split(/\r?\n/)) {
+    if (re.test(raw)) return raw.trim().replace(/"/g, "'").slice(0, 200);
+  }
+  return undefined;
 }
 
-function failureWords(f: ProviderFailure): string {
-  return `The model call failed: ${f.message} Nothing is lost: you can retry, switch to another model and continue, or continue later.`;
+function quotaWords(words: string, v: SessionView): string {
+  // The provider's own words first (they say it is the quota or credit); inside a verify loop, where the work stands.
+  if (!v.task || v.task.lastOutcome !== "fed_back") return words;
+  return `${words} The checks were still failing after round ${v.task.rounds}, so the task is not done. Next step: add credit or wait for the quota to renew, or switch to another model, then continue.`;
 }
 
 function osName(): string {

@@ -13,10 +13,48 @@
  * made up for a card: without one, the card says none was taken. Since P13 (D-P13-07) the app takes one itself when the
  * pane shows a page of this machine as the task ends (`proof.screenshot`); the model no longer has to ask.
  */
-import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
+import type { CheckKind, EventPayload, Pauses, StoredEvent, WaitReason } from "@cairn/protocol";
 import { CHECK_ORDER } from "../checks/detect.js";
 
 export type ProofCard = EventPayload<"proof.card">;
+
+/**
+ * P14b: how many times the events waited for the connection, a provider or a sign-in, and for how long (from each wait's
+ * `connection.resumed`; a wait still open is counted with no time yet). Undefined when there was none.
+ */
+export function pausesOf(events: readonly StoredEvent[], fromSeq = 0): Pauses | undefined {
+  const by = new Map<WaitReason, { count: number; totalMs: number }>();
+  for (const e of events) {
+    if (e.seq < fromSeq) continue;
+    if (e.type === "connection.waiting") {
+      const r = by.get(e.payload.reason) ?? { count: 0, totalMs: 0 };
+      r.count++;
+      by.set(e.payload.reason, r);
+    } else if (e.type === "connection.resumed") {
+      const r = by.get(e.payload.reason) ?? { count: 0, totalMs: 0 };
+      r.totalMs += e.payload.waitedMs;
+      by.set(e.payload.reason, r);
+    }
+  }
+  return mergePauses([[...by].map(([reason, r]) => ({ reason, ...r }))]);
+}
+
+/** Adds pauses together (an orchestrated task: the leader's and every worker's). */
+export function mergePauses(lists: readonly (Pauses | Pauses["byReason"] | undefined)[]): Pauses | undefined {
+  const by = new Map<WaitReason, { count: number; totalMs: number }>();
+  for (const l of lists) {
+    if (!l) continue;
+    for (const x of Array.isArray(l) ? l : l.byReason) {
+      const r = by.get(x.reason) ?? { count: 0, totalMs: 0 };
+      r.count += x.count;
+      r.totalMs += x.totalMs;
+      by.set(x.reason, r);
+    }
+  }
+  const byReason = [...by].filter(([, r]) => r.count > 0).map(([reason, r]) => ({ reason, count: r.count, totalMs: Math.round(r.totalMs) }));
+  if (byReason.length === 0) return undefined;
+  return { count: byReason.reduce((n, r) => n + r.count, 0), totalMs: byReason.reduce((n, r) => n + r.totalMs, 0), byReason };
+}
 
 /** Where the current task began: its first turn that was not the verify loop's own (a person's message, a queued one). */
 export function taskStartSeq(events: readonly StoredEvent[]): number {
@@ -102,7 +140,9 @@ export function proofCard(
   else verdict = done.every((k) => { const r = line(k).result; return typeof r === "object" && r.ok; }) ? "done" : "failed";
 
   const fileStats = [...files].map(([path, f]) => ({ path, ...(o.stat?.(path, f.first, f.last) ?? { added: f.added, removed: f.removed }) }));
+  const pauses = pausesOf(task);
   return {
+    ...(pauses ? { pauses } : {}),
     files: [...files.keys()],
     checks,
     build,

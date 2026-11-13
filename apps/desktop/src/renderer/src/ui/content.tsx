@@ -30,7 +30,7 @@ function CodeBlock({ language, code }: { language?: string | undefined; code: st
             if (await copyText(code)) {
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1400);
-            } else toast("Could not copy: the clipboard is not available.", { tone: "danger" });
+            } else toast("Not copied: Windows did not let Cairn use the clipboard just now. Nothing else changed. Select the code and press Ctrl+C.", { tone: "danger" });
           }}
           className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-accent hover:text-foreground"
         >

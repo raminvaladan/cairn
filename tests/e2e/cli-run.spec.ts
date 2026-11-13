@@ -94,7 +94,7 @@ test("failed (1) keeps the turn: --continue goes on (0)", async () => {
   load([{ reply: { kind: "error", error: "quota" } }]);
   const first = await cairn(["Try", ...provider()]);
   expect(first.code).toBe(1);
-  expect(first.stderr).toMatch(/cairn: failed after \d+ model steps?\.\nThe model call failed: .*Nothing is lost/);
+  expect(first.stderr).toMatch(/cairn: failed after \d+ model steps?\.\nThe model call failed: .*the work so far is kept/);
   const id = /--session ([0-9A-Z]{26}) --continue/.exec(first.stderr)?.[1] ?? "";
   load([say("Carried on.")]);
   const second = await cairn(["--session", id, "--continue"]);

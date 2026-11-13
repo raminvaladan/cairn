@@ -11,7 +11,7 @@
  * {@link parseStoredEvent} does both and returns a fully-typed {@link StoredEvent}.
  */
 import { z } from "zod";
-import { ContentPart } from "./model.js";
+import { ContentPart, ProviderFailure } from "./model.js";
 
 // ─── Shared scalars ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -57,6 +57,42 @@ export const TaskItem = z.strictObject({
  * `type` enum and to validate a payload once its type is known. Payloads never hold a secret (brief §3.4; P4 and P6
  * plant marker keys and search the log). File contents are never stored — only hashes into the backup store.
  */
+/**
+ * P14b, the warning rule (Ramin, 2026-11-13): every warning or error the person sees says what happened, why (only when
+ * the app knows; a guess is marked a guess), what Cairn is doing about it now, and what the person can do.
+ */
+export const Notice = z.strictObject({
+  what: z.string().min(1).max(1000),
+  why: z.string().max(1000).optional(),
+  /** `why` is Cairn's guess, and is shown as one. */
+  guess: z.boolean().optional(),
+  doing: z.string().min(1).max(1000),
+  can: z.string().min(1).max(1000),
+});
+export type Notice = z.infer<typeof Notice>;
+
+/** The four parts as one plain paragraph (for the log, a tool result, the model). */
+export function noticeText(n: Notice): string {
+  const why = n.why ? ` ${n.guess ? "Why (a guess): " : "Why: "}${n.why}` : "";
+  return `${n.what}${why} ${n.doing} ${n.can}`.replace(/\s+/g, " ").trim();
+}
+
+/** Why a session waits instead of working (P14b). */
+export const WaitReason = z.enum([
+  "connection", // the path is closed: no internet, DNS, reset, timeout, sleep
+  "provider_refused", // the provider answers but refuses this network (403 and the like)
+  "sign_in", // the key or the sign-in ended; waits for the person to sign in again
+]);
+export type WaitReason = z.infer<typeof WaitReason>;
+
+/** How many times a task waited and for how long, by reason (P14b). */
+export const Pauses = z.strictObject({
+  count: z.number().int().nonnegative(),
+  totalMs: z.number().nonnegative(),
+  byReason: z.array(z.strictObject({ reason: WaitReason, count: z.number().int().nonnegative(), totalMs: z.number().nonnegative() })).max(8),
+});
+export type Pauses = z.infer<typeof Pauses>;
+
 export const EventPayloads = {
   "session.created": z.strictObject({
     environmentId: Ulid,
@@ -120,8 +156,11 @@ export const EventPayloads = {
   /** A model message that will not be completed: its deltas are not part of the conversation (P5). */
   "message.model.abandoned": z.strictObject({
     messageId: Ulid,
-    /** `restart`: the provider call was retried from the start; `crash`: the core stopped mid-stream; `failed`: the call failed. */
-    reason: z.enum(["restart", "crash", "failed"]),
+    /**
+     * `restart`: the provider call was retried from the start; `crash`: the core stopped mid-stream; `failed`: the call
+     * failed; `connection` (P14b): the path closed under it, so the half reply is discarded and the session waits.
+     */
+    reason: z.enum(["restart", "crash", "failed", "connection"]),
     attempt: z.number().int().positive().optional(),
   }),
   "thinking.delta": z.strictObject({
@@ -524,6 +563,8 @@ export const EventPayloads = {
     byModel: z.array(z.strictObject({ modelId: z.string().max(200), cost: z.number().nonnegative(), tokensIn: z.number().int().nonnegative(), tokensOut: z.number().int().nonnegative(), requests: z.number().int().nonnegative(), priced: z.boolean() })).max(32),
     workers: z.number().int().nonnegative(),
     failingWorkers: z.number().int().nonnegative(),
+    /** P14b: the waits of the leader and every worker together. */
+    pauses: Pauses.optional(),
   }),
   "rewind.applied": z.strictObject({
     toSeq: z.number().int().nonnegative(),
@@ -579,12 +620,35 @@ export const EventPayloads = {
     fromSeq: z.number().int().nonnegative().optional(),
     /** P14: the workers of an orchestrated task, each judged by its own checks. */
     workers: z.array(z.strictObject({ sessionId: Ulid, title: z.string().max(400), verified: z.boolean(), verdict: z.enum(["done", "failed", "not_verified"]) })).max(64).optional(),
+    /** P14b: how many times the task waited for the connection (or a sign-in) and for how long. */
+    pauses: Pauses.optional(),
   }),
   "error": z.strictObject({
     where: z.enum(["provider", "tool", "core", "db"]),
     code: z.string().max(128),
     message: z.string().max(10_000),
     retryable: z.boolean(),
+    /** P14b: the same warning in its four parts, for the window. */
+    notice: Notice.optional(),
+  }),
+  /**
+   * P14b: the session stopped working because the path to the model is closed, the provider refuses this network, or a
+   * sign-in ended. Nothing is lost: the turn stays open, and `connection.resumed` follows when the work goes on.
+   */
+  "connection.waiting": z.strictObject({
+    reason: WaitReason,
+    accountId: z.string().max(64),
+    provider: z.string().max(200),
+    failure: ProviderFailure,
+    notice: Notice,
+  }),
+  /** P14b: the wait is over and the same request is sent again (or the person stopped it: `stopped`). */
+  "connection.resumed": z.strictObject({
+    reason: WaitReason,
+    waitedMs: z.number().nonnegative(),
+    /** Cheap checks made while waiting (no model call). */
+    checks: z.number().int().nonnegative(),
+    how: z.enum(["path_open", "network_changed", "signed_in", "woke", "stopped", "restart"]),
   }),
 } as const;
 

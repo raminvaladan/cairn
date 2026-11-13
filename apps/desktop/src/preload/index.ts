@@ -21,7 +21,12 @@ import {
   ProvidersAddRequest,
   ProvidersListReply,
   ProvidersSetModelsRequest,
+  ProvidersSetKeyRequest,
   ProvidersTestReply,
+  ConnectionReply,
+  ConnectionStatus,
+  PowerSetRequest,
+  PowerState,
   EmptyRequest,
   PickFolderReply,
   SessionCancelRequest,
@@ -48,6 +53,34 @@ import {
 
 function reject(boundary: PreloadRejection["boundary"], issues: string): void {
   ipcRenderer.send(Channel.reportRejection, { boundary, issues: issues.slice(0, 500) } satisfies PreloadRejection);
+}
+
+/** Invokes a channel and parses main's reply before the page sees it. */
+async function invokeParsed<T>(channel: string, request: unknown, schema: Parser<T>): Promise<T> {
+  const raw: unknown = await ipcRenderer.invoke(channel, request);
+  const out = schema.safeParse(raw);
+  if (!out.success) {
+    reject("main→preload", issueSummary(out.error));
+    throw new Error("The app's main process answered with something Cairn does not expect (a fault in Cairn, written to the log). Nothing was changed. Try again; if it happens again, restart Cairn.");
+  }
+  return out.data;
+}
+
+/** Listens on a push channel; each message is parsed first. Returns the function that stops listening. */
+function subscribe<T>(channel: string, schema: Parser<T>, listener: (value: T) => void): () => void {
+  if (typeof listener !== "function") throw new TypeError("listener must be a function");
+  const handler = (_event: IpcRendererEvent, raw: unknown) => {
+    const out = schema.safeParse(raw);
+    if (!out.success) {
+      reject("main→preload", issueSummary(out.error));
+      return;
+    }
+    listener(out.data);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
 }
 
 const bridge: CairnBridge = {
@@ -137,6 +170,26 @@ const bridge: CairnBridge = {
     test: (accountId) => call(Channel.providersTest, ProvidersAccountRequest, { v: PROTOCOL_VERSION, accountId }, ProvidersTestReply),
     setModels: (accountId, modelKeys) => call(Channel.providersSetModels, ProvidersSetModelsRequest, { v: PROTOCOL_VERSION, accountId, modelKeys }, DoneReply),
     remove: (accountId) => call(Channel.providersRemove, ProvidersAccountRequest, { v: PROTOCOL_VERSION, accountId }, DoneReply),
+    // P14b: a key entered again leaves the page here, once, like `add`.
+    setKey: (accountId, apiKey) => call(Channel.providersSetKey, ProvidersSetKeyRequest, { v: PROTOCOL_VERSION, accountId, apiKey }, ProvidersTestReply),
+  }),
+  // P14b: the connection indicator and keep-awake. Replies and pushes are parsed here before the page sees them.
+  connection: Object.freeze({
+    get: () => invokeParsed(Channel.getConnectionStatus, undefined, ConnectionReply),
+    check: () => invokeParsed(Channel.connectionCheck, undefined, ConnectionReply),
+    onStatus: (listener: (status: ConnectionStatus) => void) => subscribe(Channel.connectionStatus, ConnectionStatus, listener),
+  }),
+  power: Object.freeze({
+    get: () => invokeParsed(Channel.powerGet, undefined, PowerState),
+    set: async (keepAwake: boolean) => {
+      const parsed = PowerSetRequest.safeParse({ v: PROTOCOL_VERSION, keepAwake });
+      if (!parsed.success) {
+        reject("renderer→preload", issueSummary(parsed.error));
+        throw new Error("Request rejected: it does not match the protocol.");
+      }
+      return invokeParsed(Channel.powerSet, parsed.data, PowerState);
+    },
+    onState: (listener: (state: PowerState) => void) => subscribe(Channel.powerState, PowerState, listener),
   }),
   network: Object.freeze({
     get: () => call(Channel.networkGet, EmptyRequest, { v: PROTOCOL_VERSION }, NetworkReply),

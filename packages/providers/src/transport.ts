@@ -37,7 +37,15 @@ export interface SendOptions {
   onPhase?: ((phase: Phase, ms: number) => void) | undefined;
   /** Extra certificate authority to trust (PEM), e.g. a corporate TLS proxy's or a test certificate. Verification stays on. */
   ca?: string | undefined;
+  /**
+   * P14b: aborts when the network changes (a VPN switched, the machine woke). The connection is dropped at once and the
+   * call fails as a `network` failure with code `network_changed`, which the runner retries straight away.
+   */
+  interrupt?: AbortSignal | undefined;
 }
+
+/** The code of a call dropped because the network changed under it (P14b). */
+export const NETWORK_CHANGED = "network_changed";
 
 export interface HttpResponse {
   status: number;
@@ -80,12 +88,18 @@ class Lifeline {
   private readonly onAbort = (): void => this.fail(new ProviderError("cancelled", "Stopped.", { code: "cancelled" }));
   failure: ProviderError | undefined;
 
+  private readonly onInterrupt = (): void =>
+    this.fail(new ProviderError("network", "The network changed (a VPN, a new Wi-Fi or the computer waking up), so Cairn dropped the old connection.", { code: NETWORK_CHANGED }));
+
   constructor(
     private readonly signal: AbortSignal | undefined,
     totalMs: number,
+    private readonly interrupt?: AbortSignal,
   ) {
     if (signal?.aborted) this.failure = new ProviderError("cancelled", "Stopped.", { code: "cancelled" });
     signal?.addEventListener("abort", this.onAbort, { once: true });
+    if (interrupt?.aborted && !this.failure) this.failure = new ProviderError("network", "The network changed, so Cairn dropped the old connection.", { code: NETWORK_CHANGED });
+    interrupt?.addEventListener("abort", this.onInterrupt, { once: true });
     this.totalTimer = setTimeout(
       () => this.fail(new ProviderError("timeout", `The provider did not finish within ${Math.round(totalMs / 1000)} s.`, { code: "total" })),
       totalMs,
@@ -143,6 +157,7 @@ class Lifeline {
     if (this.totalTimer) clearTimeout(this.totalTimer);
     this.totalTimer = undefined;
     this.signal?.removeEventListener("abort", this.onAbort);
+    this.interrupt?.removeEventListener("abort", this.onInterrupt);
   }
 
   destroyAll(): void {
@@ -267,7 +282,7 @@ export async function send(req: HttpRequest, opts: SendOptions): Promise<HttpRes
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const port = url.port ? Number(url.port) : secure ? 443 : 80;
   const t = opts.timeouts;
-  const life = new Lifeline(opts.signal, t.totalMs);
+  const life = new Lifeline(opts.signal, t.totalMs, opts.interrupt);
   const where = { host, port, phase: "connect" as Phase };
   const mark = (phase: Phase, since: number): void => opts.onPhase?.(phase, performance.now() - since);
   const timeoutError = (what: string, code: string, ms: number) => () =>

@@ -27,6 +27,8 @@ import {
   type SessionOpResult,
   type BrowserReply,
   type BrowserRequest,
+  type ConnectionStatus,
+  type NetSignalKind,
 } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 
@@ -69,6 +71,8 @@ export interface SessionSink {
 interface Stream {
   dir: string;
   sessionId?: string;
+  /** P14b: the run is waiting for the connection, a provider or a sign-in (its last such event was `connection.waiting`). */
+  waiting?: boolean;
   accept: { resolve: (sessionId: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | undefined;
 }
 
@@ -77,6 +81,9 @@ interface Pending {
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
+
+/** A reply of another kind than the request expects: a fault in Cairn (P14b: said in four parts, not "something else"). */
+export const WRONG_REPLY = "The core answered with a reply of another kind than expected (a fault in Cairn). Cairn did not use it and changed nothing. Try again; if it happens again, restart Cairn.";
 
 export class CoreSupervisor {
   private child: CoreChild | undefined;
@@ -93,6 +100,16 @@ export class CoreSupervisor {
   /** Session runs in flight, by request id (P7): their events and outcome go to the sink, not to a waiting promise. */
   private readonly streams = new Map<string, Stream>();
   private sink: SessionSink | undefined;
+  /** P14b: the core's last connection status, and who is told when it changes. */
+  private connection: ConnectionStatus | undefined;
+  private readonly connectionListeners = new Set<(s: ConnectionStatus) => void>();
+  /**
+   * P14b: sessions that were waiting for the connection when the core stopped. After the restart they are resumed by
+   * main itself (the session waits again and goes on when the path opens), so a crash during a cut loses nothing.
+   */
+  private readonly resumeAfterRestart = new Map<string, string>();
+  /** Runs in flight (P14b: keep-awake holds while one runs), and who is told when the count changes. */
+  private readonly runListeners = new Set<(running: number) => void>();
 
   constructor(options: SupervisorOptions) {
     this.opts = {
@@ -153,7 +170,7 @@ export class CoreSupervisor {
     const started = performance.now();
     try {
       const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "ping", id, sentAt: Date.now() }));
-      if (reply.kind !== "pong") return { v: PROTOCOL_VERSION, ok: false, error: "The core answered with something else." };
+      if (reply.kind !== "pong") return { v: PROTOCOL_VERSION, ok: false, error: WRONG_REPLY };
       return { v: PROTOCOL_VERSION, ok: true, coreRoundTripMs: performance.now() - started, core: reply.core };
     } catch (error) {
       return { v: PROTOCOL_VERSION, ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -162,7 +179,7 @@ export class CoreSupervisor {
 
   async probeSqlite(dir: string): Promise<SqliteProbeResult> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "diag.sqlite", id, dir }));
-    if (reply.kind !== "diag.sqlite.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "diag.sqlite.result") throw new Error(WRONG_REPLY);
     return reply.result;
   }
 
@@ -184,56 +201,56 @@ export class CoreSupervisor {
 
   async listProviders(dir: string): Promise<AccountView[]> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.list", id, dir }));
-    if (reply.kind !== "providers.list.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "providers.list.result") throw new Error(WRONG_REPLY);
     return reply.accounts;
   }
 
   /** Adds a key (brief §4.3). `input.apiKey` goes to the core in this one message and is never logged here. */
   async addProvider(dir: string, input: AddAccountInput): Promise<AddAccountOutcome> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.add", id, dir, input }), this.opts.providerTimeoutMs);
-    if (reply.kind !== "providers.add.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "providers.add.result") throw new Error(WRONG_REPLY);
     return reply.outcome;
   }
 
   async testProvider(dir: string, accountId: string): Promise<ConnectionReport> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.test", id, dir, accountId }), this.opts.providerTimeoutMs);
-    if (reply.kind !== "providers.test.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "providers.test.result") throw new Error(WRONG_REPLY);
     return reply.report;
   }
 
   async setProviderModels(dir: string, accountId: string, modelKeys: string[]): Promise<void> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.models.set", id, dir, accountId, modelKeys }));
-    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+    if (reply.kind !== "ok") throw new Error(WRONG_REPLY);
   }
 
   async removeProvider(dir: string, accountId: string): Promise<void> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.remove", id, dir, accountId }));
-    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+    if (reply.kind !== "ok") throw new Error(WRONG_REPLY);
   }
 
   async getNetwork(dir: string): Promise<NetworkSettings> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.network.get", id, dir }));
-    if (reply.kind !== "settings.network.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "settings.network.result") throw new Error(WRONG_REPLY);
     return reply.settings;
   }
 
   async setNetwork(dir: string, settings: NetworkSettings): Promise<NetworkSettings> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.network.set", id, dir, settings }));
-    if (reply.kind !== "settings.network.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "settings.network.result") throw new Error(WRONG_REPLY);
     return reply.settings;
   }
 
   /** The theme choice stored in the data directory's settings (P2b). */
   async getTheme(dir: string): Promise<ThemeChoice> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.theme.get", id, dir }));
-    if (reply.kind !== "settings.theme.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "settings.theme.result") throw new Error(WRONG_REPLY);
     return reply.theme;
   }
 
   /** Stores a theme choice; resolves with the choice the core now holds. */
   async setTheme(dir: string, theme: ThemeChoice): Promise<ThemeChoice> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "settings.theme.set", id, dir, theme }));
-    if (reply.kind !== "settings.theme.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "settings.theme.result") throw new Error(WRONG_REPLY);
     return reply.theme;
   }
 
@@ -259,19 +276,20 @@ export class CoreSupervisor {
         }
       }, this.opts.requestTimeoutMs);
       this.streams.set(id, { dir, accept: { resolve, reject, timer } });
+      this.runsChanged();
       child.postMessage({ v: PROTOCOL_VERSION, kind: "session.run", id, dir, run, onQuestion: "wait" });
     });
   }
 
   async cancelSession(sessionId: string): Promise<void> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.cancel", id, sessionId }));
-    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+    if (reply.kind !== "ok") throw new Error(WRONG_REPLY);
   }
 
   /** A session operation (P7); the core's plain words come back as the error's message when it cannot be done. */
   async sessionOp(dir: string, op: SessionOp): Promise<SessionOpResult> {
     const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.op", id, dir, op }), op.op === "rewind" || op.op === "diff" || op.op.startsWith("environment") || op.op === "worktree.remove" || op.op === "architecture.propose" || op.op === "architecture.challenge" ? this.opts.providerTimeoutMs : this.opts.requestTimeoutMs);
-    if (reply.kind !== "session.op.result") throw new Error("The core answered with something else.");
+    if (reply.kind !== "session.op.result") throw new Error(WRONG_REPLY);
     return reply.result;
   }
 
@@ -290,15 +308,19 @@ export class CoreSupervisor {
         settle(undefined, msg.sessionId);
         return;
       case "session.event":
+        if (msg.event.type === "connection.waiting") stream.waiting = true;
+        else if (msg.event.type === "connection.resumed") stream.waiting = false;
         this.sink?.event(msg.event);
         return;
       case "session.outcome":
         this.streams.delete(replyTo);
+        this.runsChanged();
         settle(undefined, msg.sessionId);
         this.sink?.outcome(msg.sessionId, msg.outcome);
         return;
       case "error":
         this.streams.delete(replyTo);
+        this.runsChanged();
         settle(new Error(msg.message));
         return;
       default:
@@ -313,9 +335,62 @@ export class CoreSupervisor {
       if (stream.accept) {
         clearTimeout(stream.accept.timer);
         stream.accept.reject(new Error(reason));
+      } else if (stream.sessionId && stream.waiting) {
+        // P14b: it was waiting for the connection: resumed by main after the restart, not failed.
+        this.resumeAfterRestart.set(stream.sessionId, stream.dir);
+        this.opts.log.info("a waiting session will be resumed after the core restarts", { sessionId: stream.sessionId });
       } else if (stream.sessionId) {
         this.sink?.outcome(stream.sessionId, { status: "failed", reason: "core_stopped", detail: `${reason} The session is kept up to its last step; continue it to resume.`, steps: 0 });
       }
+    }
+  }
+
+  // ─── P14b: the network ─────────────────────────────────────────────────────────────────────────────────────────
+
+  getConnection(): ConnectionStatus | undefined {
+    return this.connection;
+  }
+
+  onConnection(listener: (s: ConnectionStatus) => void): () => void {
+    this.connectionListeners.add(listener);
+    return () => this.connectionListeners.delete(listener);
+  }
+
+  /** Passes an operating-system signal to the core (or asks it to check `dir`'s providers now). */
+  async netSignal(signal: NetSignalKind, dir?: string): Promise<void> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "net.signal", id, signal, ...(dir ? { dir } : {}) }), signal === "check" ? 30_000 : this.opts.requestTimeoutMs);
+    if (reply.kind !== "ok") throw new Error(WRONG_REPLY);
+  }
+
+  /** An account's key entered again (a sign-in that ended): tested by the core and stored only when it works. */
+  async setProviderKey(dir: string, accountId: string, apiKey: string): Promise<ConnectionReport> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "providers.key.set", id, dir, accountId, apiKey }), this.opts.providerTimeoutMs);
+    if (reply.kind !== "providers.test.result") throw new Error(WRONG_REPLY);
+    return reply.report;
+  }
+
+  /** How many runs are in flight now. */
+  get running(): number {
+    return [...this.streams.values()].filter((s) => s.sessionId !== undefined || s.accept !== undefined).length;
+  }
+
+  onRuns(listener: (running: number) => void): () => void {
+    this.runListeners.add(listener);
+    return () => this.runListeners.delete(listener);
+  }
+
+  private runsChanged(): void {
+    const n = this.running;
+    for (const l of this.runListeners) l(n);
+  }
+
+  /** After a restart: the sessions that were waiting for the connection are resumed (they wait again if it is still cut). */
+  private resumeWaiting(): void {
+    const list = [...this.resumeAfterRestart];
+    this.resumeAfterRestart.clear();
+    for (const [sessionId, dir] of list) {
+      this.opts.log.info("resuming a session that was waiting when the core stopped", { sessionId });
+      this.runSession(dir, { action: "resume", sessionId }).catch((error: unknown) => this.opts.log.warn("could not resume a waiting session", { sessionId, error }));
     }
   }
 
@@ -350,6 +425,12 @@ export class CoreSupervisor {
       if (this.child) this.sendUnlock(this.child);
       this.opts.log.info("core ready", { ...msg.core });
       this.setStatus({ v: PROTOCOL_VERSION, state: "ready", restarts: this.status.restarts, core: msg.core });
+      this.resumeWaiting();
+      return;
+    }
+    if (msg.kind === "connectivity.status") {
+      this.connection = msg.status;
+      for (const l of this.connectionListeners) l(msg.status);
       return;
     }
     if (msg.kind === "net.proxy.resolve") {

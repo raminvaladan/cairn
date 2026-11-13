@@ -10,7 +10,7 @@
 import type { ChatMessage, ChatRequest, ContentPart, ModelPassport, ProviderFailure, StopReason, ToolCallPart, Usage } from "@cairn/protocol";
 import type { Adapter, AdapterEvent, Endpoint } from "./adapter.js";
 import { ProviderError } from "./errors.js";
-import { send, type Route, type SendOptions } from "./transport.js";
+import { NETWORK_CHANGED, send, type Route, type SendOptions } from "./transport.js";
 import type { NetworkTimeouts } from "@cairn/protocol";
 
 export type StreamEvent =
@@ -71,6 +71,11 @@ export interface CallOptions {
   lookup?: SendOptions["lookup"];
   /** Extra certificate authority to trust (see {@link SendOptions.ca}). */
   ca?: string;
+  /**
+   * P14b: the signal of the network's current state, asked for at each attempt; it aborts when the network changes.
+   * An attempt dropped so is sent again at once and does not count against `maxAttempts`.
+   */
+  interrupt?: () => AbortSignal | undefined;
 }
 
 /** Exponential backoff with "equal jitter": half fixed, half random, so a retry never fires at once and storms spread. */
@@ -272,6 +277,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
         signal: opts.signal,
         lookup: opts.lookup,
         ca: opts.ca,
+        interrupt: opts.interrupt?.(),
       });
       asm.requestId = res.headers["request-id"] ?? res.headers["x-request-id"];
       if (res.status < 200 || res.status >= 300) {
@@ -322,6 +328,15 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
       const tooLong = retryAfter !== undefined && retryAfter > policy.maxRetryAfterMs;
       // A provider that refuses the continuation itself (a model that takes no prefill) gets one plain restart.
       const prefillRefused = prefill !== undefined && error.kind === "bad_request";
+      // P14b: the network changed under the call: the old connection is gone; ask again at once, from the start.
+      if (error.extra.code === NETWORK_CHANGED && !opts.signal?.aborted) {
+        yield { type: "retry", attempt, failure, waitMs: 0, kept };
+        request = opts.request;
+        prefill = undefined;
+        if (kept.content.length > 0) yield { type: "resumed", attempt: attempt + 1, mode: "restart" };
+        attempt--;
+        continue;
+      }
       if ((!error.retryable && !prefillRefused) || attempt >= policy.maxAttempts || tooLong || opts.signal?.aborted) {
         yield { type: "failed", failure, partial: kept, attempts };
         return;

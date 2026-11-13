@@ -3060,3 +3060,202 @@ P14.3 (`\\` collapsed before Python saw it), P14.4 (a covered window's capture m
 | Unit suite (646); D reproduced on the P13 build; package; the P14 e2e and its shots, five rounds of fixes (P14.4 among them) | 20:36 | 21:16 |
 | Final: typecheck, lint, unit suite, `test:resume` | 21:17 | 21:25 |
 | Whole e2e twice on the final package; the final shots looked at; PROGRESS, LESSONS; commit and push | 21:25 | ~22:25 |
+
+## P14b — Staying alive: network, sign-in, and the warning rule (2026-11-13 → 2026-11-14)
+
+Started from `55c6f30` (P14, verified by the supervisor: 646 unit, e2e 51/51), tree clean. One session, straight on
+`main`. A new phase from Ramin's decision of 2026-11-13 (item 12 of his policy list), added to PLAN.md as P14b and
+written into brief §4.5 ("Staying alive") and §7.9 and DECISIONS (D-P14b-01 in his terms, -02 to -08). No real
+provider, key, account or address: every model reply came from the scripted fake (7313); "the internet" in the e2e is a
+local server on 7312 that the core's internet check is pointed at (`CAIRN_INTERNET_PROBE`); in the unit proofs it is an
+injected function. Ports 7310–7313 only.
+
+### What was built
+
+- **Two kinds of failure, decided by code** (`classifyFailure`, D-P14b-02). The path is closed (network, timeout): after
+  P4's quick bounded retries the session **waits** (`connection.waiting`) with no time limit, the half reply discarded
+  (`message.model.abandoned`, reason `connection`, never a message, not a step), and resumes the same request by itself
+  (`connection.resumed`). A negative answer (quota, malformed, unknown model, too long, content refusal) stops at once
+  with its four parts. A 401 waits for the person to sign in again; a 403/451 waits for a different network.
+- **`Connectivity`** (`packages/core/src/connectivity.ts`): two measurements (internet; each provider from here), keyless
+  checks every 2 s backing off to 30 s (5 min when refused), an injectable clock, the network-generation signal that
+  every call carries, the waits, and the status pushed to main (D-P14b-03).
+- **A network change** drops the calls in flight at once (`network_changed`, the transport's `interrupt`) and sends them
+  again outside the retry budget; main raises it from `net.isOnline()` and the interface addresses every 3 s and from
+  powerMonitor's suspend/resume (Electron has no network-change event: LESSONS P14b.1) (D-P14b-04).
+- **Sign-in**: "Waiting for you to sign in again", the key entered in the banner (`providers.key.set`, tested first,
+  stored under the same account), resumed by itself; the hook for UpFork's sign-in (P9): `credentialsChanged`,
+  `signInEndsAt`, and the warning before a long task when a sign-in ends within two hours (D-P14b-05).
+- **The warning rule** for the whole app (D-P14b-06): `Notice` (what, why, a guess, doing, can) on `error` and
+  `connection.waiting`, drawn by `NoticeParts`; every bare message found rewritten (inventory below).
+- **The same words to the model** (D-P14b-07): a command that failed on a network error gets Cairn's measured cause and
+  "This is not about the code: do not change code to fix it".
+- **Window**: the connection indicator beside "Core running" (Connected · No internet · "<provider> not answering" /
+  "refuses this network", a click checks now); the waiting banner above the composer with its elapsed time and the key
+  field; the header ("Waiting for the connection" / "for a different network" / "for you to sign in again") and the
+  composer's line ("Paused until the connection is back; nothing is lost."); retry and wait rows with their four parts
+  behind "Why, and what to do"; the pauses on the proof card and on an orchestrated result; "Keep this computer awake
+  until the task ends" in the composer (off by default; main holds powerSaveBlocker only while a task runs on mains).
+- **A crash while waiting**: main resumes, after the core restarts, a session that was waiting for the connection; the
+  cut wait is closed with its time (`how: restart`) and the session waits again if the path is still closed.
+- **Tests**: `session/p14b-alive.net.test.ts` (13), `main/network-watch.test.ts` (3), `tests/e2e/p14b.spec.ts` (3), a
+  seventh point in `test:resume`, `key-leak.net.test.ts` extended to the key entered again; three older tests updated
+  for the rewritten words (`agent.net.test.ts`, `cli-run.spec.ts`, `ops.net.test.ts`'s prefs).
+
+### Checks (final code; laptop on mains)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (2026-11-14 00:01, final code) |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **662 passed**, 56 files, 5 min 2 s (646 at P14; new: `p14b-alive.net.test.ts` 13, `network-watch.test.ts` 3) |
+| `pnpm build` + `pnpm package` | built (inside `pnpm package`, 00:07–00:11) |
+| `pnpm test:resume` | 7 kill points × 5 = **35 / 35** resumed (the seventh: the core killed while waiting for the connection) |
+| `pnpm test:e2e`, whole suite, run 1 (final package, installed) | 52 / 54, 25.0 min: the two failures were the bridge's surface lists in `secure-storage.spec.ts` and `shell.spec.ts`, which this phase widens on purpose (`connection`, `power`, `providers.setKey`); the lists were updated (12 / 12 on the same package) |
+| run 2 (same package) | 53 / 54, 24.8 min: `brand.spec.ts:540` (P2b's hidden window, the page's visibility did not read "hidden" within 15 s); alone **5 / 5 passed**; this diff does not touch it (Known gaps) |
+| run 3 (same package) | **54 / 54 passed**, 24.5 min (01:09–01:34) |
+| run 4 (same package) | **54 / 54 passed**, 24.5 min (01:34–01:59) |
+| P14b core proofs | 13 / 13 |
+| P14b e2e | 3 / 3 in every whole run |
+| Idle memory (`budgets.spec`, runs 1 and 2; MiB total / without GPU / GPU; idle CPU) | no session 229.4 / 165.7 / 63.7, 0.1 % and 230.3 / 166.4 / 63.9, 0.8 %; 120 events 294.1 / 176.4 / 117.7 and 294.7 / 176.0 / 118.7; 5,000 events 287.0 / 182.3 / 104.7 and 284.1 / 183.3 / 100.8; all under 300 and under 190 without the GPU process (P14: no session 228.0–228.2). The network watch (a local read every 3 s) left idle CPU at 0.1–0.8 % of one core |
+| A network change → the request sent again | 44, 22, 29 ms (three runs of `p14b-alive` 8) |
+| Laptop | on mains (battery status 2), CPU 18–23 % before the readings |
+| New dependencies | none (`docs/STACK.md` unchanged) |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| A stream dropped mid-reply, then the path closed for N s | `p14b-alive` 1; e2e 1 | "Waiting for the connection" (the notice's what/why/doing/can), no chat request while cut (the fake's count did not move over 1.5 s; in the app over 4 s), resumed by itself (`how: path_open`, 5–8 keyless checks), the half reply absent from every completed message and from the next request, the card "Waited once for the connection, 12 s in all; the work went on by itself each time." (`pauses.count` 1, `totalMs` equal to the resume's `waitedMs`) |
+| A wait far longer than the old retry budget | `p14b-alive` 2 | Three hours on the injected clock (`waitedMs` ≥ 10,800,000), checks backing off to 30 s (300–400 checks), resumed, done |
+| 401, quota, 403 here: each different, none retried forever | `p14b-alive` 4–7; e2e 2, 3 | 401: one refused request, none while waiting, "Waiting for you to sign in again"; the key entered again → `signed_in`, done. Quota: stops at once, one request, no wait, "…credit or quota is used up" / "does not retry, because waiting does not bring credit back" / "Add credit…". 403: "Fake refused the request from this network (403).", why from the provider's words (not a guess), no request while refused, resumed on a network change. The three notices' what and can all differ |
+| A network change during a request | `p14b-alive` 8 | The hung request (25 s headers) dropped (`clientAborted`) and sent again **22–44 ms** after the signal; `error.code: network_changed`; no wait |
+| A local command running during the cut | `p14b-alive` 3 | `node -e` printing after 1.5 s, the fake cut while it ran: its result ok with its output, and that output in the next request after the resume |
+| The core killed while waiting | `test:resume` point 7 | 5/5: killed at `connection.waiting`, restarted, `session.resumed`, the cut wait closed (`how: restart`), waiting again (still cut), resumed when the path opened, done; two waits in the log |
+| Sleep and wake | `p14b-alive` 9 | `suspend` then the path cut: waiting; no check at all while asleep; `resume`: resumed (`woke`/`path_open`), done |
+| The model's tool result for a network-failed command | `p14b-alive` 4 | An npm-like command (`getaddrinfo ENOTFOUND registry.npmjs.org`) on a closed path with no internet: "[Cairn: the network was down when this command ran. The error above (…) is about the network: … This is not about the code: do not change code to fix it. …]" in the result and in the model's next request |
+| Orchestrated: a cut while a worker runs | `p14b-alive` 12 | The worker's request cut in flight: the worker waited once and resumed (`path_open`); the leader judged it by its checks, not failed for the cut; `orchestra.result.pauses` count 1, > 0.5 s |
+| Stop during a wait | `p14b-alive` 10 | cancelled in < 1 s, `connection.resumed.how: stopped` |
+
+### The warning rule: every bare message found, and what it says now
+
+Found by searching the window, main, the preload, the core and the providers for "Something went wrong", "could not",
+"failed", "answered with something", "No such …" and the provider failure paths (2026-11-13). Each now says what
+happened, why (a guess marked "a guess"), what Cairn is doing, and what the person can do.
+
+| Where | Before | Now |
+|---|---|---|
+| Model call stopped (core `agent.ts`, every negative answer) | "The model call failed: <provider text> Nothing is lost: you can retry, switch to another model and continue, or continue later." / row "The turn stopped on an error." | Four parts per kind (`notices.ts` `stopNotice`): quota, too long, unknown model, malformed request (named a fault in Cairn), content refusal, busy provider; the row shows them under "Why / Cairn / You" |
+| A retry (timeline) | "The model call failed; trying again." + raw text | "A call to <provider> failed: …", "Cairn is trying again in N s; nothing is lost.", "Nothing, if you can wait. Or press Stop." |
+| A closed path (after the retries) | "The turn stopped on an error." (the task ended) | "Waiting for the connection": what was cut and its code, why (measured; a guess when it is one), what Cairn does, what you can do |
+| A 403 from this network | "The provider refused this request. Some providers do not serve every country or region…" (and the task ended) | "<provider> refused the request from this network (403)."; why (the provider's words, or a guess); waits for a different network |
+| A 401 mid-task | "The provider did not accept this API key…" (the task ended) | "Waiting for you to sign in again", with the key field in the banner |
+| A network change mid-call | (no message; the call hung until its timeout) | "The network changed while the model was answering…", "Cairn dropped the old connection at once and sent the same request again…" |
+| Header and sidebar state | "Something went wrong" | "Stopped on an error" (the row says what, why and what to do) |
+| Core fallback (`server.ts`) | "The core could not handle the request." | "The core could not do this (<kind>): an unexpected fault in Cairn, written to its log. Cairn did not change anything for it. Try again; if it happens again, restart Cairn and send the log to UpFork." |
+| Supervisor, 15 places | "The core answered with something else." | One constant: "…a reply of another kind than expected (a fault in Cairn). Cairn did not use it and changed nothing. Try again; if it happens again, restart Cairn." |
+| IPC (`ipc.ts`) | "The core answered with something unexpected." / "The request failed." | Four parts each (what, a fault in Cairn written to the log, nothing changed, try again / restart) |
+| Preload | "Main answered with something unexpected." | Four parts |
+| Theme toast | "The theme could not be changed." | "The theme was not changed: <reason>. Cairn keeps the current one. Try again; if it happens again, restart Cairn." |
+| Copy toast | "Could not copy: the clipboard is not available." | "Not copied: Windows did not let Cairn use the clipboard just now. Nothing else changed. Select the code and press Ctrl+C." |
+| Session that cannot open | title + the error alone | + "Its log is kept and nothing was changed. Try again, or open another session." |
+| Core refusals "No such session/environment/provider account/model", "Nothing … waiting for an answer", "That (environment) request was not handled" (14 places) | the bare fact | the fact, why (it may have been deleted / removed / a fault in Cairn), "Cairn did nothing", what to do |
+| A failed command on a closed path (to the model) | the command's own output only | + "[Cairn: the network was down when this command ran … This is not about the code: do not change code to fix it …]" |
+
+Left as they are, on purpose: "Not allowed." (main's answer to an untrusted frame: never shown to the person); the
+design gallery's demo strings were updated to follow the rule. The core's other refusals (about 40, e.g. "That hunk is
+no longer in the file. Refresh the Changes tab…") already say what happened and what to do and refuse before acting;
+they were read, not rewritten one by one (Known gaps).
+
+### Screenshots (`artifacts/p14b/`, light and dark of each, each opened and looked at)
+
+| File | What it shows |
+|---|---|
+| `01-indicator-connected-and-keep-awake` | "Connected" beside "Core running"; the keep-awake toggle (cup) in the composer, off |
+| `02-waiting-for-the-connection` | The banner "Waiting for the connection · 0 s": "The connection to Fake provider was lost: the connection was refused (ECONNREFUSED).", Why (a guess) "The internet works, but Fake provider does not answer from here…", Cairn, You; header "Waiting for the connection"; the indicator "Fake provider not answering" |
+| `03-indicator-no-internet` | The indicator "No internet" while the session waits |
+| `04-card-with-its-pause` | "The connection is back after 12 s…", the file written after the cut, the card "Waited once for the connection, 12 s in all…", "Connected" again |
+| `05-provider-refusing-this-network` | "Waiting for a different network": "Fake provider refused the request from this network (403).", why from the provider (not a guess); the indicator "Fake provider refuses this network" |
+| `06-waiting-for-sign-in` | "Waiting for you to sign in again": 401, why (a guess), the key field and "Sign in again" |
+| `07-before-quota` / `07-after-quota` | P14: header "Something went wrong", "The turn stopped on an error." with the provider's text cut. P14b: "Stopped on an error"; "Fake provider says this account's credit or quota is used up." with Cairn / You |
+| `08-before-closed-path` / `08-after-closed-path` | P14: three "The model call failed; trying again." then "The turn stopped on an error." (the task ended). P14b: the waiting banner; the task went on when the path opened |
+
+The shots led to these fixes, and the final shots (from the final package's whole runs) show them: the four parts
+appeared twice while waiting (the row and the banner), so retry and wait rows now show them behind "Why, and what to
+do"; the composer's line still said "Waiting for the model…" during a wait (now "Paused until the connection is back;
+nothing is lost."); the indicator's label was cut by "· 1 session waiting" (moved to its tooltip).
+
+### Departures
+
+- **5xx and rate limits keep P4's bounded retries and then stop** (in four parts), rather than waiting forever: a
+  provider that answers is not a closed path (open question 1).
+- **The indicator sits just above "Core running"** (its own row, same style), not on the same line: the sidebar is too
+  narrow for both without cutting either.
+- **The internet check reaches `upfork.dev`** (first party), and only when a provider does not answer.
+- **The "before" shots** were taken from the P14 build kept aside (`win-unpacked` of 55c6f30) with `P14B_BEFORE=1`.
+
+### Known gaps
+
+- About 40 core refusals (e.g. "That hunk is no longer in the file. Refresh the Changes tab…") already say what and what
+  to do and refuse before acting; they were read but not each rewritten into four parts.
+- No real VPN switch or sleep was made: the OS signals are simulated (`app.emit("cairn-network")`, the Connectivity
+  signals); the interface-address comparison is unit-tested with simulated interfaces.
+- Keep-awake is unit-tested (holds only on, running, mains) and shown; holding the real powerSaveBlocker through a real
+  sleep was not measured.
+- A wait cut by a crash counts its time only up to the restart; the time the app was closed is in it (from the event's
+  timestamp to the resume).
+- `brand.spec.ts:540` (P2b, a hidden window's visibility) failed once in whole run 2 and passed 5 / 5 alone and in runs
+  1, 3 and 4; not touched by this phase.
+
+### Open questions for Ramin
+
+1. A provider that answers 5xx or "slow down" for a long time (an outage at their end, not ours): stop after the bounded
+   retries (built), or wait like a closed path? Recommendation: wait, with checks every few minutes, because the night
+   task is the case you named; but it costs a request per check (a check of a 5xx provider needs a real call).
+2. The internet check goes to upfork.dev when a provider does not answer. Acceptable, or should "no internet" rest only
+   on Windows' own signal? Recommendation: keep it (it is first party and tells "no internet" from "this provider").
+3. Keep-awake holds only on mains power. Should it hold on battery above a level (say 50 %)? Recommendation: no.
+4. "Sign in again" today means entering the provider key again. With UpFork's sign-in (P9), the same banner opens the
+   browser sign-in. Agreed?
+
+### Lessons used (preflight, 2026-11-13)
+
+UpFork's `preflight` answered (10 lessons for React 19.3, Playwright 1.65, Vitest 5, Tailwind 4, pnpm 12);
+`search_lessons` for Electron network change and powerMonitor found none (total 0). Used:
+
+| Lesson | Used | Held |
+|---|---|---|
+| L-TPZF (one `expect` after a loop) | the e2e polls single conditions | yes |
+| L-N221 (state stays with the instance) | the banner and toggles own their state; the key field clears on success | yes |
+| P11.2–3, P14.4 (capture with `capturePage`, transitions off, throttling off) | `shoot()` | yes |
+| P7.4 (an apostrophe in a quoted heredoc) | struck once; edits moved to scripts written with the Write tool | yes |
+| P14.3 (`\\` collapsed before Python saw it) | struck twice (a test file, a spec edit); fixed with the Edit tool | yes |
+| P3.3 (no hand-started Cairn before packaging) | checked before each package | yes |
+
+### Lessons recorded
+
+P14b.1 (Electron 45's main has no network-change event: compare `net.isOnline()` and the interface addresses).
+
+### Handover for P15 (Gateway) and P9 (UpFork inside Cairn)
+
+- The gateway's own failures reach Cairn as provider failures: a refused or reset connection is a closed path (waits),
+  401 a sign-in (waits), 403 a refusal from here (waits for a network change), 402/429-quota a negative answer (stops).
+  A gateway that falls back to another key or tier should answer 200, never 5xx, so nothing stops.
+- P9: call `Connectivity.credentialsChanged(accountId)` when UpFork's sign-in is renewed, and pass `signInEndsAt` from
+  its token's expiry; the banner's "Sign in again" should start the browser sign-in for an UpFork account.
+- `connection.waiting/resumed` and `pauses` are in the log: the gateway's metering can tell a paused session from an
+  idle one.
+
+### Stage times (2026-11-13/14, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, brief §4.5 §5.1 §7 §11, P14 in PROGRESS, DECISIONS, LESSONS headings, `providers.ts` and the runner; preflight (answered), `search_lessons` (none) | ~22:15 | ~22:35 |
+| PLAN, BRIEF §4.5 and §7.9 | ~22:35 | ~22:40 |
+| Core: transport interrupt, runner, `classifyFailure`, `Connectivity`, notices, the loop's waits, the tool-result note, pauses, server | ~22:40 | 23:08 |
+| Core proofs (13): four rounds (the fake's turn used by a cut request; a 401 uses none; Bypass for commands; a project with checks for the worker) | 23:08 | 23:30 |
+| Main: network watch, keep-awake, supervisor relay and resume after restart, IPC, preload; window: indicator, banner, notices, pauses, keep-awake, header | 23:28 | 23:45 |
+| Warning audit and rewrites; unit suite (660/662, two expected lists updated) | 23:35 | 23:48 |
+| Package; P14b e2e and shots (the architecture gate in an empty project); "before" shots on the P14 build; shots looked at, three fixes | 23:48 | ~00:00 |
+| Final: typecheck, lint, unit suite, package, resume proof | 00:01 | 00:13 |
+| Whole e2e runs 1–4 on the final package; PROGRESS, LESSONS, DECISIONS, ARCHITECTURE, THREAT-MODEL; commit and push | 00:13 | ~02:05 |

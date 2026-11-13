@@ -115,6 +115,7 @@ describe("P4 proof: a planted key appears only where it is needed", () => {
         test: (id) => supervisor.testProvider(dataDir, id),
         setModels: (id, keys) => supervisor.setProviderModels(dataDir, id, keys),
         remove: (id) => supervisor.removeProvider(dataDir, id),
+        setKey: (id, k) => supervisor.setProviderKey(dataDir, id, k),
         getNetwork: () => supervisor.getNetwork(dataDir),
         setNetwork: (s) => supervisor.setNetwork(dataDir, s),
       },
@@ -168,6 +169,9 @@ describe("P4 proof: a planted key appears only where it is needed", () => {
     let failed = "";
     for await (const e of service.chat({ accountId, modelKey: "claude-haiku-5-5", request, sessionId: session.id })) if (e.type === "failed") failed = e.failure.kind;
     expect(failed).toBe("auth");
+    // P14b: the key entered again (a sign-in that ended) travels the same way, once, and never comes back.
+    fake.load({ acceptKeys: [MARKER], models: [{ id: "claude-haiku-5-5" }] });
+    expect(await call(Channel.providersSetKey, { v, accountId, apiKey: MARKER })).toMatchObject({ ok: true, report: { ok: true } });
 
     // A second account, removed again: its stored key goes with it.
     fake.load({ acceptKeys: [MARKER], models: [{ id: "x" }] });
@@ -190,10 +194,13 @@ describe("P4 proof: a planted key appears only where it is needed", () => {
 
     // ── The search ──────────────────────────────────────────────────────────────────────────────────────────────
     const keyAt = (key: string, hops: Hop[]): string[] => hops.filter((t) => t.text.includes(key)).map((t) => `${t.hop} ${t.kind}${t.kind === "(bridge)" ? ` ${JSON.parse(t.text).channel as string}` : ""}`);
-    // 1. Messages between processes: only the add request (renderer → main) and its one message to the core.
+    // 1. Messages between processes: only the add request (renderer → main) and its one message to the core, and (P14b)
+    // the key entered again, the same way.
     expect(keyAt(MARKER, traffic)).toEqual([
       `renderer→main (bridge) ${Channel.providersAdd}`,
       "main→core providers.add",
+      `renderer→main (bridge) ${Channel.providersSetKey}`,
+      "main→core providers.key.set",
       `renderer→main (bridge) ${Channel.providersAdd}`,
       "main→core providers.add",
     ]);

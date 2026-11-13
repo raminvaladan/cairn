@@ -292,6 +292,28 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Proof: three workers in a row under one "continue"; after revoking, the next start asks
 - [x] P13's flaky send found and fixed (D-P14-06); idle memory P12 against P13 measured side by side
 
+## P14b — Staying alive: network, sign-in, and the warning rule (Ramin's decision of 2026-11-13, item 12)
+
+- [x] Two kinds of failure decided by code: "the path is closed" waits with no time limit and resumes the same request by itself; "a negative answer came" stops at once and says what is needed
+- [x] A half-received reply is discarded; a local command already running is not stopped by a cut
+- [x] A network change (the OS's signal through Electron) drops the old connections at once and retries the request in flight
+- [x] Two measurements: internet at all, and does this provider answer from here; a provider refusing this network said by name and status, a guess called a guess, resumed on a network change, switching model offered
+- [x] Sign-in ending mid-task: "Waiting for you to sign in again", resumed from the same point; a warning before a long task when a sign-in ends soon; UpFork's sign-in a clean hook for P9
+- [x] The warning rule for the whole app (what happened, why, what Cairn is doing, what you can do); every bare message found, listed and rewritten
+- [x] The same exact warning to the model: a tool result that failed on a closed path says so
+- [x] A standing connection indicator beside "Core running": connected, no internet, this provider not answering
+- [x] The pauses in the result: the proof card and an orchestrated result say how many waits and how long
+- [x] Sleep is a closed path, resumed on wake; "Keep this computer awake until the task ends" (off by default, mains power only)
+- [x] Proof: a cut and a dropped stream for N s: waiting, no costly request, resumed, no half reply in the log, the card's pause
+- [x] Proof: a wait far longer than the retry budget (injected clock) still resumes
+- [x] Proof: 401, quota and 403-here stop at once with four-part messages, each different; 403 resumes on a network change
+- [x] Proof: a network change mid-request: dropped and retried within a second or two
+- [x] Proof: a local command running during the cut finishes and its result is used
+- [x] Proof: the core killed while waiting: waiting again after restart, then resumed
+- [x] Proof: sleep and wake simulated: resumed
+- [x] Proof: the model's tool result for a network-failed command carries the exact cause
+- [x] Proof: orchestrated: a cut while a worker runs pauses and resumes it; the leader does not judge it failed
+
 ## P15 — Gateway (in UpFork's private repository, not here)
 
 - [ ] Authentication against UpFork

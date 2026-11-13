@@ -1,6 +1,6 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import type { CoreStatus, PingResult } from "@cairn/protocol";
+import type { ConnectionStatus, CoreStatus, PingResult } from "@cairn/protocol";
 import { IconButton } from "../ui/controls";
 import { cx } from "../ui/presence";
 
@@ -90,4 +90,60 @@ function describe(status: CoreStatus | undefined, bridged = true): string {
     case "stopped":
       return "Core stopped";
   }
+}
+
+/** P14b: the indicator's three states (and "checking" before the first measurement). */
+export type ConnectionState = "connected" | "no_internet" | "provider" | "unknown";
+
+export function connectionState(s: ConnectionStatus | null | undefined): { state: ConnectionState; label: string; title: string } {
+  if (!s) return { state: "unknown", label: "Checking the connection", title: "Cairn has not checked the connection yet." };
+  if (s.asleep) return { state: "no_internet", label: "Asleep", title: "The computer is going to sleep; the work goes on when it wakes." };
+  if (s.internet === "down") return { state: "no_internet", label: "No internet", title: s.internetWhy ?? "No address Cairn checked answered." };
+  const refusing = s.providers.find((p) => p.state === "refuses");
+  if (refusing) return { state: "provider", label: `${refusing.label} refuses this network`, title: `The internet works, but ${refusing.label} answered ${refusing.status ?? 403}: it refuses requests from this network. Cairn tries again when the network changes.` };
+  const down = s.providers.find((p) => p.state === "unreachable");
+  if (down) return { state: "provider", label: `${down.label} not answering`, title: `The internet works, but ${down.label} does not answer from here${down.code ? ` (${down.code})` : ""}. A guess: it is down, or this network blocks it.` };
+  if (s.internet === "up" || s.providers.some((p) => p.state === "answers")) return { state: "connected", label: "Connected", title: s.providers.length > 0 ? `Answering from here: ${s.providers.filter((p) => p.state === "answers").map((p) => p.label).join(", ") || "the internet"}.` : "The internet answers." };
+  return { state: "unknown", label: "Checking the connection", title: "Cairn has not measured the connection yet." };
+}
+
+const CONNECTION_TONE: Record<ConnectionState, string> = { connected: "bg-success", no_internet: "bg-danger", provider: "bg-warning", unknown: "bg-subtle-foreground" };
+
+/**
+ * P14b: a standing connection indicator beside "Core running" (Ramin, 2026-11-13): connected, no internet, or the
+ * internet up but this provider not answering (or refusing this network). Pushed by the core when it changes; a click
+ * checks again now (no model call, no key).
+ */
+export function ConnectionRow() {
+  const bridge = typeof window.cairn === "object" ? window.cairn : undefined;
+  const [status, setStatus] = useState<ConnectionStatus | null | undefined>(undefined);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (!bridge?.connection) return;
+    const stop = bridge.connection.onStatus(setStatus);
+    void bridge.connection.get().then((r) => setStatus((s) => s ?? r.status));
+    return stop;
+  }, [bridge]);
+  if (!bridge?.connection) return null;
+  const c = connectionState(status);
+  const check = async (): Promise<void> => {
+    setChecking(true);
+    try {
+      const r = await bridge.connection.check();
+      if (r.status) setStatus(r.status);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <div className="flex h-7 min-w-0 items-center gap-2 pr-0.5 pl-2 text-[12px] text-muted-foreground" aria-live="polite">
+      <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", CONNECTION_TONE[c.state])} />
+      <span className="min-w-0 flex-1 truncate" data-testid="connection-state" data-state={c.state} data-waiting={status?.waiting ?? 0} title={status && status.waiting > 0 ? `${c.title} ${status.waiting === 1 ? "1 session is waiting" : `${status.waiting} sessions are waiting`} for it.` : c.title}>
+        {c.label}
+      </span>
+      <IconButton size="sm" label="Check the connection now" data-testid="connection-check" disabled={checking} onClick={() => void check()}>
+        <RefreshCw aria-hidden className={cx("size-3.5", checking && "animate-spin motion-reduce:animate-none")} />
+      </IconButton>
+    </div>
+  );
 }

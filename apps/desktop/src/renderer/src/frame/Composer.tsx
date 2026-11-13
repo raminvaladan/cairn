@@ -17,6 +17,7 @@ import { cx } from "../ui/presence";
 import type { ContextSnapshot } from "../live/store";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
+import { KeepAwakeToggle } from "./KeepAwake";
 
 export const MODES: { id: Mode; hint: string }[] = [
   { id: "manual", hint: "Asks before every edit and every command" },
@@ -278,6 +279,7 @@ export function Composer(p: ComposerProps) {
           >
             <GraduationCap aria-hidden className="size-3.5" />
           </IconButton>
+          <KeepAwakeToggle />
           {p.context && (
             <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`Context: ${used} of ${p.context.budget} tokens. Open the context panel`} data-testid="context-meter">
               <ContextMeter used={used} total={p.context.budget} />
@@ -393,6 +395,11 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   if (p.running && t?.waiting) {
     tone = "text-warning";
     parts.push(t.waiting.kind === "permission" ? "Waiting for your answer to the question above." : "The model asked you a question above.");
+  } else if (p.running && t?.connection) {
+    // P14b: waiting, not stopped; the banner above says why and what to do.
+    tone = "text-warning";
+    parts.push(t.connection.reason === "sign_in" ? "Paused until you sign in again; nothing is lost." : t.connection.reason === "provider_refused" ? "Paused until the network changes; nothing is lost." : "Paused until the connection is back; nothing is lost.");
+    if (cost) parts.push(cost);
   } else if (p.running) {
     if (t?.checking) parts.push(`Running the checks: ${CHECK_NAMES[t.checking.check].toLowerCase()}, round ${t.checking.round}…`);
     else if (live !== undefined) parts.push(`≈ ${Math.round(live)} tokens/s`);

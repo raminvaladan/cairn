@@ -7,7 +7,7 @@
  *
  * Types only from @cairn/protocol: the renderer bundles no schema library for this.
  */
-import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
+import type { CheckKind, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed";
 export type Risk = "low" | "medium" | "high";
@@ -124,10 +124,12 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection";
   tone: Tone;
   text: string;
   detail?: string;
+  /** P14b, the warning rule: what happened, why (a guess named one), what Cairn is doing, what you can do. */
+  notice?: Notice;
   /** The model a switch went to (its row id), for the screen to name. */
   modelId?: string;
 }
@@ -171,6 +173,16 @@ const HIDDEN_TOOLS = new Set(["task_list"]);
 /** Most characters of a command's live output kept on screen; the whole output is a click away (read_output). */
 export const OUTPUT_DISPLAY_CHARS = 200_000;
 
+/** A wait's length in plain words: "12 s", "4 min 10 s", "2 h 5 min". */
+export function waitedWords(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
 export class Timeline {
   rows: Row[] = [];
   lastSeq = -1;
@@ -192,6 +204,10 @@ export class Timeline {
   turns: TurnStat[] = [];
   /** The call waiting on the person, if any. */
   waiting: { callId: string; kind: "permission" | "question" } | undefined;
+  /** P14b: the session is waiting for the connection, a different network or a sign-in (since `since`). */
+  connection: { reason: EventPayload<"connection.waiting">["reason"]; provider: string; accountId: string; notice: Notice; since: number } | undefined;
+  /** P14b: the four parts of the last model failure that stopped the turn, shown with its row. */
+  #stopNotice: Notice | undefined;
   /** The message streaming now, for live speed: when its first piece arrived and how many characters so far. */
   streaming: { id: string; firstAt: number; lastAt: number; chars: number } | undefined;
   /** Tokens per second of the last finished model message (characters ÷ 4 over its streaming time; an estimate). */
@@ -277,12 +293,14 @@ export class Timeline {
         if (turn) this.turns.push({ steps: e.payload.steps, durationMs: Math.max(0, at - turn.startedAt), cost: turn.cost, tokensOut: turn.tokensOut });
         this.openTurn = undefined;
         this.waiting = undefined;
+        this.connection = undefined;
         this.checking = undefined;
         this.#learningNext = false;
         this.lastTurnEnd = { reason: e.payload.reason, ...(e.payload.detail ? { detail: e.payload.detail } : {}) };
         this.#endStreaming(at);
         // A turn that simply finished needs no row; any other ending says why, in the engine's own words.
         if (e.payload.reason === "cancelled") this.#notice(e, at, "cancelled", "neutral", "Stopped by you.", undefined);
+        else if (e.payload.reason === "error" && this.#stopNotice) this.#notice(e, at, "failed", "danger", this.#stopNotice.what, undefined, { notice: this.#stopNotice });
         else if (e.payload.reason === "error") this.#notice(e, at, "failed", "danger", "The turn stopped on an error.", e.payload.detail);
         else if (e.payload.reason !== "stop") this.#notice(e, at, "stopped", "warning", STOP_WORDS[e.payload.reason] ?? "The turn stopped.", e.payload.detail);
         return true;
@@ -555,8 +573,28 @@ export class Timeline {
         return true;
       }
       case "error":
-        if (e.payload.retryable) this.#notice(e, at, "retry", "warning", "The model call failed; trying again.", e.payload.message);
+        if (e.payload.retryable && e.payload.notice) this.#notice(e, at, "retry", "warning", e.payload.notice.what, undefined, { notice: e.payload.notice });
+        else if (e.payload.retryable) this.#notice(e, at, "retry", "warning", "A model call failed; Cairn is trying again by itself.", e.payload.message);
+        else this.#stopNotice = e.payload.notice;
         return true;
+      case "connection.waiting": {
+        const p = e.payload;
+        this.connection = { reason: p.reason, provider: p.provider, accountId: p.accountId, notice: p.notice, since: at };
+        this.#notice(e, at, "connection", "warning", p.notice.what, undefined, { notice: p.notice });
+        return true;
+      }
+      case "connection.resumed": {
+        const p = e.payload;
+        this.connection = undefined;
+        if (p.how === "stopped") return true;
+        if (p.how === "restart") {
+          this.#notice(e, at, "connection", "neutral", `Cairn restarted after waiting ${waitedWords(p.waitedMs)}; it checks the connection again and goes on from where it was.`, undefined);
+          return true;
+        }
+        const how = p.how === "signed_in" ? "The key works again" : p.how === "network_changed" ? "The network changed" : p.how === "woke" ? "The computer woke" : "The connection is back";
+        this.#notice(e, at, "connection", "success", `${how} after ${waitedWords(p.waitedMs)}: the work goes on from where it was.`, `${p.checks} cheap ${p.checks === 1 ? "check" : "checks"} while waiting, no model call.`);
+        return true;
+      }
       case "session.resumed":
         if (e.payload.reason === "crash") this.#notice(e, at, "resumed", "neutral", "Cairn stopped while this was running; it picked up where the log ends.", undefined);
         return true;
@@ -573,8 +611,8 @@ export class Timeline {
     return this.tasks.find((t) => t.state === "in_progress");
   }
 
-  #notice(e: StoredEvent, at: number, icon: NoticeRow["icon"], tone: Tone, text: string, detail: string | undefined, extra: { to?: string } = {}): void {
-    this.#push({ kind: "notice", id: `n:${e.id}`, seq: e.seq, lastSeq: e.seq, at, icon, tone, text, ...(detail ? { detail } : {}), ...(extra.to ? { modelId: extra.to } : {}) });
+  #notice(e: StoredEvent, at: number, icon: NoticeRow["icon"], tone: Tone, text: string, detail: string | undefined, extra: { to?: string; notice?: Notice } = {}): void {
+    this.#push({ kind: "notice", id: `n:${e.id}`, seq: e.seq, lastSeq: e.seq, at, icon, tone, text, ...(detail ? { detail } : {}), ...(extra.to ? { modelId: extra.to } : {}), ...(extra.notice ? { notice: extra.notice } : {}) });
   }
 
   #endStreaming(at: number): void {

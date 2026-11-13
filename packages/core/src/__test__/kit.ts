@@ -25,6 +25,7 @@ import { BackgroundProcesses, createDefaultTools, defineTool, type PermissionGat
 import { BackupStore } from "@cairn/db";
 import { ProviderService } from "../providers.js";
 import { Agent, type AgentLimits, type AgentOptions } from "../session/agent.js";
+import type { Connectivity } from "../connectivity.js";
 
 export const KEY = "PLACEHOLDER.p5.loop.key.not.real";
 export const allowAll: PermissionGate = { check: () => ({ decision: "allow", by: "mode" }) };
@@ -126,13 +127,13 @@ export interface Kit {
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; architecture?: boolean } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; architecture?: boolean; connectivity?: Connectivity } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
   const logLines: string[] = [];
   const log = createLogger({ name: "core", src: "core", echo: (line) => logLines.push(line) });
-  const providers = new ProviderService({ opened, secrets: () => secrets, catalog: Catalog.bundled(), systemProxy: async () => ({ kind: "direct" }), log });
+  const providers = new ProviderService({ opened, secrets: () => secrets, catalog: Catalog.bundled(), systemProxy: async () => ({ kind: "direct" }), log, ...(o.connectivity ? { onCredentialsChanged: (id: string) => o.connectivity!.credentialsChanged(id) } : {}) });
   const models = o.models ?? ["fake-model"];
   fake.load({ acceptKeys: [KEY], models: models.map((id) => ({ id })) });
   const added = await providers.add({ provider: "custom", format: "openai", label: "Fake", baseUrl: fake.baseUrl, apiKey: KEY });
@@ -157,7 +158,7 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   const skills = new SkillService({ opened, dataDir: dir, bundledDir: skillsDir, log });
   const architecture = new ArchitectureService({ opened, providers: () => providers, agent: () => agentRef!, bundledDir: () => skillsDir, log });
   const p13Extras = { ...(o.skills ? { skills } : {}), ...(o.architecture ? { architecture: { blocked: (e: string, f: string | undefined) => architecture.blocked(e, f) } } : {}) };
-  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) }));
+  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}), ...(o.connectivity ? { connectivity: o.connectivity } : {}) }));
   return {
     dir,
     opened,

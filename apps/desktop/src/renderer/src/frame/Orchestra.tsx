@@ -10,6 +10,7 @@ import { shortPath, type ResultRow, type ToolRow } from "../lib/timeline";
 import { Badge, Button, StateIcon } from "../ui/controls";
 import { Picker } from "../ui/menu";
 import { cx } from "../ui/presence";
+import { PausesLine } from "./ProofCard";
 
 type Offered = EventPayload<"orchestra.offered">;
 type Choice = Offered["options"][number]["choice"];
@@ -208,6 +209,7 @@ export function ResultCard({ row, modelName }: { row: ResultRow; modelName: (id:
           ))}
         </ul>
       </div>
+      {r.pauses && <PausesLine pauses={r.pauses} />}
       <footer className="border-t px-3.5 py-2 text-[12px] text-muted-foreground">The forecast was an estimate made before the work; the real cost is the sum of every request the leader and its workers made, from the log.</footer>
     </section>
   );

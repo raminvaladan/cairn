@@ -5,7 +5,7 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, Compass, Network, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Compass, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { blockDirection } from "../lib/bidi";
@@ -17,6 +17,7 @@ import { Content } from "../ui/content";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
 import { cx } from "../ui/presence";
+import { NoticeParts } from "../ui/notice";
 
 export const COLUMN = "mx-auto w-full max-w-[46rem] px-6";
 
@@ -486,6 +487,7 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   skill: <Sparkles aria-hidden className="size-3.5" />,
   architecture: <Compass aria-hidden className="size-3.5" />,
   orchestra: <Network aria-hidden className="size-3.5" />,
+  connection: <Wifi aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {
@@ -507,6 +509,16 @@ function Notice({ row, modelName }: { row: NoticeRow; modelName: (id: string) =>
         <span className={cx("mt-[3px] shrink-0", NOTICE_TONE[row.tone])}>{NOTICE_ICON[row.icon]}</span>
         <div className="min-w-0 flex-1">
           <p className={cx(row.tone === "neutral" ? "text-muted-foreground" : "text-foreground/85")}>{text}</p>
+          {row.notice && (row.icon === "retry" || row.icon === "connection") ? (
+            <>
+              {open && <NoticeParts notice={row.notice} />}
+              <button type="button" onClick={() => setOpen((o) => !o)} className="mt-0.5 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" data-testid="notice-toggle">
+                {open ? "Show less" : "Why, and what to do"}
+              </button>
+            </>
+          ) : (
+            row.notice && <NoticeParts notice={row.notice} />
+          )}
           {row.detail && (
             <>
               <p className={cx("mt-0.5 text-muted-foreground whitespace-pre-wrap break-words", !open && long && "line-clamp-2")} dir="auto">

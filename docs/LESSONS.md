@@ -1168,3 +1168,21 @@ await app.evaluate((electron, value) => {
   if (!value) win?.webContents.invalidate();
 }, false);
 ```
+
+## P14b.1 — Electron 45's main process has no "network changed" event: only net.isOnline() and powerMonitor suspend/resume
+- kind: not-in-docs
+- rule: If you need to react to a VPN switch or a new Wi-Fi in Electron's main, compare net.isOnline() and os.networkInterfaces() addresses on a timer; there is no event to listen to.
+- applies_to: electron@>=45 <46
+- packages: electron@45.3.1
+- assumed: Electron exposed Chromium's NetworkChangeNotifier to main as an event (like powerMonitor's "suspend"/"resume"), so a VPN turned on would arrive as a signal.
+- happened: electron.d.ts 45.3.1 has `net.isOnline(): boolean` ("a return value of `true` is inconclusive") and powerMonitor's `suspend`, `resume`, `on-ac`, `on-battery`; `grep -c "network-changed\|networkChanged\|'online'" electron.d.ts` → 0. Nothing fires when the machine's IP changes.
+- why: Chromium's network-change notifications reach only the renderer's `navigator.connection`/`online` events, and those track the connection type, not an address change.
+- fix: main compares `net.isOnline()` and the non-internal interface addresses (`os.networkInterfaces()`, sorted) every 3 s, timer unref'd, and sends `online`, `offline` or `changed` to the core; powerMonitor's suspend/resume go the same way.
+- check: `npx vitest run apps/desktop/src/main/network-watch.test.ts` → a VPN interface added raises `changed`, offline/online raise theirs, an unchanged poll raises nothing (2 tests pass).
+- evidence: electron.d.ts lines around 10961 (net.isOnline), 11586–11685 (powerMonitor events); P14b commit.
+- snippet:
+```ts
+const sig = (i: NodeJS.Dict<NetworkInterfaceInfo[]>) =>
+  Object.entries(i).flatMap(([n, l]) => (l ?? []).filter((a) => !a.internal).map((a) => `${n}=${a.address}`)).sort().join(",");
+setInterval(() => { const s = sig(networkInterfaces()); if (s !== last) { last = s; send("changed"); } }, 3_000).unref();
+```

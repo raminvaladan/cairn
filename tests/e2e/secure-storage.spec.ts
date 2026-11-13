@@ -76,7 +76,7 @@ test("a key added in the window round-trips across a restart, never comes back t
     ]);
     await first.page.evaluate((id) => window.cairn.providers.setModels(id, ["claude-haiku-5-5"]), accountId);
     // The bridge has no way to read a key back.
-    expect(await first.page.evaluate(async () => Object.keys(window.cairn.providers).sort())).toEqual(["add", "list", "remove", "setModels", "test"]);
+    expect(await first.page.evaluate(async () => Object.keys(window.cairn.providers).sort())).toEqual(["add", "list", "remove", "setKey", "setModels", "test"]); // P14b: setKey, a key entered again
     await closeApp(first.app);
     await bounded("no Cairn after the first run", 20_000, expectNoCairnProcesses);
 

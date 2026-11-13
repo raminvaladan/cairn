@@ -65,7 +65,7 @@ const MOTIONS: { state: MarkMotion; title: string; note: string; use: string }[]
   { state: "working", title: "Working", note: "Loop: one gap at a time, up the stack", use: "Writing an answer, running a tool or a command" },
   { state: "waiting", title: "Waiting for you", note: "Loop: the top stone lifts and hovers", use: "A permission question or a question to you" },
   { state: "done", title: "Done", note: "Once: one press and spring back", use: "A turn or a task finished" },
-  { state: "failed", title: "Something went wrong", note: "Once: the top stone slips and returns", use: "A turn stopped on an error" },
+  { state: "failed", title: "Stopped on an error", note: "Once: the top stone slips and returns", use: "A turn stopped on an error" },
   { state: "empty", title: "Empty screen", note: "Loop: a barely visible sway", use: "A session with no messages yet" },
 ];
 
@@ -346,7 +346,7 @@ function Gallery() {
             <Button onClick={() => setDialog(true)}>Open a dialog</Button>
             <Button onClick={() => toast("Saved.", { tone: "success" })}>Toast</Button>
             <Button onClick={() => toast("Archived.", { action: { label: "Undo", onClick: () => toast("Restored.") } })}>Toast with action</Button>
-            <Button onClick={() => toast("Could not reach the core.", { tone: "danger" })}>Error toast</Button>
+            <Button onClick={() => toast("The core is not answering: it is restarting. Cairn retries by itself. Wait a moment.", { tone: "danger" })}>Error toast</Button>
           </div>
           <Dialog
             open={dialog}
