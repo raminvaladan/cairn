@@ -11,6 +11,9 @@ import { z } from "zod";
 export * from "./events.js";
 // The internal model format, the model passport, network settings and the catalog (P4).
 export * from "./model.js";
+// The browser pane (P10).
+export * from "./browser.js";
+import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
 
@@ -296,6 +299,8 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("queue.add"), sessionId, text: z.string().trim().min(1).max(1_000_000) }),
   z.strictObject({ op: z.literal("queue.remove"), sessionId, queueId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("home"), environmentId: z.string().min(1).max(64) }),
+  /** A screenshot this session took in the browser pane (P10), by its hash; only hashes its own log names. */
+  z.strictObject({ op: z.literal("image"), sessionId, hash: Sha256 }),
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -328,6 +333,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
     toolCount: z.number().int().nonnegative(),
   }),
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
+  z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
   z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean() }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
@@ -367,6 +373,7 @@ export const MainToCore = z.discriminatedUnion("kind", [
   CoreNetworkGet,
   CoreNetworkSet,
   CoreProxyResolved,
+  CoreBrowserResult,
 ]);
 export type MainToCore = z.infer<typeof MainToCore>;
 
@@ -496,6 +503,7 @@ export const CoreToMain = z.discriminatedUnion("kind", [
   CoreProvidersTestResult,
   CoreNetworkResult,
   CoreProxyResolve,
+  CoreBrowserCall,
   CoreError,
 ]);
 export type CoreToMain = z.infer<typeof CoreToMain>;
@@ -527,6 +535,18 @@ export const Channel = {
   pickFolder: "cairn:pick-folder",
   /** Main -> every window: events as they are written, and how runs ended, batched per frame (brief §3.3). */
   sessionStream: "cairn:session-stream",
+  /** The browser pane (P10): show it over the page area, hide it, the chrome, its state, and the download question. */
+  browserShow: "cairn:browser-show",
+  browserHide: "cairn:browser-hide",
+  browserNav: "cairn:browser-nav",
+  browserGetState: "cairn:browser-get-state",
+  /** Main → every window: a pane changed (address, loading, a failed load, a notice). */
+  browserState: "cairn:browser-state",
+  /** Main → every window: a page wants to save a file; nothing is saved until the answer. */
+  browserDownloadAsk: "cairn:browser-download-ask",
+  browserDownloadAnswer: "cairn:browser-download-answer",
+  /** Main → every window: the model used a pane, so its tab comes to the front. */
+  browserReveal: "cairn:browser-reveal",
   /** Preload → main only: the preload rejected a message and main writes it to the log. */
   reportRejection: "cairn:report-rejection",
 } as const;
@@ -660,6 +680,17 @@ export interface CairnBridge {
     pickFolder(): Promise<PickFolderReply>;
     /** Returns a function that stops listening. */
     onStream(listener: (batch: SessionStreamBatch) => void): () => void;
+  };
+  /** The browser pane (P10). The page in it never sees this bridge: it has no preload (B2). */
+  browser: {
+    show(environmentId: string, bounds: PaneBounds): void;
+    hide(): void;
+    nav(environmentId: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string): Promise<BrowserStateReply>;
+    state(environmentId: string): Promise<BrowserStateReply>;
+    answerDownload(id: string, save: boolean): Promise<DoneReply>;
+    onState(listener: (state: BrowserState) => void): () => void;
+    onDownloadAsk(listener: (ask: BrowserDownloadAsk) => void): () => void;
+    onReveal(listener: (reveal: BrowserReveal) => void): () => void;
   };
 }
 

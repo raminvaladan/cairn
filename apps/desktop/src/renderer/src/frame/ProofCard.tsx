@@ -1,13 +1,15 @@
 /**
  * The proof card (brief §5.7, §6.2 principle 1): how a task ends, drawn exactly from the `proof.card` event the core
  * built from the log. It says only what that event says: a check that did not run reads "Not run", one stopped reads
- * "Stopped", counts the output did not report read "Counts not reported" (never zeros), and no screenshot is claimed.
+ * "Stopped", counts the output did not report read "Counts not reported" (never zeros), and no screenshot is claimed:
+ * one is shown only when the event carries its hash (P10).
  */
 import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon } from "lucide-react";
 import type { EventPayload } from "@cairn/protocol";
 import { CHECK_NAMES, formatDuration, shortPath } from "../lib/timeline";
 import { Button, StateIcon } from "../ui/controls";
 import { cx } from "../ui/presence";
+import { Screenshot } from "./Screenshot";
 
 type Card = EventPayload<"proof.card">;
 type Line = Card["checks"][number];
@@ -36,7 +38,7 @@ function lineState(l: Line): "done" | "failed" | "waiting" | "unfinished" {
   return l.result.ok ? "done" : "failed";
 }
 
-export function ProofCard({ card, folders, onReview, compact = false }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean }) {
+export function ProofCard({ card, folders, onReview, compact = false, sessionId }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean; sessionId?: string | undefined }) {
   const v = VERDICT[card.verdict ?? "not_verified"];
   const Icon = v.icon;
   const stats = card.fileStats ?? card.files.map((path) => ({ path, added: 0, removed: 0 }));
@@ -90,9 +92,15 @@ export function ProofCard({ card, folders, onReview, compact = false }: { card: 
           {stats.length > (compact ? 6 : 50) && <li className="text-[12px] text-muted-foreground">and {stats.length - (compact ? 6 : 50)} more</li>}
         </ul>
       </div>
+      {card.screenshotRef && sessionId && (
+        <div className="border-t px-3.5 py-3">
+          <p className="pb-2 text-[12px] font-medium text-muted-foreground">The page after the change</p>
+          <Screenshot sessionId={sessionId} hash={card.screenshotRef} label="Screenshot of the page in the browser pane after the task's last change" className={compact ? "max-h-56" : "max-h-96"} />
+        </div>
+      )}
       <footer className="flex min-h-11 items-center gap-2 border-t px-3.5 py-2">
         <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
-          {card.screenshotRef ? "Screenshot attached." : "No screenshot was taken."} Built from the session's log, not from the model's words.
+          {card.screenshotRef ? "Screenshot from the browser pane, taken after the last change." : "No screenshot of the result was taken."} Built from the session's log, not from the model's words.
         </p>
         {onReview && (
           <Button size="sm" onClick={onReview} data-testid="proof-review">

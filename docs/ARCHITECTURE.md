@@ -457,3 +457,24 @@ model stops (no tool calls) ─▶ Agent.#afterStop
 | Ops | `changes`, `revert`, `comment`, `checks`, `checks.confirm`, `done`, `queue.add`, `queue.remove`, `home`; `prefs` adds `learning` and `notify`; `SessionSummary` adds `queued`, `verdict`, `lastTurnMs`; `ContextItemView.status` |
 | Main | `main/notify.ts`: the work-ended notification (Electron `Notification`, AppUserModelId `dev.upfork.cairn`) |
 | Renderer | `frame/ProofCard.tsx`, `Changes.tsx`, `ChecksCard.tsx`, `Pages.tsx` (home page, overnight board); `lib/remaining.ts`; `Timeline` rows `check`, `feedback`, `proof`, and `cards`, `done`, `queue`, `lessons`, `checking`, `fileSeq`, `pendingComments`; `taskState` |
+
+## 13. The browser pane (P10)
+
+```
+model tool (core)                         main                                        the pane (its own partition)
+browser_open/read/click/…  ─ browser.call ─▶ CoreSupervisor.answerBrowser ─▶ BrowserPanes.call ─▶ Pane: loadURL, or the DevTools
+   (@cairn/tools, kind browser|read)  ◀─ browser.result ─┘                                        protocol on webContents.debugger
+person's chrome (renderer) ─ window.cairn.browser.show/hide/nav/state/answerDownload ─▶ BrowserPanes ─▶ the same Pane
+main ─▶ every window: cairn:browser-state, cairn:browser-download-ask, cairn:browser-reveal
+```
+
+| Piece | Where |
+|---|---|
+| Messages | `@cairn/protocol` `browser.ts`: `BrowserRequest` (open, read, click, type, console, network, screenshot, state), `BrowserReply`, `browser.call` (core→main) and `browser.result` (main→core), the renderer's requests, `BrowserState`, `BrowserDownloadAsk`, `BrowserReveal`; channels `cairn:browser-*`. `tool.result.screenshotRef`; session op `image` |
+| Tools | `@cairn/tools` `browser-tools.ts`: the seven tools (origin `web`; open/click/type are kind `browser`), `paneAddressProblem`, `isLocalAddress`, `markWeb`; `ToolServices.browser` (`BrowserHost`). The engine's `browser` branch and `paneUrl` (`permission.ts`, D-P10-04) |
+| Core | `server.ts` asks main (`browser.call`, 60 s bound, cancelled with the tool); `Agent` gives each call the session's environment's pane, reads the pane's address before gating a click or a typed text, stores a screenshot in the backup store; `proof.ts` attaches the last screenshot after the task's last change (D-P10-06); `Agent.image` reads back only hashes the session's log names |
+| Main | `main/browser-pane.ts` (`BrowserPanes`, `Pane`: the view, the partition's hardening, guards, the DevTools protocol, downloads); `main/browser-text.ts` (pure: what may load, the page as a text tree, console and network rings, typed addresses, safe file names). `index.ts` exempts a pane's page from the app-wide lock-down and registers the `cairn:browser-*` handlers |
+| Renderer | `frame/Browser.tsx` (chrome, notice line, download question, failed state, the page area that places the view), `frame/Screenshot.tsx` (on tool rows and the proof card), `Panel.tsx` (the tab per session environment), `Frame.tsx` (reveal), `ui/presence.ts` (`scrimCount`, `onScrimChange`) |
+
+A pane is created on first use and lives until the app quits; hidden, its page keeps running. Nothing of it exists in a
+run that never opens the browser.

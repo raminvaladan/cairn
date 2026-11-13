@@ -226,15 +226,15 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P10 — Browser pane
 
-- [ ] Pane on Electron's engine, partition per environment (B1)
-- [ ] No access to app internals, no app preload (B2, B3)
-- [ ] Permissions denied by default (B4)
-- [ ] Downloads asked (B5)
-- [ ] Model tools: open address, read page as text tree, click, type, console errors, network requests, screenshot
-- [ ] User sees and can use the same pane
-- [ ] Screenshot into the proof card
-- [ ] Proof: scripted session starts a sample app, opens it, reads a console error, fixes it, attaches a screenshot
-- [ ] Proof: isolation tests (bridge, files, cookies unreachable; permissions denied)
+- [x] Pane on Electron's engine, partition per environment (B1)
+- [x] No access to app internals, no app preload (B2, B3)
+- [x] Permissions denied by default (B4)
+- [x] Downloads asked (B5)
+- [x] Model tools: open address, read page as text tree, click, type, console errors, network requests, screenshot
+- [x] User sees and can use the same pane
+- [x] Screenshot into the proof card
+- [x] Proof: scripted session starts a sample app, opens it, reads a console error, fixes it, attaches a screenshot
+- [x] Proof: isolation tests (bridge, files, cookies unreachable; permissions denied)
 
 ## P11 — Environments and worktrees
 

@@ -11,7 +11,9 @@ export * from "./destructive.js";
 export * from "./secrets.js";
 export * from "./permission.js";
 export * from "./line-diff.js";
+export * from "./browser-tools.js";
 
+import { BROWSER_TOOLS } from "./browser-tools.js";
 import { fetchUrlTool } from "./fetch-url.js";
 import { FILE_TOOLS, FILE_TOOL_NAMES } from "./fs-tools.js";
 import { grepTool } from "./grep.js";
@@ -25,10 +27,10 @@ export interface ToolSetOptions {
 
 /**
  * The tools of the first release that are not the loop's own three (those are added by the loop): the file tools,
- * `grep`, `run_command` and `fetch_url`. The loop registers these with the permission engine and the guards.
+ * `grep`, `run_command` and `fetch_url`, and the browser pane's tools (P10). The loop registers these with the permission engine and the guards.
  */
 export function createDefaultTools(options: ToolSetOptions): Tool<unknown>[] {
-  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool];
+  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool, ...BROWSER_TOOLS];
 }
 
 /** The file tools only (for the confinement structural test and for callers that want nothing else). */
@@ -45,5 +47,7 @@ export function relevantToolNames(allNames: readonly string[], context: { tier: 
   const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output"]);
   const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
   if (mentionsWeb) core.add("fetch_url");
+  // The pane's tools (P10) only when the task is about a page the model should look at.
+  if (/\b(browser|localhost|127\.0\.0\.1|web ?page|page|screenshot|console|click)\b/i.test(context.firstMessage)) for (const n of ["browser_open", "browser_read", "browser_click", "browser_type", "browser_console", "browser_network", "browser_screenshot"]) core.add(n);
   return allNames.filter((n) => core.has(n)).sort();
 }

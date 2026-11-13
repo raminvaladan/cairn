@@ -16,7 +16,7 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { CheckKind, ContentPart, ContextItemView, FileChange, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, ContextItemView, FileChange, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
@@ -108,6 +108,11 @@ export interface AgentOptions {
   /** How the operating system is named to the model. */
   os?: string;
   ulid?: () => string;
+  /**
+   * The browser pane of an environment (P10): main holds it, so in the app this asks main and waits for its answer.
+   * Absent under the CLI and in tests that need no pane; the browser tools then say there is none.
+   */
+  browser?: (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -153,6 +158,8 @@ export class Agent {
   readonly #shell: ShellInfo;
   readonly #ulid: () => string;
   readonly #active = new Map<string, Run>();
+  /** The page a browser action was asked about, by call id, so an "always" answer stores that site (P10). */
+  readonly #paneAt = new Map<string, string>();
 
   constructor(options: AgentOptions) {
     this.#o = options;
@@ -169,15 +176,27 @@ export class Agent {
   }
 
   /** The gate for a run: the injected one (tests), or a fresh engine from the session's folders and stored rules. */
-  #gateFor(run: Pick<Run, "view">): PermissionGate {
+  #gateFor(run: Pick<Run, "view">, paneUrl?: string): PermissionGate {
     if (this.#gate) return this.#gate;
     const created = run.view.created;
     const rules = created ? this.#o.opened.repos.permissionRules.byEnvironment(created.environmentId).map((r) => ({ id: r.id, tool: r.tool, pattern: r.pattern, decision: r.decision as "allow" | "deny" })) : [];
-    return new PermissionEngine({ rules, roots: created?.folders ?? [] });
+    return new PermissionEngine({ rules, roots: created?.folders ?? [], paneUrl });
+  }
+
+  /** Where the environment's pane is now, for a click or a typed text (the gate names that page). Bounded. */
+  async #paneUrl(run: Pick<Run, "view" | "sessionId">, signal: AbortSignal): Promise<string | undefined> {
+    const env = run.view.created?.environmentId;
+    if (!this.#o.browser || !env) return undefined;
+    try {
+      const reply = await this.#o.browser({ environmentId: env, sessionId: run.sessionId, request: { op: "state" } }, signal);
+      return reply.url || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** What the core injects into a tool: confinement roots, the backup store, the shell (P5 Handover). */
-  #servicesFor(run: Pick<Run, "view">): ToolServices {
+  #servicesFor(run: Pick<Run, "view"> & { sessionId?: string }): ToolServices {
     const roots = run.view.created?.folders ?? [];
     return {
       roots,
@@ -189,7 +208,16 @@ export class Agent {
       shell: this.#shell,
       commandEnv: {},
       allowPrivateNetwork: false,
+      ...this.#browserFor(run),
     };
+  }
+
+  #browserFor(run: Pick<Run, "view"> & { sessionId?: string }): Pick<ToolServices, "browser"> {
+    const call = this.#o.browser;
+    const environmentId = run.view.created?.environmentId;
+    const sessionId = run.sessionId;
+    if (!call || !environmentId || !sessionId) return {};
+    return { browser: { call: (request, signal) => call({ environmentId, sessionId, request }, signal) } };
   }
 
   get tools(): ToolRegistry {
@@ -308,6 +336,17 @@ export class Agent {
     const out = v.output(callId);
     if (out === undefined) throw new Error("That call has no output yet.");
     return { text: out, fromStore: false };
+  }
+
+  /**
+   * A screenshot this session's pane took (P10), as base64 PNG. Only a hash the session's own log names is read, so
+   * the window cannot use this to read anything else out of the backup store.
+   */
+  image(sessionId: string, hash: string): string {
+    const events = this.#o.opened.events.read(sessionId);
+    const named = events.some((e) => (e.type === "tool.result" && e.payload.screenshotRef === hash) || (e.type === "proof.card" && e.payload.screenshotRef === hash));
+    if (!named || !this.#o.backups) throw new Error("That screenshot is not part of this session.");
+    return Buffer.from(this.#o.backups.get(hash)).toString("base64");
   }
 
   /**
@@ -940,7 +979,10 @@ export class Agent {
     const { tool, input } = check;
     const mode = run.view.mode as Mode;
     if (call.permission?.decision !== "allow") {
-      const decision = await this.#gateFor(run).check({ callId: call.callId, tool, input, mode });
+      // A click or a typed text acts on whatever page the pane shows now, so the gate is told which (P10).
+      const paneUrl = tool.kind === "browser" && tool.name !== "browser_open" ? await this.#paneUrl(run, run.abort.signal) : undefined;
+      if (paneUrl) this.#paneAt.set(call.callId, paneUrl);
+      const decision = await this.#gateFor(run, paneUrl).check({ callId: call.callId, tool, input, mode });
       // Guard 3 (and any guard the gate enforces): refused in every mode, recorded as `guard.refused`.
       if ("refuse" in decision) {
         this.#write(run, [
@@ -1018,8 +1060,11 @@ export class Agent {
     if (outcome.fullOutput && this.#o.backups) {
       outputRef = this.#o.backups.put(Buffer.from(outcome.fullOutput, "utf8")).hash;
     }
+    // A screenshot from the pane is kept in the backup store; the log holds only its hash (P10, the proof card).
+    let screenshotRef: string | undefined;
+    if (outcome.screenshot && this.#o.backups) screenshotRef = this.#o.backups.put(outcome.screenshot.png).hash;
     const code = outcome.refusedGuard ? "denied" : outcome.ok ? undefined : "failed";
-    events.push({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: outcome.refusedGuard ? false : outcome.ok, output, durationMs, ...(outputRef ? { outputRef } : {}), ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}), ...(code ? { code } : {}) } });
+    events.push({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: outcome.refusedGuard ? false : outcome.ok, output, durationMs, ...(outputRef ? { outputRef } : {}), ...(screenshotRef ? { screenshotRef } : {}), ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}), ...(code ? { code } : {}) } });
     if (outcome.taskList) {
       const inProgress = outcome.taskList.find((t) => t.state === "in_progress");
       events.push({ type: "tasklist.changed", turnId, stepId, payload: { items: outcome.taskList, inProgressId: inProgress?.id ?? null } });
@@ -1112,7 +1157,7 @@ export class Agent {
     const created = run.view.created;
     const tool = this.#tools.get(call.tool);
     if (!created || !tool) return undefined;
-    const pattern = rulePatternFor(tool, call.input);
+    const pattern = rulePatternFor(tool, call.input, this.#paneAt.get(call.callId));
     if (pattern === undefined) return undefined;
     return this.#o.opened.repos.permissionRules.create({ environmentId: created.environmentId, tool: call.tool, pattern, decision: "allow" }).id;
   }

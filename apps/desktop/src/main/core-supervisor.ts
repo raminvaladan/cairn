@@ -25,6 +25,8 @@ import {
   type SessionAction,
   type SessionOp,
   type SessionOpResult,
+  type BrowserReply,
+  type BrowserRequest,
 } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 
@@ -53,6 +55,8 @@ export interface SupervisorOptions {
   providerTimeoutMs?: number;
   /** Resolves the system proxy for a URL, as Chromium's rule list (`"PROXY h:p; DIRECT"`). Main passes Electron's. */
   resolveProxy?: (url: string) => Promise<string>;
+  /** Does what a model's browser tool asks of an environment's pane (P10). Main passes its panes. */
+  browser?: (call: { environmentId: string; sessionId: string; request: BrowserRequest }) => Promise<BrowserReply>;
   now?: () => number;
 }
 
@@ -83,7 +87,7 @@ export class CoreSupervisor {
   private startedAt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private stopping = false;
-  private readonly opts: Required<Omit<SupervisorOptions, "fork" | "log" | "resolveProxy">> & Pick<SupervisorOptions, "fork" | "log" | "resolveProxy">;
+  private readonly opts: Required<Omit<SupervisorOptions, "fork" | "log" | "resolveProxy" | "browser">> & Pick<SupervisorOptions, "fork" | "log" | "resolveProxy" | "browser">;
   /** The master key of secure storage, given to each core once, right after its hello (D-P4-07). Never logged. */
   private masterKeyHex: string | undefined;
   /** Session runs in flight, by request id (P7): their events and outcome go to the sink, not to a waiting promise. */
@@ -352,6 +356,10 @@ export class CoreSupervisor {
       this.answerProxy(msg.id, msg.url);
       return;
     }
+    if (msg.kind === "browser.call") {
+      this.answerBrowser(msg.id, { environmentId: msg.environmentId, sessionId: msg.sessionId, request: msg.request });
+      return;
+    }
     const replyTo = msg.replyTo;
     const stream = replyTo ? this.streams.get(replyTo) : undefined;
     if (stream && replyTo) {
@@ -379,6 +387,19 @@ export class CoreSupervisor {
     this.opts.resolveProxy(url).then(reply, (error: unknown) => {
       this.opts.log.warn("system proxy could not be resolved; going direct", { error });
       reply("DIRECT");
+    });
+  }
+
+  /** A model's browser tool (P10): main's panes do it and the answer goes back to the core that asked. */
+  private answerBrowser(id: string, call: { environmentId: string; sessionId: string; request: BrowserRequest }): void {
+    const child = this.child;
+    const reply = (r: BrowserReply): void => {
+      if (this.child === child) child?.postMessage({ v: PROTOCOL_VERSION, kind: "browser.result", replyTo: id, reply: r });
+    };
+    if (!this.opts.browser) return reply({ ok: false, text: "There is no browser pane here." });
+    this.opts.browser(call).then(reply, (error: unknown) => {
+      this.opts.log.warn("browser call failed", { op: call.request.op, error });
+      reply({ ok: false, text: `The browser pane could not do that: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` });
     });
   }
 

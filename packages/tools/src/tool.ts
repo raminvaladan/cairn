@@ -7,7 +7,7 @@
  * The loop, not the tool, writes every event: a tool returns an outcome and never touches the log.
  */
 import { z } from "zod";
-import type { Mode, Risk, ToolDefinition } from "@cairn/protocol";
+import type { BrowserReply, BrowserRequest, Mode, Risk, ToolDefinition } from "@cairn/protocol";
 import type { ShellInfo } from "./shell.js";
 
 /** A task-list item (brief §6.3). */
@@ -51,13 +51,23 @@ export interface ToolServices {
   commandEnv: Record<string, string>;
   /** `fetch_url`: whether loopback and private addresses are allowed (the person decided and it was recorded). */
   allowPrivateNetwork: boolean;
+  /**
+   * The browser pane of the session's environment (P10), reached through main. Absent where there is no pane (the CLI,
+   * tests that do not need one): the browser tools then say so and do nothing.
+   */
+  browser?: BrowserHost;
+}
+
+/** The pane as a tool sees it: one request, one reply, cancellable. */
+export interface BrowserHost {
+  call(request: BrowserRequest, signal: AbortSignal): Promise<BrowserReply>;
 }
 
 /**
  * What a tool does, for the permission gate (P6 builds the modes on it). `loop` tools belong to the loop itself
  * (`task_list`, `ask_user`, `read_output`): they touch nothing outside the session.
  */
-export type ToolKind = "loop" | "read" | "write" | "command";
+export type ToolKind = "loop" | "read" | "write" | "command" | "browser";
 
 /** Where a tool's output comes from (brief §5.8): everything but `app` is untrusted content. */
 export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson";
@@ -102,6 +112,8 @@ export type ToolOutcome =
       refusedGuard?: "confinement";
       /** The whole output when it is larger than `output` (capped for the model); the loop stores it and sets `outputRef`. */
       fullOutput?: string;
+      /** A screenshot from the browser pane (P10): the loop stores it and sets `screenshotRef`. The model gets only the text. */
+      screenshot?: { png: Uint8Array; width: number; height: number };
     }
   /** The tool needs the person: the loop records the question and waits (or stops, headless). */
   | { kind: "question"; question: string; options: string[] };

@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
-import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
@@ -16,6 +16,7 @@ import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-s
 import { resolveDataDir } from "./data-dir.js";
 import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
+import { BrowserPanes } from "./browser-pane.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const RENDERER_DIR = join(here, "../renderer");
@@ -80,6 +81,9 @@ const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
 const probeFirstPaint = process.argv.includes("--cairn-probe-first-paint");
 // `--cairn-gallery` also opens the component gallery window (brief §12 P2: for review).
 const galleryRequested = process.argv.includes("--cairn-gallery");
+// `--cairn-downloads-dir=<dir>`: where the browser pane saves a download the person said "Save" to (tests); else the
+// system's Downloads folder.
+const downloadsOverride = process.argv.find((a) => a.startsWith("--cairn-downloads-dir="))?.slice("--cairn-downloads-dir=".length);
 // No command-line option reads or writes a stored value (D-P4-08): keys arrive only through the typed provider
 // messages, from the window.
 
@@ -115,6 +119,10 @@ app.on("second-instance", () => {
 app.on("web-contents-created", (_event, contents) => lockDown(contents));
 
 function lockDown(contents: WebContents): void {
+  // A browser pane's page has its own rules (browser-pane.ts: web pages only, new windows open in the pane); every
+  // other web contents is the app's own and never navigates. The check runs at event time: a pane registers itself
+  // after this event fired for it.
+  const pane = (): boolean => panes?.owns(contents) ?? false;
   // No new windows, ever. Links that should open a browser arrive with a real feature (P10), through main.
   contents.setWindowOpenHandler(({ url }) => {
     log.warn("blocked window.open", { url: safeOrigin(url) });
@@ -122,16 +130,19 @@ function lockDown(contents: WebContents): void {
   });
   // No navigation away from the app. The app is one page; it never navigates its main frame.
   contents.on("will-navigate", (event, url) => {
+    if (pane()) return;
     event.preventDefault();
     log.warn("blocked navigation", { url: safeOrigin(url) });
   });
   contents.on("will-frame-navigate", (event) => {
+    if (pane()) return;
     if (!event.isMainFrame) {
       event.preventDefault();
       log.warn("blocked frame navigation", { url: safeOrigin(event.url) });
     }
   });
   contents.on("will-redirect", (event, url) => {
+    if (pane()) return;
     event.preventDefault();
     log.warn("blocked redirect", { url: safeOrigin(url) });
   });
@@ -144,6 +155,9 @@ function lockDown(contents: WebContents): void {
 // ─── Ready ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 let supervisor: CoreSupervisor | undefined;
+/** The browser panes (P10). Nothing of a pane exists until it is first opened. */
+let panes: BrowserPanes | undefined;
+let mainWindow: BrowserWindow | undefined;
 
 async function onReady(): Promise<void> {
   log.info("app ready", {
@@ -157,7 +171,24 @@ async function onReady(): Promise<void> {
   registerAppProtocol();
 
   // The system proxy is Chromium's resolution of Windows' settings (PAC included); the core asks for it per address.
-  supervisor = new CoreSupervisor({ fork: forkCore, log, resolveProxy: (url) => session.defaultSession.resolveProxy(url) });
+  panes = new BrowserPanes({
+    log,
+    window: () => mainWindow,
+    broadcast: (channel, payload) => {
+      const name = channel === "state" ? Channel.browserState : channel === "download" ? Channel.browserDownloadAsk : Channel.browserReveal;
+      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(name, payload);
+    },
+    downloadsDir: () => downloadsOverride ?? app.getPath("downloads"),
+    background: () => WINDOW_BACKGROUND[nativeTheme.shouldUseDarkColors ? "dark" : "light"],
+    devTools: !app.isPackaged,
+  });
+  const browserPanes = panes;
+  supervisor = new CoreSupervisor({
+    fork: forkCore,
+    log,
+    resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    browser: (call) => browserPanes.call(call.environmentId, call.request),
+  });
   supervisor.onStatus((status) => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(Channel.coreStatus, CoreStatus.parse(status));
   });
@@ -167,11 +198,12 @@ async function onReady(): Promise<void> {
 
   // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
   await loadThemeChoice(supervisor);
-  createWindow("index.html");
+  mainWindow = createWindow("index.html");
   if (galleryRequested) createWindow("gallery.html");
   // The window paints the page's background and caption colours itself: repaint them whenever the effective theme
   // changes (Windows' setting under "System", or a new choice).
   nativeTheme.on("updated", repaintWindows);
+  nativeTheme.on("updated", () => panes?.repaint());
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
 }
@@ -388,6 +420,7 @@ function registerIpc(core: CoreSupervisor): void {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (request.success && win) fadeScrim(win, request.data.shown);
   });
+  registerBrowserIpc();
   // Provider accounts and network settings (brief §4.3, §7.2). Handlers are pure (ipc.ts) and unit-tested; the key
   // passes through `providersAdd` once and no reply carries it.
   const dir = app.getPath("userData");
@@ -470,6 +503,49 @@ function registerIpc(core: CoreSupervisor): void {
   }
   ipcMain.on(Channel.reportRejection, (event, raw: unknown) => {
     if (isTrustedSender(event.senderFrame?.url, DEV_SERVER)) handlePreloadRejection(raw, log);
+  });
+}
+
+/** The browser pane's chrome (P10): every message parsed where it enters, from the app's own page only. */
+function registerBrowserIpc(): void {
+  const trusted = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent, channel: string): boolean => {
+    if (isTrustedSender(event.senderFrame?.url, DEV_SERVER)) return true;
+    log.warn("rejected call from an untrusted frame", { channel });
+    return false;
+  };
+  const invalid = (channel: string, error: Parameters<typeof issueSummary>[0]): void => log.warn("rejected invalid message", { boundary: "renderer→main", channel, issues: issueSummary(error) });
+  ipcMain.on(Channel.browserShow, (event, raw: unknown) => {
+    if (!trusted(event, Channel.browserShow)) return;
+    const r = BrowserShowRequest.safeParse(raw);
+    if (!r.success) return invalid(Channel.browserShow, r.error);
+    panes?.show(r.data.environmentId, r.data.bounds);
+  });
+  ipcMain.on(Channel.browserHide, (event, raw: unknown) => {
+    if (!trusted(event, Channel.browserHide)) return;
+    if (BrowserHideRequest.safeParse(raw).success) panes?.hide();
+  });
+  ipcMain.handle(Channel.browserNav, async (event, raw: unknown) => {
+    if (!trusted(event, Channel.browserNav)) return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
+    const r = BrowserNavRequest.safeParse(raw);
+    if (!r.success || !panes) return { v: PROTOCOL_VERSION, ok: false, error: "Request rejected: it does not match the protocol." };
+    return { v: PROTOCOL_VERSION, ok: true, state: await panes.nav(r.data.environmentId, r.data.action, r.data.url) };
+  });
+  ipcMain.handle(Channel.browserGetState, (event, raw: unknown) => {
+    if (!trusted(event, Channel.browserGetState)) return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
+    const r = BrowserStateRequest.safeParse(raw);
+    if (!r.success || !panes) return { v: PROTOCOL_VERSION, ok: false, error: "Request rejected: it does not match the protocol." };
+    return { v: PROTOCOL_VERSION, ok: true, state: panes.state(r.data.environmentId) };
+  });
+  ipcMain.handle(Channel.browserDownloadAnswer, (event, raw: unknown) => {
+    if (!trusted(event, Channel.browserDownloadAnswer)) return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
+    const r = BrowserDownloadAnswer.safeParse(raw);
+    if (!r.success || !panes) return { v: PROTOCOL_VERSION, ok: false, error: "Request rejected: it does not match the protocol." };
+    try {
+      panes.answerDownload(r.data.id, r.data.save);
+      return { v: PROTOCOL_VERSION, ok: true };
+    } catch (error) {
+      return { v: PROTOCOL_VERSION, ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
 }
 
@@ -585,6 +661,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
   log.info("quitting");
+  panes?.closeAll();
   if (!supervisor) return;
   event.preventDefault();
   void supervisor.shutdown().finally(() => app.quit());

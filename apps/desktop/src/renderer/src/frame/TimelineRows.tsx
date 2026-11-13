@@ -9,6 +9,7 @@ import { Bot, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, Histo
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { blockDirection } from "../lib/bidi";
+import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
 import { Content } from "../ui/content";
@@ -57,7 +58,7 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "feedback":
       return <Feedback row={row} open={a.open} onToggle={a.onToggle} />;
     case "proof":
-      return <ProofRowView row={row} folders={a.folders} onOpenTab={a.onOpenTab} />;
+      return <ProofRowView row={row} folders={a.folders} onOpenTab={a.onOpenTab} sessionId={a.sessionId} />;
   }
 });
 
@@ -98,10 +99,10 @@ function Feedback({ row, open, onToggle }: { row: FeedbackRow; open: boolean; on
   );
 }
 
-function ProofRowView({ row, folders, onOpenTab }: { row: ProofRow; folders: readonly string[]; onOpenTab?: ((tab: string) => void) | undefined }) {
+function ProofRowView({ row, folders, onOpenTab, sessionId }: { row: ProofRow; folders: readonly string[]; onOpenTab?: ((tab: string) => void) | undefined; sessionId: string }) {
   return (
     <div className={cx(COLUMN, "py-2")} data-row="proof">
-      <ProofCard card={row.card} folders={folders} onReview={onOpenTab && row.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
+      <ProofCard card={row.card} folders={folders} sessionId={sessionId} onReview={onOpenTab && row.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
     </div>
   );
 }
@@ -198,7 +199,6 @@ function stepState(row: ToolRow): StepState {
 }
 
 function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff, loadOutput, waiting, folders }: { row: ToolRow } & RowActions) {
-  void sessionId;
   const elapsed = useElapsed(row.startedAt, row.state === "running");
   const ms = row.durationMs ?? (row.state === "running" ? elapsed : undefined);
   const subject = toolSubject(row, folders);
@@ -211,6 +211,7 @@ function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff
         <div className="min-w-0 flex-1">
           <StepRow state={stepState(row)} title={row.refused ? `Refused · ${toolTitle(row)}` : toolTitle(row)} detail={subject ? `${subject}${counts}` : counts.trim() || undefined} duration={ms !== undefined ? formatDuration(ms) : undefined} open={open} onToggle={onToggle}>
             <ToolBody row={row} open={open} loadDiff={loadDiff} loadOutput={loadOutput} />
+            {row.screenshotRef && open && <Screenshot sessionId={sessionId} hash={row.screenshotRef} label="Screenshot of the browser pane" className="mt-1.5 max-w-xl" />}
           </StepRow>
         </div>
         <RewindButton onRewind={onRewind} what="just after this step" />

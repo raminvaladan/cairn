@@ -165,6 +165,8 @@ export const EventPayloads = {
     ok: z.boolean(),
     output: z.string().max(1_000_000),
     outputRef: Sha256.optional(),
+    /** A screenshot the browser pane took for this call (P10), in the backup store; for the person and the proof card. */
+    screenshotRef: Sha256.optional(),
     exitCode: z.number().int().optional(),
     durationMs: z.number().nonnegative(),
     /** Why the call did not run normally (P5): refused by code before running, or cut off by a cancel or a crash. */

@@ -30,6 +30,15 @@ import {
   SessionRunReply,
   SessionRunRequest,
   SessionStreamBatch,
+  BrowserDownloadAnswer,
+  BrowserDownloadAsk,
+  BrowserHideRequest,
+  BrowserNavRequest,
+  BrowserReveal,
+  BrowserShowRequest,
+  BrowserState,
+  BrowserStateReply,
+  BrowserStateRequest,
   issueSummary,
   type Parser,
   type CairnBridge,
@@ -153,7 +162,50 @@ const bridge: CairnBridge = {
       };
     },
   }),
+  // The browser pane's chrome (P10). The page inside the pane has no preload, so none of this exists for it (B2).
+  browser: Object.freeze({
+    show(environmentId: string, bounds: { x: number; y: number; width: number; height: number }) {
+      send(Channel.browserShow, BrowserShowRequest, { v: PROTOCOL_VERSION, environmentId, bounds });
+    },
+    hide() {
+      send(Channel.browserHide, BrowserHideRequest, { v: PROTOCOL_VERSION });
+    },
+    nav: (environmentId: string, action: "go" | "back" | "forward" | "reload" | "stop", url?: string) =>
+      call(Channel.browserNav, BrowserNavRequest, { v: PROTOCOL_VERSION, environmentId, action, ...(url !== undefined ? { url } : {}) }, BrowserStateReply),
+    state: (environmentId: string) => call(Channel.browserGetState, BrowserStateRequest, { v: PROTOCOL_VERSION, environmentId }, BrowserStateReply),
+    answerDownload: (id: string, save: boolean) => call(Channel.browserDownloadAnswer, BrowserDownloadAnswer, { v: PROTOCOL_VERSION, id, save }, DoneReply),
+    onState: (listener: (state: BrowserState) => void) => listen(Channel.browserState, BrowserState, listener),
+    onDownloadAsk: (listener: (ask: BrowserDownloadAsk) => void) => listen(Channel.browserDownloadAsk, BrowserDownloadAsk, listener),
+    onReveal: (listener: (reveal: BrowserReveal) => void) => listen(Channel.browserReveal, BrowserReveal, listener),
+  }),
 };
+
+/** A fire-and-forget message, parsed before it leaves. */
+function send<I>(channel: string, request: Parser<I>, payload: unknown): void {
+  const parsed = request.safeParse(payload);
+  if (!parsed.success) {
+    reject("renderer→preload", issueSummary(parsed.error));
+    return;
+  }
+  ipcRenderer.send(channel, parsed.data);
+}
+
+/** A listener for one channel from main; each message is parsed before the page sees it. */
+function listen<T>(channel: string, schema: Parser<T>, listener: (value: T) => void): () => void {
+  if (typeof listener !== "function") throw new TypeError("listener must be a function");
+  const handler = (_event: IpcRendererEvent, raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      reject("main→preload", issueSummary(parsed.error));
+      return;
+    }
+    listener(parsed.data);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
 
 /**
  * One round trip with both ends checked: the request is parsed before it leaves (a rejection reports only issue paths

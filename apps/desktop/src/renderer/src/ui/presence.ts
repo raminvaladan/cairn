@@ -72,6 +72,16 @@ export function useLayer(
 }
 
 let scrimsUp = 0;
+const scrimListeners = new Set<(count: number) => void>();
+
+/** How many modal scrims are up, and a way to hear when that changes (the browser pane steps aside under one). */
+export function scrimCount(): number {
+  return scrimsUp;
+}
+export function onScrimChange(listener: (count: number) => void): () => void {
+  scrimListeners.add(listener);
+  return () => scrimListeners.delete(listener);
+}
 
 /**
  * A modal scrim is up while `open`. The page's scrim covers the whole window, top bar included; Windows' caption
@@ -83,9 +93,11 @@ export function useScrim(open: boolean): void {
     if (!open) return;
     scrimsUp++;
     if (scrimsUp === 1) bridge()?.setScrim(true);
+    for (const l of scrimListeners) l(scrimsUp);
     return () => {
       scrimsUp--;
       if (scrimsUp === 0) bridge()?.setScrim(false);
+      for (const l of scrimListeners) l(scrimsUp);
     };
   }, [open]);
 }

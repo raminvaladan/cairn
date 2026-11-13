@@ -1,11 +1,12 @@
-import { ArrowLeft, ArrowRight, BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, RotateCw, SquareTerminal } from "lucide-react";
+import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, type ReactNode } from "react";
 import type { ContextItemView } from "@cairn/protocol";
 import { formatDuration, shortPath, taskState, toolSubject, type ToolRow } from "../lib/timeline";
 import { Changes as SessionChanges } from "./Changes";
 import { ProofCard } from "./ProofCard";
 import { useLive } from "../live/store";
-import { ContextChip, ContextMeter, IconButton, StateIcon, Tabs, formatTokens } from "../ui/controls";
+import { ContextChip, ContextMeter, StateIcon, Tabs, formatTokens } from "../ui/controls";
+import { BrowserTab } from "./Browser";
 import { useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 
@@ -29,27 +30,6 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
   );
 }
 
-function Browser() {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
-        <IconButton size="sm" label="Back" disabled>
-          <ArrowLeft aria-hidden className="size-3.5" />
-        </IconButton>
-        <IconButton size="sm" label="Forward" disabled>
-          <ArrowRight aria-hidden className="size-3.5" />
-        </IconButton>
-        <IconButton size="sm" label="Reload" disabled>
-          <RotateCw aria-hidden className="size-3.5" />
-        </IconButton>
-        <div className="ml-1 flex h-7 min-w-0 flex-1 items-center rounded-lg bg-muted px-2.5 text-[12px] text-subtle-foreground">No page</div>
-      </div>
-      <Empty icon={<Globe aria-hidden className="size-4" />} title="No page open">
-        Pages the agent opens to check its work appear here.
-      </Empty>
-    </div>
-  );
-}
 
 const KIND_WORD: Record<string, string> = {
   read_file: "File",
@@ -60,6 +40,10 @@ const KIND_WORD: Record<string, string> = {
   grep: "Search",
   run_command: "Command",
   fetch_url: "Page",
+  browser_open: "Page",
+  browser_read: "Page",
+  browser_console: "Console",
+  browser_network: "Requests",
   read_output: "Output",
   ask_user: "Answer",
 };
@@ -222,7 +206,7 @@ function Proof({ sessionId, onOpenTab }: { sessionId: string; onOpenTab: (tab: s
       {cards.map((c, i) => (
         <div key={c.id} className="flex flex-col gap-1">
           <p className="px-1 text-[11.5px] text-muted-foreground">{`${i === 0 ? "Latest task · " : ""}${new Date(c.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}</p>
-          <ProofCard card={c.card} folders={t?.folders ?? []} compact onReview={c.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
+          <ProofCard card={c.card} folders={t?.folders ?? []} sessionId={sessionId} compact onReview={c.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
         </div>
       ))}
     </div>
@@ -234,6 +218,7 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
   const store = useLive();
   const rows = (sessionId ? store.timelines.get(sessionId)?.rows : undefined) ?? [];
   const tools = rows.filter((r): r is ToolRow => r.kind === "tool");
+  const environmentId = sessionId ? store.timelines.get(sessionId)?.environmentId || undefined : undefined;
   const none = (icon: ReactNode) => (
     <Empty icon={icon} title="No session open">
       Open or start a session to see it here.
@@ -263,7 +248,14 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
           ) : (
             none(<FileDiffIcon aria-hidden className="size-4" />)
           ))}
-        {tab === "browser" && <Browser />}
+        {tab === "browser" &&
+          (environmentId ? (
+            <BrowserTab key={environmentId} environmentId={environmentId} />
+          ) : (
+            <Empty icon={<Globe aria-hidden className="size-4" />} title="No session open">
+              Each environment has its own browser, with its own cookies. Open a session to use it.
+            </Empty>
+          ))}
         {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
         {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
         {tab === "output" && (sessionId ? <Output rows={tools} /> : none(<SquareTerminal aria-hidden className="size-4" />))}

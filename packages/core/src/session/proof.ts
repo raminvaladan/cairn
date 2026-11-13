@@ -6,6 +6,11 @@
  *
  * A check that defines done or is confirmed for the project, and has no result in the task, is `not_run`; one the person
  * stopped, or that ran past its limit, is `stopped`. Neither is ever counted as passed.
+ *
+ * The screenshot (P10, D-P10-06): a card carries one only where it shows the result. That is the last screenshot the
+ * browser pane took in the task **after the task's last file change** (a card is written only for a task that changed
+ * files); one taken before a later change shows a state that no longer exists, so it is not attached. No screenshot is ever
+ * made up for a card: without one, the card says none was taken.
  */
 import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
 import { CHECK_ORDER } from "../checks/detect.js";
@@ -38,10 +43,16 @@ export function proofCard(
   let done: CheckKind[] | undefined;
   let rounds = 0;
   let ceiling: number | undefined;
+  let lastChange = -1;
+  let shot: { seq: number; ref: string } | undefined;
   for (const e of task) {
     switch (e.type) {
+      case "tool.result":
+        if (e.payload.ok && e.payload.screenshotRef) shot = { seq: e.seq, ref: e.payload.screenshotRef };
+        break;
       case "file.changed": {
         if (e.turnId === null) break; // a person's revert between tasks is not this task's work
+        lastChange = e.seq;
         const f = files.get(e.payload.path);
         if (f) files.set(e.payload.path, { ...f, last: e.payload.afterHash, added: f.added + e.payload.added, removed: f.removed + e.payload.removed });
         else files.set(e.payload.path, { first: e.payload.beforeHash, last: e.payload.afterHash, added: e.payload.added, removed: e.payload.removed });
@@ -94,6 +105,7 @@ export function proofCard(
     fileStats,
     rounds,
     ...(ceiling !== undefined ? { ceiling } : {}),
+    ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref } : {}),
     fromSeq: o.fromSeq,
   };
 }

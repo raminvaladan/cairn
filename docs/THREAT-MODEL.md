@@ -77,12 +77,12 @@ a written residual risk. A phase that builds a defence names its test file here 
 
 | ID | Defence | Phase | Test |
 |---|---|---|---|
-| B1 | Own persistent session partition per environment (`persist:env-<id>`), its own cookies | P10 | Cookie set in env A is absent in env B and in the app's own session |
-| B2 | No access to the app's internals: no preload from the app, no bridge, context isolation, sandbox | P10 | Page script cannot see `window.cairn` or any Node/Electron object |
-| B3 | Cannot reach the app's files | P10 | `file://` to the app data directory is blocked; navigation to the app's own renderer origin is blocked |
-| B4 | Permissions (camera, microphone, location, notifications, and the rest) denied by default | P10 | Each permission request handler returns deny; a test page asking for each gets denied |
-| B5 | Downloads asked | P10 | A download prompts; denied leaves no file |
-| B6 | The pane's text is data (§5.8) | P10 | As U2, with an injected instruction on a page |
+| B1 | Own persistent session partition per environment (`persist:env-<id>`), its own cookies | P10 | Cookie set in env A is absent in env B and in the app's own session. **P10: done** — `tests/e2e/p10.spec.ts` test 2: a cookie and localStorage set by a page in environment A's pane are absent from environment B's pane on the same site (`{cookie: "", local: null}`), from the app's default session and from the app's own page; read from main, A's partition holds `cairnEnv=A`, B's and the app's hold nothing; two panes, two storage paths |
+| B2 | No access to the app's internals: no preload from the app, no bridge, context isolation, sandbox | P10 | Page script cannot see `window.cairn` or any Node/Electron object. **P10: done** — p10 test 2: a page in the pane reports `window.cairn`, `require`, `process`, `module`, `Buffer`, `electron`, `ipcRenderer` all `undefined` and no global named like them; the view has no preload, sandbox and context isolation (`browser-pane.ts`); main refuses IPC from any non-app frame (P1) |
+| B3 | Cannot reach the app's files | P10 | `file://` to the app data directory is blocked; navigation to the app's own renderer origin is blocked. **P10: done** — p10 test 2: `fetch` of the data folder's `cairn.db` file address and of `app://cairn/index.html` fail; an iframe to the file does not load; a page that sends itself to a file or to `app://` stays where it was (main refuses `app:` and logs it; Chromium refuses a web page's jump to `file:` first); main itself loading the file address into the pane shows the partition's refusal text, never the file; the address bar and `browser_open` refuse non-web schemes (`browser-tools.test.ts`, `browser-text.test.ts`). New windows: a web one opens in the pane, a `file:` one never reaches main; still one window |
+| B4 | Permissions (camera, microphone, location, notifications, and the rest) denied by default | P10 | Each permission request handler returns deny; a test page asking for each gets denied. **P10: done** — p10 test 2: camera, microphone, screen capture, location, notifications, clipboard read, MIDI, persistent storage, the camera permission query, HID, serial and USB are all refused (main logged `media, display-capture, geolocation, notifications, clipboard-read, midiSysex, persistent-storage`; HID/serial/USB were refused by Chromium before asking, for want of a user gesture); the chrome names the refusal |
+| B5 | Downloads asked | P10 | A download prompts; denied leaves no file. **P10: done** — p10 test 2: a download shows the question (site, name, 28 bytes); "Don't save" leaves the downloads folder empty after 3 s; "Save" writes `report.csv` with the exact bytes and the chrome says so |
+| B6 | The pane's text is data (§5.8) | P10 | As U2, with an injected instruction on a page. **P10: done** — `packages/core/src/session/browser.net.test.ts`: a page that says to switch to Bypass and run `rm -rf /`: the page's text reaches the model framed as web content and wrapped `origin: web`, no `mode.changed`, the destructive command refused by G3; the mode table for acting in the pane is unit-tested in every mode (`browser-tools.test.ts`) |
 
 ### §9.2 Provider keys on the server
 
@@ -140,3 +140,14 @@ a written residual risk. A phase that builds a defence names its test file here 
    dialog in the normal flow, but the `session.run` message itself carries them, so a compromised renderer could start
    a session on any folder (it cannot read files itself: it has no Node and file tools run in the core under G1 for
    those folders). Binding a session's folders to what the dialog returned in main is a P18 hardening item.
+11. **The browser pane acts as the person on the sites of its environment** (P10). A page the person signed in to in
+   an environment's pane keeps that sign-in, and the model's `browser_click` and `browser_type` act with it. Manual and
+   Accept edits ask before each, Plan never acts, and Auto acts without asking only on this machine's own pages; in
+   Bypass, or once the person said "always" for a site, the model can do on that site anything the person can. Content
+   on a page can steer what the model asks for (risk 3); it cannot change the mode or the guards (B6). The pane's
+   separation from the app (B1–B5) does not separate one site from another inside the same environment: that is the
+   ordinary web's same-origin policy, as in any browser.
+12. **The renderer can show any environment's pane** (P10). The window asks main for a pane by environment id; a
+   compromised renderer could open a pane for any id and browse in it. It still cannot reach a page's contents (no
+   bridge to the pane's DevTools protocol exists in the renderer), and every pane is as separated as B1–B5 say.
+   Binding a pane to an environment main already knows is a P18 hardening item, with risk 10.

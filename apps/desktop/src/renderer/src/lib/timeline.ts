@@ -69,6 +69,8 @@ export interface ToolRow extends RowBase {
   /** Live output while it runs (deltas), then the recorded output. Display-capped. */
   output: string;
   outputRef?: string;
+  /** A screenshot the browser pane took for this call (P10). */
+  screenshotRef?: string;
   exitCode?: number;
   code?: string;
   permission?: PermissionView;
@@ -164,6 +166,8 @@ export class Timeline {
   version = 0;
   title = "";
   folders: string[] = [];
+  /** The session's environment: its browser pane is the one the Browser tab shows (P10). */
+  environmentId = "";
   mode = "manual";
   modelId = "";
   createdAt = 0;
@@ -237,6 +241,7 @@ export class Timeline {
       case "session.created":
         this.title = e.payload.title;
         this.folders = e.payload.folders;
+        this.environmentId = e.payload.environmentId;
         this.mode = e.payload.mode;
         this.modelId = e.payload.modelId;
         this.createdAt = at;
@@ -421,6 +426,7 @@ export class Timeline {
           // A command's live output is usually longer than the event's capped copy: keep whichever shows more.
           output: e.payload.outputRef && r.output.length > e.payload.output.length ? r.output : tail(e.payload.output),
           ...(e.payload.outputRef ? { outputRef: e.payload.outputRef } : {}),
+          ...(e.payload.screenshotRef ? { screenshotRef: e.payload.screenshotRef } : {}),
           ...(e.payload.exitCode !== undefined ? { exitCode: e.payload.exitCode } : {}),
           ...(e.payload.code ? { code: e.payload.code } : {}),
         }));
@@ -593,6 +599,13 @@ const TOOL_TITLES: Record<string, string> = {
   fetch_url: "Fetch page",
   ask_user: "Question for you",
   read_output: "Read output",
+  browser_open: "Open page",
+  browser_read: "Read page",
+  browser_click: "Click on page",
+  browser_type: "Type on page",
+  browser_console: "Read console",
+  browser_network: "Read requests",
+  browser_screenshot: "Screenshot",
 };
 
 export function toolTitle(row: Pick<ToolRow, "tool">): string {
@@ -619,6 +632,8 @@ export function toolSubject(row: Pick<ToolRow, "input">, folders: readonly strin
     const shown = key === "path" ? shortPath(value, folders) : value;
     return shown.length > 300 ? `${shown.slice(0, 300)}…` : shown;
   }
+  // Browser actions name the element they act on, and for typing, what is typed (P10).
+  if (typeof i["ref"] === "number") return typeof i["text"] === "string" ? `[${i["ref"]}] ${JSON.stringify(i["text"].length > 120 ? `${i["text"].slice(0, 120)}…` : i["text"])}${i["submit"] === true ? " + Enter" : ""}` : `element [${i["ref"]}]`;
   if (typeof i["invalidJson"] === "string") return "arguments that were not valid JSON";
   return undefined;
 }

@@ -6,7 +6,7 @@ import { useLive } from "../live/store";
 import { Badge, Button, IconButton, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
-import { cx, useLayer, usePresence, useScrim } from "../ui/presence";
+import { bridge, cx, useLayer, usePresence, useScrim } from "../ui/presence";
 import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
@@ -44,6 +44,7 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
       <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <aside
         ref={ref}
+        data-drawer
         aria-label={label}
         data-state={presence.state}
         data-side={side}
@@ -197,6 +198,18 @@ export function Frame() {
     if (panelInline) setPanelWanted(true);
     else setPanelDrawer(true);
   };
+  // When the model uses the browser pane of the session on screen, its tab comes to the front, so the person sees
+  // what the model does (P10). A drawer is not opened over the person's work: on a narrow window the tab is only
+  // selected.
+  const environmentId = timeline?.environmentId;
+  useEffect(() => {
+    const off = bridge()?.browser.onReveal((r) => {
+      if (!environmentId || r.environmentId !== environmentId) return;
+      setTab("browser");
+      if (panelInline) setPanelWanted(true);
+    });
+    return off;
+  }, [environmentId, panelInline]);
 
   // Window-wide shortcuts. Each is also a command in the palette.
   useEffect(() => {

@@ -111,7 +111,7 @@ export interface Kit {
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"] } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"] } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const secrets = new SecretStore(opened.db, createAesGcmEncryptor(randomBytes(32)));
@@ -132,7 +132,7 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   const realToolExtras = o.realTools
     ? { tools: createDefaultTools({ background: new BackgroundProcesses() }), backups: new BackupStore(join(dir, "backups")) }
     : { tools: testTools(files), gate: allowAll };
-  const make = (): Agent => new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
+  const make = (): Agent => new Agent({ opened, providers, log, os: "Windows", ...realToolExtras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}) });
   return {
     dir,
     opened,

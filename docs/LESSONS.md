@@ -747,3 +747,51 @@ spawnSync("pnpm", ["install", "--offline", "--ignore-scripts"], { cwd: dir, shel
 - fix: the group headers use still icons (`Activity`, `CirclePause`); spinners stay on rows whose own run is live.
 - check: `artifacts/p8/dark-11-overnight-board.png` and `light-11-overnight-board.png` after the fix: no moving icon on an idle board.
 - evidence: the first run's board screenshot against the second's.
+
+## P10.1 — A web page's jump to file: never reaches will-navigate or setWindowOpenHandler: Chromium drops it in the renderer
+- kind: not-in-docs
+- rule: If a test expects main's will-navigate or setWindowOpenHandler to refuse a page's `location = "file:…"` or `window.open("file:…")`, check where the page stays instead: Chromium refuses it first and main never hears.
+- applies_to: electron@45 (Chromium of that release); not checked on others
+- packages: electron 45.3.1
+- assumed: a page in the pane assigning `location.href` to a `file:` address would fire `will-navigate`, where main refuses it and puts a notice on the chrome; `window.open("file:…")` would reach `setWindowOpenHandler`.
+- happened: no `will-navigate` and no window-open call for either; the page simply stayed. The same page assigning `app://cairn/index.html` (a registered privileged scheme) did reach `will-navigate` and was refused there (`pane: navigation refused` with `url: "app:…"`).
+- why: Chromium blocks a navigation or popup from a web origin to a local file in the renderer before asking the browser process.
+- fix: the separation e2e checks from main that the pane's URL did not change, and checks main's own guards where they are reached (`app:`, the address bar, `browser_open`, and the partition's `file:` handler, exercised by main loading the file address directly).
+- check: `tests/e2e/p10.spec.ts` test 2 logs `[P10] navigations refused by main: [{"url":"app:…","what":"go to a"}]`; the pane stays at `/go-file` and `/go-app`; no `pane: new window handled` line names `file:`.
+- evidence: the first run waited 20 s for a notice that never came (`element(s) not found`).
+
+## P10.2 — A download that stays "progressing" with received = total − 1 is a wrong Content-Length, not a lost "done" event
+- kind: my-mistake
+- rule: If an Electron DownloadItem never emits "done" though the file is on disk, log getReceivedBytes() and getTotalBytes(): a server's Content-Length larger than its body keeps it waiting for bytes that never come.
+- applies_to: electron@45; other: any HTTP test server written by hand
+- packages: electron 45.3.1
+- assumed: after "Save", `item.once("done")` never fired because the item's JS wrapper was collected (nothing held it); holding it in a Set did not help, nor did listening to "updated".
+- happened: a poll every 500 ms logged `state: "progressing", total: 29, received: 28, onDisk: 28` for as long as it ran. The test server sent `Content-Length: 29` for `"month,total\nJanuary,1200.00\n"`, which is 28 bytes.
+- why: the browser keeps the download open waiting for the byte the header promised; the file already holds every byte that came.
+- fix: the site computes `Content-Length` with `Buffer.byteLength(CSV)`; the pane keeps the item referenced until it ends (cheap and safe) and uses "done" alone.
+- check: `npx playwright test tests/e2e/p10.spec.ts -g "P10 2"` passes: "Saved report.csv to your Downloads folder." shows and the file holds the 28 bytes.
+- evidence: three package-and-run rounds (about 4 min each) spent on the wrong theory before the bytes were logged.
+
+## P10.3 — HID, serial and USB requests from a page without a user gesture never reach the session's select-*-device handlers
+- kind: not-in-docs
+- rule: If you test that a pane refuses HID, serial or USB, a script-only `requestDevice()`/`requestPort()` is rejected with SecurityError by Chromium before your handler runs; reaching the handler needs a real user gesture.
+- applies_to: electron@45
+- packages: electron 45.3.1
+- assumed: `navigator.hid.requestDevice`, `navigator.serial.requestPort` and `navigator.usb.requestDevice` called from a page's script would go to `select-hid-device`, `select-serial-port`, `select-usb-device`, which refuse and are logged.
+- happened: all three came back `denied:SecurityError` and main logged no refusal for them, while camera, microphone, screen, location, notifications, clipboard read, MIDI and persistent storage each went through `setPermissionRequestHandler` and were logged (`media, display-capture, geolocation, notifications, clipboard-read, midiSysex, persistent-storage`).
+- why: these device pickers require transient user activation; without it the renderer rejects the call.
+- fix: none needed for safety (the handlers refuse anyway); the threat model says which refusals the test saw in main and which Chromium made first.
+- check: the `[P10] separation report` and `[P10] permissions refused in main` lines of `tests/e2e/p10.spec.ts` test 2.
+- evidence: the report `"hid":"denied:SecurityError","serial":"denied:SecurityError","usb":"denied:SecurityError"`.
+
+## P10.4 — Code written through `node -e` with a JS template literal turned `\\b` into a backspace and `\\n` into a real line break
+- kind: tools
+- rule: If you generate source code from a `node -e '…'` script, never put regex or string escapes inside its template literals; write the script to a file and use String.raw, or edit with the Edit tool.
+- applies_to: other: Git Bash + node -e
+- packages: node 22.23.1
+- assumed: `\\b(browser|…)\\b` inside a template literal of a `node -e` script would land in the file as `\b(browser|…)\b`.
+- happened: the file got U+0008 (backspace) characters, which ESLint reported as `no-control-regex: Unexpected control character(s) in regular expression: \x08, \x08`; elsewhere `"\\n"` in a replacement became a real line break and TypeScript said `TS1002: Unterminated string literal`.
+- why: the shell passes `\\b` through; the template literal then reads `\b` as the backspace escape, and `\n` as a newline.
+- fix: rewrote the lines with the Edit tool; later scripts went into files with String.raw.
+- check: `pnpm lint` and `pnpm typecheck` clean after the fix.
+- evidence: the lint and tsc errors quoted above (packages/tools/src/index.ts line 51, tests/e2e/site.ts line 59).

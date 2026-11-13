@@ -98,8 +98,8 @@ test.describe("the renderer cannot reach past its sandbox", () => {
     current = await launch();
     expect(await current.page.evaluate(() => typeof (globalThis as { process?: unknown }).process)).toBe("undefined");
     // The bridge is the only thing exposed, and it holds only named functions (P2b added the theme and scrim calls, P7
-    // the sessions group).
-    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual(["getCoreStatus", "getTheme", "network", "onCoreStatus", "onTheme", "ping", "protocolVersion", "providers", "sessions", "setScrim", "setTheme"]);
+    // the sessions group, P10 the browser pane's chrome).
+    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual(["browser", "getCoreStatus", "getTheme", "network", "onCoreStatus", "onTheme", "ping", "protocolVersion", "providers", "sessions", "setScrim", "setTheme"]);
   });
 
   test("navigating to another origin is blocked", async () => {

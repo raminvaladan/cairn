@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type CoreInfo } from "@cairn/protocol";
+import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
@@ -29,9 +29,18 @@ export interface CoreServerOptions {
   proxyResolveTimeoutMs?: number;
   /** Tools besides the loop's own: P6's tools, or test-only tools in a test host (P5). */
   tools?: readonly Tool<unknown>[];
+  /**
+   * The browser pane (P10). Default: in the app, ask main (which holds the panes); under the CLI there is none. A test
+   * host passes its own.
+   */
+  browser?: AgentBrowser | null;
+  /** How long main may take to answer a browser call (opening a slow page included). */
+  browserTimeoutMs?: number;
   /** Overrides of the loop's limits (tests). */
   agentLimits?: Partial<AgentLimits>;
 }
+
+type AgentBrowser = (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
 
 export interface CoreServer {
   readonly info: CoreInfo;
@@ -108,6 +117,27 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       proxyWaits.set(id, { resolve, timer });
       send({ v: PROTOCOL_VERSION, kind: "net.proxy.resolve", id, url });
     });
+  // The browser pane lives in main (it is a view in the window), so a browser tool is a round trip: `browser.call`
+  // out, `browser.result` back, bounded in time and cancelled with the tool.
+  const browserWaits = new Map<string, { resolve: (reply: BrowserReply) => void; timer: NodeJS.Timeout }>();
+  const askMainBrowser: AgentBrowser = (call, signal) =>
+    new Promise((resolve) => {
+      const id = randomUUID().replace(/-/g, "");
+      const done = (reply: BrowserReply): void => {
+        const w = browserWaits.get(id);
+        if (!w) return;
+        browserWaits.delete(id);
+        clearTimeout(w.timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(reply);
+      };
+      const onAbort = (): void => done({ ok: false, text: "Cancelled." });
+      const timer = setTimeout(() => done({ ok: false, text: `The browser pane did not answer within ${Math.round((opts.browserTimeoutMs ?? 60_000) / 1000)} s.` }), opts.browserTimeoutMs ?? 60_000);
+      browserWaits.set(id, { resolve: done, timer });
+      signal.addEventListener("abort", onAbort, { once: true });
+      send({ v: PROTOCOL_VERSION, kind: "browser.call", id, environmentId: call.environmentId, sessionId: call.sessionId, request: call.request });
+    });
+  const browser = opts.browser === null ? undefined : (opts.browser ?? (opts.runtime === "electron" ? askMainBrowser : undefined));
   const systemProxy = opts.systemProxy ?? (opts.runtime === "electron" ? askMain : envProxyResolver(process.env));
   const catalog = Catalog.bundled();
 
@@ -131,7 +161,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       const background = new BackgroundProcesses();
       backgrounds.set(dir, background);
       const tools = opts.tools ?? createDefaultTools({ background });
-      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, backups: new BackupStore(join(dir, "backups")), tools, ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
+      a = new Agent({ opened: database(dir), providers: providers(dir), log: opts.log, backups: new BackupStore(join(dir, "backups")), tools, ...(browser ? { browser } : {}), ...(opts.agentLimits ? { limits: opts.agentLimits } : {}) });
       agents.set(dir, a);
     }
     return a;
@@ -174,6 +204,10 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       return;
     }
     const msg = parsed.data;
+    if (msg.kind === "browser.result") {
+      browserWaits.get(msg.replyTo)?.resolve(msg.reply);
+      return;
+    }
     if (msg.kind === "net.proxy.resolved") {
       const wait = proxyWaits.get(msg.replyTo);
       if (wait) {
@@ -317,6 +351,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   function closeAll(): void {
     for (const w of proxyWaits.values()) clearTimeout(w.timer);
     proxyWaits.clear();
+    for (const w of [...browserWaits.values()]) w.resolve({ ok: false, text: "Cairn is closing." });
     for (const [id, a] of running) a.cancel(id);
     for (const bg of backgrounds.values()) bg.killAll();
     backgrounds.clear();

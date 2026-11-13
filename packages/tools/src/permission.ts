@@ -19,6 +19,7 @@ import type { Mode, Risk } from "@cairn/protocol";
 import { Confiner, underRoot } from "./confine.js";
 import { classifyCommand } from "./destructive.js";
 import { looksLikeCredentials } from "./secrets.js";
+import { isLocalAddress } from "./browser-tools.js";
 import type { GateDecision, GateRequest, PermissionGate, Tool } from "./tool.js";
 import { closeSync, fstatSync, readSync } from "node:fs";
 
@@ -33,6 +34,11 @@ export interface PermissionEngineOptions {
   rules?: readonly StoredRule[];
   /** The environment's folders, for the credentials content scan and for a readable path in a question. */
   roots?: readonly string[];
+  /**
+   * Where the session's browser pane is now (P10), read from main before a browser tool is gated: a click or a typed
+   * text acts on this page, so the question names it and Auto mode allows it only on this machine's own pages.
+   */
+  paneUrl?: string | undefined;
 }
 
 const WIN = process.platform === "win32";
@@ -40,9 +46,11 @@ const WIN = process.platform === "win32";
 export class PermissionEngine implements PermissionGate {
   readonly #rules: readonly StoredRule[];
   readonly #confiner: Confiner;
+  readonly #paneUrl: string | undefined;
 
   constructor(options: PermissionEngineOptions = {}) {
     this.#rules = options.rules ?? [];
+    this.#paneUrl = options.paneUrl;
     this.#confiner = new Confiner(options.roots ?? []);
   }
 
@@ -89,7 +97,44 @@ export class PermissionEngine implements PermissionGate {
         return this.#writeByMode(tool, input, mode);
       case "command":
         return this.#commandByMode(tool, input, mode);
+      case "browser":
+        return this.#browserByMode(tool, input, mode);
     }
+  }
+
+  /**
+   * Acting in the browser pane (P10, D-P10-04): opening an address, clicking, typing. A page can be signed in to
+   * anything the person uses in that environment, so a click is treated like a command, not like a read:
+   * Manual and Accept edits ask; Plan opens pages but never clicks or types; Auto acts without asking only on this
+   * machine's own pages (localhost, 127.x, ::1); Bypass acts. Reading the page, its console, its requests and a
+   * screenshot are reads and never ask.
+   */
+  #browserByMode(tool: Tool<unknown>, input: unknown, mode: Mode): GateDecision {
+    const target = tool.name === "browser_open" ? (input as { url?: string }).url : this.#paneUrl;
+    switch (mode) {
+      case "bypass":
+        return { decision: "allow", by: "mode" };
+      case "plan":
+        return tool.name === "browser_open" ? { decision: "allow", by: "mode" } : { decision: "deny", by: "mode", reason: "Plan mode only reads. It can open and read pages but not click or type. Switch mode to act on the page." };
+      case "auto":
+        return isLocalAddress(target) ? { decision: "allow", by: "mode" } : { ask: this.#browserAsk(tool, input, target) };
+      case "accept_edits":
+      case "manual":
+        return { ask: this.#browserAsk(tool, input, target) };
+    }
+  }
+
+  #browserAsk(tool: Tool<unknown>, input: unknown, target: string | undefined): { sentence: string; detail: string; risk: Risk; remember: boolean } {
+    const where = siteOf(target);
+    const local = isLocalAddress(target);
+    const risk: Risk = local ? "low" : "medium";
+    if (tool.name === "browser_open") return { sentence: `Cairn wants to open ${where} in the browser pane.`, detail: (input as { url?: string }).url ?? "", risk, remember: true };
+    const ref = (input as { ref?: number }).ref ?? 0;
+    if (tool.name === "browser_type") {
+      const i = input as { text?: string; submit?: boolean };
+      return { sentence: `Cairn wants to type into field [${ref}] on ${where}${i.submit ? " and press Enter" : ""}.`, detail: (i.text ?? "").slice(0, 4000), risk, remember: true };
+    }
+    return { sentence: `Cairn wants to click element [${ref}] on ${where}.`, detail: target ?? "", risk, remember: true };
   }
 
   #writeByMode(tool: Tool<unknown>, input: unknown, mode: Mode): GateDecision {
@@ -145,7 +190,7 @@ export class PermissionEngine implements PermissionGate {
   // ── Stored-rule matching ──
 
   #ruleFor(tool: Tool<unknown>, input: unknown): StoredRule | undefined {
-    const subject = subjectOf(tool, input);
+    const subject = subjectOf(tool, input, this.#paneUrl);
     if (subject === undefined) return undefined;
     for (const rule of this.#rules) {
       if (rule.tool !== tool.name) continue;
@@ -193,17 +238,43 @@ export class PermissionEngine implements PermissionGate {
   }
 }
 
-/** The subject a stored rule matches against: the command for a command tool, the path for a file tool. */
-export function subjectOf(tool: Tool<unknown>, input: unknown): string | undefined {
+/**
+ * The subject a stored rule matches against: the command for a command tool, the path for a file tool, and for a
+ * browser action the site it acts on (the address's origin), so "always" allows that one site and no other.
+ */
+export function subjectOf(tool: Tool<unknown>, input: unknown, paneUrl?: string): string | undefined {
   if (tool.kind === "command") return commandOf(input);
+  if (tool.kind === "browser") {
+    const target = tool.name === "browser_open" ? (input as { url?: unknown }).url : paneUrl;
+    return typeof target === "string" ? originOrUndefined(target) : undefined;
+  }
   const path = (input as { path?: unknown }).path;
   return typeof path === "string" ? path : undefined;
 }
 
 /** The pattern Cairn stores when the person says "always allow this": the exact subject, so it cannot over-allow. */
-export function rulePatternFor(tool: Tool<unknown>, input: unknown): string | undefined {
-  const subject = subjectOf(tool, input);
+export function rulePatternFor(tool: Tool<unknown>, input: unknown, paneUrl?: string): string | undefined {
+  const subject = subjectOf(tool, input, paneUrl);
   return subject === undefined ? undefined : normalize(subject);
+}
+
+function originOrUndefined(raw: string): string | undefined {
+  try {
+    const o = new URL(raw).origin;
+    return o === "null" ? undefined : o;
+  } catch {
+    return undefined;
+  }
+}
+
+/** "localhost:5173" or "example.com": the site a question names. */
+function siteOf(raw: string | undefined): string {
+  if (!raw) return "the page in the pane";
+  try {
+    return new URL(raw).host || raw;
+  } catch {
+    return raw.slice(0, 200);
+  }
 }
 
 function commandOf(input: unknown): string | undefined {
