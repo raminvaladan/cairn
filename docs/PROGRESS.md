@@ -1592,3 +1592,216 @@ below), but would have been called with the exact error text first had one come 
 | First whole checks (489 tests), first package (installer + portable) | 00:14 | 00:26 |
 | First e2e: the bundling bug found (every GUI test timed out, CLI passed) → `createRequire` rename → re-package; the process-tree proof flake under parallel load → file-based signalling; whole `pnpm test` (489), `pnpm test:resume` (30/30), `pnpm test:e2e` (38/38) green | 00:30 | 01:00 |
 | Commit and push | 01:00 | — |
+
+## P7 — The session, live (2026-11-13)
+
+Started from `fac32d3` (P6, verified by the supervisor), tree clean. One session, straight on `main`.
+
+### What was built
+
+- **The real core behind the frame.** One family of session operations (`session.op`: list, read, mode, model,
+  rewind, context, touch, output, diff, pin, rename, prefs, prefs.set) and the P5 `session.run`, both parsed in the
+  preload, in main and in the core; every event a run or an op writes reaches every window on one stream, batched per
+  frame or 32 KB in main (D-P7-01). The renderer holds one external store (`live/store.ts`) and projects each session's
+  log into rows (`lib/timeline.ts`, D-P7-02). No made-up data is left in the frame; `mock/data.ts` feeds only the
+  gallery. At launch the most recent session opens (D-P7-11).
+- **The timeline (principle 4).** The person's messages; the model's replies streaming in; thinking; one collapsible
+  step row per tool call with its state icon and live or final duration; notices for a turn that stopped (in the
+  engine's words), a model or mode switch, a rewind, a retry, a resume, a compaction. Tool rows: reads and searches
+  with their output, **edits and writes with their exact diff** computed by the core from the backup store (D-P7-04),
+  **commands with their output** (live deltas, then the whole stored output on request through `output`/`read_output`),
+  fetches, questions from the model with option buttons and a free answer. A **refused command** is marked
+  "Refused" and says in words which guard refused it and why, and that no mode lifts it.
+- **Permission questions** on the step they ask about: the engine's one sentence, the exact command or the diff
+  preview, the risk as a colour and in words, and Deny / Always allow here / Allow once. The **credentials question**
+  has its own look (danger surface, key icon, "This file looks like it holds credentials", "Don't read it" /
+  "Always allow this file" / "Allow once" in the danger style). Answered questions leave a one-line record (by you,
+  once / always / by a rule / not allowed).
+- **The task list under the latest message** (§6.3): folded to one line (done of total, the step in progress, its
+  time), unfolded to every step with state and time, from one clock that stops when the turn is not running.
+- **The composer**: the folder (or "Open a folder…" for a new session), the model picker, the mode picker, the context
+  meter, Send / Stop (Esc), and one status line: the forecast before work starts (principle 5, labelled "Estimate",
+  saying what it is based on, D-P7 forecast rules in `lib/forecast.ts`), live speed (≈ tokens/s) and the session's
+  cost while it works, "Waiting for your answer…" when it waits, or the turn's stop reason with **Continue**.
+- **The mode picker**: the five modes with one line each; choosing **Bypass** opens a dialog that lists what is
+  switched off and what stays on in every mode (the item P6 left for the screen). A mode change is an event
+  (`mode.changed`) the engine obeys from the next call (D-P7-09).
+- **The model picker** (§6.4): Auto first; the **Mine** group live from the accounts the core holds (tier, context,
+  price, account, capability marks); **Cairn** and **Community** shown with a line saying they arrive later; search;
+  **favourites** (a star on each row, Ctrl+D on the highlighted one, listed first); switching keeps the conversation
+  (`model.switched`, sent to the new model); Auto's choice and its reason are shown as a chip (D-P7-06).
+- **Context you can touch** (principle 2): the meter (used of budget, the system prompt and tools counted from the real
+  request) opens the Context tab: every item as a chip with its share, pin and drop; dropped and summarised items
+  listed with Pin to bring them back.
+- **Rewind to any step**: every user message and step that has file changes after it offers "Rewind files to just
+  after this…", confirms with the list of files, restores bytes through `rewindToSeq`, writes `rewind.applied`, and
+  the model is told in its next request (D-P7-09).
+- **The sessions sidebar**: search (title, environment, folder), Pinned, environments with their sessions newest first,
+  a state dot per session, New session and New session in an environment; pin, unpin and rename from the session menu.
+- **Opening a single folder** goes through its default environment, made on first use and named after the folder
+  (D-P7-05).
+- **The right panel, real**: Changes (every write of the session with its exact diff), Context, Tasks, Output (every
+  command with its output and exit code); Browser and Proof keep honest empty states for P10/P8.
+- **Motion**: the mark's motions mapped to real states (D-P7-07); loops that wait on the person rest after three
+  cycles, which took idle CPU from about 8 s per 30 s to 0.08 s (D-P7-08, LESSONS P7.1).
+- **Quitting stops the runs first** (D-P7-10): a command the agent started no longer outlives the app (LESSONS P7.3).
+- **Tests**: core `session/ops.net.test.ts` (7, real tools and engine against the fake), `session/diff.test.ts` (6,
+  including a randomised rebuild check), renderer `lib/timeline.test.ts` (9), main `main.test.ts` (+3: run streams,
+  shutdown, batching); e2e `session.spec.ts` (the scripted session and the screenshots), `budgets.spec.ts` (idle CPU and
+  memory per process, the renderer's heap), and the P2/P2b specs moved from the mock to real sessions (`live.ts`).
+
+### Checks (final code, 2026-11-13)
+
+Machine: this laptop, on mains, CPU load 13–32 % from other sessions during the runs (`Win32_Processor.LoadPercentage`).
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (root, desktop main, renderer, e2e) |
+| `pnpm lint` | 0 problems, 0 warnings |
+| `pnpm test` | **36 files, 514 tests passed** (unit and net; P7 added `ops.net.test.ts` 7, `diff.test.ts` 6, `timeline.test.ts` 9, `main.test.ts` +3) |
+| `pnpm build` | every package |
+| `pnpm package` | installer 114,570,483 B, portable 104,308,759 B |
+| `pnpm test:e2e`, run 1 (installed build) | **42 / 42 passed**, 12.1 min |
+| `pnpm test:e2e`, run 2 (installed build) | **42 / 42 passed**, 11.6 min (the two runs back to back, on the same installed build) |
+| `pnpm test:resume` | **30 / 30**: each of the six crash points 5/5 (built core, ended abruptly, resumed) |
+| Proof 1: the scripted session (`session.spec.ts`) | passed in both runs (9.1 s in run 1): Manual mode; the edit's question (sentence, `+`/`-` preview, "Medium risk") answered Allow once; the command's question answered Always allow here; `rm -rf /` shown "Refused" with the guard's words and no question; the reply streamed; header "Done"; the edit's exact diff (`-export const b = 2;` / `+export const b = 20;`) and the command's output (`tests-passed`, exit code) opened; **rewind** from the first message restored `src/values.ts` to the **same SHA-256** as before the session; **model switch** to `fake-other` kept the conversation: the fake's last request had `model: "fake-other"` and contained the first message and the rewind note; Bypass's dialog listed what is off and what stays on; pin and search in the sidebar |
+| Proof 3: screenshots | 32 files in `artifacts/p7/` (16 surfaces × 2 themes), each opened (below) |
+| The P2/P2b specs on real sessions | design (frame sizes, gallery, keyboard walk, dismissal, contrast, 5,000-event scroll), brand (name, theme, first paint, scrim, the mark, screenshots, hidden window): green in both runs |
+
+### §7.6 / §7.4 budgets on the packaged app, beside P6
+
+Nothing attached (no Playwright, no inspector) for launch and idle; the app spawned as a person starts it, its log read.
+
+| What | P7 | P6 |
+|---|---|---|
+| Installer | **114,570,483 B (109.3 MiB)** | 114,549,106 B |
+| Portable | **104,308,759 B (99.5 MiB)** | 104,290,735 B |
+| Launch to usable window (main's start to the page's first answered ping) | **817 ms** no session, **806 ms** with a 120-event session, **813 ms** with a 5,000-event session | 824 ms |
+| A 5,000-event session on screen (spawn to its rows shown; Playwright attached) | **1,556 ms** | — |
+| 5,000-event transcript scrolled top to bottom (2,003 rows) | **1,199 frames: median 16.7 ms, p95 17.0, p99 17.1, max 17.3; 0 dropped; 0 long tasks; at most 39 rows in the page** | P2: 5,000 mock rows |
+| Idle CPU, 30 s, starting 30 s after usable, all five processes | **0.109 s (0.4 % of one core)** no session; **0.094 s (0.3 %)** 120 events; **0.094 s (0.3 %)** 5,000 events | P6 recorded "CPU 21 %" as the machine's load, not Cairn's |
+| Idle memory, private bytes, 60 s after usable | **221.4 MiB** no session; **264.4 MiB** 120 events; **267.5 MiB** 5,000 events | 310.0 MiB |
+| …of which everything but the GPU process | **158.4 / 164.7 / 175.1 MiB** (main 73–75, renderer 41–52, core 32–37, network 11) | — |
+| …the GPU process | **63.0 / 99.7 / 92.4 MiB** (59–107 MiB across the phase's runs for the same build; about 60 when minimized) | — |
+| Renderer with 5,000 events (attached): opened → full scroll → one idle minute → forced collection | private **72.7 → 140.8 → 64.5 → 58.8 MiB**; JS heap used/total 13.4/28.4 → 14.6/42.0 → 7.6/8.5 → 7.5/8.0 MiB | D-P2-15's open question |
+
+How frames were counted (the P2 method, now on a real log): the page scrolls the transcript by 1/1,200 of its height
+in each `requestAnimationFrame` callback; the interval between callbacks is a frame; a frame is dropped when its
+interval is over 1.5 × the median (a refresh was missed); long tasks are read with a `PerformanceObserver` of type
+`longtask`. The 200 MiB idle budget (D-P1-15) is not met: see Departures and D-P7-12.
+
+### Screenshots (artifacts/p7/, each opened and looked at)
+
+All in `artifacts/p7/`, light and dark of each, 1280 × 820 at 125 % scaling, opened and looked at one by one: no
+clipped text after the fixes below, no colour seam, no box edge on anything meant to blend, no layout jump between the
+streaming shot and the finished one (the status line has a fixed height; the transcript follows the end).
+
+`01-new-session-empty` (the empty state, "Open a folder…"), `02-folder-opened`, `03-permission-edit` (diff preview,
+Medium risk), `04-permission-command`, `05-credentials-question-and-refusal` (the danger-styled credentials card under
+a refused `rm -rf /`), `06-timeline-diff-output-tasks` (the exact diff, the command output, the task list unfolded),
+`07-model-picker` (Auto, Mine, Cairn and Community empty, stars), `08-mode-picker`, `09-bypass-dialog`,
+`10-context-panel` (chips with shares, pin, drop), `11-changes-panel`, `12-output-panel`, `13-forecast` ("Estimate: …
+From the last turn in this session."), `14-rewind-dialog`, `15-streaming` (a reply arriving, header "Thinking"),
+`16-sidebar-search`.
+
+Found by looking and fixed before the final run: absolute paths in step rows and chips (now relative to the session's
+folder), an exit-code line printed twice, the status line saying "waiting for the model" while it waited for the person,
+task timers still ticking after the turn ended (and the folded and unfolded lines disagreeing by 0.3 s), the composer's
+model and mode labels cut to "A…" and "Man…" when the Auto chip was shown, bullet lines in the Bypass dialog without a
+hanging indent, context chips of unequal widths and the meter's "3k / 11k" wrapping onto two lines, and the view not
+following a message the person had just sent.
+
+### Departures from the brief or the task, and why
+
+- **Idle memory is still over the 200 MiB of D-P1-15**: 224–226 MiB with no session, 226–279 MiB with a session on
+  screen. Measured per process and attributed: everything but the GPU process is stable at 161–177 MiB; the GPU process
+  swings between about 60 and 107 MiB across identical runs (cause not found; masks and standard switches ruled out);
+  the post-scroll growth is garbage V8 collects at idle. A split budget is proposed to Ramin instead of cutting a
+  process (D-P7-12).
+- **Context chips live in the Context tab**, opened from the composer's meter, rather than in the composer itself: a
+  session's context holds dozens of items and the composer has room for one line.
+- **No add-a-key screen** (D-P7-14): the Mine group is live from stored accounts; the e2e adds the fake's key through
+  the same bridge message a screen will use.
+- **Rewind restores files, not the conversation**: the log is append-only (§3.4); the model is told the files went back.
+  The model switches only between turns.
+- **The 5,000-event scroll** now runs on a real session log (2,003 rows: a call's request, start and result are one
+  row), with the session finished, so no mark moves during the scroll; P2 measured the mock with a working mark.
+- **Earlier specs changed** because the mock frame is gone: they seed a real session or drive a live one; the keyboard
+  walk's floor of tab stops went from 20 to 15 (the real frame has 19); a P1 test that used `shutdown` as its example of
+  an unknown message kind now uses `reboot` (`shutdown` is real now).
+
+### Known gaps
+
+- A session's folders are named by the `session.run` message; binding them to what the folder dialog returned is a
+  P18 hardening item (THREAT-MODEL residual risk 10).
+- Speed is an estimate (characters ÷ 4 over the streaming time) and so is the context meter (the P5 estimator); cost is
+  shown only for a model with a price (the fake has none, so the e2e sees "Cost unknown"); none of this is checked
+  against a real provider until a real key is used.
+- Thinking rows, retries and resumes render from their events but were not driven through a real provider here.
+- The session menu has Rename and Pin only; archive and export arrive with the phases that build them.
+- P2b's first-paint check (`brand.spec.ts`) showed a white first frame twice while iterating on the unpacked build under
+  load, then passed alone and in all four whole-suite runs on the installed build (two in this phase's final checks).
+  It is P2b's capture of a hidden window at `ready-to-show`; this phase did not change that path. Watch it in the QA phase.
+- The GPU process's idle memory varies by run (59–107 MiB) for reasons not found (D-P7-12).
+
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **Idle memory budget** (D-P7-12): accept a budget of 190 MiB for everything but the GPU process (measured 161–177)
+   with a 300 MiB ceiling on the total and the GPU process reported on its own (it measured 59–107 MiB for identical
+   runs), or say which part of the app should give way. P1's bare shell was 169 MiB.
+2. **Auto's policy**: Auto now picks the strongest tier you have enabled, then the cheapest by output price (D-P7-06).
+   "By task and budget" needs your rule.
+3. **An add-a-key screen before P17's first-run flow?** (D-P7-14).
+4. **Motion**: "waiting for you" and the empty state now sway three times and rest, for idle CPU (D-P7-08). Judge it.
+5. Still open from earlier phases: the policy text of the system prompt (P5), the always-refused list and Auto's
+   per-model risk layer (P6), default providers and models, code signing, quota and prices, terms and privacy text.
+
+### UpFork lessons (preflight at the start, Electron 45 / React 19 / Playwright 1.65 / Vitest 5 / Tailwind 4)
+
+| Lesson | Used? | Held? |
+|---|---|---|
+| L-X0AC — one changing prop defeats `React.memo` for a list: pass facts that survive reordering | yes: timeline rows are replaced only when their own events change, keyed by stable ids | held: unchanged rows keep identity (unit test) |
+| L-N221 — state stays with the instance: key by the item's id, hold what must survive one level up | yes, in reverse: the new-session view is keyed by its folder, so the chosen mode and Auto were lost when the folder was picked; both moved to the store | held |
+| L-TPZF — Playwright's `expect()` costs ms per call: track the worst case in the loop, assert once | yes: the scroll, budget and keyboard tests collect in the page and assert after | held |
+| L-VPZW — big seeds time out at 5 s on a busy machine | not needed (the core tests finish in ~3 s) | — |
+| L-GATW, L-TGAH, L-AJE7, L-EMF2, L-NCZ9, L-4QB0 | not applicable (shadcn, Next.js, WebGL, headless Chromium) | — |
+
+### Lessons recorded
+
+P7.1 (an infinite CSS loop cost ~13 % of a core in two processes at idle; rest after n cycles), P7.2 (scroll garbage
+in the renderer: V8 returns it within a minute; measure before optimising), P7.3 (killing a utility process on quit
+leaves its children running on Windows; shut down first), P7.4 (the agent shell tool's quoted heredocs failing on
+apostrophes, intermittently), P7.5 (an unquoted heredoc ate backslashes in generated code).
+
+### Handover for P8 (Changes, checks, proof)
+
+- **Reading a session**: `live.open(id)` reads the log once and the stream keeps the `Timeline` current; add a row
+  kind for `check.started` / `check.result` and the proof card in `Timeline.apply` (events already in the catalogue)
+  and a renderer in `TimelineRows.tsx`. Rows are immutable: replace, never mutate (the transcript's rows are memoised).
+- **Diffs**: the `diff` op returns exact unified diffs per call (`FileDiff`, from the backup store); the Changes tab
+  lists them per step, newest first. Per-file aggregation, revert per file and per hunk, and comments on a line are
+  P8's: revert can reuse the backup store the way `Agent.rewind` does, and should write its own event.
+- **New window operations** go into `SessionOp` / `SessionOpResult` (protocol), `runSessionOp` (core), and arrive
+  through `live.op(...)`; any events they write must be returned so main publishes them on the stream.
+- **Runs and outcomes**: `live.running` and `live.outcomes` say which runs are live and how each ended (the queue and
+  the notification of principle 6 can start there); `SessionSummary.state` is the core's view.
+- **The status line** under the composer (`Composer.tsx`, `StatusLine`) is where time remaining and learning mode's
+  switch can sit; keep its single line and fixed height (no layout jump).
+- **E2E**: `tests/e2e/live.ts` has the fake account, the folder dialog, a project folder and `seedSession`; set
+  `CAIRN_E2E_EXE` to `apps/desktop/release/win-unpacked/Cairn.exe` (after `node apps/desktop/scripts/package.mjs
+  --dir`) to iterate without installing.
+
+### Stage times (2026-11-13, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: status, BUILD-RULES, brief §5.5 §6 §7, PLAN, PROGRESS handovers, ARCHITECTURE; preflight; reading protocol, core, main, preload and the P2 frame | 01:22 | ~01:30 |
+| Protocol (`session.op`, `mode.changed`, stream batch), core ops, diff, default environment, core tests (13 green at 01:33) | ~01:30 | 01:35 |
+| Main (supervisor streams, handlers, batcher) and preload; renderer: timeline, store, rows, composer, session, sidebar, panel; timeline tests (8 green at 01:47) | 01:35 | 01:48 |
+| First package and the scripted-session e2e (green on its first full run); screenshots, review, fixes | ~01:48 | ~02:15 |
+| P2/P2b specs moved to real sessions; the empty panel scroller and search-field focus; the shutdown on quit; main tests (27 green at 02:29) | ~02:15 | 02:30 |
+| Memory and idle CPU per process; the resting loops; budgets spec; renderer heap | 02:30 | ~02:55 |
+| Docs; whole `typecheck`, `lint`, `test` (514), `build`, `package` | ~02:55 | 03:06 |
+| First whole e2e: two expected follow-ons fixed (the bridge's key list, a too-short streaming shot); the GPU process's memory investigated (masks, switches, minimizing; cause not found) | 03:06 | ~03:35 |
+| Final `typecheck`, `lint`, `package`; `pnpm test:e2e` twice on the installed build; `pnpm test:resume`; commit and push | ~03:35 | ~04:15 |

@@ -95,6 +95,13 @@ export class SessionView {
   created: { title: string; folders: string[]; mode: string; modelId: string; environmentId: string; date: string } | undefined;
   /** The model row id the session uses now (after any switch). */
   modelId = "";
+  /** The permission mode now: the session's first, then the latest `mode.changed` (P7). */
+  mode = "manual";
+  /**
+   * Notes Cairn adds to the conversation for the model, at the point they happened (P7): a rewind tells the model that
+   * files went back, so it reads them again instead of trusting what it saw earlier.
+   */
+  readonly notes: { seq: number; text: string }[] = [];
   readonly entries: Entry[] = [];
   readonly calls = new Map<string, CallState>();
   /** Call ids in the order they were requested. */
@@ -161,7 +168,19 @@ export class SessionView {
       case "session.created":
         this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10) };
         this.modelId = e.payload.modelId;
+        this.mode = e.payload.mode;
         return;
+      case "mode.changed":
+        this.mode = e.payload.to;
+        return;
+      case "rewind.applied": {
+        const paths = e.payload.restored.map((r) => r.path);
+        this.notes.push({
+          seq: e.seq,
+          text: `[Cairn: the person rewound the project's files to an earlier step of this session${paths.length > 0 ? `; restored: ${paths.slice(0, 50).join(", ")}${paths.length > 50 ? ", ..." : ""}` : ""}. Files may differ from what you saw after that step: read them again before relying on their contents.]`,
+        });
+        return;
+      }
       case "model.switched":
         this.modelId = e.payload.to;
         return;

@@ -35,6 +35,7 @@ export function CairnMark({
   priority = 1,
   replay = 0,
   onSettled,
+  restAfter,
   className,
 }: {
   /** Height in px. */
@@ -50,6 +51,12 @@ export function CairnMark({
   replay?: number;
   /** Called when a once-motion (opening, done, failed) has come to rest. */
   onSettled?: (() => void) | undefined;
+  /**
+   * For a loop that waits on the person (empty, waiting): play this many cycles, then rest at the end of the last one.
+   * A loop left running composites every frame in the renderer and the GPU process for as long as nobody looks (P7,
+   * D-P7-08); the word beside the mark still says the state.
+   */
+  restAfter?: number | undefined;
   className?: string | undefined;
 }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -106,6 +113,17 @@ export function CairnMark({
       window.clearTimeout(timer);
     };
   }, [desired, shown, key, shownKey]);
+
+  // A waiting loop rests after `restAfter` cycles: the CSS animation's count is set once it has started.
+  useEffect(() => {
+    if (!restAfter || !shown || !LOOPS.has(shown)) return;
+    const svg = ref.current;
+    if (!svg) return;
+    const frame = requestAnimationFrame(() => {
+      for (const a of svg.getAnimations({ subtree: true })) a.effect?.updateTiming({ iterations: restAfter });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown, key, restAfter]);
 
   // A once-motion reports when it has come to rest, and gives up the slot.
   const latestSettled = useRef(onSettled);

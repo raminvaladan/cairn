@@ -146,6 +146,7 @@ most events. Keep this table and those schemas in step.
 | `context.trimmed` | A large result is shown trimmed (P5) | `itemId`, `callId`, `shownChars`, `totalChars` |
 | `loop.detected` | The loop detector stops a turn (P5) | `kind` (`repeated_call`, `undoing_edits`), `explanation`, `callIds[]` |
 | `context.item.pinned` / `.unpinned` / `.dropped` | User or model touches a chip | `itemId`, `by` |
+| `mode.changed` | The person changes the permission mode (P7) | `from`, `to`, `by` (`user`) |
 | `model.switched` | Model changes mid-session | `from`, `to`, `by` (`user`, `auto`, `fallback`), `reason` |
 | `usage.recorded` | After each model request | `requestId`, `modelId`, `tokensIn`, `tokensOut`, `tokensCached`, `cost`, `currency`, `estimated` (bool) |
 | `lesson.applied` | The knowledge engine puts a lesson in context | `lessonNumber`, `trigger` (`preflight`, `error`), `stepId` |
@@ -405,3 +406,26 @@ and only then given to listeners, which are never awaited.
 `permission.asked`/`permission.answered` (now from the real engine; an allow-by-rule is recorded too),
 `tool.output.delta` (a command's output, coalesced), and `tool.result.outputRef` (a command's whole output in the
 store). No new event types were needed — P3's catalogue already held them.
+
+## 11. The session, live (P7)
+
+```
+renderer                       preload                 main                              core
+live/store.ts ── op ─────────▶ parse SessionOp ──────▶ parse again ── session.op ──────▶ session/ops.ts → Agent
+             ── run ─────────▶ parse SessionAction ──▶ runSession ─── session.run ─────▶ Agent.run (onQuestion: wait)
+             ◀─ onStream ───── parse batch ◀───────── StreamBatcher ◀ session.event/outcome (and events ops wrote)
+lib/timeline.ts (rows) ◀ applyAll(events by seq)          (≤ 1 batch / 16 ms or 32 KB)
+```
+
+| Piece | Where |
+|---|---|
+| Messages | `@cairn/protocol`: `SessionOp` / `SessionOpResult` (13 ops), `CoreSessionOp`, `CoreShutdown`, `SessionSummary`, `ContextItemView`, `FileDiff`, `SessionStreamBatch`; channels `cairn:session-op`, `cairn:session-run`, `cairn:session-cancel`, `cairn:pick-folder`, `cairn:session-stream`; event `mode.changed`; `ModelView` gains `id`, `maxOutputTokens`, `tools`, `vision`, `search` |
+| Core | `session/ops.ts` (`runSessionOp`, `listSessions`, `sessionState`); `Agent.setMode`, `switchModel`, `rewind`, `contextView`, `output`, `diff`, `isWaiting`; `#environmentFor` (a folder's default environment); `session/diff.ts` (Myers); `SessionView.mode` and `.notes` (the rewind note in `buildMessages`); `server.ts` handles `session.op` and `shutdown` |
+| Main | `CoreSupervisor.runSession` / `cancelSession` / `sessionOp` / `shutdown` / `setSessionSink`; `ipc.ts` `createSessionHandlers`, `StreamBatcher`; the folder dialog; quit waits for the core's shutdown |
+| Renderer | `live/store.ts` (the one external store: list, accounts, favourites, timelines, runs, contexts); `lib/timeline.ts`, `lib/forecast.ts`, `lib/models.ts`; `frame/Session.tsx`, `TimelineRows.tsx`, `Composer.tsx`, `Sidebar.tsx`, `Panel.tsx`, `Frame.tsx`. `mock/data.ts` now feeds only the gallery |
+
+What each surface reads: the timeline, the task strip, the status line (speed, cost, forecast) and the header's mark read
+the session's `Timeline`; the sidebar reads `SessionSummary` (state derived in the core from the last turn events and
+whether a run is live); the context meter and the Context tab read the `context` op (items from `contextItems`, the
+budget from the passport, the fixed system-plus-tools share from the real request the model would get); a step's diff
+reads the `diff` op; a command's whole output the `output` op.

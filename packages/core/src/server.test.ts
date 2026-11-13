@@ -34,7 +34,7 @@ describe("core server (main→core boundary)", () => {
     ["a string", "ping"],
     ["null", null],
     ["a wrong version", { v: 2, kind: "ping", id: "abc", sentAt: 1 }],
-    ["an unknown kind", { v: 1, kind: "shutdown", id: "abc" }],
+    ["an unknown kind", { v: 1, kind: "reboot", id: "abc" }],
     ["an extra key", { v: 1, kind: "ping", id: "abc", sentAt: 1, extra: true }],
     ["a wrong type", { v: 1, kind: "ping", id: "abc", sentAt: "1" }],
     ["a bad id", { v: 1, kind: "ping", id: "../../etc", sentAt: 1 }],

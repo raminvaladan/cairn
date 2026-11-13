@@ -636,3 +636,73 @@ const lastBefore = db.events.read(sessionId).at(-1)?.type; // "tool.started", no
 - fix: the sleeper writes its grandchild pid to a file; the timeout test reads the file after the tree is killed, and the cancel/background tests poll the file (up to 10 s) before killing. No dependency on stdout timing.
 - check: `pnpm test` (all 33 files in parallel) passes run-command.test 8/8; it had failed 1/8 at that test twice before the change.
 - evidence: run-command.test.ts uses a pidfile; two full-suite runs failed on stdout capture, the full-suite run after the change is green.
+
+## P7.1 — An infinite CSS loop on an empty state cost about 13 % of a core in the renderer and again in the GPU process, at idle
+- kind: design
+- rule: If an Electron app is never idle in CPU, look for a CSS animation with `infinite` on screen; let loops that wait on the person play a few cycles and rest (`animation.effect.updateTiming({ iterations: n })`).
+- applies_to: electron@>=30, other: Chromium CSS animations of transforms
+- packages: electron@45.3.1, react@19.3.1
+- assumed: a transform-only CSS animation runs on the compositor and costs next to nothing, so a slow 6 s sway on the empty state could loop forever.
+- happened: measured with nothing attached, 30 s of idle: renderer 4.16 s and GPU process 3.98 s of CPU (all five processes about 8.2 s), while the screen showed only the empty state's swaying mark.
+- why: every frame of a running animation is a compositor frame: the renderer produces it and the GPU process draws it, 60 times a second, however small the movement.
+- fix: `CairnMark` takes `restAfter`; for the empty and "waiting for you" loops the CSS animation's iteration count is set to 3 once it has started, so it ends at the end of a cycle, at rest; the word beside the mark keeps the state.
+- check: the same measurement after the change: all five processes 0.078 s of CPU over 30 s (0.3 % of one core) with no session, 0.063 s with a 120-event session; `tests/e2e/budgets.spec.ts` asserts under 2 %.
+- evidence: `scratchpad mem.mjs` before: gpu 3.98 s, renderer 4.16 s per 30 s; after: 0.02 s and 0.11 s; budgets.spec numbers in PROGRESS P7.
+- snippet:
+```tsx
+useEffect(() => {
+  if (!restAfter || !shown || !LOOPS.has(shown)) return;
+  const frame = requestAnimationFrame(() => {
+    for (const a of ref.current!.getAnimations({ subtree: true })) a.effect?.updateTiming({ iterations: restAfter });
+  });
+  return () => cancelAnimationFrame(frame);
+}, [shown, key, restAfter]);
+```
+
+## P7.2 — Scrolling a long virtualised list left 95 MiB of garbage in the renderer; V8 gave it back on its own within a minute
+- kind: not-in-docs
+- rule: If renderer memory jumps after scrolling a long list, measure again after a minute of idle before optimising: read `Runtime.getHeapUsage`, wait, then `HeapProfiler.collectGarbage` to split live data from garbage.
+- applies_to: electron@>=30, @playwright/test@>=1.40
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: (D-P2-15) the 80 MiB the renderer grew with a long transcript was probably garbage, not proved.
+- happened: a 5,000-event session (2,003 rows): renderer private 75 MiB when opened, 159 MiB right after scrolling every row through (JS heap 45 MiB total, 21 MiB used), 63 MiB after one minute of idle with no forced collection (heap 8.8 MiB total), 60 MiB after a forced collection.
+- why: unmounted rows (DOM, layout objects, parsed markdown) are garbage until V8 and Blink's collector run; the idle-time collector runs soon after input stops, not at once.
+- fix: none needed in the code; the idle memory budget is measured after 60 s of idle, and the test records opened, scrolled, a minute later, and collected.
+- check: `tests/e2e/budgets.spec.ts` "the renderer's heap…": scrolled 158.8 MiB → idle minute 63.1 MiB → collected 60.2 MiB.
+- evidence: `[p7] renderer heap:` line in the e2e output (PROGRESS P7).
+
+## P7.3 — Killing an Electron utility process on quit left the command it had started running after the app was gone
+- kind: not-in-docs
+- rule: If a utility process spawns children, ask it to end them (and wait briefly) before `child.kill()` on quit: on Windows the children of a killed process keep running, holding files and folders.
+- applies_to: electron@>=22 (utilityProcess), other: Windows process trees
+- packages: electron@45.3.1
+- assumed: stopping the core with `utilityProcess.kill()` in `before-quit` also ended whatever the core had started.
+- happened: an e2e that quit the app while the agent ran `ping -n 40 127.0.0.1` failed in its teardown with `EBUSY: resource busy or locked, rmdir '…\cairn-e2e-data-project-HgtwdP'`: the ping (the folder was its working directory) outlived the app.
+- why: Windows does not end a process's children when the process is killed; the core's own cancel path (which runs `taskkill /T` on the command's tree) never ran.
+- fix: a `shutdown` message: main prevents the first `before-quit`, asks the core to cancel its runs (each cancelled command's tree is ended synchronously), waits at most 3 s for the answer, then stops the core and quits.
+- check: the same e2e passes and its teardown removes the project folder; the supervisor unit test proves the core is stopped even when it never answers.
+- evidence: teardown error before; `brand.spec.ts` "the mark…" green with no EBUSY after (PROGRESS P7).
+
+## P7.4 — Through the agent's shell tool, a quoted heredoc that contains an apostrophe failed to parse: "unexpected EOF while looking for matching `''"
+- kind: tools
+- rule: If a here-document passed to the Bash tool fails with "unexpected EOF while looking for matching", write the text to a file with the file-writing tool and `cat` or run that file instead.
+- applies_to: other: Claude Code's Bash tool on Windows (Git Bash)
+- packages: Git Bash (MSYS2) on Windows 11
+- assumed: `cat <<'EOF' … EOF` passes its body literally, apostrophes and all.
+- happened: five times in this phase a quoted heredoc whose body held apostrophes (`Ramin's`, `the model's`) or Python triple quotes failed before running with `/usr/bin/bash: -c: line N: unexpected EOF while looking for matching `''`; the same bodies written to a file ran. Not every such heredoc failed: a shorter one with an apostrophe (`session's`) appended to a file without trouble, so it is intermittent or length-dependent, not a rule of bash.
+- why: not known; the command string seems to be checked for balanced quotes before bash sees the here-document, and the check does not always fire.
+- fix: script and text bodies go to a scratch file through the file tool, then `python3 file.py` or `cat file >> target`.
+- check: every later edit in the phase used a file and ran first time.
+- evidence: the failing calls and the working ones are in this phase's session transcript.
+
+## P7.5 — An unquoted heredoc ate the backslashes of Windows paths and regexes in generated code
+- kind: my-mistake
+- rule: If code generated through a shell here-document has `\\` or `\.` in it, quote the delimiter (`<<'X'`) or write the file directly; unquoted, bash turns `\\` into `\` before the code is written.
+- applies_to: other: bash here-documents
+- packages: Git Bash (MSYS2) on Windows 11
+- assumed: an unquoted `<<X` keeps backslashes as written.
+- happened: a test with `"C:\\Work\\App\\src\\a.ts"` was written as `"C:\Work\App\src\a.ts"` and failed (`expected 'C:WorkAppsrca.ts' to be 'srca.ts'`); a Python script's `"\\n"` became a real line break in a TypeScript string.
+- why: in an unquoted here-document bash processes backslash escapes of `\`, `$` and backtick.
+- fix: the file edited directly; later scripts written as files.
+- check: `npx vitest run apps/desktop/src/renderer/src/lib/timeline.test.ts` 9/9 after the fix.
+- evidence: the failing assertion above, then green.

@@ -1,0 +1,237 @@
+/**
+ * The window's live data (P7): the session list, provider accounts, favourites, and one {@link Timeline} per opened
+ * session, fed by the core through the preload bridge. Everything on screen is a projection of what the core sent;
+ * the store holds nothing the log does not have, except which runs this window has seen accepted and not yet ended.
+ *
+ * A plain external store read with `useSyncExternalStore`: one version number, bumped once per stream batch (the batch
+ * is already one per frame), so a fast stream costs one render per frame at most.
+ */
+import { useSyncExternalStore } from "react";
+import type { AccountView, ContextItemView, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import { Timeline } from "../lib/timeline";
+import { bridge } from "../ui/presence";
+
+export interface ContextSnapshot {
+  items: ContextItemView[];
+  budget: number;
+  fixedTokens: number;
+  toolCount: number;
+  /** The session's lastSeq when it was read. */
+  atSeq: number;
+}
+
+type Listener = () => void;
+
+/** Events that change what the sidebar shows: the list is read again (throttled) when one arrives. */
+const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched"]);
+
+export class LiveStore {
+  version = 0;
+  ready = false;
+  /** Plain words when the core could not be reached for the list. */
+  error: string | undefined;
+  sessions: SessionSummary[] = [];
+  accounts: AccountView[] = [];
+  favourites: string[] = [];
+  readonly timelines = new Map<string, Timeline>();
+  /** Runs accepted by the core and not yet ended, as this window saw them. */
+  readonly running = new Set<string>();
+  readonly outcomes = new Map<string, RunOutcome>();
+  readonly contexts = new Map<string, ContextSnapshot>();
+  /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
+  readonly followsAuto = new Map<string, boolean>();
+  /** A new session's choices before it starts: kept while its folder is picked (the view is rebuilt then). */
+  draft: { model: string; mode: Mode } = { model: "auto", mode: "manual" };
+
+  readonly #listeners = new Set<Listener>();
+  #listTimer: ReturnType<typeof setTimeout> | undefined;
+  #contextTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  #unsubscribe: (() => void) | undefined;
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  #changed(): void {
+    this.version++;
+    for (const l of this.#listeners) l();
+  }
+
+  async init(): Promise<void> {
+    const b = bridge();
+    if (!b || this.#unsubscribe) return;
+    this.#unsubscribe = b.sessions.onStream((batch) => this.#onBatch(batch));
+    await Promise.all([this.refreshList(), this.refreshAccounts(), this.#loadPrefs()]);
+    this.ready = true;
+    this.#changed();
+  }
+
+  async op<K extends SessionOp["op"]>(op: Extract<SessionOp, { op: K }>): Promise<Extract<SessionOpResult, { op: K }>> {
+    const b = bridge();
+    if (!b) throw new Error("This page is not running inside Cairn.");
+    const reply = await b.sessions.op(op);
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.result as Extract<SessionOpResult, { op: K }>;
+  }
+
+  async refreshList(): Promise<void> {
+    try {
+      this.sessions = (await this.op({ op: "list" })).sessions;
+      this.error = undefined;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+    }
+    this.#changed();
+  }
+
+  async refreshAccounts(): Promise<void> {
+    const reply = await bridge()?.providers.list();
+    if (reply?.ok) {
+      this.accounts = reply.accounts;
+      this.#changed();
+    }
+  }
+
+  async #loadPrefs(): Promise<void> {
+    try {
+      this.favourites = (await this.op({ op: "prefs" })).favourites;
+    } catch {
+      /* the core is not up yet: none */
+    }
+  }
+
+  async setFavourites(favourites: string[]): Promise<void> {
+    this.favourites = favourites;
+    this.#changed();
+    await this.op({ op: "prefs.set", favourites });
+  }
+
+  /** Reads a session's whole log once, then keeps its timeline current from the stream. */
+  async open(sessionId: string, force = false): Promise<Timeline> {
+    const have = this.timelines.get(sessionId);
+    if (have && !force && !have.gap) return have;
+    const { events } = await this.op({ op: "read", sessionId });
+    const timeline = Timeline.from(events as unknown as StoredEvent[]);
+    this.timelines.set(sessionId, timeline);
+    this.#changed();
+    void this.refreshContext(sessionId);
+    return timeline;
+  }
+
+  /** Starts an action; resolves with the session id once the core accepted it (events follow on the stream). */
+  async run(action: SessionAction): Promise<string> {
+    const b = bridge();
+    if (!b) throw new Error("This page is not running inside Cairn.");
+    const reply = await b.sessions.run(action);
+    if (!reply.ok) throw new Error(reply.error);
+    this.running.add(reply.sessionId);
+    this.outcomes.delete(reply.sessionId);
+    this.#changed();
+    if (action.action === "start") {
+      void this.refreshList();
+      await this.open(reply.sessionId);
+    }
+    return reply.sessionId;
+  }
+
+  setDraft(patch: Partial<LiveStore["draft"]>): void {
+    this.draft = { ...this.draft, ...patch };
+    this.#changed();
+  }
+
+  setFollowsAuto(sessionId: string, on: boolean): void {
+    this.followsAuto.set(sessionId, on);
+    this.#changed();
+  }
+
+  async cancel(sessionId: string): Promise<void> {
+    const reply = await bridge()?.sessions.cancel(sessionId);
+    if (reply && !reply.ok) throw new Error(reply.error);
+  }
+
+  async setMode(sessionId: string, mode: Mode): Promise<void> {
+    await this.op({ op: "mode", sessionId, mode });
+    void this.refreshList();
+  }
+
+  async refreshContext(sessionId: string): Promise<void> {
+    try {
+      const r = await this.op({ op: "context", sessionId });
+      this.contexts.set(sessionId, { items: r.items, budget: r.budget, fixedTokens: r.fixedTokens, toolCount: r.toolCount, atSeq: this.timelines.get(sessionId)?.lastSeq ?? -1 });
+      this.#changed();
+    } catch {
+      /* the model may be gone (key removed): the meter shows nothing rather than a wrong number */
+    }
+  }
+
+  async diff(sessionId: string, callId: string): Promise<FileDiff[]> {
+    return (await this.op({ op: "diff", sessionId, callId })).files;
+  }
+
+  async output(sessionId: string, callId: string): Promise<string> {
+    return (await this.op({ op: "output", sessionId, callId })).text;
+  }
+
+  /** Whether a run of this session is live (seen accepted here, or reported running by the core's list). */
+  isRunning(sessionId: string): boolean {
+    if (this.running.has(sessionId)) return true;
+    const s = this.sessions.find((x) => x.id === sessionId);
+    return s?.state === "running" || s?.state === "waiting";
+  }
+
+  #onBatch(batch: SessionStreamBatch): void {
+    const bySession = new Map<string, StoredEvent[]>();
+    let listChanged = false;
+    for (const raw of batch.events) {
+      const e = raw as unknown as StoredEvent;
+      const list = bySession.get(e.sessionId) ?? [];
+      list.push(e);
+      bySession.set(e.sessionId, list);
+      if (LIST_EVENTS.has(e.type)) listChanged = true;
+    }
+    for (const [sessionId, events] of bySession) {
+      const timeline = this.timelines.get(sessionId);
+      if (!timeline) continue;
+      timeline.applyAll(events);
+      // An event arrived out of order (the read and the stream overlapped): read the log again.
+      if (timeline.gap) void this.open(sessionId, true);
+      if (events.some((e) => e.type === "tool.result" || e.type === "message.model.completed" || e.type.startsWith("context."))) this.#contextSoon(sessionId);
+    }
+    for (const { sessionId, outcome } of batch.outcomes) {
+      this.running.delete(sessionId);
+      this.outcomes.set(sessionId, outcome);
+      listChanged = true;
+      this.#contextSoon(sessionId);
+    }
+    if (listChanged) this.#listSoon();
+    this.#changed();
+  }
+
+  #listSoon(): void {
+    if (this.#listTimer) return;
+    this.#listTimer = setTimeout(() => {
+      this.#listTimer = undefined;
+      void this.refreshList();
+    }, 150);
+  }
+
+  #contextSoon(sessionId: string): void {
+    if (this.#contextTimers.has(sessionId)) return;
+    this.#contextTimers.set(
+      sessionId,
+      setTimeout(() => {
+        this.#contextTimers.delete(sessionId);
+        void this.refreshContext(sessionId);
+      }, 400),
+    );
+  }
+}
+
+export const live = new LiveStore();
+
+/** Re-renders on every store change and returns the store (read what you need from it). */
+export function useLive(): LiveStore {
+  useSyncExternalStore(live.subscribe, () => live.version);
+  return live;
+}

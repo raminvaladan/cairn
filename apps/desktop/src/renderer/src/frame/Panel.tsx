@@ -1,11 +1,15 @@
-import { ArrowLeft, ArrowRight, BadgeCheck, FileDiff, Globe, Layers, ListChecks, RotateCw, SquareTerminal } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { CONTEXT_ITEMS, OUTPUT_LINES, SAMPLE_DIFF, SAMPLE_DIFF_2, TASKS } from "../mock/data";
-import { ContextChip, ContextMeter, IconButton, StateIcon, Tabs } from "../ui/controls";
+import { ArrowLeft, ArrowRight, BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, RotateCw, SquareTerminal } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ContextItemView, FileDiff } from "@cairn/protocol";
+import { formatDuration, shortPath, toolSubject, type ToolRow } from "../lib/timeline";
+import { useLive } from "../live/store";
+import { ContextChip, ContextMeter, IconButton, StateIcon, Tabs, formatTokens } from "../ui/controls";
+import { useToast } from "../ui/dialog";
 import { DiffBlock } from "../ui/diff-block";
+import { cx } from "../ui/presence";
 
 export const PANEL_TABS = [
-  { id: "changes", label: "Changes", icon: <FileDiff aria-hidden className="size-3.5" /> },
+  { id: "changes", label: "Changes", icon: <FileDiffIcon aria-hidden className="size-3.5" /> },
   { id: "browser", label: "Browser", icon: <Globe aria-hidden className="size-3.5" /> },
   { id: "context", label: "Context", icon: <Layers aria-hidden className="size-3.5" /> },
   { id: "tasks", label: "Tasks", icon: <ListChecks aria-hidden className="size-3.5" /> },
@@ -24,12 +28,39 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
   );
 }
 
-function Changes() {
+/** Every write of the session, newest first, each with its exact diff (loaded from the core when shown). */
+function Changes({ sessionId, rows }: { sessionId: string; rows: ToolRow[] }) {
+  const store = useLive();
+  const writes = rows.filter((r) => r.files.length > 0).reverse();
+  const [diffs, setDiffs] = useState<Record<string, FileDiff[] | string>>({});
+  useEffect(() => {
+    for (const r of writes.slice(0, 20)) {
+      if (diffs[r.callId] !== undefined) continue;
+      store.diff(sessionId, r.callId).then(
+        (d) => setDiffs((all) => ({ ...all, [r.callId]: d })),
+        (e: unknown) => setDiffs((all) => ({ ...all, [r.callId]: e instanceof Error ? e.message : String(e) })),
+      );
+    }
+    // Keyed on the list of writes, not on every row change.
+  }, [sessionId, writes.map((w) => w.callId).join(",")]);
+  if (writes.length === 0)
+    return (
+      <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
+        Every file this session writes shows here with its exact diff.
+      </Empty>
+    );
+  const files = new Set(writes.flatMap((w) => w.files.map((f) => f.path)));
   return (
-    <div className="flex flex-col gap-3 p-3">
-      <p className="px-1 text-[12px] text-muted-foreground">2 files changed in this session</p>
-      <DiffBlock path="src/editor/sync.ts" diff={SAMPLE_DIFF} />
-      <DiffBlock path="src/editor/store.ts" diff={SAMPLE_DIFF_2} />
+    <div className="flex flex-col gap-3 p-3" data-testid="changes">
+      <p className="px-1 text-[12px] text-muted-foreground">
+        {files.size === 1 ? "1 file" : `${files.size} files`} changed in {writes.length === 1 ? "1 step" : `${writes.length} steps`}, newest first
+      </p>
+      {writes.map((w) => {
+        const d = diffs[w.callId];
+        if (typeof d === "string") return <p key={w.callId} className="px-1 text-[12.5px] text-danger">{d}</p>;
+        if (!d) return <p key={w.callId} className="px-1 text-[12.5px] text-muted-foreground">Loading {w.files[0]?.path}…</p>;
+        return d.map((f) => (f.diff ? <DiffBlock key={`${w.callId}:${f.path}`} path={f.path} diff={f.diff} defaultOpen={false} /> : <p key={`${w.callId}:${f.path}`} className="px-1 text-[12.5px] text-muted-foreground"><span className="font-mono">{f.path}</span>: {f.note}</p>));
+      })}
     </div>
   );
 }
@@ -47,7 +78,7 @@ function Browser() {
         <IconButton size="sm" label="Reload" disabled>
           <RotateCw aria-hidden className="size-3.5" />
         </IconButton>
-        <div className="ml-1 flex h-7 min-w-0 flex-1 items-center rounded-lg bg-muted px-2.5 text-[12px] text-subtle-foreground">localhost:3000</div>
+        <div className="ml-1 flex h-7 min-w-0 flex-1 items-center rounded-lg bg-muted px-2.5 text-[12px] text-subtle-foreground">No page</div>
       </div>
       <Empty icon={<Globe aria-hidden className="size-4" />} title="No page open">
         Pages the agent opens to check its work appear here.
@@ -56,55 +87,161 @@ function Browser() {
   );
 }
 
-function Context() {
-  const [items, setItems] = useState(CONTEXT_ITEMS);
+const KIND_WORD: Record<string, string> = {
+  read_file: "File",
+  write_file: "File",
+  edit_file: "File",
+  list_dir: "Folder",
+  glob: "Files",
+  grep: "Search",
+  run_command: "Command",
+  fetch_url: "Page",
+  read_output: "Output",
+  ask_user: "Answer",
+};
+
+function chipKind(item: ContextItemView): string {
+  if (item.kind === "result") return KIND_WORD[item.tool ?? ""] ?? "Result";
+  return item.kind === "user" ? "Message" : item.kind === "assistant" ? "Reply" : "Summary";
+}
+
+/**
+ * Context you can touch (brief §6.2 principle 2): every item the model is sent, as a chip with its share of the budget;
+ * pin keeps it through compaction, drop takes it out. The system prompt and tools are always in and said once.
+ */
+function Context({ sessionId }: { sessionId: string }) {
+  const store = useLive();
+  const toast = useToast();
+  const ctx = store.contexts.get(sessionId);
+  useEffect(() => {
+    void store.refreshContext(sessionId);
+  }, [sessionId, store]);
+  const folders = store.timelines.get(sessionId)?.folders ?? [];
+  const items = useMemo(() => [...(ctx?.items ?? [])].sort((a, b) => b.tokens - a.tokens), [ctx]);
+  if (!ctx)
+    return (
+      <Empty icon={<Layers aria-hidden className="size-4" />} title="Context not available">
+        The context shows once the session's model can be reached.
+      </Empty>
+    );
+  const touch = async (item: ContextItemView, action: "pinned" | "unpinned" | "dropped") => {
+    try {
+      await store.op({ op: "touch", sessionId, itemId: item.id, action });
+      await store.refreshContext(sessionId);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    }
+  };
+  const inside = items.filter((i) => i.state === "in" || i.state === "trimmed");
+  const outside = items.filter((i) => i.state === "dropped" || i.state === "summarised");
+  const used = ctx.fixedTokens + inside.reduce((n, i) => n + i.tokens, 0);
   return (
-    <div className="flex flex-col gap-3 p-3">
-      <div className="flex items-center justify-between px-1">
-        <p className="text-[12px] text-muted-foreground">{items.length} items in context</p>
-        <ContextMeter used={58_400} total={200_000} />
+    <div className="flex flex-col gap-3 p-3" data-testid="context-panel">
+      <div className="flex items-start justify-between gap-3 px-1">
+        <p className="min-w-0 text-[12px] text-muted-foreground">
+          {inside.length} items in context · system prompt and {ctx.toolCount} tools always in ({formatTokens(ctx.fixedTokens)})
+        </p>
+        <span className="shrink-0">
+          <ContextMeter used={used} total={ctx.budget} />
+        </span>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {items.map((item) => (
+      <div className="flex flex-col gap-1.5">
+        {inside.map((item) => (
           <ContextChip
             key={item.id}
-            kind={item.kind}
-            label={item.label}
-            share={item.share}
+            wide
+            kind={chipKind(item)}
+            label={shortPath(item.label, folders)}
+            share={item.tokens / ctx.budget}
             pinned={item.pinned}
-            onPin={() => setItems((all) => all.map((i) => (i.id === item.id ? { ...i, pinned: !i.pinned } : i)))}
-            onDrop={() => setItems((all) => all.filter((i) => i.id !== item.id))}
+            onPin={() => void touch(item, item.pinned ? "unpinned" : "pinned")}
+            onDrop={() => void touch(item, "dropped")}
           />
         ))}
       </div>
+      {outside.length > 0 && (
+        <>
+          <p className="mt-1 px-1 text-[12px] text-muted-foreground">Out of context: dropped by you, or summarised to save room. Pin one to keep it in full.</p>
+          <ul className="flex flex-col gap-0.5">
+            {outside.map((item) => (
+              <li key={item.id} className="flex h-7 min-w-0 items-center gap-2 rounded-lg px-1 text-[12px] text-muted-foreground">
+                <span className="w-16 shrink-0 text-[10.5px] font-medium tracking-[0.02em] uppercase">{chipKind(item)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{shortPath(item.label, folders)}</span>
+                <span className="shrink-0">{item.state === "dropped" ? "Dropped" : "Summarised"}</span>
+                <button type="button" onClick={() => void touch(item, "pinned")} className="shrink-0 rounded-md px-1.5 py-0.5 text-foreground/80 hover:bg-accent">
+                  Pin
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
 
-function Tasks() {
+const TASK_STATE = { pending: "waiting", in_progress: "running", completed: "done" } as const;
+
+function Tasks({ sessionId }: { sessionId: string }) {
+  const store = useLive();
+  const tasks = store.timelines.get(sessionId)?.tasks ?? [];
+  if (tasks.length === 0)
+    return (
+      <Empty icon={<ListChecks aria-hidden className="size-4" />} title="No task list yet">
+        When the model plans its work, its steps show here with their state and time.
+      </Empty>
+    );
   return (
     <ol className="flex flex-col p-2">
-      {TASKS.map((t) => (
-        <li key={t.title} className="flex h-9 items-center gap-2.5 rounded-lg px-2 text-[13px]">
-          <StateIcon state={t.state} />
-          <span className="min-w-0 flex-1 truncate">{t.title}</span>
-          {t.elapsed && <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{t.elapsed}</span>}
+      {tasks.map((t) => (
+        <li key={t.id} className="flex h-9 items-center gap-2.5 rounded-lg px-2 text-[13px]">
+          <StateIcon state={TASK_STATE[t.state]} />
+          <span className={cx("min-w-0 flex-1 truncate", t.state === "pending" && "text-muted-foreground")} dir="auto">
+            {t.text}
+          </span>
+          {t.startedAt !== undefined && t.endedAt !== undefined && <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{formatDuration(t.endedAt - t.startedAt)}</span>}
         </li>
       ))}
     </ol>
   );
 }
 
-function Output() {
+/** Every command of the session, newest first, with its output. */
+function Output({ rows }: { rows: ToolRow[] }) {
+  const commands = rows.filter((r) => r.tool === "run_command").reverse();
+  if (commands.length === 0)
+    return (
+      <Empty icon={<SquareTerminal aria-hidden className="size-4" />} title="No commands yet">
+        Commands the agent runs show here with their output.
+      </Empty>
+    );
   return (
-    <pre dir="ltr" data-selectable className="h-full overflow-auto p-3 font-mono text-[11.5px] leading-[1.65] text-muted-foreground">
-      {OUTPUT_LINES.join("\n")}
-    </pre>
+    <div className="flex flex-col gap-3 p-3" data-testid="output-panel">
+      {commands.map((c) => (
+        <section key={c.callId} className="min-w-0">
+          <p className="flex min-w-0 items-center gap-2 px-1 pb-1 text-[12px]">
+            <span className="min-w-0 flex-1 truncate font-mono">$ {toolSubject(c)}</span>
+            {c.exitCode !== undefined && <span className={cx("shrink-0 font-mono", c.exitCode === 0 ? "text-success" : "text-danger")}>exit {c.exitCode}</span>}
+          </p>
+          <pre dir="ltr" data-selectable className="max-h-72 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.65] whitespace-pre-wrap break-words text-muted-foreground">
+            {c.output || (c.refused ? `Refused: ${c.refused.reason}` : c.state === "running" ? "No output yet." : "No output.")}
+          </pre>
+        </section>
+      ))}
+    </div>
   );
 }
 
-/** The right panel (brief §6.1): Changes, Browser, Context, Tasks, Output, Proof. Mock content in P2. */
-export function Panel({ tab, onTab }: { tab: string; onTab: (id: string) => void }) {
+/** The right panel (brief §6.1): Changes, Browser, Context, Tasks, Output, Proof, for the open session. */
+export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined }) {
+  const store = useLive();
+  const rows = (sessionId ? store.timelines.get(sessionId)?.rows : undefined) ?? [];
+  const tools = rows.filter((r): r is ToolRow => r.kind === "tool");
+  const none = (icon: ReactNode) => (
+    <Empty icon={icon} title="No session open">
+      Open or start a session to see it here.
+    </Empty>
+  );
   return (
     <Tabs
       label="Session panel"
@@ -114,12 +251,13 @@ export function Panel({ tab, onTab }: { tab: string; onTab: (id: string) => void
       className="h-full"
       listClassName="h-10 shrink-0 border-b px-2 fade-x-end"
     >
-      <div className="h-full overflow-y-auto">
-        {tab === "changes" && <Changes />}
+      {/* A scroller is reachable by keyboard (it may hold nothing focusable), so it is a named region with a ring. */}
+      <div className="h-full overflow-y-auto outline-offset-[-2px]" tabIndex={0} role="region" aria-label={`${PANEL_TABS.find((t) => t.id === tab)?.label ?? ""} panel`}>
+        {tab === "changes" && (sessionId ? <Changes sessionId={sessionId} rows={tools} /> : none(<FileDiffIcon aria-hidden className="size-4" />))}
         {tab === "browser" && <Browser />}
-        {tab === "context" && <Context />}
-        {tab === "tasks" && <Tasks />}
-        {tab === "output" && <Output />}
+        {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
+        {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
+        {tab === "output" && (sessionId ? <Output rows={tools} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
         {tab === "proof" && (
           <Empty icon={<BadgeCheck aria-hidden className="size-4" />} title="No proof yet">
             A finished task ends here with its proof: the checks that ran, their results and what changed.

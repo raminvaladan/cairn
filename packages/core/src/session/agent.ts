@@ -16,16 +16,20 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { ContentPart, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
-import { ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
+import type { ContentPart, ContextItemView, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
-import { LOOP_TOOLS, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, LOOP_TOOLS, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
-import { buildMessages, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
+import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
-import { estimateRequest } from "../context/tokens.js";
+import { estimateRequest, estimateTokens } from "../context/tokens.js";
 import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
 import { SessionView, toolCalls, type CallState } from "./view.js";
+import { unifiedDiff } from "./diff.js";
+import { rewindToSeq, type RewindResult } from "./rewind.js";
 
 /** Added to every token estimate before it is compared with a budget. */
 export const ESTIMATE_MARGIN = 0.1;
@@ -174,6 +178,11 @@ export class Agent {
     return this.#active.has(sessionId);
   }
 
+  /** True while a run waits on the person (a permission or `ask_user` question). */
+  isWaiting(sessionId: string): boolean {
+    return this.#active.get(sessionId)?.waiting !== undefined;
+  }
+
   /** Stops the session's run now: whatever it is waiting on (the model, a tool, the person) is abandoned. */
   cancel(sessionId: string): boolean {
     const run = this.#active.get(sessionId);
@@ -193,12 +202,114 @@ export class Agent {
   }
 
   /** Pin, unpin or drop a context item (brief §5.3): written to the log like everything else. */
-  touchItem(sessionId: string, itemId: string, action: "pinned" | "unpinned" | "dropped", by: "user" | "model" = "user"): void {
-    const run = this.#active.get(sessionId);
-    const view = run?.view ?? this.view(sessionId);
-    const known = view.entries.some((e) => e.id === itemId) || view.summary?.id === itemId;
+  touchItem(sessionId: string, itemId: string, action: "pinned" | "unpinned" | "dropped", by: "user" | "model" = "user"): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const known = target.view.entries.some((e) => e.id === itemId) || target.view.summary?.id === itemId;
     if (!known) throw new Error(`There is no context item "${itemId}" in this session.`);
-    this.#write({ sessionId, view, opts: run?.opts ?? { onQuestion: "stop" } }, [{ type: `context.item.${action}`, payload: { itemId, by } }]);
+    return this.#write(target, [{ type: `context.item.${action}`, payload: { itemId, by } }]);
+  }
+
+  /** A session's running run (its live view and listeners) or its log, for a write made outside the loop (P7). */
+  #target(sessionId: string): Pick<Run, "sessionId" | "view" | "opts"> {
+    const run = this.#active.get(sessionId);
+    if (run) return run;
+    const view = this.view(sessionId);
+    if (view.lastSeq < 0) throw new Error("No such session.");
+    return { sessionId, view, opts: { onQuestion: "stop" } };
+  }
+
+  /** Changes the permission mode (brief §5.5). It applies from the next call the gate checks, even mid-turn. */
+  setMode(sessionId: string, mode: Mode): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const from = target.view.mode as Mode;
+    if (from === mode) return [];
+    return this.#write(target, [{ type: "mode.changed", payload: { from, to: mode, by: "user" } }]);
+  }
+
+  /**
+   * Switches the session's model and keeps the conversation (brief §6.4): the next model step uses it. Not while a turn
+   * runs (the step in flight belongs to the old model); `by: "auto"` is a switch the app made itself, shown as a chip.
+   */
+  switchModel(sessionId: string, to: { accountId: string; modelKey: string }, by: "user" | "auto", reason: string): StoredEvent[] {
+    if (this.#active.has(sessionId)) throw new SessionBusyError();
+    const target = this.#target(sessionId);
+    const model = this.#o.providers.modelFor(to.accountId, to.modelKey);
+    if (model.id === target.view.modelId) return [];
+    return this.#write(target, [{ type: "model.switched", payload: { from: target.view.modelId, to: model.id, by, reason } }]);
+  }
+
+  /**
+   * Returns the project's files to how they were at `toSeq` (Guard 2's other half, brief §6.2 principle 4) and writes
+   * `rewind.applied`; the model is told in its next request. Refused while a turn runs or is open, so a file never
+   * changes under a tool call.
+   */
+  rewind(sessionId: string, toSeq: number): { events: StoredEvent[]; result: RewindResult } {
+    if (this.#active.has(sessionId)) throw new SessionBusyError();
+    const target = this.#target(sessionId);
+    if (target.view.openTurn) throw new Error("This session has an unfinished turn. Continue or stop it before rewinding.");
+    if (!this.#o.backups) throw new Error("No backup store is configured, so nothing can be restored.");
+    if (toSeq > target.view.lastSeq) throw new Error("That step is not in this session.");
+    const events = this.#o.opened.events.read(sessionId);
+    const result = rewindToSeq({ events, backups: this.#o.backups, roots: target.view.created?.folders ?? [] }, toSeq);
+    const restored = [...result.restored, ...result.deleted.map((path) => ({ path, hash: EMPTY_HASH }))];
+    const written = this.#write(target, [{ type: "rewind.applied", payload: { toSeq, restored } }]);
+    return { events: written, result };
+  }
+
+  /** The context as the meter's chips show it (brief §6.2 principle 2), on the session's current model. */
+  contextView(sessionId: string): { items: ContextItemView[]; budget: number; fixedTokens: number; toolCount: number } {
+    const v = this.view(sessionId);
+    const model = this.#o.providers.modelById(v.modelId);
+    const { limits, build } = this.#request(v, model.passport, model.modelKey);
+    const request = build();
+    const fixedTokens = estimateTokens(JSON.stringify({ system: request.system, tools: request.tools }));
+    const items = contextItems(v, this.#originOf).map((item) => ({ ...item, ...itemLabel(item.id, v) }));
+    return { items, budget: limits.budget, fixedTokens, toolCount: request.tools?.length ?? 0 };
+  }
+
+  /** The whole output of a call (a command's from the store, P6), for the timeline's output view. */
+  output(sessionId: string, callId: string): { text: string; fromStore: boolean } {
+    const v = this.view(sessionId);
+    const ref = v.outputRef(callId);
+    if (ref && this.#o.backups) {
+      try {
+        return { text: Buffer.from(this.#o.backups.get(ref)).toString("utf8"), fromStore: true };
+      } catch {
+        /* the capped output in the event */
+      }
+    }
+    const out = v.output(callId);
+    if (out === undefined) throw new Error("That call has no output yet.");
+    return { text: out, fromStore: false };
+  }
+
+  /**
+   * The exact change a call made to each file, as unified diffs (D-P7-04). Before: the backup taken before the write.
+   * After: the backup taken before the same file's next change, or the file itself when it still has the change's hash.
+   */
+  diff(sessionId: string, callId: string): FileDiff[] {
+    const events = this.#o.opened.events.read(sessionId);
+    const v = SessionView.from(events);
+    const call = v.calls.get(callId);
+    if (!call?.stepId) throw new Error("No such call in this session.");
+    const backups = this.#o.backups;
+    const files: FileDiff[] = [];
+    for (const e of events) {
+      if (e.type !== "file.changed" || e.stepId !== call.stepId) continue;
+      const path = e.payload.path;
+      const before = e.payload.beforeHash === null ? null : blob(backups, e.payload.beforeHash);
+      let after: Uint8Array | null | undefined;
+      const later = events.find((x) => x.seq > e.seq && x.type === "file.backup.taken" && x.payload.path === path);
+      if (later && later.type === "file.backup.taken") after = later.payload.existed ? blob(backups, later.payload.hash) : null;
+      else after = currentBytes(v.created?.folders ?? [], path, e.payload.afterHash);
+      if (before === undefined || after === undefined) {
+        files.push({ path, diff: "", added: e.payload.added, removed: e.payload.removed, note: "The contents for this change are no longer available, so only its size is shown." });
+        continue;
+      }
+      const d = unifiedDiff(path, before, after);
+      files.push({ path, diff: d.diff, added: d.diff ? d.added : e.payload.added, removed: d.diff ? d.removed : e.payload.removed, ...(d.note ? { note: d.note } : {}) });
+    }
+    return files;
   }
 
   /** Runs one action on a session until the turn ends, a limit stops it, it fails, it is cancelled or it needs the person. */
@@ -206,6 +317,8 @@ export class Agent {
     if (action.action === "answer") {
       const active = this.#active.get(action.sessionId);
       if (active?.waiting && active.promise) {
+        // The running run carries on with the answer; this caller is told the id and then the same outcome.
+        opts.onAccepted?.(action.sessionId);
         this.answer(action.sessionId, action.text);
         return { sessionId: action.sessionId, outcome: await active.promise };
       }
@@ -235,7 +348,7 @@ export class Agent {
   #create(action: Extract<SessionAction, { action: "start" }>): string {
     const { repos } = this.#o.opened;
     const model = this.#o.providers.modelFor(action.model.accountId, action.model.modelKey);
-    const env = repos.environments.list().find((e) => e.name === ENVIRONMENT_NAME) ?? repos.environments.create({ name: ENVIRONMENT_NAME });
+    const env = this.#environmentFor(action.folders);
     const session = repos.sessions.create({ title: action.title, mode: action.mode, modelId: model.id, environmentId: env.id });
     const turnId = this.#ulid();
     const view = new SessionView();
@@ -245,6 +358,27 @@ export class Agent {
       { type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } },
     ]);
     return session.id;
+  }
+
+  /**
+   * The environment a new session runs in (brief §6.5). One folder: its default environment, the one whose only folder
+   * it is, made on first use and named after the folder (P7, D-P7-05), so its stored rules stay with that folder.
+   * Otherwise the shared "This computer" environment, as before.
+   */
+  #environmentFor(folders: readonly string[]): { id: string } {
+    const { repos } = this.#o.opened;
+    if (folders.length === 1) {
+      const folder = folders[0]!;
+      const key = folderKey(folder);
+      for (const env of repos.environments.list()) {
+        const own = repos.environments.folders(env.id);
+        if (own.length === 1 && folderKey(own[0]!.path) === key) return env;
+      }
+      const env = repos.environments.create({ name: basename(folder.replace(/[\\/]+$/, "")) || folder });
+      repos.environments.addFolder({ environmentId: env.id, path: folder });
+      return env;
+    }
+    return repos.environments.list().find((e) => e.name === ENVIRONMENT_NAME) ?? repos.environments.create({ name: ENVIRONMENT_NAME });
   }
 
   /** Writes what an action means before the loop runs; returns an outcome when there is nothing to run. */
@@ -540,7 +674,7 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
-    const mode = (run.view.created?.mode ?? "manual") as Mode;
+    const mode = run.view.mode as Mode;
     if (call.permission?.decision !== "allow") {
       const decision = await this.#gateFor(run).check({ callId: call.callId, tool, input, mode });
       // Guard 3 (and any guard the gate enforces): refused in every mode, recorded as `guard.refused`.
@@ -738,6 +872,47 @@ export class Agent {
     const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" ? "failed" : "stopped";
     return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };
   }
+}
+
+/** A folder compared as Windows compares it: separators and case do not matter. */
+function folderKey(path: string): string {
+  const p = path.replace(/[\\/]+/g, "/").replace(/\/$/, "");
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function blob(backups: BackupStore | undefined, hash: string): Uint8Array | undefined {
+  if (hash === EMPTY_HASH) return new Uint8Array(0);
+  try {
+    return backups?.get(hash);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The file's bytes now, if they are still the bytes a change left (`afterHash`), confined to the session's folders. */
+function currentBytes(roots: readonly string[], path: string, afterHash: string): Uint8Array | undefined {
+  const resolved = new Confiner(roots).resolve(path);
+  if (!resolved.ok || !resolved.existed) return undefined;
+  try {
+    const bytes = readFileSync(resolved.real);
+    return sha256Hex(bytes) === afterHash ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a context chip says for an item (P7): the file or command of a result, else what kind of message it is. */
+function itemLabel(id: string, v: SessionView): { label: string; tool?: string } {
+  if (id.startsWith("r:")) {
+    const call = v.calls.get(id.slice(2));
+    if (!call) return { label: "Tool result" };
+    const input = (call.input ?? {}) as Record<string, unknown>;
+    const subject = [input["path"], input["command"], input["pattern"], input["url"]].find((x) => typeof x === "string") as string | undefined;
+    return { label: subject ? subject.slice(0, 400) : call.tool, tool: call.tool };
+  }
+  if (id.startsWith("u:")) return { label: "Your message" };
+  if (id.startsWith("a:")) return { label: "Model reply" };
+  return { label: "Summary of earlier turns" };
 }
 
 function reasonWords(reason: string): string {

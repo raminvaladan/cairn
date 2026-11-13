@@ -152,7 +152,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Guard G2: backup before every write
 - [x] Guard G3: destructive command list
 - [x] Permission engine; modes Manual, Accept edits, Plan, Bypass, Auto
-- [ ] Bypass entry shows what is switched off (the mode-entry screen is P7 UI; the engine already enforces Bypass)
+- [x] Bypass entry shows what is switched off (built in P7: the Bypass dialog lists what is off and what stays on)
 - [x] Rules stored per environment
 - [x] Permission question: one plain sentence, exact command or diff, risk colour
 - [x] Credentials-file check before sending to a provider (U3)
@@ -164,23 +164,23 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P7 — The session, live
 
-- [ ] Real core behind the P2 frame
-- [ ] Streaming transcript as a timeline (principle 4), collapsible step rows with state and duration
-- [ ] Tool rows
-- [ ] Permission questions in plain language
-- [ ] Task list under the latest message (§6.3)
-- [ ] Composer
-- [ ] Mode picker
-- [ ] Model picker (§6.4): Auto first, Mine group live; Cairn and Community present but empty; search; favourites; switch keeps conversation; auto-switch chip
-- [ ] Context meter with chips: share, drop, pin (principle 2)
-- [ ] Live speed and cost
-- [ ] Forecast labelled as estimate (principle 5)
-- [ ] Rewind to any step
-- [ ] Sessions sidebar with search and pinned
-- [ ] Opening a single folder through a default environment
-- [ ] Proof: packaged-app end-to-end test of a scripted session: edit, command, permission, rewind, model switch
-- [ ] Proof: §7.6 budgets measured (launch to usable window, 5,000-event scroll without dropped frames, idle CPU)
-- [ ] Proof: screenshots checked in both themes
+- [x] Real core behind the P2 frame
+- [x] Streaming transcript as a timeline (principle 4), collapsible step rows with state and duration
+- [x] Tool rows
+- [x] Permission questions in plain language
+- [x] Task list under the latest message (§6.3)
+- [x] Composer
+- [x] Mode picker: the five modes; entering Bypass says what is switched off and what stays on
+- [x] Model picker (§6.4): Auto first, Mine group live; Cairn and Community present but empty; search; favourites; switch keeps conversation; auto-switch chip
+- [x] Context meter with chips: share, drop, pin (principle 2)
+- [x] Live speed and cost
+- [x] Forecast labelled as estimate (principle 5)
+- [x] Rewind to any step
+- [x] Sessions sidebar with search and pinned
+- [x] Opening a single folder through a default environment
+- [x] Proof: packaged-app end-to-end test of a scripted session: edit, command, permission, rewind, model switch
+- [x] Proof: §7.6 budgets measured (launch to usable window, 5,000-event scroll without dropped frames, idle CPU) — idle memory measured per process and attributed; over the 200 MiB budget, a split budget proposed to Ramin (D-P7-12)
+- [x] Proof: screenshots checked in both themes
 
 ## P8 — Changes, checks, proof
 

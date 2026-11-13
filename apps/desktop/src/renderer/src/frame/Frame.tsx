@@ -1,8 +1,8 @@
-import { MessageSquare, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { FolderOpen, MessageSquare, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ENVIRONMENTS, makeTranscript, type TranscriptEvent } from "../mock/data";
+import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
-import type { SessionState } from "../mock/data";
+import { useLive } from "../live/store";
 import { Badge, Button, IconButton, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
@@ -10,7 +10,7 @@ import { cx, useLayer, usePresence, useScrim } from "../ui/presence";
 import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
-import { Session } from "./Session";
+import { Session, folderName, type SessionTarget } from "./Session";
 import { Sidebar } from "./Sidebar";
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
@@ -55,26 +55,46 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
   );
 }
 
-const NO_EVENTS: TranscriptEvent[] = [];
+/** What the header says a session is doing; the motions are the mark's eight (D-P2b-10), mapped to real events (D-P7-07). */
+type HeaderState = "thinking" | "working" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
 
-const STATUS: Record<SessionState, { motion: MarkMotion; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
+const STATUS: Record<HeaderState, { motion: MarkMotion | undefined; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
   thinking: { motion: "thinking", tone: "info", text: "Thinking" },
-  running: { motion: "working", tone: "info", text: "Working" },
-  reconnecting: { motion: "loading", tone: "neutral", text: "Reconnecting" },
+  working: { motion: "working", tone: "info", text: "Working" },
   waiting: { motion: "waiting", tone: "warning", text: "Waiting for you" },
   done: { motion: "done", tone: "success", text: "Done" },
   failed: { motion: "failed", tone: "danger", text: "Something went wrong" },
+  stopped: { motion: undefined, tone: "neutral", text: "Stopped" },
+  interrupted: { motion: undefined, tone: "warning", text: "Did not finish" },
 };
+
+/** The header's state, from the live run and the last turn. */
+function headerState(running: boolean, summary: SessionState | undefined, waiting: boolean, toolRunning: boolean): HeaderState | undefined {
+  if (running) return waiting ? "waiting" : toolRunning ? "working" : "thinking";
+  switch (summary) {
+    case "done":
+      return "done";
+    case "failed":
+      return "failed";
+    case "stopped":
+    case "cancelled":
+      return "stopped";
+    case "interrupted":
+      return "interrupted";
+    default:
+      return undefined;
+  }
+}
 
 /**
  * The session's state in its header: the moving mark beside the existing badge. The badge's word carries the meaning;
  * the mark only adds motion (and is still under reduced motion), so nothing is told by motion alone.
  */
-function SessionStatus({ state }: { state: SessionState }) {
+function SessionStatus({ state }: { state: HeaderState }) {
   const s = STATUS[state];
   return (
     <span className="flex shrink-0 items-center gap-2" data-testid="session-status" data-state={state}>
-      <CairnMark size={16} state={s.motion} />
+      <CairnMark size={16} state={s.motion} restAfter={state === "waiting" ? 3 : undefined} />
       <Badge tone={s.tone}>{s.text}</Badge>
     </span>
   );
@@ -101,25 +121,69 @@ export function Frame() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
-  const [activeSession, setActiveSession] = useState("s1");
+  const [target, setTarget] = useState<SessionTarget>({ kind: "draft", folder: null });
+  const store = useLive();
   // The mark's opening plays once, at launch, on whichever wordmark is showing (D-P2b-08).
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
   const theme = useThemeChoice();
-  const [events, setEvents] = useState<TranscriptEvent[]>(() => makeTranscript(initialEventCount()));
   const toast = useToast();
 
-  const session = ENVIRONMENTS.flatMap((e) => e.sessions.map((s) => ({ ...s, env: e.name }))).find((s) => s.id === activeSession);
+  // The store reads the core when it is ready, and again after a restart (sessions resume from the log).
+  useEffect(() => {
+    const b = window.cairn as Window["cairn"] | undefined;
+    if (!b) return;
+    const start = () => void store.init().then(() => store.refreshList());
+    start();
+    // Keys can be added from elsewhere (another window, the CLI): the picker's models are read again on focus.
+    const onFocus = () => void store.refreshAccounts();
+    window.addEventListener("focus", onFocus);
+    const stop = b.onCoreStatus((status) => {
+      if (status.state === "ready") start();
+    });
+    return () => {
+      stop();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [store]);
+
+  // At launch the most recent session opens, so a person returns to where they left off; with none, a new one.
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current || !store.ready) return;
+    placed.current = true;
+    const latest = [...store.sessions].sort((x, y) => (x.updatedAt < y.updatedAt ? 1 : -1))[0];
+    if (latest) setTarget({ kind: "session", id: latest.id });
+  }, [store.ready, store.sessions]);
+
+  const activeSession = target.kind === "session" ? target.id : undefined;
+  const session = activeSession ? store.sessions.find((s) => s.id === activeSession) : undefined;
+  const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
+  const running = activeSession ? store.isRunning(activeSession) : false;
+  const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
+  const status = activeSession ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning) : undefined;
+  const title = target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
   const toggleSidebar = useCallback(() => (sidebarInline ? setSidebarWanted((v) => !v) : setSidebarDrawer((v) => !v)), [sidebarInline]);
   const togglePanel = useCallback(() => (panelInline ? setPanelWanted((v) => !v) : setPanelDrawer((v) => !v)), [panelInline]);
-  const notYet = useCallback((what: string) => toast(`${what} is not built yet.`), [toast]);
   const openSession = (id: string) => {
-    setActiveSession(id);
+    placed.current = true;
+    setTarget({ kind: "session", id });
     setSidebarDrawer(false);
   };
+  const newSession = useCallback((folder: string | null = null) => {
+    placed.current = true;
+    setTarget({ kind: "draft", folder });
+    setSidebarDrawer(false);
+    requestAnimationFrame(() => document.getElementById("composer")?.focus());
+  }, []);
+  const pickFolder = useCallback(async () => {
+    const reply = await window.cairn?.sessions.pickFolder();
+    if (reply?.ok && reply.path) newSession(reply.path);
+    else if (reply && !reply.ok) toast(reply.error, { tone: "danger" });
+  }, [newSession, toast]);
   const openTab = (id: string) => {
     setTab(id);
     if (panelInline) setPanelWanted(true);
@@ -140,17 +204,18 @@ export function Frame() {
       else if (key === "b" && !event.shiftKey) toggleSidebar();
       else if (key === "j" || (key === "b" && event.shiftKey)) togglePanel();
       else if (key === ",") setSettingsOpen(true);
-      else if (key === "n") notYet("Starting a session");
+      else if (key === "n") newSession();
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleSidebar, togglePanel, notYet]);
+  }, [toggleSidebar, togglePanel, newSession]);
 
   const commands = useMemo<Command[]>(
     () => [
-      { id: "new", group: "Actions", label: "New session", shortcut: "Ctrl N", icon: <Plus aria-hidden className="size-4" />, run: () => notYet("Starting a session") },
+      { id: "new", group: "Actions", label: "New session", shortcut: "Ctrl N", icon: <Plus aria-hidden className="size-4" />, run: () => newSession() },
+      { id: "open", group: "Actions", label: "Open a folder…", icon: <FolderOpen aria-hidden className="size-4" />, run: () => void pickFolder() },
       { id: "sidebar", group: "Actions", label: "Toggle the sidebar", shortcut: "Ctrl B", icon: <PanelLeft aria-hidden className="size-4" />, run: toggleSidebar },
       { id: "panel", group: "Actions", label: "Toggle the right panel", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
@@ -162,24 +227,25 @@ export function Frame() {
         run: () => document.querySelector<HTMLButtonElement>("[data-testid=ping-button]")?.click(),
       },
       ...PANEL_TABS.map((t) => ({ id: `tab-${t.id}`, group: "Panel", label: `Show ${t.label}`, icon: t.icon, run: () => openTab(t.id) })),
-      ...ENVIRONMENTS.flatMap((e) =>
-        e.sessions.map((s) => ({ id: `go-${s.id}`, group: "Sessions", label: s.title, keywords: e.name, icon: <MessageSquare aria-hidden className="size-4" />, run: () => openSession(s.id) })),
-      ),
+      ...store.sessions.map((s) => ({ id: `go-${s.id}`, group: "Sessions", label: s.title, keywords: s.environmentName, icon: <MessageSquare aria-hidden className="size-4" />, run: () => openSession(s.id) })),
     ],
     // openTab and openSession close over setters and panelInline only.
-    [toggleSidebar, togglePanel, notYet, panelInline],
+    [toggleSidebar, togglePanel, newSession, pickFolder, panelInline, store.sessions],
   );
 
   const sidebar = (
     <Sidebar
+      sessions={store.sessions}
       activeSession={activeSession}
+      error={store.error}
       onOpenSession={openSession}
-      onNewSession={() => notYet("Starting a session")}
-      onSearch={() => setPaletteOpen(true)}
+      onNewSession={() => newSession()}
+      onNewIn={(folder) => newSession(folder)}
+      onPalette={() => setPaletteOpen(true)}
       onSettings={() => setSettingsOpen(true)}
     />
   );
-  const panel = <Panel tab={tab} onTab={setTab} />;
+  const panel = <Panel tab={tab} onTab={setTab} sessionId={activeSession} />;
   const panelTitle = PANEL_TABS.find((t) => t.id === tab)?.label ?? "";
 
   return (
@@ -210,16 +276,26 @@ export function Frame() {
               </span>
             </>
           )}
-          <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir="auto">
-            {session?.title}
+          <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir="auto" data-testid="session-title">
+            {title}
           </h2>
-          <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline">{session?.env} · main</span>
-          {session?.state && <SessionStatus state={session.state} />}
+          {session && (
+            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
+              {session.environmentName}
+            </span>
+          )}
+          {target.kind === "draft" && target.folder && (
+            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={target.folder}>
+              {folderName(target.folder)}
+            </span>
+          )}
+          {status && <SessionStatus state={status} />}
           <span className="flex-1" />
           <div className="app-no-drag flex items-center gap-0.5">
             <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
               <Search aria-hidden className="size-4" />
             </IconButton>
+            {session && (
             <Menu
               label="Session actions"
               align="end"
@@ -227,12 +303,18 @@ export function Frame() {
               trigger={<MoreHorizontal aria-hidden className="size-4" />}
               items={[
                 { id: "rename", label: "Rename…", onSelect: () => setRenameOpen(true) },
-                { id: "pin", label: "Pin", onSelect: () => toast("Pinned.", { tone: "success" }) },
-                { id: "export", label: "Export as JSONL", onSelect: () => notYet("Export") },
-                "separator",
-                { id: "archive", label: "Archive", danger: true, onSelect: () => toast("Archived.", { action: { label: "Undo", onClick: () => toast("Restored.") } }) },
+                {
+                  id: "pin",
+                  label: session.pinned ? "Unpin" : "Pin",
+                  onSelect: () =>
+                    void store
+                      .op({ op: "pin", sessionId: session.id, pinned: !session.pinned })
+                      .then(() => store.refreshList())
+                      .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })),
+                },
               ]}
             />
+            )}
             {!showPanel && (
               <IconButton label="Show the panel (Ctrl+J)" onClick={togglePanel} aria-keyshortcuts="Control+J">
                 <PanelRight aria-hidden className="size-4" />
@@ -241,7 +323,7 @@ export function Frame() {
           </div>
         </header>
         <div className="min-h-0 flex-1">
-          <Session events={session?.empty ? NO_EVENTS : events} onSend={(text) => setEvents((all) => [...all, { kind: "user", id: `u${all.length}`, text }])} />
+          <Session key={target.kind === "session" ? target.id : `draft:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onOpenTab={openTab} />
         </div>
       </main>
 
@@ -318,8 +400,13 @@ export function Frame() {
             <Button
               variant="primary"
               onClick={() => {
+                const value = (document.getElementById("rename-input") as HTMLInputElement | null)?.value.trim() ?? "";
                 setRenameOpen(false);
-                toast("Renamed.", { tone: "success" });
+                if (!session || value === "") return;
+                void store
+                  .op({ op: "rename", sessionId: session.id, title: value.slice(0, 400) })
+                  .then(() => store.refreshList())
+                  .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
               }}
             >
               Rename
@@ -387,10 +474,4 @@ function cycleRegion(delta: 1 | -1): void {
       return;
     }
   }
-}
-
-/** `?events=5000` in the page URL sets the mock transcript's length (the scroll measurement); 120 otherwise. */
-function initialEventCount(): number {
-  const n = Number(new URLSearchParams(location.search).get("events"));
-  return Number.isFinite(n) && n > 0 ? Math.min(n, 20_000) : 120;
 }

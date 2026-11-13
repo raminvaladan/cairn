@@ -1,0 +1,338 @@
+/**
+ * The composer (brief §6.1): the message, the folder it works in, the model picker (§6.4), the mode picker (§5.5), the
+ * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
+ * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
+ */
+import { ArrowUp, Bot, Eye, FolderGit2, FolderOpen, Globe, Square, Wrench } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { Mode } from "@cairn/protocol";
+import { forecast } from "../lib/forecast";
+import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
+import { MODE_NAMES, formatCost, formatDuration, type Timeline } from "../lib/timeline";
+import { Button, ContextMeter } from "../ui/controls";
+import { Dialog } from "../ui/dialog";
+import { PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
+import { cx } from "../ui/presence";
+import type { ContextSnapshot } from "../live/store";
+import { COLUMN } from "./TimelineRows";
+
+export const MODES: { id: Mode; hint: string }[] = [
+  { id: "manual", hint: "Asks before every edit and every command" },
+  { id: "accept_edits", hint: "Edits files in the folder without asking; commands ask" },
+  { id: "plan", hint: "Reads only; the model writes a plan for you to approve" },
+  { id: "auto", hint: "Reads, edits and read-only commands run; other commands ask" },
+  { id: "bypass", hint: "Asks nothing. The three guards still hold" },
+];
+
+const MARK_ICON = { tools: Wrench, vision: Eye, search: Globe } as const;
+
+export function modelOptions(models: readonly PickModel[]): PickerOption[] {
+  return [
+    { id: AUTO, label: "Auto", icon: <Bot aria-hidden className="size-4" />, hint: "Picks among your models by a stated rule", favourable: false, testId: "model-option-auto" },
+    ...models.map((m) => {
+      const marks = (["tools", "vision", "search"] as const).filter((k) => m[k]);
+      return {
+        id: m.ref,
+        label: m.displayName,
+        group: "Mine",
+        testId: `model-option-${m.modelKey}`,
+        hint: [TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context`, priceWords(m), m.accountLabel].join(" · "),
+        keywords: `${m.modelKey} ${marks.join(" ")} ${m.tier}`,
+        trailing: (
+          <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+            {marks.map((mark) => {
+              const Icon = MARK_ICON[mark];
+              return <Icon key={mark} role="img" aria-label={mark === "tools" ? "Uses tools" : mark === "vision" ? "Reads images" : "Searches the web"} className="size-3.5" />;
+            })}
+          </span>
+        ),
+      };
+    }),
+  ];
+}
+
+export interface ComposerProps {
+  /** The open session, or undefined for a new one. */
+  timeline: Timeline | undefined;
+  running: boolean;
+  /** For a new session: the folder it will open, or null when none is chosen yet. */
+  folder: string | null;
+  folderLabel: string;
+  onPickFolder?: (() => void) | undefined;
+  models: PickModel[];
+  favourites: string[];
+  onFavourites: (ids: string[]) => void;
+  /** The picker's value: a model ref or "auto". */
+  modelValue: string;
+  onModel: (value: string) => void;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  context: ContextSnapshot | undefined;
+  onOpenContext: () => void;
+  onSend: (text: string) => void;
+  onStop: () => void;
+  onContinue?: (() => void) | undefined;
+  modelName: (id: string) => string;
+}
+
+export function Composer(p: ComposerProps) {
+  const [text, setText] = useState("");
+  const [bypassAsk, setBypassAsk] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const options = useMemo(() => modelOptions(p.models), [p.models]);
+  const favs = useMemo(() => new Set(p.favourites), [p.favourites]);
+  const favourites = useMemo(
+    () => ({
+      has: (id: string) => favs.has(id),
+      toggle: (id: string) => p.onFavourites(favs.has(id) ? [...favs].filter((x) => x !== id) : [...favs, id]),
+    }),
+    // p.onFavourites is stable (the store's method).
+    [favs],
+  );
+
+  const grow = () => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  };
+  const noModel = p.models.length === 0;
+  const canSend = text.trim() !== "" && !p.running && !noModel && p.folder !== null;
+  const send = () => {
+    if (!canSend) return;
+    p.onSend(text.trim());
+    setText("");
+    requestAnimationFrame(grow);
+  };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send();
+    } else if (event.key === "Escape" && p.running) {
+      event.preventDefault();
+      p.onStop();
+    }
+  };
+
+  const chosen = p.models.find((m) => m.ref === p.modelValue);
+  const auto = p.modelValue === AUTO ? autoChoice(p.models) : undefined;
+  const modelLabel = p.modelValue === AUTO ? "Auto" : (chosen?.displayName ?? (p.timeline ? p.modelName(p.timeline.modelId) : "Choose a model"));
+  // The chip of brief §6.4: the model Cairn chose itself, and why. Shown while Auto's choice is the model in use.
+  const autoChip = p.modelValue === AUTO ? (p.timeline?.autoSwitch && p.timeline.autoSwitch.to === p.timeline.modelId ? { name: p.modelName(p.timeline.modelId), reason: p.timeline.autoSwitch.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
+
+  const used = p.context ? p.context.fixedTokens + p.context.items.filter((i) => i.state === "in" || i.state === "trimmed").reduce((n, i) => n + i.tokens, 0) : 0;
+
+  return (
+    <div className={cx(COLUMN, "pb-3")}>
+      <div className="rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15">
+        <label className="visually-hidden" htmlFor="composer">
+          Message
+        </label>
+        <textarea
+          id="composer"
+          ref={area}
+          rows={2}
+          value={text}
+          dir="auto"
+          onChange={(e) => {
+            setText(e.target.value);
+            grow();
+          }}
+          onKeyDown={onKey}
+          placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
+          className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
+        />
+        <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+            {p.onPickFolder ? (
+              <button type="button" onClick={p.onPickFolder} className={cx(PICKER_TRIGGER, "shrink")} data-testid="folder-picker" title={p.folder ?? "Open a folder"}>
+                <TriggerLabel icon={p.folder ? <FolderGit2 aria-hidden className="size-3.5" /> : <FolderOpen aria-hidden className="size-3.5" />}>{p.folder ? p.folderLabel : "Open a folder…"}</TriggerLabel>
+              </button>
+            ) : (
+              <span className={cx(PICKER_TRIGGER, "shrink hover:bg-transparent hover:text-muted-foreground")} title={p.folder ?? undefined} data-testid="environment-name">
+                <FolderGit2 aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{p.folderLabel}</span>
+              </span>
+            )}
+            <Picker
+              label="Model"
+              testId="model-picker"
+              value={p.modelValue}
+              onChange={p.onModel}
+              searchPlaceholder="Search models"
+              options={options}
+              width={380}
+              favourites={favourites}
+              emptyGroups={[
+                ...(noModel ? [{ group: "Mine", text: "No models of your own yet: a provider key with models ticked appears here." }] : []),
+                { group: "Cairn", text: "Cairn's own models arrive with the subscription." },
+                { group: "Community", text: "Donated models arrive with the community pool." },
+              ]}
+              footer="Prices per million tokens, input / output. Ctrl+D adds the highlighted model to favourites."
+              trigger={<TriggerLabel icon={p.modelValue === AUTO ? <Bot aria-hidden className="size-3.5" /> : undefined}>{modelLabel}</TriggerLabel>}
+              triggerClassName={cx(PICKER_TRIGGER, "shrink-0 max-w-[13rem]")}
+            />
+            {autoChip && (
+              <span title={autoChip.reason} data-testid="auto-chip" className="inline-flex h-6 max-w-[9rem] min-w-[3.5rem] shrink items-center gap-1 rounded-full border border-info/25 bg-info-soft px-2 text-[11.5px] font-medium text-info">
+                <span className="min-w-0 truncate">{autoChip.name}</span>
+                <span className="visually-hidden">. {autoChip.reason}</span>
+              </span>
+            )}
+            <Picker
+              label="Mode"
+              testId="mode-picker"
+              value={p.mode}
+              onChange={(id) => {
+                const mode = id as Mode;
+                if (mode === "bypass" && p.mode !== "bypass") setBypassAsk(true);
+                else p.onMode(mode);
+              }}
+              searchPlaceholder="Search modes"
+              options={MODES.map((m) => ({ id: m.id, label: MODE_NAMES[m.id] ?? m.id, hint: m.hint, testId: `mode-option-${m.id}` }))}
+              width={320}
+              trigger={<TriggerLabel>{MODE_NAMES[p.mode] ?? p.mode}</TriggerLabel>}
+              triggerClassName={cx(PICKER_TRIGGER, "shrink-0", p.mode === "bypass" && "text-warning")}
+            />
+          </div>
+          {p.context && (
+            <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`Context: ${used} of ${p.context.budget} tokens. Open the context panel`} data-testid="context-meter">
+              <ContextMeter used={used} total={p.context.budget} />
+            </button>
+          )}
+          {p.running ? (
+            <button
+              type="button"
+              aria-label="Stop"
+              title="Stop (Esc)"
+              onClick={p.onStop}
+              data-testid="stop-button"
+              className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-[opacity,background-color] duration-150 hover:bg-primary/88"
+            >
+              <Square aria-hidden className="size-3" fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="Send"
+              title="Send (Enter)"
+              disabled={!canSend}
+              onClick={send}
+              data-testid="send-button"
+              className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-[opacity,background-color] duration-150 hover:bg-primary/88 disabled:opacity-30"
+            >
+              <ArrowUp aria-hidden className="size-4" strokeWidth={2.25} />
+            </button>
+          )}
+        </div>
+      </div>
+      <StatusLine {...p} typing={text.trim() !== ""} used={used} chosen={chosen ?? auto?.model} />
+      <Dialog
+        open={bypassAsk}
+        onClose={() => setBypassAsk(false)}
+        title="Switch to Bypass?"
+        description="In Bypass, Cairn asks you nothing. Read what that switches off."
+        testId="bypass-dialog"
+        actions={
+          <>
+            <Button data-autofocus onClick={() => setBypassAsk(false)}>
+              Keep {MODE_NAMES[p.mode]}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setBypassAsk(false);
+                p.onMode("bypass");
+              }}
+            >
+              Switch to Bypass
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[12.5px] font-medium text-muted-foreground">Switched off</p>
+        <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-5 text-[13px] marker:text-muted-foreground" data-testid="bypass-off">
+          <li>Questions before Cairn edits or writes files in this folder.</li>
+          <li>Questions before commands. Commands run with your account's full rights; Cairn cannot confine them by reading their text.</li>
+          <li>Plan mode's read-only limit.</li>
+        </ul>
+        <p className="mt-3.5 text-[12.5px] font-medium text-muted-foreground">Still on, in every mode</p>
+        <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-5 text-[13px] marker:text-muted-foreground" data-testid="bypass-on">
+          <li>File tools stay inside the session's folder.</li>
+          <li>A backup before every write, so any step can be rewound.</li>
+          <li>Destructive commands are always refused.</li>
+          <li>A file that looks like credentials is asked about before it is read.</li>
+        </ul>
+      </Dialog>
+    </div>
+  );
+}
+
+/** Characters ÷ 4 per second over the message streaming now: an estimate, shown with "≈". */
+function useLiveSpeed(timeline: Timeline | undefined, running: boolean): number | undefined {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [running]);
+  const s = timeline?.streaming;
+  if (!running || !s) return undefined;
+  const seconds = (Math.max(now, s.lastAt) - s.firstAt) / 1000;
+  return seconds >= 0.5 && s.chars >= 20 ? s.chars / 4 / seconds : undefined;
+}
+
+function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: PickModel | undefined }) {
+  const t = p.timeline;
+  const live = useLiveSpeed(t, p.running);
+  const speed = live ?? t?.lastSpeed;
+  const usage = t?.usage;
+  const prices = p.chosen?.prices ?? null;
+  const cost = usage && usage.requests > 0 ? (prices || usage.cost > 0 ? `${formatCost(usage.cost, usage.estimated)} this session` : "Cost unknown: this model has no price") : undefined;
+  const parts: string[] = [];
+  let tone = "text-muted-foreground";
+  let action: { label: string; run: () => void } | undefined;
+
+  if (p.running && t?.waiting) {
+    tone = "text-warning";
+    parts.push(t.waiting.kind === "permission" ? "Waiting for your answer to the question above." : "The model asked you a question above.");
+  } else if (p.running) {
+    if (live !== undefined) parts.push(`≈ ${Math.round(live)} tokens/s`);
+    else parts.push(t?.rows.some((r) => r.kind === "tool" && r.state === "running") ? "Running a step…" : "Waiting for the model…");
+    if (cost) parts.push(cost);
+  } else if (p.typing && p.context) {
+    const f = forecast({ turns: t?.turns ?? [], nextTokens: p.used, prices });
+    const range = (r: [number, number], fmt: (n: number) => string) => (fmt(r[0]) === fmt(r[1]) ? fmt(r[0]) : `${fmt(r[0])}–${fmt(r[1])}`);
+    const bits = [`Estimate: the next request sends ≈ ${contextWords(Math.max(1000, f.nextTokens))} tokens${f.nextCost !== undefined ? ` (≈ ${formatCost(f.nextCost, false).replace("≈ ", "")})` : ""}`];
+    if (f.steps) bits.push(`${range(f.steps, String)} steps`);
+    if (f.timeMs) bits.push(range(f.timeMs, formatDuration));
+    if (f.cost) bits.push(range(f.cost, (n) => formatCost(n, false)));
+    parts.push(bits.join(" · "));
+    parts.push(f.basis);
+  } else if (t && (t.lastTurnEnd && t.lastTurnEnd.reason !== "stop")) {
+    tone = t.lastTurnEnd.reason === "error" ? "text-danger" : "text-warning";
+    parts.push(t.lastTurnEnd.reason === "cancelled" ? "Stopped." : (t.lastTurnEnd.detail ?? "The turn stopped."));
+    if (p.onContinue) action = { label: "Continue", run: p.onContinue };
+  } else if (t && t.openTurn && !p.running) {
+    tone = "text-warning";
+    parts.push("This turn did not finish: Cairn stopped while it ran.");
+    if (p.onContinue) action = { label: "Continue", run: p.onContinue };
+  } else if (cost || speed !== undefined) {
+    if (speed !== undefined) parts.push(`≈ ${Math.round(speed)} tokens/s last reply`);
+    if (cost) parts.push(cost);
+  } else if (p.models.length === 0) {
+    parts.push("No model yet: add a provider key and tick its models to start.");
+  }
+
+  return (
+    <div className="flex h-7 min-w-0 items-center gap-2 px-2 pt-1 text-[12px]" data-testid="status-line" aria-live="polite">
+      <p className={cx("min-w-0 flex-1 truncate", tone)} title={parts.join(" · ")}>
+        {parts.join(" · ")}
+      </p>
+      {action && (
+        <Button size="sm" variant="secondary" onClick={action.run} data-testid="continue-button">
+          {action.label}
+        </Button>
+      )}
+    </div>
+  );
+}

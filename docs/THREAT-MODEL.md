@@ -136,3 +136,7 @@ a written residual risk. A phase that builds a defence names its test file here 
    The runtime proof (renderer cannot reach Node) is P1's.
 9. **Supply chain.** Dependencies are pinned and licence-checked, not reviewed line by line. P18's audit and the
    SBOM of P17 reduce this; they do not remove it.
+10. **The window names the folder a session may touch** (P7). A new session's folders come from the system folder
+   dialog in the normal flow, but the `session.run` message itself carries them, so a compromised renderer could start
+   a session on any folder (it cannot read files itself: it has no Node and file tools run in the core under G1 for
+   those folders). Binding a session's folders to what the dialog returned in main is a P18 hardening item.

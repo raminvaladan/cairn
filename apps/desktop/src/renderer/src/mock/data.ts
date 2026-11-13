@@ -1,6 +1,6 @@
 /**
- * Mock data for the P2 frame and gallery (brief §12 P2: "with mock data"; real data arrives from P3 on). Neutral
- * examples only (house rule): invented projects, no one's real files, keys or names.
+ * Example data for the component gallery only (its review surface since P2). Since P7 the frame shows real sessions
+ * and imports nothing from here. Neutral examples only (house rule): invented projects, no one's real files or names.
  */
 import type { StepState } from "../ui/controls";
 

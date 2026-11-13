@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { bounded, closeApp, expectNoCairnProcesses, findPage, launch, type CairnApp, type Launched } from "./app.js";
+import { seededDataDir } from "./live.js";
 import { recordMetric } from "./metrics.js";
 
 type Theme = "light" | "dark";
@@ -185,7 +186,9 @@ function machineState(): { onMains: boolean | null; cpuLoadPercent: number | nul
 
 test("the frame at three window sizes, in both themes: screenshots, nothing scrolls sideways, no CSP violation", async () => {
   test.setTimeout(240_000);
-  current = await launch();
+  // Since P7 the frame shows real sessions: one is written into the data folder and opens at launch.
+  current = await launch([], seededDataDir().dataDir);
+  await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   const work = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize as { width: number; height: number });
   const sizes = [
@@ -302,7 +305,8 @@ test("the component gallery in both themes: screenshots, bundled fonts loaded, P
 
 test("keyboard walk of the frame: every control reachable by Tab, focus always visible, F6 between regions", async () => {
   test.setTimeout(180_000);
-  current = await launch();
+  current = await launch([], seededDataDir().dataDir);
+  await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
   await setTheme(app, [page], "light");
@@ -364,13 +368,15 @@ test("keyboard walk of the frame: every control reachable by Tab, focus always v
   p2["keyboardWalk"] = { devicePixelRatio: await page.evaluate(() => devicePixelRatio), windowHadSystemFocus: hadFocus, required: required.length, reached: seen.size, presses, controlsInTranscriptRows: inRows, missed, withoutVisibleFocus, f6: regions };
   expect(missed).toEqual([]);
   expect(withoutVisibleFocus).toEqual([]);
-  expect(required.length).toBeGreaterThan(20);
+  // The real frame (P7) has fewer tab stops than the P2 mock had (no pinned or demo rows): this only proves the walk saw the frame.
+  expect(required.length).toBeGreaterThan(15);
   expect(inRows).toBeGreaterThan(0);
   expect(regions).toEqual(["transcript", "composer", "panel", "sidebar"]);
 });
 
 test("menus, pickers, the palette, dialogs and drawers close on Escape and on an outside press", async () => {
-  current = await launch();
+  current = await launch([], seededDataDir().dataDir);
+  await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
   await emulateFocus(page);
@@ -404,7 +410,7 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
   await page.getByTestId("mode-picker").click();
   await page.keyboard.type("plan");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("mode-picker")).toContainText("Plan only");
+  await expect(page.getByTestId("mode-picker")).toContainText("Plan");
   results["picker"] = "Escape, outside press, type and Enter";
 
   // The command palette: Ctrl+K, Escape; Ctrl+K, a press outside it.
@@ -463,7 +469,8 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
 
 test("contrast of the rendered frame and gallery text, in both themes", async () => {
   test.setTimeout(180_000);
-  current = await launch(["--cairn-gallery"]);
+  current = await launch(["--cairn-gallery"], seededDataDir().dataDir);
+  await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   const gallery = await findPage(app, "gallery.html");
   await sizeWindow(app, "index.html", 1280, 760);
@@ -492,7 +499,9 @@ test("contrast of the rendered frame and gallery text, in both themes", async ()
 
 test("a 5,000-event transcript scrolls top to bottom with few rows in the page, measured", async () => {
   test.setTimeout(240_000);
-  current = await launch(["--cairn-mock-events=5000"]);
+  // A real session of exactly 5,000 events in the data folder (P7; P2 used mock rows): it opens at launch.
+  const seeded = seededDataDir(5000);
+  current = await launch([], seeded.dataDir);
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
   await setTheme(app, [page], "light");
@@ -503,13 +512,13 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
     win.focus();
   });
   await settle(page, 1000);
-  // P2b: the session's "working" mark loops beside the transcript while it scrolls (the opening has played first), so
-  // these numbers include its cost.
+  // The session is finished, so its header mark has played "done" once and rests: these numbers are the transcript's.
   const markRunning = () =>
     page.evaluate(() => document.querySelector("[data-testid=session-status]")?.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length ?? 0);
-  await expect.poll(markRunning, { timeout: 15_000 }).toBeGreaterThan(0);
+  // 5,000 events project to fewer rows: a tool call's request, start and result are one step row.
+  await expect(page.locator("[data-testid=transcript] [role=article]").first()).toHaveAttribute("aria-setsize", String(seeded.rows), { timeout: 30_000 });
   const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
-  expect(Number(count)).toBe(5000);
+  expect(Number(count)).toBe(seeded.rows);
   const before = machineState();
   const FRAMES = 1200;
   const result = await bounded("scroll 5,000 rows", 120_000, () =>
@@ -563,14 +572,13 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   );
   const after = machineState();
   const workingMarkAnimationsAfter = await markRunning();
-  p2["transcriptScroll"] = { events: 5000, ...result, workingMarkAnimationsAfter, machine: { before, after } };
+  p2["transcriptScroll"] = { events: 5000, rows: seeded.rows, ...result, markAnimationsAfter: workingMarkAnimationsAfter, machine: { before, after } };
   console.log(`[p2] transcript scroll: ${JSON.stringify(p2["transcriptScroll"])}`);
   // The budget of docs/DECISIONS.md D-P2-14 (brief §7.6).
-  expect(result.reachedRow).toBe(5000);
+  expect(result.reachedRow).toBe(seeded.rows);
   expect(result.maxRowsInPage).toBeLessThanOrEqual(120);
   expect(result.droppedFrames).toBeLessThanOrEqual(12);
   expect(result.p95FrameMs).toBeLessThanOrEqual(20);
   expect(result.longestTaskMs).toBeLessThanOrEqual(50);
-  expect(workingMarkAnimationsAfter).toBeGreaterThan(0);
   expect(await cspViolations(page)).toBe(0);
 });

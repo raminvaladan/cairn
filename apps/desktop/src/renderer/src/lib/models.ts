@@ -1,0 +1,60 @@
+/**
+ * The models the picker offers (brief §6.4) and Auto's choice among them. Only the Mine group exists in this release:
+ * models of the person's own keys, ticked for the picker. Cairn (subscription) and Community (donated) are groups the
+ * picker shows empty until their phases (P16).
+ *
+ * Auto picks by a fixed, stated rule (D-P7-06): the strongest tier the person has enabled, and among those the
+ * cheapest by output price (unknown prices last). It is the conservative reading of "by task and budget" until Ramin
+ * decides the real policy: the rule is one function, easy to replace.
+ */
+import type { AccountView, ModelView } from "@cairn/protocol";
+
+export interface PickModel extends ModelView {
+  accountId: string;
+  accountLabel: string;
+  /** `${accountId}/${modelKey}`: the picker's and favourites' id. */
+  ref: string;
+}
+
+export const AUTO = "auto";
+
+const TIER_RANK: Record<string, number> = { frontier: 0, strong: 1, fast: 2, unknown: 3 };
+export const TIER_NAMES: Record<string, string> = { frontier: "Frontier", strong: "Strong", fast: "Fast", unknown: "Unknown tier" };
+
+export function mineModels(accounts: readonly AccountView[]): PickModel[] {
+  const out: PickModel[] = [];
+  for (const a of accounts) {
+    if (!a.hasKey) continue;
+    for (const m of a.models) if (m.enabled) out.push({ ...m, accountId: a.id, accountLabel: a.label, ref: `${a.id}/${m.modelKey}` });
+  }
+  return out;
+}
+
+export function autoChoice(models: readonly PickModel[]): { model: PickModel; reason: string } | undefined {
+  if (models.length === 0) return undefined;
+  const sorted = [...models].sort((a, b) => {
+    const t = (TIER_RANK[a.tier] ?? 9) - (TIER_RANK[b.tier] ?? 9);
+    if (t !== 0) return t;
+    const pa = a.prices?.outputPerMTok ?? Number.POSITIVE_INFINITY;
+    const pb = b.prices?.outputPerMTok ?? Number.POSITIVE_INFINITY;
+    if (pa !== pb) return pa - pb;
+    return a.displayName.localeCompare(b.displayName);
+  });
+  const model = sorted[0]!;
+  const peers = models.filter((m) => m.tier === model.tier).length;
+  const reason =
+    `Auto chose ${model.displayName}: ${model.tier === "unknown" ? "none of your models has a known tier" : `the strongest tier you have enabled (${TIER_NAMES[model.tier]})`}` +
+    (peers > 1 ? `, and the cheapest of the ${peers} at that tier.` : ".");
+  return { model, reason };
+}
+
+/** "$3 / $15" per million tokens, or "Price unknown". */
+export function priceWords(m: Pick<ModelView, "prices">): string {
+  if (!m.prices) return "Price unknown";
+  const f = (n: number) => (n === 0 ? "$0" : n < 1 ? `$${n.toFixed(2)}` : `$${Number.isInteger(n) ? n : n.toFixed(2)}`);
+  return `${f(m.prices.inputPerMTok)} / ${f(m.prices.outputPerMTok)}`;
+}
+
+export function contextWords(tokens: number): string {
+  return tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M` : `${Math.round(tokens / 1000)}k`;
+}

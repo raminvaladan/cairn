@@ -1,6 +1,6 @@
-import { ChevronDown, FolderGit2, Pin, Plus, Search, Settings } from "lucide-react";
-import { useState } from "react";
-import { ENVIRONMENTS, type MockSession } from "../mock/data";
+import { ChevronDown, FolderGit2, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
 import { cx } from "../ui/presence";
 import { CoreStatusRow } from "./CoreStatus";
@@ -8,16 +8,43 @@ import { CoreStatusRow } from "./CoreStatus";
 /** UpFork's side-menu row (frontend/src/components/sidebar/sidebar-parts.tsx): icon and label on a soft pill when current. */
 const ROW = "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] font-medium tracking-[-0.01em] transition-colors duration-150";
 
-function SessionDot({ state }: { state: MockSession["state"] }) {
-  if (state === "running") return <span role="img" aria-label="Working" className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-info motion-reduce:animate-none" />;
-  if (state === "thinking") return <span role="img" aria-label="Thinking" className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-info motion-reduce:animate-none" />;
-  if (state === "reconnecting") return <span role="img" aria-label="Reconnecting" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />;
-  if (state === "waiting") return <span role="img" aria-label="Waiting for you" className="size-1.5 shrink-0 rounded-full bg-warning" />;
-  if (state === "failed") return <span role="img" aria-label="Something went wrong" className="size-1.5 shrink-0 rounded-full bg-danger" />;
+const STATE_WORDS: Record<SessionState, string> = {
+  new: "New",
+  running: "Working",
+  waiting: "Waiting for you",
+  interrupted: "Did not finish",
+  done: "Done",
+  stopped: "Stopped at a limit",
+  failed: "Something went wrong",
+  cancelled: "Stopped",
+};
+
+function SessionDot({ state }: { state: SessionState }) {
+  const label = STATE_WORDS[state];
+  if (state === "running") return <span role="img" aria-label={label} className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-info motion-reduce:animate-none" />;
+  if (state === "waiting") return <span role="img" aria-label={label} className="size-1.5 shrink-0 rounded-full bg-warning" />;
+  if (state === "failed") return <span role="img" aria-label={label} className="size-1.5 shrink-0 rounded-full bg-danger" />;
+  if (state === "interrupted" || state === "stopped") return <span role="img" aria-label={label} className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />;
   return <span aria-hidden className="size-1.5 shrink-0" />;
 }
 
-function SessionRow({ session, active, onOpen }: { session: MockSession; active: boolean; onOpen: () => void }) {
+/** "now", "5m", "3h", "yesterday", "Mon", "12 Oct": how long ago, in the sidebar's few characters. */
+export function when(iso: string, now = Date.now()): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const minutes = Math.floor((now - t) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const d = new Date(t);
+  const days = Math.floor(hours / 24);
+  if (days < 2) return "yesterday";
+  if (days < 7) return d.toLocaleDateString("en-GB", { weekday: "short" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function SessionRow({ session, active, onOpen }: { session: SessionSummary; active: boolean; onOpen: () => void }) {
   return (
     <li>
       {/* Clickable anywhere on the row (house rule): the whole row is the button. */}
@@ -25,6 +52,10 @@ function SessionRow({ session, active, onOpen }: { session: MockSession; active:
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={onOpen}
+        data-testid="session-row"
+        data-session={session.id}
+        data-state={session.state}
+        title={`${session.title} · ${STATE_WORDS[session.state]}`}
         className={cx(
           "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] tracking-[-0.01em] transition-colors duration-150",
           active ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
@@ -35,31 +66,59 @@ function SessionRow({ session, active, onOpen }: { session: MockSession; active:
         <span className="min-w-0 flex-1 truncate text-left" dir="auto">
           {session.title}
         </span>
-        <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground">{session.when}</span>
+        <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground">{when(session.updatedAt)}</span>
       </button>
     </li>
   );
 }
 
+interface EnvGroup {
+  id: string;
+  name: string;
+  folder: string | undefined;
+  sessions: SessionSummary[];
+}
+
 /**
- * The left sidebar (brief §6.1): search, pinned sessions, environments and their sessions, settings, and the core's
- * state at the bottom. Mock data in P2.
+ * The left sidebar (brief §6.1): search, pinned sessions, each environment with its sessions (newest first), settings,
+ * and the core's state at the bottom. All from the core's session list.
  */
 export function Sidebar({
+  sessions,
   activeSession,
+  error,
   onOpenSession,
   onNewSession,
-  onSearch,
+  onNewIn,
+  onPalette,
   onSettings,
 }: {
-  activeSession: string;
+  sessions: SessionSummary[];
+  activeSession: string | undefined;
+  error: string | undefined;
   onOpenSession: (id: string) => void;
   onNewSession: () => void;
-  onSearch: () => void;
+  onNewIn: (folder: string) => void;
+  onPalette: () => void;
   onSettings: () => void;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
-  const pinned = ENVIRONMENTS.flatMap((e) => e.sessions).filter((s) => s.pinned);
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const sorted = useMemo(() => [...sessions].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0)), [sessions]);
+  const matching = q === "" ? sorted : sorted.filter((s) => `${s.title} ${s.environmentName} ${s.folders.join(" ")}`.toLowerCase().includes(q));
+  const pinned = matching.filter((s) => s.pinned);
+  const groups = useMemo(() => {
+    const map = new Map<string, EnvGroup>();
+    for (const s of matching) {
+      const key = s.environmentId ?? "none";
+      const g = map.get(key) ?? { id: key, name: s.environmentName, folder: s.folders.length === 1 ? s.folders[0] : undefined, sessions: [] };
+      g.sessions.push(s);
+      map.set(key, g);
+    }
+    return [...map.values()];
+  }, [matching]);
+
   return (
     <nav aria-label="Sessions" className="flex h-full min-h-0 flex-col" data-region="sidebar">
       <div className="flex shrink-0 flex-col gap-1 px-2 pt-2">
@@ -68,28 +127,60 @@ export function Sidebar({
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
         </button>
-        <button type="button" onClick={onSearch} aria-keyshortcuts="Control+K" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
-          <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Search and commands</span>
-          <Kbd>Ctrl K</Kbd>
-        </button>
+        <div className="relative">
+          <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <label className="visually-hidden" htmlFor="session-search">
+            Search sessions
+          </label>
+          <input
+            id="session-search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery("");
+              }
+            }}
+            placeholder="Search sessions"
+            data-testid="session-search"
+            className="h-8 w-full rounded-lg bg-transparent pr-8 pl-8 text-[13px] text-foreground transition-colors outline-offset-[-2px] placeholder:text-muted-foreground hover:bg-muted/60 focus:bg-muted/60"
+          />
+          {query ? (
+            <button type="button" aria-label="Clear the search" onClick={() => setQuery("")} className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+              <X aria-hidden className="size-3.5" />
+            </button>
+          ) : (
+            <button type="button" onClick={onPalette} aria-label="Command palette (Ctrl+K)" aria-keyshortcuts="Control+K" className="absolute top-1/2 right-1.5 -translate-y-1/2">
+              <Kbd>Ctrl K</Kbd>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="fade-y min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-3 [--fade:10px]">
-        <h2 className="flex h-7 items-center gap-1.5 pl-2 text-xs font-medium tracking-[-0.01em] text-muted-foreground">
-          <Pin aria-hidden className="size-3.5" />
-          Pinned
-        </h2>
-        <ul className="flex flex-col gap-px">
-          {pinned.map((s) => (
-            <SessionRow key={s.id} session={s} active={s.id === activeSession} onOpen={() => onOpenSession(s.id)} />
-          ))}
-        </ul>
+      <div className="fade-y min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-3 [--fade:10px]" data-testid="session-list">
+        {error && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">Sessions could not be read: {error}</p>}
+        {!error && sessions.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No sessions yet. Start one with New session.</p>}
+        {q !== "" && matching.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No session matches “{query}”.</p>}
+        {pinned.length > 0 && (
+          <>
+            <h2 className="flex h-7 items-center gap-1.5 pl-2 text-xs font-medium tracking-[-0.01em] text-muted-foreground">
+              <Pin aria-hidden className="size-3.5" />
+              Pinned
+            </h2>
+            <ul className="mb-4 flex flex-col gap-px" data-testid="pinned-list">
+              {pinned.map((s) => (
+                <SessionRow key={s.id} session={s} active={s.id === activeSession} onOpen={() => onOpenSession(s.id)} />
+              ))}
+            </ul>
+          </>
+        )}
 
-        <h2 className="mt-4 flex h-7 items-center gap-1.5 pl-2 text-xs font-medium tracking-[-0.01em] text-muted-foreground">Environments</h2>
+        {groups.length > 0 && <h2 className="flex h-7 items-center gap-1.5 pl-2 text-xs font-medium tracking-[-0.01em] text-muted-foreground">Environments</h2>}
         <div className="flex flex-col gap-1">
-          {ENVIRONMENTS.map((env) => {
-            const open = !folded[env.id];
+          {groups.map((env) => {
+            const open = q !== "" || !folded[env.id];
             return (
               <section key={env.id} aria-label={env.name}>
                 <div className="group flex items-center">
@@ -97,15 +188,18 @@ export function Sidebar({
                     type="button"
                     aria-expanded={open}
                     onClick={() => setFolded((f) => ({ ...f, [env.id]: open }))}
+                    title={env.folder}
                     className={cx(ROW, "flex-1 text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
                   >
                     <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{env.name}</span>
                     <ChevronDown aria-hidden className={cx("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200", !open && "-rotate-90")} />
                   </button>
-                  <IconButton size="sm" label={`New session in ${env.name}`} onClick={onNewSession}>
-                    <Plus aria-hidden className="size-3.5" />
-                  </IconButton>
+                  {env.folder && (
+                    <IconButton size="sm" label={`New session in ${env.name}`} onClick={() => onNewIn(env.folder!)}>
+                      <Plus aria-hidden className="size-3.5" />
+                    </IconButton>
+                  )}
                 </div>
                 <div data-open={open || undefined} className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out data-open:grid-rows-[1fr]">
                   <div className="min-h-0 overflow-hidden" inert={!open || undefined}>

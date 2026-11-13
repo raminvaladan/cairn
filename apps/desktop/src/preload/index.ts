@@ -23,6 +23,13 @@ import {
   ProvidersSetModelsRequest,
   ProvidersTestReply,
   EmptyRequest,
+  PickFolderReply,
+  SessionCancelRequest,
+  SessionOpReply,
+  SessionOpRequest,
+  SessionRunReply,
+  SessionRunRequest,
+  SessionStreamBatch,
   issueSummary,
   type Parser,
   type CairnBridge,
@@ -124,6 +131,27 @@ const bridge: CairnBridge = {
   network: Object.freeze({
     get: () => call(Channel.networkGet, EmptyRequest, { v: PROTOCOL_VERSION }, NetworkReply),
     set: (settings) => call(Channel.networkSet, NetworkSetRequest, { v: PROTOCOL_VERSION, settings }, NetworkReply),
+  }),
+  sessions: Object.freeze({
+    op: (op) => call(Channel.sessionOp, SessionOpRequest, { v: PROTOCOL_VERSION, op }, SessionOpReply),
+    run: (run) => call(Channel.sessionRun, SessionRunRequest, { v: PROTOCOL_VERSION, run }, SessionRunReply),
+    cancel: (sessionId) => call(Channel.sessionCancel, SessionCancelRequest, { v: PROTOCOL_VERSION, sessionId }, DoneReply),
+    pickFolder: () => call(Channel.pickFolder, EmptyRequest, { v: PROTOCOL_VERSION }, PickFolderReply),
+    onStream(listener: (batch: SessionStreamBatch) => void) {
+      if (typeof listener !== "function") throw new TypeError("listener must be a function");
+      const handler = (_event: IpcRendererEvent, raw: unknown) => {
+        const batch = SessionStreamBatch.safeParse(raw);
+        if (!batch.success) {
+          reject("main→preload", issueSummary(batch.error));
+          return;
+        }
+        listener(batch.data);
+      };
+      ipcRenderer.on(Channel.sessionStream, handler);
+      return () => {
+        ipcRenderer.removeListener(Channel.sessionStream, handler);
+      };
+    },
   }),
 };
 

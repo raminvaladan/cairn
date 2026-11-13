@@ -9,11 +9,13 @@
  * page here first clears that with emulateMedia({ colorScheme: null }).
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { bounded, closeApp, expectNoCairnProcesses, findPage, launch, logLines, type CairnApp, type Launched } from "./app.js";
+import { FakeProvider } from "@cairn/providers/fake";
+import { addFakeAccount, answerFolderDialog, calls, makeProject, script, seededDataDir } from "./live.js";
 import { recordMetric } from "./metrics.js";
 import { DISPLAY_NAME, INSTALLED_EXE, INSTALL_DIR } from "./paths.js";
 
@@ -328,6 +330,11 @@ test("the scrim dims the whole window, Windows' caption buttons included, and le
 
 test("the mark: still under reduced motion, paused when unseen, one moving mark at a time in the frame", async () => {
   test.setTimeout(180_000);
+  // Since P7 the header's mark follows a real run: a scripted session whose one step is a command that takes a while.
+  const fake = new FakeProvider({ script: {} });
+  await fake.start(7313);
+  const project = makeProject();
+  try {
   current = await launch(["--cairn-gallery"]);
   const { app, page } = current;
   const gallery = await findPage(app, "gallery.html");
@@ -340,8 +347,24 @@ test("the mark: still under reduced motion, paused when unseen, one moving mark 
     samples.push((await runningMarkAnimations(page)).marksMoving);
     await page.waitForTimeout(250);
   }
-  await expect.poll(async () => (await runningMarkAnimations(page, "[data-testid=session-status]")).running, { timeout: 15_000 }).toBeGreaterThan(0);
   expect(Math.max(...samples)).toBeLessThanOrEqual(1);
+  await addFakeAccount(page, fake);
+  await answerFolderDialog(app, project);
+  script(fake, [calls({ name: "run_command", args: { command: "ping -n 40 127.0.0.1" } })]);
+  await page.getByTestId("mode-picker").click();
+  await page.getByTestId("mode-option-bypass").click();
+  await page.getByTestId("bypass-dialog").getByRole("button", { name: "Switch to Bypass" }).click();
+  await page.getByTestId("empty-action").click();
+  await page.locator("#composer").fill("Ping the loopback for a while");
+  await page.getByTestId("send-button").click();
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "working", { timeout: 30_000 });
+  await expect.poll(async () => (await runningMarkAnimations(page, "[data-testid=session-status]")).running, { timeout: 15_000 }).toBeGreaterThan(0);
+  const whileWorking: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    whileWorking.push((await runningMarkAnimations(page)).marksMoving);
+    await page.waitForTimeout(250);
+  }
+  expect(Math.max(...whileWorking)).toBeLessThanOrEqual(1);
 
   // A hidden window is proven in its own test, with no Playwright attached (P2b.3): Playwright keeps pages visible.
 
@@ -373,11 +396,20 @@ test("the mark: still under reduced motion, paused when unseen, one moving mark 
   expect(reduced.gallery).toBe(0);
   expect(reduced.marksDrawn).toBeGreaterThan(40);
   expect(reduced.stonesMoved).toBe(0);
+  } finally {
+    await fake.stop();
+    // The command may still hold the folder as its working directory until the app is closed: best effort.
+    try {
+      rmSync(project, { recursive: true, force: true });
+    } catch {
+      /* removed with the other e2e folders at teardown */
+    }
+  }
 });
 
 test("screenshots: the frame with the wordmark, settings, the gallery's logo section and each motion caught mid-way", async () => {
   test.setTimeout(300_000);
-  current = await launch(["--cairn-gallery"]);
+  current = await launch(["--cairn-gallery"], seededDataDir().dataDir);
   const { app, page } = current;
   const gallery = await findPage(app, "gallery.html");
   await realMedia(page);
@@ -407,7 +439,7 @@ test("screenshots: the frame with the wordmark, settings, the gallery's logo sec
     await expect(page.getByTestId("session-empty")).toBeVisible();
     await page.waitForTimeout(3000);
     files.push(await capture(app, "index.html", `session-empty-${choice}.png`));
-    await page.getByRole("button", { name: /Add offline sync to the editor/ }).first().click();
+    await page.getByTestId("session-row").first().click();
 
     await gallery.evaluate(() => document.querySelector("[data-testid=gallery]")?.scrollTo(0, 0));
     await gallery.waitForTimeout(500);

@@ -112,8 +112,15 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
     const pinned = view.entries.filter((e) => e.seq < cut && view.pins.has(e.id)).map((e) => pinnedBlock(e, view, state, originOf));
     add("user", [{ type: "text", text: `${SUMMARY_HEADER}\n${state.summary.text}${pinned.length > 0 ? `\n\n[Pinned items, kept in full:]\n\n${pinned.join("\n\n")}` : ""}` }]);
   }
+  let note = 0;
+  const notesBefore = (seq: number): void => {
+    for (; note < view.notes.length && view.notes[note]!.seq < seq; note++) {
+      if (view.notes[note]!.seq >= cut) add("user", [{ type: "text", text: view.notes[note]!.text }]);
+    }
+  };
   for (const entry of view.entries) {
     if (entry.seq < cut) continue;
+    notesBefore(entry.seq);
     const dropped = state.dropped.has(entry.id) && !view.pins.has(entry.id);
     if (entry.kind === "user") {
       add("user", [{ type: "text", text: dropped ? "[A message from the person was dropped from context by them.]" : entry.text }]);
@@ -123,6 +130,7 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
       add("user", [{ type: "tool_result", toolCallId: entry.callId, content: renderResult(entry, view, state, originOf), isError: !entry.ok }]);
     }
   }
+  notesBefore(Number.POSITIVE_INFINITY);
   if (reminder) {
     const last = messages.at(-1);
     if (last && last.role === "user") last.content.push({ type: "text", text: reminder });

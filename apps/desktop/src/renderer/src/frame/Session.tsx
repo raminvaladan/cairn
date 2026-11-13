@@ -1,59 +1,57 @@
-import { ArrowUp, Bot, Eye, Globe, ListChecks, Paperclip, Wrench } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ListChecks } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Mode } from "@cairn/protocol";
 import { CairnMark } from "../brand/CairnMark";
-import { blockDirection } from "../lib/bidi";
-import { ENVIRONMENTS, MODELS, MODES, TASKS, type TranscriptEvent } from "../mock/data";
-import { Content } from "../ui/content";
-import { ContextMeter, IconButton, StateIcon, StepRow } from "../ui/controls";
-import { useToast } from "../ui/dialog";
-import { PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
+import { AUTO, autoChoice, mineModels, type PickModel } from "../lib/models";
+import { formatDuration, type Row, type TaskView, type Timeline } from "../lib/timeline";
+import { useLive } from "../live/store";
+import { Button, StateIcon } from "../ui/controls";
+import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
+import { Composer } from "./Composer";
+import { COLUMN, TimelineRow } from "./TimelineRows";
 
-const COLUMN = "mx-auto w-full max-w-[46rem] px-6";
+const EMPTY: readonly string[] = [];
 
-function EventRow({ event, open, onToggle }: { event: TranscriptEvent; open: boolean; onToggle: () => void }) {
-  if (event.kind === "user") {
-    const dir = blockDirection(event.text);
-    return (
-      <div className={cx(COLUMN, "flex pt-5 pb-2", dir === "rtl" ? "justify-start" : "justify-end")} dir={dir}>
-        <div className="max-w-[85%] rounded-2xl bg-muted px-3.5 py-2">
-          <Content text={event.text} />
-        </div>
-      </div>
-    );
-  }
-  if (event.kind === "assistant") {
-    return (
-      <div className={cx(COLUMN, "py-2")}>
-        <Content text={event.text} />
-      </div>
-    );
-  }
-  return (
-    <div className={cx(COLUMN, "py-px")}>
-      <StepRow state={event.state} title={event.title} detail={event.detail} duration={event.duration} open={open} onToggle={onToggle}>
-        {event.output ? (
-          <pre dir="ltr" className="overflow-x-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] text-muted-foreground">
-            {event.output}
-          </pre>
-        ) : (
-          <p className="text-[12.5px] text-muted-foreground">
-            {event.title} <span className="font-mono">{event.detail}</span> finished in {event.duration}.
-          </p>
-        )}
-      </StepRow>
-    </div>
-  );
+/** What the centre shows: an existing session, or a new one being set up (its folder chosen or not yet). */
+export type SessionTarget = { kind: "session"; id: string } | { kind: "draft"; folder: string | null };
+
+export function folderName(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
 }
 
-/** The task list under the latest message (brief §6.3): one line folded, the steps with state and time unfolded. */
-function TaskStrip() {
+/** Elapsed time of a task: finished ones their time, the one in progress ticking from one shared clock while it runs. */
+function TaskTime({ task, now }: { task: TaskView; now: number | undefined }) {
+  if (task.startedAt === undefined) return null;
+  const end = task.endedAt ?? now;
+  if (end === undefined) return null;
+  return <span className="shrink-0 text-muted-foreground tabular-nums">{formatDuration(end - task.startedAt)}</span>;
+}
+
+function useClock(live: boolean): number | undefined {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [live]);
+  return live ? now : undefined;
+}
+
+const TASK_STATE = { pending: "waiting", in_progress: "running", completed: "done" } as const;
+
+/** The task list under the latest message (brief §6.3): one line folded, every step with its state and time unfolded. */
+export function TaskStrip({ tasks, running }: { tasks: TaskView[]; running: boolean }) {
   const [open, setOpen] = useState(false);
-  const done = TASKS.filter((t) => t.state === "done").length;
-  const current = TASKS.find((t) => t.state === "running");
+  // One clock for the strip, so its folded line and its list never disagree; stopped when the turn is not running.
+  const now = useClock(running && tasks.some((t) => t.state === "in_progress"));
+  if (tasks.length === 0) return null;
+  const done = tasks.filter((t) => t.state === "completed").length;
+  const current = tasks.find((t) => t.state === "in_progress");
   return (
-    <div className={cx(COLUMN, "pb-2")}>
+    <div className={cx(COLUMN, "pb-2")} data-testid="task-strip">
       <div className="rounded-xl border bg-card">
         <button
           type="button"
@@ -64,18 +62,21 @@ function TaskStrip() {
           <ListChecks aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="shrink-0 font-medium">Tasks</span>
           <span className="shrink-0 text-muted-foreground tabular-nums">
-            {done} of {TASKS.length}
+            {done} of {tasks.length}
           </span>
-          {current && <span className="min-w-0 flex-1 truncate text-muted-foreground">· {current.title}</span>}
-          {current?.elapsed && <span className="shrink-0 text-muted-foreground tabular-nums">{current.elapsed}</span>}
+          {current && <span className="min-w-0 flex-1 truncate text-muted-foreground">· {current.text}</span>}
+          {!current && <span className="flex-1" />}
+          {current && <TaskTime task={current} now={now} />}
         </button>
         <div data-open={open || undefined} className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out data-open:grid-rows-[1fr]">
           <ol className="min-h-0 overflow-hidden" inert={!open || undefined}>
-            {TASKS.map((t) => (
-              <li key={t.title} className="flex h-8 items-center gap-2.5 px-3 text-[12.5px] first:border-t">
-                <StateIcon state={t.state} />
-                <span className={cx("min-w-0 flex-1 truncate", t.state === "waiting" && "text-muted-foreground")}>{t.title}</span>
-                {t.elapsed && <span className="shrink-0 text-muted-foreground tabular-nums">{t.elapsed}</span>}
+            {tasks.map((t) => (
+              <li key={t.id} className="flex h-8 items-center gap-2.5 px-3 text-[12.5px] first:border-t">
+                <StateIcon state={TASK_STATE[t.state]} />
+                <span className={cx("min-w-0 flex-1 truncate", t.state === "pending" && "text-muted-foreground")} dir="auto">
+                  {t.text}
+                </span>
+                <TaskTime task={t} now={now} />
               </li>
             ))}
           </ol>
@@ -85,162 +86,163 @@ function TaskStrip() {
   );
 }
 
-const MARK_ICON = { tools: Wrench, vision: Eye, search: Globe } as const;
-
-function modelOptions(): PickerOption[] {
-  return MODELS.map((m) => ({
-    id: m.id,
-    label: m.name,
-    group: m.group === "Auto" ? undefined : m.group,
-    icon: m.id === "auto" ? <Bot aria-hidden className="size-4" /> : undefined,
-    hint: m.id === "auto" ? m.tier : [m.tier, m.context && `${m.context} context`, m.price].filter(Boolean).join(" · "),
-    keywords: m.marks.join(" "),
-    trailing: (
-      <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-        {m.marks.map((mark) => {
-          const Icon = MARK_ICON[mark];
-          return <Icon key={mark} role="img" aria-label={mark} className="size-3.5" />;
-        })}
-      </span>
-    ),
-    below:
-      m.quota !== undefined ? (
-        <span className="mt-1.5 flex items-center gap-2 pl-0 text-[11px] text-muted-foreground">
-          <span aria-hidden className="relative h-1 flex-1 overflow-hidden rounded-full bg-muted">
-            <span className={cx("absolute inset-y-0 left-0 rounded-full", m.quota > 0.85 ? "bg-warning" : "bg-muted-foreground")} style={{ width: `${m.quota * 100}%` }} />
-          </span>
-          <span className="tabular-nums">{Math.round(m.quota * 100)}% of quota used</span>
-        </span>
-      ) : undefined,
-  }));
+/** A session with nothing in it yet, or one being opened: the mark, and one line. */
+function Empty({ state, title, line, action }: { state: "empty" | "loading"; title: string; line: string; action?: { label: string; run: () => void } }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-10 text-center" data-testid={state === "empty" ? "session-empty" : "session-loading"}>
+      <CairnMark size={56} state={state} restAfter={state === "empty" ? 3 : undefined} />
+      <div>
+        <p className="text-[15px] font-medium tracking-[-0.01em]">{title}</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">{line}</p>
+      </div>
+      {action && (
+        <Button variant="primary" onClick={action.run} data-testid="empty-action">
+          {action.label}
+        </Button>
+      )}
+    </div>
+  );
 }
 
-/** The composer (brief §6.1): the message, the environment, model and mode pickers, the context meter. */
-function Composer({ onSend }: { onSend: (text: string) => void }) {
-  const [text, setText] = useState("");
-  const [env, setEnv] = useState(ENVIRONMENTS[0]!.id);
-  const [model, setModel] = useState("auto");
-  const [mode, setMode] = useState("edit");
-  const area = useRef<HTMLTextAreaElement>(null);
-  const toast = useToast();
-  const models = useMemo(modelOptions, []);
+/** For each row index: the files changed after it (what a rewind to that point restores). */
+function filesAfter(rows: readonly Row[]): string[][] {
+  const out: string[][] = new Array(rows.length);
+  const seen: string[] = [];
+  const set = new Set<string>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    out[i] = seen.slice();
+    const r = rows[i]!;
+    if (r.kind === "tool") for (const f of r.files) if (!set.has(f.path)) {
+      set.add(f.path);
+      seen.push(f.path);
+    }
+  }
+  return out;
+}
 
-  const grow = () => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  };
-  const send = () => {
-    const value = text.trim();
-    if (!value) return;
-    onSend(value);
-    setText("");
-    requestAnimationFrame(grow);
-  };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      send();
+export interface SessionProps {
+  target: SessionTarget;
+  onStarted: (sessionId: string) => void;
+  onPickFolder: () => void;
+  onOpenTab: (tab: string) => void;
+}
+
+/** The centre of the frame: the session's timeline, its task list and the composer, all from the live store. */
+export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionProps) {
+  const store = useLive();
+  const toast = useToast();
+  const sessionId = target.kind === "session" ? target.id : undefined;
+  const timeline: Timeline | undefined = sessionId ? store.timelines.get(sessionId) : undefined;
+  const summary = sessionId ? store.sessions.find((s) => s.id === sessionId) : undefined;
+  const running = sessionId ? store.isRunning(sessionId) : false;
+  const models = useMemo(() => mineModels(store.accounts), [store.accounts]);
+  const modelName = useCallback((id: string) => models.find((m) => m.id === id)?.displayName ?? "a model no longer configured", [models]);
+  const [loadError, setLoadError] = useState<string | undefined>(undefined);
+  // What the person just did is followed: sending or answering takes the transcript to its end, where it then stays.
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const setScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+  }, []);
+  const follow = useCallback(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    setLoadError(undefined);
+    store.open(sessionId).catch((e: unknown) => setLoadError(e instanceof Error ? e.message : String(e)));
+  }, [sessionId, store]);
+
+  // The picker's value. A session follows Auto while its model is the one Auto last chose; a new one starts on Auto.
+  const draftModel = store.draft.model;
+  const draftMode = store.draft.mode;
+  const setDraftModel = (model: string) => store.setDraft({ model });
+  const setDraftMode = (mode: Mode) => store.setDraft({ mode });
+  const current = timeline ? models.find((m) => m.id === timeline.modelId) : undefined;
+  const followsAuto = sessionId ? (store.followsAuto.get(sessionId) ?? (timeline?.autoSwitch !== undefined && timeline.autoSwitch.to === timeline.modelId)) : false;
+  const setSessionAuto = (id: string, on: boolean) => store.setFollowsAuto(id, on);
+  const modelValue = sessionId ? (followsAuto ? AUTO : (current?.ref ?? "")) : draftModel;
+  const mode = (timeline?.mode ?? draftMode) as Mode;
+
+  const resolve = (value: string): PickModel | undefined => (value === AUTO ? autoChoice(models)?.model : models.find((m) => m.ref === value));
+
+  const onModel = async (value: string) => {
+    if (!sessionId || !timeline) {
+      setDraftModel(value);
+      return;
+    }
+    if (running) {
+      toast("The model can be switched when this turn ends.");
+      return;
+    }
+    try {
+      if (value === AUTO) {
+        const choice = autoChoice(models);
+        setSessionAuto(sessionId, true);
+        if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
+      } else {
+        const m = models.find((x) => x.ref === value);
+        if (!m) return;
+        setSessionAuto(sessionId, false);
+        await store.op({ op: "model", sessionId, model: { accountId: m.accountId, modelKey: m.modelKey }, by: "user", reason: "Switched by the person." });
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
     }
   };
-  const envName = ENVIRONMENTS.find((e) => e.id === env)?.name ?? "";
-  const modelName = MODELS.find((m) => m.id === model)?.name ?? "";
-  const modeName = MODES.find((m) => m.id === mode)?.label ?? "";
-  return (
-    <div className={cx(COLUMN, "pb-4")}>
-      <div className="rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15">
-        <label className="visually-hidden" htmlFor="composer">
-          Message
-        </label>
-        <textarea
-          id="composer"
-          ref={area}
-          rows={2}
-          value={text}
-          dir="auto"
-          onChange={(e) => {
-            setText(e.target.value);
-            grow();
-          }}
-          onKeyDown={onKey}
-          placeholder="Describe a change, ask a question, or paste an error"
-          className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
-        />
-        <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
-          <IconButton size="sm" label="Attach a file" onClick={() => toast("Attaching files is not built yet.")}>
-            <Paperclip aria-hidden className="size-3.5" />
-          </IconButton>
-          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
-            <Picker
-              label="Environment"
-              testId="environment-picker"
-              value={env}
-              onChange={setEnv}
-              searchPlaceholder="Search environments"
-              options={ENVIRONMENTS.map((e) => ({ id: e.id, label: e.name, hint: `${e.runsIn} · ${e.folders.join(", ")}` }))}
-              footer="Environments run on this computer in this release."
-              trigger={<TriggerLabel>{envName}</TriggerLabel>}
-              triggerClassName={PICKER_TRIGGER}
-            />
-            <Picker
-              label="Model"
-              testId="model-picker"
-              value={model}
-              onChange={setModel}
-              searchPlaceholder="Search models"
-              options={models}
-              width={360}
-              footer={
-                "Prices per million tokens, input / output. Example models only."
-              }
-              trigger={<TriggerLabel icon={model === "auto" ? <Bot aria-hidden className="size-3.5" /> : undefined}>{modelName}</TriggerLabel>}
-              triggerClassName={PICKER_TRIGGER}
-            />
-            <Picker
-              label="Mode"
-              testId="mode-picker"
-              value={mode}
-              onChange={setMode}
-              searchPlaceholder="Search modes"
-              options={MODES.map((m) => ({ id: m.id, label: m.label, hint: m.hint }))}
-              width={300}
-              trigger={<TriggerLabel>{modeName}</TriggerLabel>}
-              triggerClassName={PICKER_TRIGGER}
-            />
-          </div>
-          <ContextMeter used={58_400} total={200_000} />
-          <button
-            type="button"
-            aria-label="Send"
-            title="Send (Enter)"
-            disabled={text.trim() === ""}
-            onClick={send}
-            className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-[opacity,background-color] duration-150 hover:bg-primary/88 disabled:opacity-30"
-          >
-            <ArrowUp aria-hidden className="size-4" strokeWidth={2.25} />
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
-/** A session with no messages yet: the mark, barely swaying, and one line on how to start. */
-function EmptySession() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-10 text-center" data-testid="session-empty">
-      <CairnMark size={56} state="empty" />
-      <div>
-        <p className="text-[15px] font-medium tracking-[-0.01em]">Nothing here yet</p>
-        <p className="mt-1 text-[13px] text-muted-foreground">Describe a task below to start.</p>
-      </div>
-    </div>
-  );
-}
+  const onMode = async (next: Mode) => {
+    if (!sessionId) {
+      setDraftMode(next);
+      return;
+    }
+    try {
+      await store.setMode(sessionId, next);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    }
+  };
 
-/** The centre of the frame: the session's transcript, its task list and the composer. */
-export function Session({ events, onSend }: { events: TranscriptEvent[]; onSend: (text: string) => void }) {
+  const onSend = async (text: string) => {
+    try {
+      if (!sessionId) {
+        const folder = target.kind === "draft" ? target.folder : null;
+        const model = resolve(draftModel);
+        if (!folder || !model) return;
+        const title = text.split("\n")[0]!.trim().slice(0, 80) || "New session";
+        const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: [folder], mode: draftMode, text });
+        if (draftModel === AUTO) setSessionAuto(id, true);
+        onStarted(id);
+        return;
+      }
+      if (timeline?.openTurn) {
+        toast("This session has a turn that did not finish. Continue it first.");
+        return;
+      }
+      if (followsAuto && timeline) {
+        const choice = autoChoice(models);
+        if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
+      }
+      follow();
+      await store.run({ action: "send", sessionId, text });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    }
+  };
+
+  const onAnswer = useCallback(
+    (text: string) => {
+      if (!sessionId) return;
+      follow();
+      store.run({ action: "answer", sessionId, text }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+    },
+    [sessionId, store, toast],
+  );
+
+  // ─── The timeline ───
+  const rows = timeline?.rows ?? [];
+  const folders = timeline?.folders ?? EMPTY;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const toggle = useCallback((id: string) => {
     setOpen((s) => {
@@ -250,25 +252,116 @@ export function Session({ events, onSend }: { events: TranscriptEvent[]; onSend:
       return next;
     });
   }, []);
-  const renderRow = useCallback((i: number) => {
-    const event = events[i]!;
-    return <EventRow event={event} open={open.has(event.id)} onToggle={() => toggle(event.id)} />;
-  }, [events, open, toggle]);
-  const rowKey = useCallback((i: number) => events[i]!.id, [events]);
+  const canRewind = !!timeline && !running && !timeline.openTurn;
+  const after = useMemo(() => filesAfter(rows), [rows]);
+  const [rewindAsk, setRewindAsk] = useState<{ toSeq: number; files: string[] } | undefined>(undefined);
+  const loadDiff = useCallback((callId: string) => store.diff(sessionId ?? "", callId), [store, sessionId]);
+  const loadOutput = useCallback((callId: string) => store.output(sessionId ?? "", callId), [store, sessionId]);
+  const waitingCall = timeline?.waiting?.callId;
+
+  const renderRow = useCallback(
+    (i: number) => {
+      const row = rows[i]!;
+      const files = after[i] ?? [];
+      const rewindable = canRewind && files.length > 0 && (row.kind === "user" || row.kind === "tool");
+      return (
+        <TimelineRow
+          row={row}
+          sessionId={sessionId ?? ""}
+          open={open.has(row.id)}
+          onToggle={() => toggle(row.id)}
+          onRewind={rewindable ? () => setRewindAsk({ toSeq: row.lastSeq, files }) : undefined}
+          onAnswer={onAnswer}
+          loadDiff={loadDiff}
+          loadOutput={loadOutput}
+          modelName={modelName}
+          waiting={row.kind === "tool" && row.callId === waitingCall && running}
+          folders={folders}
+        />
+      );
+    },
+    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders],
+  );
+  const rowKey = useCallback((i: number) => rows[i]!.id, [rows]);
+
+  const doRewind = async () => {
+    const ask = rewindAsk;
+    setRewindAsk(undefined);
+    if (!ask || !sessionId) return;
+    try {
+      const r = await store.op({ op: "rewind", sessionId, toSeq: ask.toSeq });
+      const n = r.restored.length + r.deleted.length;
+      if (r.skipped.length > 0) toast(`Rewound ${n} file${n === 1 ? "" : "s"}; ${r.skipped.length} could not be restored: ${r.skipped.map((s) => s.path).join(", ")}`, { tone: "danger" });
+      else toast(`Rewound ${n} file${n === 1 ? "" : "s"} to that point.`, { tone: "success" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    }
+  };
+
+  const folder = target.kind === "draft" ? target.folder : (summary?.folders[0] ?? timeline?.folders[0] ?? null);
+  const folderLabel = sessionId ? (summary?.environmentName ?? (folder ? folderName(folder) : "This computer")) : folder ? folderName(folder) : "";
+  const context = sessionId ? store.contexts.get(sessionId) : undefined;
+
+  let body;
+  if (loadError) body = <Empty state="empty" title="This session could not be opened" line={loadError} />;
+  else if (sessionId && !timeline) body = <Empty state="loading" title="Opening the session" line="Reading its log." />;
+  else if (rows.length === 0 && target.kind === "draft" && !target.folder)
+    body = <Empty state="empty" title="Open a folder to start" line="Cairn works inside the folder you open, and only there." action={{ label: "Open a folder…", run: onPickFolder }} />;
+  else if (rows.length === 0) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
+  else body = <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} className="fade-bottom flex-1 pb-4 [--fade:20px]" />;
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col" data-testid="session" data-session={sessionId ?? "draft"}>
       <div className="flex min-h-0 flex-1 flex-col" data-region="transcript">
-        {events.length === 0 ? (
-          <EmptySession />
-        ) : (
-          <Transcript count={events.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" className="fade-bottom flex-1 pb-4 [--fade:20px]" />
-        )}
+        {body}
       </div>
-      {events.length > 0 && <TaskStrip />}
+      {timeline && <TaskStrip tasks={timeline.tasks} running={running} />}
       <div data-region="composer">
-        <Composer onSend={onSend} />
+        <Composer
+          timeline={timeline}
+          running={running}
+          folder={folder}
+          folderLabel={folderLabel}
+          onPickFolder={target.kind === "draft" ? onPickFolder : undefined}
+          models={models}
+          favourites={store.favourites}
+          onFavourites={(ids) => void store.setFavourites(ids)}
+          modelValue={modelValue}
+          onModel={(v) => void onModel(v)}
+          mode={mode}
+          onMode={(m) => void onMode(m)}
+          context={context}
+          onOpenContext={() => onOpenTab("context")}
+          onSend={(text) => void onSend(text)}
+          onStop={() => sessionId && void store.cancel(sessionId)}
+          onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          modelName={modelName}
+        />
       </div>
+      <Dialog
+        open={rewindAsk !== undefined}
+        onClose={() => setRewindAsk(undefined)}
+        title="Rewind the files to this point?"
+        description="Files changed after this step go back to exactly how they were then, from Cairn's backups. The conversation stays, and the model is told."
+        testId="rewind-dialog"
+        actions={
+          <>
+            <Button onClick={() => setRewindAsk(undefined)}>Cancel</Button>
+            <Button variant="primary" onClick={() => void doRewind()} data-testid="rewind-confirm">
+              Rewind files
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[12.5px] font-medium text-muted-foreground">{rewindAsk?.files.length === 1 ? "1 file" : `${rewindAsk?.files.length ?? 0} files`}</p>
+        <ul className="mt-1.5 flex max-h-48 flex-col gap-0.5 overflow-y-auto font-mono text-[12px]">
+          {rewindAsk?.files.map((f) => (
+            <li key={f} className="truncate" title={f}>
+              {f}
+            </li>
+          ))}
+        </ul>
+      </Dialog>
     </div>
   );
 }

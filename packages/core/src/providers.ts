@@ -247,8 +247,13 @@ export class ProviderService {
 function modelView(m: Model): ModelView {
   const p = ModelPassportSchema.safeParse(m.passport);
   return {
+    id: m.id,
     modelKey: m.modelKey,
     displayName: m.displayName,
+    maxOutputTokens: p.success ? p.data.maxOutputTokens : 1,
+    tools: p.success ? p.data.tools.supported === "yes" : false,
+    vision: p.success ? p.data.vision : false,
+    search: p.success ? p.data.builtInSearch : false,
     tier: p.success ? p.data.tier : "unknown",
     contextWindow: p.success ? p.data.contextWindow : 1,
     prices: p.success ? p.data.prices : null,

@@ -20,6 +20,11 @@ import {
   type PingResult,
   type SqliteProbeResult,
   type ThemeChoice,
+  type EventEnvelope,
+  type RunOutcome,
+  type SessionAction,
+  type SessionOp,
+  type SessionOpResult,
 } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 
@@ -51,6 +56,18 @@ export interface SupervisorOptions {
   now?: () => number;
 }
 
+/** Where session runs report: every event as it was written, and how each run ended (P7). */
+export interface SessionSink {
+  event(event: EventEnvelope): void;
+  outcome(sessionId: string, outcome: RunOutcome): void;
+}
+
+interface Stream {
+  dir: string;
+  sessionId?: string;
+  accept: { resolve: (sessionId: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | undefined;
+}
+
 interface Pending {
   resolve: (message: CoreToMain) => void;
   reject: (error: Error) => void;
@@ -69,6 +86,9 @@ export class CoreSupervisor {
   private readonly opts: Required<Omit<SupervisorOptions, "fork" | "log" | "resolveProxy">> & Pick<SupervisorOptions, "fork" | "log" | "resolveProxy">;
   /** The master key of secure storage, given to each core once, right after its hello (D-P4-07). Never logged. */
   private masterKeyHex: string | undefined;
+  /** Session runs in flight, by request id (P7): their events and outcome go to the sink, not to a waiting promise. */
+  private readonly streams = new Map<string, Stream>();
+  private sink: SessionSink | undefined;
 
   constructor(options: SupervisorOptions) {
     this.opts = {
@@ -96,11 +116,27 @@ export class CoreSupervisor {
     this.spawn();
   }
 
+  /**
+   * Quitting: asks the core to stop its runs and close (so no command it started outlives the app), waits for its
+   * answer at most `timeoutMs`, then stops it for good.
+   */
+  async shutdown(timeoutMs = 3000): Promise<void> {
+    if (this.child && this.status.state === "ready") {
+      try {
+        await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "shutdown", id }), timeoutMs);
+      } catch (error) {
+        this.opts.log.warn("core did not confirm the shutdown; stopping it", { error });
+      }
+    }
+    this.stop();
+  }
+
   /** Stops the core for good (app quit). No restart follows. */
   stop(): void {
     this.stopping = true;
     if (this.restartTimer) clearTimeout(this.restartTimer);
     this.failPending("The app is closing.");
+    this.failStreams("The app is closing.");
     this.child?.kill();
     this.child = undefined;
     this.setStatus({ v: PROTOCOL_VERSION, state: "stopped", restarts: this.status.restarts });
@@ -197,6 +233,88 @@ export class CoreSupervisor {
     return reply.theme;
   }
 
+  /** Where session events and outcomes go (main's per-frame batcher). */
+  setSessionSink(sink: SessionSink): void {
+    this.sink = sink;
+  }
+
+  /**
+   * Starts a session action in the core (P7). Resolves with the session id once the core accepted it; the events and
+   * the outcome then go to the sink. A run has no overall time limit (a task can take hours); acceptance does.
+   */
+  runSession(dir: string, run: SessionAction): Promise<string> {
+    const child = this.child;
+    if (!child || this.status.state !== "ready") return Promise.reject(new Error(`The core is ${this.status.state}.`));
+    const id = randomUUID().replace(/-/g, "");
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const stream = this.streams.get(id);
+        if (stream?.accept) {
+          stream.accept = undefined;
+          reject(new Error(`The core did not accept the request within ${Math.round(this.opts.requestTimeoutMs / 1000)} s.`));
+        }
+      }, this.opts.requestTimeoutMs);
+      this.streams.set(id, { dir, accept: { resolve, reject, timer } });
+      child.postMessage({ v: PROTOCOL_VERSION, kind: "session.run", id, dir, run, onQuestion: "wait" });
+    });
+  }
+
+  async cancelSession(sessionId: string): Promise<void> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.cancel", id, sessionId }));
+    if (reply.kind !== "ok") throw new Error("The core answered with something else.");
+  }
+
+  /** A session operation (P7); the core's plain words come back as the error's message when it cannot be done. */
+  async sessionOp(dir: string, op: SessionOp): Promise<SessionOpResult> {
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.op", id, dir, op }), op.op === "rewind" || op.op === "diff" ? this.opts.providerTimeoutMs : this.opts.requestTimeoutMs);
+    if (reply.kind !== "session.op.result") throw new Error("The core answered with something else.");
+    return reply.result;
+  }
+
+  private onStream(stream: Stream, replyTo: string, msg: CoreToMain): void {
+    const settle = (error?: Error, sessionId?: string): void => {
+      if (!stream.accept) return;
+      clearTimeout(stream.accept.timer);
+      const a = stream.accept;
+      stream.accept = undefined;
+      if (error) a.reject(error);
+      else a.resolve(sessionId ?? "");
+    };
+    switch (msg.kind) {
+      case "session.accepted":
+        stream.sessionId = msg.sessionId;
+        settle(undefined, msg.sessionId);
+        return;
+      case "session.event":
+        this.sink?.event(msg.event);
+        return;
+      case "session.outcome":
+        this.streams.delete(replyTo);
+        settle(undefined, msg.sessionId);
+        this.sink?.outcome(msg.sessionId, msg.outcome);
+        return;
+      case "error":
+        this.streams.delete(replyTo);
+        settle(new Error(msg.message));
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** The core went away mid-run: each accepted run ends as failed, in words; one not yet accepted is refused. */
+  private failStreams(reason: string): void {
+    for (const [id, stream] of this.streams) {
+      this.streams.delete(id);
+      if (stream.accept) {
+        clearTimeout(stream.accept.timer);
+        stream.accept.reject(new Error(reason));
+      } else if (stream.sessionId) {
+        this.sink?.outcome(stream.sessionId, { status: "failed", reason: "core_stopped", detail: `${reason} The session is kept up to its last step; continue it to resume.`, steps: 0 });
+      }
+    }
+  }
+
   /** Resolves once the core is ready, or rejects after `ms` (bounded: a caller never waits on a core that is down). */
   whenReady(ms: number): Promise<void> {
     if (this.status.state === "ready") return Promise.resolve();
@@ -235,6 +353,11 @@ export class CoreSupervisor {
       return;
     }
     const replyTo = msg.replyTo;
+    const stream = replyTo ? this.streams.get(replyTo) : undefined;
+    if (stream && replyTo) {
+      this.onStream(stream, replyTo, msg);
+      return;
+    }
     const waiting = replyTo ? this.pending.get(replyTo) : undefined;
     if (!replyTo || !waiting) {
       if (msg.kind === "error") this.opts.log.warn("core reported an error", { code: msg.code, message: msg.message });
@@ -295,6 +418,7 @@ export class CoreSupervisor {
   private onExit(code: number): void {
     this.child = undefined;
     this.failPending("The core stopped before it answered.");
+    this.failStreams("The core stopped.");
     if (this.stopping) return;
     const lived = this.startedAt ? this.opts.now() - this.startedAt : 0;
     this.consecutiveCrashes = lived >= this.opts.stableAfterMs ? 1 : this.consecutiveCrashes + 1;

@@ -18,6 +18,18 @@ import {
   ProvidersTestReply,
   RendererPing,
   EmptyRequest,
+  PickFolderReply,
+  SessionCancelRequest,
+  SessionOpReply,
+  SessionOpRequest,
+  SessionRunReply,
+  SessionRunRequest,
+  type EventEnvelope,
+  type RunOutcome,
+  type SessionAction,
+  type SessionOp,
+  type SessionOpResult,
+  type SessionStreamBatch,
   issueSummary,
   type Parser,
   type AccountView,
@@ -136,4 +148,104 @@ export function createProviderHandlers(backend: ProviderBackend, log: Logger): R
     [Channel.networkGet]: make(Channel.networkGet, EmptyRequest, NetworkReply, async () => ({ v, ok: true as const, settings: await backend.getNetwork() })),
     [Channel.networkSet]: make(Channel.networkSet, NetworkSetRequest, NetworkReply, async (r) => ({ v, ok: true as const, settings: await backend.setNetwork(r.settings) })),
   };
+}
+
+// ─── Sessions (P7) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What the session handlers need from main: the supervisor bound to the data folder, and the folder dialog. */
+export interface SessionBackend {
+  op(op: SessionOp): Promise<SessionOpResult>;
+  run(run: SessionAction): Promise<string>;
+  cancel(sessionId: string): Promise<void>;
+  pickFolder(): Promise<string | null>;
+  /** Events an op wrote go out on the stream like a run's, so every window applies them the same way. */
+  published(events: readonly EventEnvelope[]): void;
+}
+
+/** The session handlers of the renderer → main boundary, by channel; same shape and rules as the provider handlers. */
+export function createSessionHandlers(backend: SessionBackend, log: Logger): Record<string, Handler> {
+  const v = PROTOCOL_VERSION;
+  const rejected = { v, ok: false as const, error: "Request rejected: it does not match the protocol." };
+  function make<I, R>(channel: string, request: Parser<I>, reply: Parser<R>, run: (input: I) => Promise<R>): Handler {
+    return async (raw) => {
+      const parsed = request.safeParse(raw);
+      if (!parsed.success) {
+        log.warn("rejected invalid message", { boundary: "renderer→main", channel, issues: issueSummary(parsed.error) });
+        return rejected;
+      }
+      try {
+        const out = reply.safeParse(await run(parsed.data));
+        if (!out.success) {
+          log.error("core answer failed its schema; not sent to the window", { channel, issues: issueSummary(out.error) });
+          return { v, ok: false, error: "The core answered with something unexpected." };
+        }
+        return out.data;
+      } catch (error) {
+        log.warn("session request failed", { channel, error });
+        return { v, ok: false, error: error instanceof Error ? error.message.slice(0, 500) : "The request failed." };
+      }
+    };
+  }
+  return {
+    [Channel.sessionOp]: make(Channel.sessionOp, SessionOpRequest, SessionOpReply, async (r) => {
+      const result = await backend.op(r.op);
+      if ("events" in result && result.events.length > 0) backend.published(result.events);
+      return { v, ok: true as const, result };
+    }),
+    [Channel.sessionRun]: make(Channel.sessionRun, SessionRunRequest, SessionRunReply, async (r) => ({ v, ok: true as const, sessionId: await backend.run(r.run) })),
+    [Channel.sessionCancel]: make(Channel.sessionCancel, SessionCancelRequest, DoneReply, async (r) => {
+      await backend.cancel(r.sessionId);
+      return { v, ok: true as const };
+    }),
+    [Channel.pickFolder]: make(Channel.pickFolder, EmptyRequest, PickFolderReply, async () => ({ v, ok: true as const, path: await backend.pickFolder() })),
+  };
+}
+
+/**
+ * Coalesces the session stream before it crosses to the windows (brief §3.3): at most one batch per frame (16 ms) or
+ * per 32 KB of events, whichever comes first, so a fast stream cannot starve the page. An outcome flushes at once
+ * (a run's end should not wait a frame). Pure apart from the timer functions passed in, so it is unit-tested.
+ */
+export class StreamBatcher {
+  #events: EventEnvelope[] = [];
+  #outcomes: SessionStreamBatch["outcomes"] = [];
+  #bytes = 0;
+  #timer: unknown;
+  constructor(
+    private readonly send: (batch: SessionStreamBatch) => void,
+    private readonly opts: { frameMs: number; maxBytes: number; setTimer: (fn: () => void, ms: number) => unknown; clearTimer: (t: unknown) => void } = {
+      frameMs: 16,
+      maxBytes: 32 * 1024,
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    },
+  ) {}
+
+  event(event: EventEnvelope): void {
+    this.#events.push(event);
+    // The payload dominates an event's size; its JSON is what crosses the boundary.
+    this.#bytes += 240 + JSON.stringify(event.payload).length;
+    if (this.#bytes >= this.opts.maxBytes) this.flush();
+    else this.#arm();
+  }
+
+  outcome(sessionId: string, outcome: RunOutcome): void {
+    this.#outcomes.push({ sessionId, outcome });
+    this.flush();
+  }
+
+  flush(): void {
+    if (this.#timer !== undefined) this.opts.clearTimer(this.#timer);
+    this.#timer = undefined;
+    if (this.#events.length === 0 && this.#outcomes.length === 0) return;
+    const batch: SessionStreamBatch = { v: PROTOCOL_VERSION, events: this.#events, outcomes: this.#outcomes };
+    this.#events = [];
+    this.#outcomes = [];
+    this.#bytes = 0;
+    this.send(batch);
+  }
+
+  #arm(): void {
+    if (this.#timer === undefined) this.#timer = this.opts.setTimer(() => this.flush(), this.opts.frameMs);
+  }
 }

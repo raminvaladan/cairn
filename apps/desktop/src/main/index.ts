@@ -7,11 +7,11 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
 import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
@@ -77,10 +77,6 @@ const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
 const probeFirstPaint = process.argv.includes("--cairn-probe-first-paint");
 // `--cairn-gallery` also opens the component gallery window (brief §12 P2: for review).
 const galleryRequested = process.argv.includes("--cairn-gallery");
-// `--cairn-mock-events=<n>` gives the P2 frame's mock transcript n events (the 5,000-row scroll measurement). Mock data
-// only; it goes away when real sessions arrive (P3/P7).
-const mockEvents = Number(process.argv.find((a) => a.startsWith("--cairn-mock-events="))?.slice("--cairn-mock-events=".length));
-const PAGE_QUERY = Number.isInteger(mockEvents) && mockEvents > 0 ? `?events=${mockEvents}` : "";
 // No command-line option reads or writes a stored value (D-P4-08): keys arrive only through the typed provider
 // messages, from the window.
 
@@ -404,7 +400,30 @@ function registerIpc(core: CoreSupervisor): void {
     },
     log,
   );
-  for (const [channel, handler] of Object.entries(handlers)) {
+  // Sessions (P7): events and outcomes reach every window through one batcher, one batch per frame or 32 KB.
+  const batcher = new StreamBatcher((batch) => {
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(Channel.sessionStream, batch);
+  });
+  core.setSessionSink({ event: (e) => batcher.event(e), outcome: (id, o) => batcher.outcome(id, o) });
+  const sessionHandlers = createSessionHandlers(
+    {
+      op: (op) => core.sessionOp(dir, op),
+      run: (run) => core.runSession(dir, run),
+      cancel: (sessionId) => core.cancelSession(sessionId),
+      pickFolder: async () => {
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const options = { title: "Open a folder", properties: ["openDirectory" as const] };
+        // Called through the module at the time of the call, so a test can stand in for the system dialog.
+        const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
+      published: (events) => {
+        for (const e of events) batcher.event(e);
+      },
+    },
+    log,
+  );
+  for (const [channel, handler] of [...Object.entries(handlers), ...Object.entries(sessionHandlers)]) {
     ipcMain.handle(channel, async (event, raw: unknown) => {
       if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) {
         log.warn("rejected call from an untrusted frame", { channel });
@@ -506,7 +525,7 @@ async function loadApp(win: BrowserWindow, page: "index.html" | "gallery.html"):
     applyTheme(win, nativeTheme.shouldUseDarkColors);
   }
   try {
-    await win.loadURL(DEV_SERVER ? new URL(`${page === "index.html" ? "/" : `/${page}`}${PAGE_QUERY}`, DEV_SERVER).toString() : `${APP_ORIGIN}/${page}${PAGE_QUERY}`);
+    await win.loadURL(DEV_SERVER ? new URL(`${page === "index.html" ? "/" : `/${page}`}`, DEV_SERVER).toString() : `${APP_ORIGIN}/${page}`);
   } catch (error) {
     log.error("could not load the window", { error });
   }
@@ -524,9 +543,15 @@ async function runSqliteProbe(core: CoreSupervisor): Promise<void> {
 }
 
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => {
+// Quitting waits (briefly) for the core to stop its runs, so a command it started never outlives the app (P7).
+let quitting = false;
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  quitting = true;
   log.info("quitting");
-  supervisor?.stop();
+  if (!supervisor) return;
+  event.preventDefault();
+  void supervisor.shutdown().finally(() => app.quit());
 });
 
 function safeOrigin(url: string): string {

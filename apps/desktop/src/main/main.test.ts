@@ -360,3 +360,77 @@ describe("renderer→main boundary: provider handlers (P4)", () => {
     expect(leaked).toMatchObject({ ok: false });
   });
 });
+
+describe("sessions in main (P7)", () => {
+  it("runs a session: resolves on acceptance, streams events and the outcome to the sink, fails accepted runs if the core dies", async () => {
+    vi.useFakeTimers();
+    const children: FakeCore[] = [];
+    const sup = new CoreSupervisor({
+      fork: () => {
+        const c = new FakeCore(4000 + children.length);
+        children.push(c);
+        return c;
+      },
+      log: memoryLogger(),
+    });
+    const seen: string[] = [];
+    sup.setSessionSink({ event: (e) => seen.push(`event ${e.seq}`), outcome: (id, o) => seen.push(`outcome ${id} ${o.status}`) });
+    sup.start();
+    children[0]!.hello();
+    const sid = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+    const started = sup.runSession("C:/data", { action: "send", sessionId: sid, text: "hi" });
+    const run = children[0]!.received.find((m) => m.kind === "session.run");
+    expect(run).toMatchObject({ kind: "session.run", onQuestion: "wait" });
+    const id = (run as { id: string }).id;
+    children[0]!.emit("message", { v: 1, kind: "session.accepted", replyTo: id, sessionId: sid });
+    await expect(started).resolves.toBe(sid);
+    const event = { id: "01JAAAAAAAAAAAAAAAAAAAAAAB", sessionId: sid, seq: 3, type: "turn.started", v: 1, ts: "2026-11-13T00:00:00.000Z", turnId: null, stepId: null, parentId: null, payload: { trigger: "user" }, checksum: "a".repeat(64) };
+    children[0]!.emit("message", { v: 1, kind: "session.event", replyTo: id, event });
+    // A second run is accepted, then the core dies: it ends as failed, in words.
+    const second = sup.runSession("C:/data", { action: "continue", sessionId: sid });
+    const id2 = (children[0]!.received.filter((m) => m.kind === "session.run")[1] as { id: string }).id;
+    children[0]!.emit("message", { v: 1, kind: "session.accepted", replyTo: id2, sessionId: sid });
+    await second;
+    children[0]!.emit("message", { v: 1, kind: "session.outcome", replyTo: id, sessionId: sid, outcome: { status: "done", reason: "stop", steps: 1 } });
+    children[0]!.crash();
+    expect(seen).toEqual(["event 3", `outcome ${sid} done`, `outcome ${sid} failed`]);
+    sup.stop();
+    vi.useRealTimers();
+  });
+
+  it("asks the core to shut down before stopping it, and stops it anyway when no answer comes", async () => {
+    vi.useFakeTimers();
+    const children: FakeCore[] = [];
+    const sup = new CoreSupervisor({ fork: () => (children.push(new FakeCore(5000)), children.at(-1)!), log: memoryLogger() });
+    sup.start();
+    children[0]!.hello();
+    const done = sup.shutdown(500);
+    expect(children[0]!.received.at(-1)?.kind).toBe("shutdown");
+    await vi.advanceTimersByTimeAsync(600);
+    await done;
+    expect(sup.getStatus().state).toBe("stopped");
+    vi.useRealTimers();
+  });
+
+  it("batches the stream: one batch per frame, at once at 32 KB, and an outcome flushes immediately", async () => {
+    const { StreamBatcher } = await import("./ipc.js");
+    const sent: { events: number; outcomes: number }[] = [];
+    let timer: (() => void) | undefined;
+    const b = new StreamBatcher((batch) => sent.push({ events: batch.events.length, outcomes: batch.outcomes.length }), {
+      frameMs: 16,
+      maxBytes: 32 * 1024,
+      setTimer: (fn) => ((timer = fn), 1),
+      clearTimer: () => (timer = undefined),
+    });
+    const ev = (n: number, text = "x") => ({ id: "01JAAAAAAAAAAAAAAAAAAAAAAA", sessionId: "01JAAAAAAAAAAAAAAAAAAAAAAA", seq: n, type: "message.model.delta" as const, v: 1, ts: "2026-11-13T00:00:00.000Z", turnId: null, stepId: null, parentId: null, payload: { text, modelId: "m" }, checksum: "a".repeat(64) });
+    for (let i = 0; i < 10; i++) b.event(ev(i));
+    expect(sent).toEqual([]);
+    timer?.();
+    expect(sent).toEqual([{ events: 10, outcomes: 0 }]);
+    b.event(ev(10, "y".repeat(40_000)));
+    expect(sent.at(-1)).toEqual({ events: 1, outcomes: 0 });
+    b.event(ev(11));
+    b.outcome("01JAAAAAAAAAAAAAAAAAAAAAAA", { status: "done", reason: "stop", steps: 1 });
+    expect(sent.at(-1)).toEqual({ events: 1, outcomes: 1 });
+  });
+});

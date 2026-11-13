@@ -245,6 +245,12 @@ export const EventPayloads = {
     itemId: z.string().min(1).max(200),
     by: z.enum(["user", "model"]),
   }),
+  /** The person changed the session's permission mode (brief §5.5, P7). The engine reads the latest. */
+  "mode.changed": z.strictObject({
+    from: Mode,
+    to: Mode,
+    by: z.enum(["user"]),
+  }),
   "model.switched": z.strictObject({
     from: z.string().max(200),
     to: z.string().max(200),

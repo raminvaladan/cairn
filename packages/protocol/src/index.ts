@@ -141,9 +141,119 @@ export const CoreSessionRun = z.strictObject({
 /** Stop the session's running turn now. Its run's outcome then says `cancelled`. */
 export const CoreSessionCancel = z.strictObject({ v, kind: z.literal("session.cancel"), id, sessionId });
 
+// ─── Session operations (P7): what the window reads and changes besides running a turn ──────────────────────────
+
+/** Where a session stands, as the sidebar and header show it (derived from its log). */
+export const SessionState = z.enum(["new", "running", "waiting", "interrupted", "done", "stopped", "failed", "cancelled"]);
+export type SessionState = z.infer<typeof SessionState>;
+
+export const SessionSummary = z.strictObject({
+  id: sessionId,
+  title: z.string().max(400),
+  environmentId: z.string().max(64).nullable(),
+  environmentName: z.string().max(200),
+  folders: z.array(z.string().max(4096)).max(64),
+  mode: Mode,
+  modelId: z.string().max(200),
+  createdAt: z.string().max(40),
+  updatedAt: z.string().max(40),
+  lastSeq: z.number().int(),
+  state: SessionState,
+  pinned: z.boolean(),
+});
+export type SessionSummary = z.infer<typeof SessionSummary>;
+
+/** A context item as a chip shows it (brief §6.2 principle 2): what it is, its size, and whether it is in. */
+export const ContextItemView = z.strictObject({
+  id: z.string().max(200),
+  kind: z.enum(["user", "assistant", "result", "summary"]),
+  /** What the chip says: a file path, a command, "Your message", ... */
+  label: z.string().max(400),
+  /** The tool behind a result (`read_file`), when there is one. */
+  tool: z.string().max(64).optional(),
+  tokens: z.number().int().nonnegative(),
+  pinned: z.boolean(),
+  state: z.enum(["in", "trimmed", "dropped", "summarised"]),
+});
+export type ContextItemView = z.infer<typeof ContextItemView>;
+
+/** One file of a change as a unified diff, computed by the core from the backup store (exact bytes, D-P7-04). */
+export const FileDiff = z.strictObject({
+  path: z.string().max(4096),
+  diff: z.string().max(2_000_000),
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+  /** Why no line diff is shown (binary, too large, contents no longer available). */
+  note: z.string().max(400).optional(),
+});
+export type FileDiff = z.infer<typeof FileDiff>;
+
+const touchAction = z.enum(["pinned", "unpinned", "dropped"]);
+
+/** What the window asks of a session besides running it. Each is parsed where it enters (preload, main, core). */
+export const SessionOp = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("list") }),
+  z.strictObject({ op: z.literal("read"), sessionId }),
+  z.strictObject({ op: z.literal("mode"), sessionId, mode: Mode }),
+  z.strictObject({ op: z.literal("model"), sessionId, model: modelRef, by: z.enum(["user", "auto"]), reason: z.string().min(1).max(2000) }),
+  z.strictObject({ op: z.literal("rewind"), sessionId, toSeq: z.number().int().nonnegative() }),
+  z.strictObject({ op: z.literal("context"), sessionId }),
+  z.strictObject({ op: z.literal("touch"), sessionId, itemId: z.string().min(1).max(200), action: touchAction }),
+  z.strictObject({ op: z.literal("output"), sessionId, callId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("diff"), sessionId, callId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("pin"), sessionId, pinned: z.boolean() }),
+  z.strictObject({ op: z.literal("rename"), sessionId, title: z.string().min(1).max(400) }),
+  z.strictObject({ op: z.literal("prefs") }),
+  z.strictObject({ op: z.literal("prefs.set"), favourites: z.array(z.string().max(200)).max(500) }),
+]);
+export type SessionOp = z.infer<typeof SessionOp>;
+
+const eventList = z.array(EventEnvelope).max(200_000);
+export const SessionOpResult = z.discriminatedUnion("op", [
+  z.strictObject({ op: z.literal("list"), sessions: z.array(SessionSummary).max(100_000) }),
+  z.strictObject({ op: z.literal("read"), events: eventList }),
+  /** Ops that write: the events they wrote (already in the log), so every window applies them. */
+  z.strictObject({ op: z.literal("mode"), events: eventList }),
+  z.strictObject({ op: z.literal("model"), events: eventList }),
+  z.strictObject({ op: z.literal("touch"), events: eventList }),
+  z.strictObject({ op: z.literal("pin") }),
+  z.strictObject({ op: z.literal("rename") }),
+  z.strictObject({ op: z.literal("prefs.set") }),
+  z.strictObject({
+    op: z.literal("rewind"),
+    events: eventList,
+    restored: z.array(z.string().max(4096)).max(10_000),
+    deleted: z.array(z.string().max(4096)).max(10_000),
+    skipped: z.array(z.strictObject({ path: z.string().max(4096), reason: z.string().max(500) })).max(10_000),
+  }),
+  z.strictObject({
+    op: z.literal("context"),
+    items: z.array(ContextItemView).max(100_000),
+    /** The token budget for the whole request on the session's model (D-P5-05). */
+    budget: z.number().int().positive(),
+    /** The system prompt and tool definitions: always in, not a chip. */
+    fixedTokens: z.number().int().nonnegative(),
+    /** How many tool definitions the model is shown (fewer for a small model, D-P6). */
+    toolCount: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
+  z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500) }),
+]);
+export type SessionOpResult = z.infer<typeof SessionOpResult>;
+
+export const CoreSessionOp = z.strictObject({ v, kind: z.literal("session.op"), id, dir, op: SessionOp });
+/**
+ * The app is quitting (P7): the core stops every run (ending each running command's process tree), ends background
+ * commands and closes its databases, then answers `ok`. Main kills it after the answer or a short wait.
+ */
+export const CoreShutdown = z.strictObject({ v, kind: z.literal("shutdown"), id });
+
 export const MainToCore = z.discriminatedUnion("kind", [
   CoreSessionRun,
   CoreSessionCancel,
+  CoreSessionOp,
+  CoreShutdown,
   CorePing,
   CoreProbeSqlite,
   CoreUnlock,
@@ -193,8 +303,15 @@ export const CoreOk = z.strictObject({ v, kind: z.literal("ok"), replyTo: id });
 
 /** A model as the renderer may see it: public passport facts, never a key. */
 export const ModelView = z.strictObject({
+  /** The model's row id: what a session records as its `modelId` (P7). */
+  id: z.string().max(200),
   modelKey: z.string().max(200),
   displayName: z.string().max(200),
+  maxOutputTokens: z.number().int().positive(),
+  /** Capability marks of the picker (brief §6.4): tool calling known to work, image input, built-in web search. */
+  tools: z.boolean(),
+  vision: z.boolean(),
+  search: z.boolean(),
   tier: ModelPassport.shape.tier,
   contextWindow: z.number().int().positive(),
   prices: ModelPrices.nullable(),
@@ -262,8 +379,11 @@ export const CoreSessionAccepted = z.strictObject({ v, kind: z.literal("session.
 export const CoreSessionEvent = z.strictObject({ v, kind: z.literal("session.event"), replyTo: id, event: EventEnvelope });
 export const CoreSessionOutcome = z.strictObject({ v, kind: z.literal("session.outcome"), replyTo: id, sessionId, outcome: RunOutcome });
 
+export const CoreSessionOpResult = z.strictObject({ v, kind: z.literal("session.op.result"), replyTo: id, result: SessionOpResult });
+
 export const CoreToMain = z.discriminatedUnion("kind", [
   CoreSessionAccepted,
+  CoreSessionOpResult,
   CoreSessionEvent,
   CoreSessionOutcome,
   CoreHello,
@@ -300,6 +420,13 @@ export const Channel = {
   providersRemove: "cairn:providers-remove",
   networkGet: "cairn:network-get",
   networkSet: "cairn:network-set",
+  /** Sessions (P7): read and change a session, run a turn, stop it, pick a folder to open. */
+  sessionOp: "cairn:session-op",
+  sessionRun: "cairn:session-run",
+  sessionCancel: "cairn:session-cancel",
+  pickFolder: "cairn:pick-folder",
+  /** Main -> every window: events as they are written, and how runs ended, batched per frame (brief §3.3). */
+  sessionStream: "cairn:session-stream",
   /** Preload → main only: the preload rejected a message and main writes it to the log. */
   reportRejection: "cairn:report-rejection",
 } as const;
@@ -377,6 +504,28 @@ export type ProvidersTestReply = z.infer<typeof ProvidersTestReply>;
 export type DoneReply = z.infer<typeof DoneReply>;
 export type NetworkReply = z.infer<typeof NetworkReply>;
 
+/** Renderer requests about sessions (P7). */
+export const SessionOpRequest = z.strictObject({ v, op: SessionOp });
+export const SessionRunRequest = z.strictObject({ v, run: SessionAction });
+export const SessionCancelRequest = z.strictObject({ v, sessionId });
+export const SessionOpReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), result: SessionOpResult }), failed]);
+export const SessionRunReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), sessionId }), failed]);
+export const PickFolderReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), path: z.string().max(4096).nullable() }), failed]);
+export type SessionOpReply = z.infer<typeof SessionOpReply>;
+export type SessionRunReply = z.infer<typeof SessionRunReply>;
+export type PickFolderReply = z.infer<typeof PickFolderReply>;
+
+/**
+ * One batch of the session stream: events in the order they were written (each after it was written, brief §3.4) and
+ * the outcomes of runs that ended. Main coalesces to one batch per frame or per 32 KB (brief §3.3).
+ */
+export const SessionStreamBatch = z.strictObject({
+  v,
+  events: z.array(EventEnvelope).max(100_000),
+  outcomes: z.array(z.strictObject({ sessionId, outcome: RunOutcome })).max(1000),
+});
+export type SessionStreamBatch = z.infer<typeof SessionStreamBatch>;
+
 /** The typed surface the preload exposes as `window.cairn`. Nothing else crosses into the renderer. */
 export interface CairnBridge {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -402,6 +551,15 @@ export interface CairnBridge {
   network: {
     get(): Promise<NetworkReply>;
     set(settings: NetworkSettings): Promise<NetworkReply>;
+  };
+  /** Sessions (P7). `run` resolves when the core accepted the action; what follows arrives on `onStream`. */
+  sessions: {
+    op(op: SessionOp): Promise<SessionOpReply>;
+    run(run: SessionAction): Promise<SessionRunReply>;
+    cancel(sessionId: string): Promise<DoneReply>;
+    pickFolder(): Promise<PickFolderReply>;
+    /** Returns a function that stops listening. */
+    onStream(listener: (batch: SessionStreamBatch) => void): () => void;
   };
 }
 

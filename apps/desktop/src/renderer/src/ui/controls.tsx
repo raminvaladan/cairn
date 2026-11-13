@@ -211,9 +211,12 @@ export function ContextChip({
   pinned,
   onPin,
   onDrop,
+  wide = false,
 }: {
   label: string;
   kind: string;
+  /** Full width, one per row (a list of chips of equal width). */
+  wide?: boolean;
   /** 0..1 of the context window. */
   share: number;
   pinned: boolean;
@@ -222,9 +225,11 @@ export function ContextChip({
 }) {
   const percent = Math.round(share * 1000) / 10;
   return (
-    <div role="group" aria-label={`${kind} ${label}, ${percent}% of context${pinned ? ", pinned" : ""}`} className="group inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg border bg-card pr-0.5 pl-2 text-[12px] shadow-xs">
-      <span className="text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground uppercase">{kind}</span>
-      <span className="min-w-0 truncate font-mono text-[11.5px]">{label}</span>
+    <div role="group" aria-label={`${kind} ${label}, ${percent}% of context${pinned ? ", pinned" : ""}`} className={cx("group inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg border bg-card pr-0.5 pl-2 text-[12px] shadow-xs", wide && "w-full")}>
+      <span className={cx("text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground uppercase", wide && "w-[4.75rem] shrink-0")}>{kind}</span>
+      <span className={cx("min-w-0 truncate font-mono text-[11.5px]", wide && "flex-1")} title={label}>
+        {label}
+      </span>
       <span aria-hidden className="relative h-1 w-10 shrink-0 overflow-hidden rounded-full bg-input">
         <span className="absolute inset-y-0 left-0 rounded-full bg-muted-foreground" style={{ width: `max(3px, ${Math.min(100, share * 100)}%)` }} />
       </span>
@@ -247,7 +252,7 @@ export function ContextMeter({ used, total }: { used: number; total: number }) {
   const c = 2 * Math.PI * r;
   const tone = share > 0.9 ? "text-danger" : share > 0.75 ? "text-warning" : "text-muted-foreground";
   return (
-    <span className={cx("inline-flex items-center gap-1.5 text-[12px] tabular-nums", tone)} title="Context used">
+    <span className={cx("inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap tabular-nums", tone)} title="Context used">
       <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 -rotate-90">
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${c * share} ${c}`} />

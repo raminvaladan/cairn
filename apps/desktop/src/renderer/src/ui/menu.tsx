@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Search, Star } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FloatingPanel } from "./floating";
 import { cx, useLayer, usePresence } from "./presence";
@@ -188,6 +188,10 @@ export interface PickerOption {
   below?: ReactNode | undefined;
   /** Words to search besides the label. */
   keywords?: string | undefined;
+  /** False for a row that cannot be a favourite (Auto). */
+  favourable?: boolean | undefined;
+  /** A test id on the row. */
+  testId?: string | undefined;
 }
 
 /**
@@ -208,6 +212,8 @@ export function Picker({
   footer,
   triggerClassName,
   testId,
+  emptyGroups,
+  favourites,
 }: {
   label: string;
   options: PickerOption[];
@@ -221,6 +227,10 @@ export function Picker({
   footer?: ReactNode;
   triggerClassName?: string;
   testId?: string;
+  /** Groups shown with a line saying why they are empty (brief §6.4: Cairn and Community before their phases). */
+  emptyGroups?: { group: string; text: string }[];
+  /** Favourites: a star on each row, Ctrl+D on the active one; favourites are listed first. */
+  favourites?: { has: (id: string) => boolean; toggle: (id: string) => void };
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -232,7 +242,15 @@ export function Picker({
   const id = useId();
 
   const q = query.trim().toLowerCase();
-  const shown = q === "" ? options : options.filter((o) => `${o.label} ${o.hint ?? ""} ${o.keywords ?? ""} ${o.group ?? ""}`.toLowerCase().includes(q));
+  const matching = q === "" ? options : options.filter((o) => `${o.label} ${o.hint ?? ""} ${o.keywords ?? ""} ${o.group ?? ""}`.toLowerCase().includes(q));
+  // Favourites first, in a group of their own (Auto, which has no group, stays on top).
+  const shown = favourites
+    ? [
+        ...matching.filter((o) => !o.group),
+        ...matching.filter((o) => o.group && favourites.has(o.id)).map((o) => ({ ...o, group: "Favourites" })),
+        ...matching.filter((o) => o.group && !favourites.has(o.id)),
+      ]
+    : matching;
 
   const close = (refocus = true) => {
     setOpen(false);
@@ -261,6 +279,7 @@ export function Picker({
     else if (event.key === "Home" && event.ctrlKey) moveTo(0);
     else if (event.key === "End" && event.ctrlKey) moveTo(Math.max(0, n - 1));
     else if (event.key === "Enter") choose(shown[active]);
+    else if (favourites && event.key.toLowerCase() === "d" && event.ctrlKey && shown[active] && shown[active].favourable !== false) favourites.toggle(shown[active].id);
     else if (event.key === "Tab") close(false);
     else return;
     event.preventDefault();
@@ -335,6 +354,7 @@ export function Picker({
                   <div
                     id={`${id}-${i}`}
                     data-index={i}
+                    data-testid={option.testId}
                     role="option"
                     aria-selected={selected}
                     onPointerMove={() => setActive(i)}
@@ -349,6 +369,22 @@ export function Picker({
                         {option.hint && <span className="block truncate text-xs text-muted-foreground">{option.hint}</span>}
                       </span>
                       {option.trailing}
+                      {favourites && option.favourable !== false && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label={favourites.has(option.id) ? `Remove ${option.label} from favourites` : `Add ${option.label} to favourites`}
+                          aria-pressed={favourites.has(option.id)}
+                          title={favourites.has(option.id) ? "Remove from favourites (Ctrl+D)" : "Add to favourites (Ctrl+D)"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            favourites.toggle(option.id);
+                          }}
+                          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground aria-pressed:text-warning"
+                        >
+                          <Star aria-hidden className="size-3.5" fill={favourites.has(option.id) ? "currentColor" : "none"} />
+                        </button>
+                      )}
                       <Check aria-hidden className={cx("size-4 shrink-0", selected ? "text-foreground" : "invisible")} strokeWidth={2.5} />
                     </div>
                     {option.below}
@@ -356,6 +392,13 @@ export function Picker({
                 </div>
               );
             })}
+            {q === "" &&
+              emptyGroups?.map((g) => (
+                <div key={g.group} role="presentation" data-testid={`picker-group-${g.group.toLowerCase()}`}>
+                  <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">{g.group}</div>
+                  <p className="px-2.5 pb-2 text-[12px] text-subtle-foreground">{g.text}</p>
+                </div>
+              ))}
           </div>
           {footer && <div className="shrink-0 border-t px-3 py-2 text-xs text-muted-foreground">{footer}</div>}
         </FloatingPanel>

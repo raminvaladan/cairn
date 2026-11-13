@@ -16,6 +16,7 @@ import { BackgroundProcesses, createDefaultTools, type Tool } from "@cairn/tools
 import { ProviderService } from "./providers.js";
 import { Agent, SessionBusyError, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
+import { runSessionOp } from "./session/ops.js";
 import { CORE_VERSION } from "./version.js";
 
 export interface CoreServerOptions {
@@ -213,10 +214,34 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           }
           return;
         }
+        case "session.op": {
+          // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
+          let result;
+          try {
+            result = runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
+          } catch (error) {
+            const words = error instanceof Error ? error.message : String(error);
+            opts.log.warn("session op refused", { op: msg.op.op, reason: words });
+            send({ v, kind: "error", replyTo: msg.id, code: "internal", message: words.slice(0, 500) });
+            return;
+          }
+          send({ v, kind: "session.op.result", replyTo: msg.id, result });
+          return;
+        }
         case "session.cancel": {
           const a = running.get(msg.sessionId);
           const cancelled = a?.cancel(msg.sessionId) ?? false;
           opts.log.info("session cancel", { sessionId: msg.sessionId, cancelled });
+          send({ v, kind: "ok", replyTo: msg.id });
+          return;
+        }
+        case "shutdown": {
+          // Runs are cancelled first (a cancelled run_command ends its whole process tree at once), and given a moment
+          // to write how their turn ended, so the log says "cancelled" rather than looking cut off by a crash.
+          opts.log.info("shutdown asked", { running: running.size });
+          for (const [id, a] of running) a.cancel(id);
+          for (let waited = 0; running.size > 0 && waited < 1500; waited += 25) await new Promise((r) => setTimeout(r, 25));
+          closeAll();
           send({ v, kind: "ok", replyTo: msg.id });
           return;
         }
@@ -286,20 +311,22 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     providers,
     agent,
     hello: () => send({ v: PROTOCOL_VERSION, kind: "hello", core: info }),
-    close: () => {
-      for (const w of proxyWaits.values()) clearTimeout(w.timer);
-      proxyWaits.clear();
-      for (const [id, a] of running) a.cancel(id);
-      for (const bg of backgrounds.values()) bg.killAll();
-      backgrounds.clear();
-      for (const { db } of databases.values()) db.close();
-      databases.clear();
-      secretStores.clear();
-      running.clear();
-      agents.clear();
-      services.clear();
-    },
+    close: closeAll,
   };
+
+  function closeAll(): void {
+    for (const w of proxyWaits.values()) clearTimeout(w.timer);
+    proxyWaits.clear();
+    for (const [id, a] of running) a.cancel(id);
+    for (const bg of backgrounds.values()) bg.killAll();
+    backgrounds.clear();
+    for (const { db } of databases.values()) db.close();
+    databases.clear();
+    secretStores.clear();
+    running.clear();
+    agents.clear();
+    services.clear();
+  }
 }
 
 /** The settings key of the interface theme. */
