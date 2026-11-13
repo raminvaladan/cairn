@@ -117,7 +117,8 @@ export class LiveStore {
   // ─── P8 ───
 
   /** Learning mode (principle 8) and the work-ended notification (principle 6): the person's switches. */
-  learning = false;
+  // On by default (Ramin, 2026-11-13, D-P13-06); the core's prefs replace it when they are read.
+  learning = true;
   notify = true;
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();

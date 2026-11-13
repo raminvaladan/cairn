@@ -105,6 +105,11 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
 
   // ─── Detect the checks, confirm them once ───
   await page.getByTestId("empty-action").click();
+  // P13 (D-P13-06): learning mode is on by default now. Task 1 is written for it off, so it is turned off here, and
+  // Task 2 turns it on again as before.
+  await expect(page.getByTestId("learning-toggle")).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+  await page.getByTestId("learning-toggle").click();
+  await expect(page.getByTestId("learning-toggle")).toHaveAttribute("aria-pressed", "false");
   const card = page.getByTestId("checks-card");
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(card).toContainText("npm run test");
@@ -145,7 +150,7 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
   await expect(line).toContainText("3 passed · 0 failed");
   await expect(line).toContainText("exit 0");
   await expect(page.locator("[data-row=notice][data-notice=done]").first()).toContainText("Done when the tests pass.");
-  await expect(page.locator("[data-row=notice][data-notice=verify]").first()).toContainText("Tests failed: sent back to the model to fix (round 1 of 3).");
+  await expect(page.locator("[data-row=notice][data-notice=verify]").first()).toContainText("Tests failed: sent back to the model to fix (round 1).");
   // Compare with the log: the card's test line is the last check.result, and its exit code matches.
   const sessionId = (await page.getByTestId("session").getAttribute("data-session"))!;
   const read = (await page.evaluate(async (id) => (await window.cairn.sessions.op({ op: "read", sessionId: id })) as unknown, sessionId)) as { ok: boolean; result: { events: { type: string; payload: Record<string, unknown> }[] } };

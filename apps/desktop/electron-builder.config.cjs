@@ -49,7 +49,9 @@ module.exports = {
   // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
   files: ["out/**/*", "package.json", "!**/*.map"],
   // The ripgrep binary, outside the asar, so grep can execute it (brief §5.4, D-P6-10).
-  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }],
+  // The bundled, approved skills (P13): read by the core from <resources>/skills; questions.json there is the
+  // architecture questionnaire, editable without touching code (D-P13-02).
+  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }, { from: join(__dirname, "..", "..", "packages", "core", "skills"), to: "skills" }],
   asar: true,
   electronVersion: ELECTRON_VERSION,
   electronDist: ELECTRON_DIST,

@@ -1024,3 +1024,77 @@ const signedIn = useRef(onSignedIn);
 useEffect(() => { signedIn.current = onSignedIn; });
 useEffect(() => { /* … signedIn.current() */ }, [open, attempt, store]);
 ```
+
+## P13.1 — A "same failure" signature never matched twice: the last-N-characters window was cut before durations were removed
+
+- kind: my-mistake
+- rule: If you sign test output by "last N characters, timings removed", remove the timings first and cut after; cutting first lets a duration one digit longer shift the window.
+- applies_to: other: any no-progress / flake detector that hashes the tail of test output (node --test, vitest, jest)
+- packages: node@22.23.1 (node --test)
+- assumed: `tail.slice(-2000)` then strip `duration_ms` lines and time units gives the same hash for the same failure run twice.
+- happened: three runs of the same failing `node --test` file (12 tests, output longer than 2,000 characters) gave three different signatures, both with "erase every digit" and with the targeted rule; the diff of two runs was only `duration_ms: 0.6409` vs `duration_ms: 1.131` lines. The unit test on a short output had passed, because nothing was cut there.
+- why: the lines that differ in length are above the cut; a 1-character change in an earlier duration moves which 2,000 characters are kept, so the kept text itself differs.
+- fix: normalise the whole tail (drop duration/start-time lines, `#t` for numbers with a time unit, clock times, timestamps, addresses, collapse spaces), then keep the last 2,000 characters of the normalised text. Keep every other digit: an assertion's actual value is how one wrong fix differs from another.
+- check: `packages/core/src/session/p13-loop.net.test.ts` "the failure signature on real output": 3 runs of the same failure → 1 signature; `a + b - 1` instead of `a + b + 1` → a different one. Before the fix the same script printed three different hashes.
+- evidence: scratch measurement (node v22.23.1): plus1 `3ec2d78c…`, same failure again `44067…` (different) before the fix; after it the test passes.
+- snippet:
+```ts
+// before: the window moves with the noise
+const sig = hash(tail.slice(-2000).split("\n").filter(notDuration).join("\n")…);
+// after: noise out first, then the window
+const clean = tail.split("\n").filter(notDuration).join("\n").replace(/\b\d+(\.\d+)?\s?(ms|s)\b/g, "#t")…;
+const sig = hash(clean.slice(-2000));
+```
+
+## P13.2 — A toast from the step before sat over a dialog's primary button (bottom right) in the next screenshot
+
+- kind: design
+- rule: If a dialog opens while a toast from the previous action is still up, the toast (fixed bottom-right, above the dialog layer) covers the dialog's primary button; dismiss or time it out first.
+- applies_to: other: React toast region (fixed, z above modal) + modal dialogs whose buttons are bottom-right
+- packages: react@19.3.1, Cairn's own `ui/dialog.tsx` toast region (`fixed right-4 bottom-4 z-70`)
+- assumed: a short toast is gone before the person reaches the next dialog.
+- happened: "Added the skill release-notes." was still on screen when the architecture questionnaire opened; in `artifacts/p13/light-05-architecture-questions.png` (first round) it covered half of "Compare options".
+- why: toasts live in a layer above dialogs so they are never hidden; a dialog's actions sit in the same corner.
+- fix: the test dismisses the toast before moving on; listed as an open design question whether toasts should move up while a dialog is open.
+- check: second round's `05-architecture-questions` shows the full "Compare options" button in both themes.
+- evidence: first-round screenshot (replaced), second-round screenshot.
+- snippet:
+```ts
+await page.getByRole("button", { name: "Dismiss" }).click();
+await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+```
+
+## P13.3 — An "off" switch whose knob is the card colour on a muted track all but vanished in dark theme
+
+- kind: design
+- rule: If a switch's off knob is `bg-card` on a `bg-muted` track, check dark theme: both are near-black there. Give the off knob a foreground-derived colour (`bg-muted-foreground`).
+- applies_to: other: Tailwind 4 token-based switches with card/muted tokens in a dark palette
+- packages: tailwindcss@4.3.5
+- assumed: a white-ish knob on a grey track reads in both themes, as it does in light.
+- happened: `dark-03-skills-installed-off.png` (first round): the off switch of the installed skill was a barely visible dark pill; light theme looked fine.
+- why: in dark theme `--color-card` and `--color-muted` differ by a few percent of lightness.
+- fix: off knob `bg-muted-foreground`, on knob `bg-primary-foreground` on `bg-primary`.
+- check: second round's `dark-03-skills-installed-off.png`: the off knob is a clear grey dot.
+- evidence: before/after screenshots under `artifacts/p13/`.
+- snippet:
+```tsx
+<span className={cx("absolute size-3.5 rounded-full", on ? "left-[18px] bg-primary-foreground" : "left-[2px] bg-muted-foreground")} />
+```
+
+## P13.4 — Turning a default on that adds one model call per task changes every scripted test that ends with a card
+
+- kind: tools
+- rule: If you flip a default that adds a model request (learning mode's explanation after each card), grep every scripted test: a fake that repeats its last turn now answers twice, and strict locators can match two rows.
+- applies_to: other: scripted fake providers with "repeat last turn when exhausted"; Playwright strict locators
+- packages: @playwright/test@1.65.0, Cairn's FakeProvider (`whenExhausted: "repeat_last"`)
+- assumed: a default only matters to the tests about that setting.
+- happened: `ops.net.test.ts` (prefs read `learning: true`), and `p8.spec.ts`'s Task 2 would have had two `[data-row=assistant][data-learning]` rows (Task 1 now also gets an explanation) — a strict-mode violation for `toBeVisible`.
+- why: the explanation is an extra request after every proof card; the fake answers it with its last scripted text.
+- fix: tests about other things turn learning off first and say why (`p13-loop.net.test.ts`, `architecture.net.test.ts`), `p8.spec.ts` asserts the new default and turns it off for Task 1, the prefs test expects `true`.
+- check: `pnpm test` and the whole e2e run (numbers in PROGRESS P13).
+- evidence: the unit run before the fix: `ops.net.test.ts` expected `learning: false`, received `true`.
+- snippet:
+```ts
+// A loop proof that is not about learning mode
+new SettingsService(kit.opened.db).set("learning.mode", false);
+```

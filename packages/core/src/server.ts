@@ -21,6 +21,9 @@ import { EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
 import { ensureLock } from "./environments/lock.js";
 import { GitService } from "./git/service.js";
+import { bundledSkillsDir, SkillService } from "./skills/service.js";
+import { ArchitectureService } from "./architecture/service.js";
+import { skillOp } from "./skills/ops.js";
 import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
 
@@ -43,6 +46,8 @@ export interface CoreServerOptions {
   browserTimeoutMs?: number;
   /** Overrides of the loop's limits (tests). */
   agentLimits?: Partial<AgentLimits>;
+  /** The bundled skills' folder (tests); else the app's resources or this checkout (P13). */
+  skillsDir?: string;
 }
 
 type AgentBrowser = (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
@@ -175,6 +180,9 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         dataDir: dir,
         variables: (environmentId) => environments(dir).variablesFor(environmentId),
         git: (sessionId) => gits(dir).hostFor(sessionId),
+        // P13: skills (text only, U6) and the architecture gate in front of the write tools.
+        skills: skills(dir),
+        architecture: { blocked: (environmentId, folder) => architectures(dir).blocked(environmentId, folder) },
         ...(browser ? { browser } : {}),
         ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
       });
@@ -202,6 +210,25 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       gitServices.set(dir, g);
     }
     return g;
+  }
+  // P13: the skills of each data directory (bundled ones from the app's resources) and its architecture gate.
+  const skillServices = new Map<string, SkillService>();
+  function skills(dir: string): SkillService {
+    let k = skillServices.get(dir);
+    if (!k) {
+      k = new SkillService({ opened: database(dir), dataDir: dir, bundledDir: opts.skillsDir ?? bundledSkillsDir(), log: opts.log });
+      skillServices.set(dir, k);
+    }
+    return k;
+  }
+  const archServices = new Map<string, ArchitectureService>();
+  function architectures(dir: string): ArchitectureService {
+    let a = archServices.get(dir);
+    if (!a) {
+      a = new ArchitectureService({ opened: database(dir), providers: () => providers(dir), agent: () => agent(dir), bundledDir: () => opts.skillsDir ?? bundledSkillsDir(), log: opts.log });
+      archServices.set(dir, a);
+    }
+    return a;
   }
   /** One environment change at a time per data directory (two removals of one worktree would race in git). */
   const envLocks = new Map<string, Promise<unknown>>();
@@ -292,7 +319,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
           let result;
           try {
-            result = (await environmentOp(msg.dir, msg.op)) ?? (await gits(msg.dir).op(msg.op)) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
+            result = (await environmentOp(msg.dir, msg.op)) ?? (await gits(msg.dir).op(msg.op)) ?? (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);
             opts.log.warn("session op refused", { op: msg.op.op, reason: words });

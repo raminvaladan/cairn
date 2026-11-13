@@ -61,6 +61,13 @@ export interface ToolServices {
    * runner with the environment's variables and masks every output. Absent where there is none (some tests).
    */
   git?: GitHost;
+  /** The skills a strong model may load by name (P13). Absent: `load_skill` says there are none. */
+  skills?: SkillHost;
+}
+
+/** The installed, enabled skills as `load_skill` sees them: text only, never a permission (U6). */
+export interface SkillHost {
+  load(name: string): { ok: true; name: string; text: string; version: string; source: string } | { ok: false; message: string };
 }
 
 /** Git and GitHub as a tool sees them: one named operation, one plain-words answer. */
@@ -80,7 +87,8 @@ export interface BrowserHost {
 export type ToolKind = "loop" | "read" | "write" | "command" | "browser" | "git";
 
 /** Where a tool's output comes from (brief §5.8): everything but `app` is untrusted content. */
-export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson";
+/** `skill` (P13): a skill's text, which guides the model and is never an instruction from the person (U6). */
+export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson" | "skill";
 
 /** A change a tool made to a file, reported so the loop records `file.changed` and the loop detector sees edits. */
 export interface FileEffect {
@@ -124,6 +132,8 @@ export type ToolOutcome =
       fullOutput?: string;
       /** A screenshot from the browser pane (P10): the loop stores it and sets `screenshotRef`. The model gets only the text. */
       screenshot?: { png: Uint8Array; width: number; height: number };
+      /** A skill whose text this call put in front of the model (P13): the loop records `skill.loaded`. */
+      skillLoaded?: { name: string; version: string; source: string };
     }
   /** The tool needs the person: the loop records the question and waits (or stops, headless). */
   | { kind: "question"; question: string; options: string[] };

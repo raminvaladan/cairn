@@ -15,7 +15,9 @@ export * from "./model.js";
 export * from "./browser.js";
 export * from "./environments.js";
 export * from "./git.js";
+export * from "./skills.js";
 import { GitOpResults, GitOps } from "./git.js";
+import { ArchitectureRecord, SkillOpResults, SkillOps } from "./skills.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
@@ -272,6 +274,8 @@ export const HomeView = z.strictObject({
   lastResults: z
     .array(z.strictObject({ kind: CheckKind, ok: z.boolean(), stopped: z.boolean(), at: z.string().max(40), sessionId, passed: z.number().int(), failed: z.number().int(), skipped: z.number().int(), unit: z.string().max(16).optional(), countsFound: z.boolean() }))
     .max(16),
+  /** P13: the architecture decision recorded for this environment (or that the person skipped it), shown on the home page. */
+  architecture: ArchitectureRecord.nullable().optional(),
 });
 export type HomeView = z.infer<typeof HomeView>;
 
@@ -320,6 +324,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("folder.probe"), path: z.string().min(1).max(4096) }),
   z.strictObject({ op: z.literal("worktree.remove"), sessionId }),
   ...GitOps,
+  ...SkillOps,
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -372,6 +377,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("folder.probe"), folder: FolderView }),
   z.strictObject({ op: z.literal("worktree.remove"), report: RemovalReport }),
   ...GitOpResults,
+  ...SkillOpResults,
 ]);
 export type SessionOpResult = z.infer<typeof SessionOpResult>;
 

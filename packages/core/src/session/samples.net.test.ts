@@ -33,7 +33,7 @@ function byHand(command: string, cwd: string): { exitCode: number; output: strin
 
 async function proveOn(sample: Sample, o: { neverFixed?: boolean } = {}) {
   resetCallIds();
-  const kit = await makeKit(fake, { realTools: true, shell: detectShell(), limits: { verifyCeiling: 3 } });
+  const kit = await makeKit(fake, { realTools: true, shell: detectShell() });
   try {
     const op = (x: Parameters<typeof runSessionOp>[2]) => runSessionOp(kit.opened, kit.agent, x);
     const found = op({ op: "checks", folder: sample.dir });

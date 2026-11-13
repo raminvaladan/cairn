@@ -261,13 +261,19 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P13 — Skills
 
-- [ ] `SKILL.md` loader (open format)
-- [ ] Bundled approved skills
-- [ ] Manual install with a clear warning
-- [ ] Selection by tier: one matching skill for lower tiers, list for strong models
-- [ ] Proof: an existing public-format skill loads unchanged
-- [ ] Proof: lower-tier scripted session receives exactly one matching skill
-- [ ] Proof: installed skill cannot widen permissions (U6)
+- [x] `SKILL.md` loader (open format)
+- [x] Bundled approved skills
+- [x] Manual install with a clear warning
+- [x] Selection by tier: one matching skill for lower tiers, list for strong models
+- [x] Skills page: installed, where from, on/off, remove
+- [x] Proof: an existing public-format skill loads unchanged
+- [x] Proof: lower-tier scripted session receives exactly one matching skill
+- [x] Proof: installed skill cannot widen permissions (U6)
+- [x] Architecture gate (Ramin, 2026-11-13, D-P13-02): writes closed in a new, empty project until decided or skipped; questionnaire from a data file; at least three options; challenge pass; docs/DECISIONS.md; home page
+- [x] Verify loop without a ceiling (Ramin, 2026-11-13, D-P13-05): stops on no progress, quota, or Stop, and says where it is stuck
+- [x] Learning mode on by default (Ramin, 2026-11-13, D-P13-06)
+- [x] Proof card's screenshot taken by the app (Ramin, 2026-11-13, D-P13-07)
+- [x] Proof: the gate end to end in the packaged app; the loop's five-round, no-progress, quota and Stop cases
 
 ## P14 — Orchestration
 

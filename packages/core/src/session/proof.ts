@@ -10,7 +10,8 @@
  * The screenshot (P10, D-P10-06): a card carries one only where it shows the result. That is the last screenshot the
  * browser pane took in the task **after the task's last file change** (a card is written only for a task that changed
  * files); one taken before a later change shows a state that no longer exists, so it is not attached. No screenshot is ever
- * made up for a card: without one, the card says none was taken.
+ * made up for a card: without one, the card says none was taken. Since P13 (D-P13-07) the app takes one itself when the
+ * pane shows a page of this machine as the task ends (`proof.screenshot`); the model no longer has to ask.
  */
 import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
 import { CHECK_ORDER } from "../checks/detect.js";
@@ -44,11 +45,15 @@ export function proofCard(
   let rounds = 0;
   let ceiling: number | undefined;
   let lastChange = -1;
-  let shot: { seq: number; ref: string } | undefined;
+  let shot: { seq: number; ref: string; auto?: boolean } | undefined;
   for (const e of task) {
     switch (e.type) {
       case "tool.result":
         if (e.payload.ok && e.payload.screenshotRef) shot = { seq: e.seq, ref: e.payload.screenshotRef };
+        break;
+      case "proof.screenshot":
+        // P13 (D-P13-07): the app's own screenshot after the task's last change.
+        shot = { seq: e.seq, ref: e.payload.screenshotRef, auto: true };
         break;
       case "file.changed": {
         if (e.turnId === null) break; // a person's revert between tasks is not this task's work
@@ -105,7 +110,7 @@ export function proofCard(
     fileStats,
     rounds,
     ...(ceiling !== undefined ? { ceiling } : {}),
-    ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref } : {}),
+    ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref, ...(shot.auto ? { screenshotAuto: true } : {}) } : {}),
     fromSeq: o.fromSeq,
   };
 }

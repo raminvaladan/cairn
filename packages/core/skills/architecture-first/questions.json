@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "questions": [
+    {
+      "id": "owner",
+      "text": "Is this your own product or a client's order?",
+      "kind": "choice",
+      "options": [
+        { "label": "My own product", "assumption": "It is the person's own product: design for growth, not for a prototype." },
+        { "label": "A client's order", "assumption": "It is built for a client: design for the size and budget the client stated." }
+      ]
+    },
+    {
+      "id": "users",
+      "text": "How many users, and how many at once at the peak?",
+      "kind": "choice",
+      "options": [
+        { "label": "A few dozen" },
+        { "label": "Hundreds" },
+        { "label": "Thousands" },
+        { "label": "Tens of thousands or more" },
+        { "label": "I want it to grow", "assumption": "The number of users is expected to grow: design for at least ten times today's size." }
+      ],
+      "other": true,
+      "help": "If you know the peak (for example, 2,000 at once during a live event), write it under Something else."
+    },
+    {
+      "id": "money",
+      "text": "Does money or any transaction move through it?",
+      "kind": "choice",
+      "options": [
+        { "label": "Yes", "assumption": "Money moves through it: every transaction must be recorded exactly once and survive a crash." },
+        { "label": "No" },
+        { "label": "Not yet, maybe later", "assumption": "Payments may come later: leave room for them without building them now." }
+      ]
+    },
+    {
+      "id": "live",
+      "text": "Is anything live (chat, a live draw, live updates)?",
+      "kind": "choice",
+      "options": [
+        { "label": "Yes", "assumption": "Something is live: many people must see the same change within a second." },
+        { "label": "No" }
+      ],
+      "other": true
+    },
+    {
+      "id": "maintainer",
+      "text": "Who will maintain it, and what do they already know?",
+      "kind": "text",
+      "placeholder": "For example: me alone; I know some Python and a little JavaScript"
+    },
+    {
+      "id": "budget",
+      "text": "What are the hosting budget and the deadline?",
+      "kind": "text",
+      "placeholder": "For example: about $50 a month; a first version in six weeks"
+    }
+  ]
+}

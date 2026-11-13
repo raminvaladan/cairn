@@ -157,7 +157,7 @@ describe("P7 session operations", () => {
     op({ op: "prefs.set", favourites: ["m1", "m1", "m2"] });
     const list = op({ op: "list" });
     expect(list.op === "list" && list.sessions[0]).toMatchObject({ pinned: true, title: "Renamed" });
-    expect(op({ op: "prefs" })).toEqual({ op: "prefs", favourites: ["m1", "m2"], learning: false, notify: true });
+    expect(op({ op: "prefs" })).toEqual({ op: "prefs", favourites: ["m1", "m2"], learning: true, notify: true });
     const callId = (events.find((e) => e.type === "tool.call.requested")!.payload as { callId: string }).callId;
     const out = op({ op: "output", sessionId: run.sessionId, callId });
     expect(out.op === "output" && out.text).toContain("hello-from-the-command");

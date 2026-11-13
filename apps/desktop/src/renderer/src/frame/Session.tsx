@@ -13,6 +13,7 @@ import { Transcript } from "../ui/transcript";
 import { Composer } from "./Composer";
 import { COLUMN, TimelineRow } from "./TimelineRows";
 import { ChecksCard } from "./ChecksCard";
+import { ArchitectureCard, useArchitectureGate } from "./Architecture";
 
 const EMPTY: readonly string[] = [];
 
@@ -365,6 +366,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         }
       : undefined;
 
+  // P13: the architecture gate's card, when this session's write was turned away and the project is still undecided.
+  const gate = useArchitectureGate(sessionId, timeline?.architecture.required ?? false, timeline?.architecture.resolved ?? false);
+  const showGate = sessionId !== undefined && timeline?.architecture.required === true && !timeline.architecture.resolved && gate?.gated === true;
+
   let body;
   if (loadError) body = <Empty state="empty" title="This session could not be opened" line={loadError} />;
   else if (sessionId && !timeline) body = <Empty state="loading" title="Opening the session" line="Reading its log." />;
@@ -379,6 +384,11 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         {body}
       </div>
       {timeline && <TaskStrip tasks={timeline.tasks} running={running} />}
+      {showGate && sessionId && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <ArchitectureCard sessionId={sessionId} running={running} />
+        </div>
+      )}
       {/* Asked once per environment, and only when there is something to confirm (the home page says when there is not). */}
       {folder && checks && checks.confirmed === null && checks.detected.length > 0 && (
         <div className={cx(COLUMN, "pb-2")}>

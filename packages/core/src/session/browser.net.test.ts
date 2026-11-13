@@ -178,7 +178,15 @@ describe("the browser tools through the loop", () => {
     await start("change the heading", "bypass", before);
     const later = before.find((e) => e.type === "proof.card")?.payload as { screenshotRef?: string };
     expect(results(before).some((e) => e.payload.screenshotRef)).toBe(true);
-    expect(later.screenshotRef).toBeUndefined();
+    // The model's screenshot was taken before the last change, so it is not the one attached. Since P13 (D-P13-07) the
+    // app takes its own after the last change, because the pane shows a page of this machine.
+    const modelShot = results(before).find((e) => e.payload.screenshotRef)!;
+    const auto = before.find((e) => e.type === "proof.screenshot");
+    const lastChange = before.filter((e) => e.type === "file.changed").at(-1)!.seq;
+    expect(modelShot.seq).toBeLessThan(lastChange);
+    expect(auto?.seq).toBeGreaterThan(lastChange);
+    expect(later.screenshotRef).toBe((auto!.payload as { screenshotRef: string }).screenshotRef);
+    expect((later as { screenshotAuto?: boolean }).screenshotAuto).toBe(true);
   });
 
   it("says plainly when there is no pane (the CLI)", async () => {

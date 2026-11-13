@@ -114,7 +114,7 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture";
   tone: Tone;
   text: string;
   detail?: string;
@@ -196,6 +196,8 @@ export class Timeline {
   checking: CheckRow | undefined;
   /** The seq of the last file change or revert: the Changes tab reads the files again when it moves. */
   fileSeq = -1;
+  /** P13: a write was turned away by the architecture gate in this session, and whether it has been decided or skipped since. */
+  architecture: { required: boolean; resolved: boolean } = { required: false, resolved: false };
   /** Line comments made since the last turn started: the model reads them in its next request. */
   pendingComments = 0;
   /** The next model reply is learning mode's explanation. */
@@ -316,8 +318,11 @@ export class Timeline {
       case "verify.ended": {
         const p = e.payload;
         const names = listWords(p.failed.map((k) => CHECK_NAMES[k]));
-        if (p.outcome === "passed") this.#notice(e, at, "verify", "success", `The checks passed (round ${p.round} of ${p.ceiling}).`, undefined);
-        else if (p.outcome === "fed_back") this.#notice(e, at, "verify", "warning", `${names} failed: sent back to the model to fix (round ${p.round} of ${p.ceiling}).`, undefined);
+        // P13: no ceiling any more (D-P13-05); an older log's "of 3" still reads as it did.
+        const of = p.ceiling ? ` of ${p.ceiling}` : "";
+        if (p.outcome === "passed") this.#notice(e, at, "verify", "success", `The checks passed (round ${p.round}${of}).`, undefined);
+        else if (p.outcome === "fed_back") this.#notice(e, at, "verify", "warning", `${names} failed: sent back to the model to fix (round ${p.round}${of}${(p.repeats ?? 1) > 1 ? `; the same failure ${p.repeats} rounds in a row` : ""}).`, undefined);
+        else if (p.outcome === "no_progress") this.#notice(e, at, "verify", "danger", `${names} failed the same way ${p.repeats ?? p.round} rounds in a row: the verify loop stopped, as nothing moved the failure.`, undefined);
         else if (p.outcome === "ceiling") this.#notice(e, at, "verify", "danger", `${names} still failed after ${p.round} rounds: the verify loop stopped.`, undefined);
         else this.#notice(e, at, "verify", "neutral", "The checks were stopped by you.", undefined);
         return true;
@@ -341,6 +346,28 @@ export class Timeline {
         return true;
       case "queue.removed":
         this.queue = this.queue.filter((q) => q.queueId !== e.payload.queueId);
+        return true;
+      case "skill.loaded":
+        this.#notice(e, at, "skill", "neutral", e.payload.how === "loaded" ? `The model loaded the skill ${e.payload.skillId}.` : `The skill ${e.payload.skillId} was given to the model: it matches the task.`, `From ${e.payload.source}. A skill is text only: it cannot change permissions.`);
+        return true;
+      case "architecture.required":
+        if (!this.architecture.required || this.architecture.resolved) this.#notice(e, at, "architecture", "warning", "Writing is closed until the architecture is decided: this project is new and empty.", undefined);
+        this.architecture = { required: true, resolved: this.architecture.resolved };
+        return true;
+      case "architecture.answered":
+        this.#notice(e, at, "architecture", "neutral", `You answered the ${e.payload.answers.length} architecture questions.`, undefined);
+        return true;
+      case "architecture.proposed":
+        if (e.payload.accepted) this.#notice(e, at, "architecture", "neutral", `${e.payload.modelId} compared ${e.payload.options.length} candidate stacks and prefers ${e.payload.preferred ?? "none"}.`, undefined);
+        else this.#notice(e, at, "architecture", "warning", "A comparison was turned away.", e.payload.reason);
+        return true;
+      case "architecture.challenged":
+        this.#notice(e, at, "architecture", "neutral", `A separate pass attacked ${e.payload.target}.`, undefined);
+        return true;
+      case "architecture.decided":
+        this.architecture = { required: this.architecture.required, resolved: true };
+        if (e.payload.outcome === "decided") this.#notice(e, at, "architecture", "success", `Architecture decided: ${e.payload.chosen ?? ""}. Written to ${e.payload.path ?? "docs/DECISIONS.md"}; writing is open.`, undefined);
+        else this.#notice(e, at, "architecture", "neutral", "You skipped the architecture decision and will choose the stack yourself: writing is open.", undefined);
         return true;
       case "lesson.applied":
         this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];

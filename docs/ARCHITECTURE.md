@@ -142,7 +142,7 @@ most events. Keep this table and those schemas in step.
 | `check.started` | A detected check begins | `checkId`, `kind` (`typecheck`, `lint`, `test`, `build`), `command`, `round?` (P8) |
 | `check.result` | A check finishes | `checkId`, `ok`, `exitCode`, `counts` (`passed`, `failed`, `skipped`), `durationMs`, `outputRef`, `unit?` (`tests`, `errors`, `problems`), `countsFound?`, `stopped?` (`cancelled`, `timeout`), `tail?` (P8) |
 | `done.defined` | A task starts with confirmed checks, or the person chooses (P8) | `checks[]` (`kind`, `command`), `by` (`cairn`, `user`) |
-| `verify.ended` | A verify round ends (P8) | `round`, `ceiling`, `outcome` (`passed`, `fed_back`, `ceiling`, `stopped`), `failed[]` |
+| `verify.ended` | A verify round ends (P8; P13: no ceiling) | `round`, `ceiling?` (older logs), `outcome` (`passed`, `fed_back`, `no_progress`, `stopped`; `ceiling` in older logs), `failed[]`, `signature?`, `repeats?` |
 | `file.reverted` | The person reverts a file or a hunk (P8) | `path`, `scope` (`file`, `hunk`), `hunk?`, `beforeHash`, `afterHash` (null: deleted) |
 | `comment.added` | The person comments on a line of a change (P8) | `commentId`, `path`, `line`, `side` (`new`, `old`), `excerpt`, `text` |
 | `queue.added` / `queue.removed` | A message is queued, sent or removed (P8) | `queueId`, `text` / `queueId`, `reason` (`sent`, `removed`) |
@@ -156,10 +156,16 @@ most events. Keep this table and those schemas in step.
 | `usage.recorded` | After each model request | `requestId`, `modelId`, `tokensIn`, `tokensOut`, `tokensCached`, `cost`, `currency`, `estimated` (bool) |
 | `lesson.applied` | The knowledge engine puts a lesson in context | `lessonNumber`, `trigger` (`preflight`, `error`), `stepId` |
 | `lesson.rated` | User says helped or did not | `lessonNumber`, `helped` (bool) |
-| `skill.loaded` | A skill enters context | `skillId`, `version`, `source` |
+| `skill.loaded` | A skill enters context (P13) | `skillId`, `version` (SHA-256 prefix), `source`, `how?` (`selected` by code for a lower tier, `loaded` by a strong model) |
+| `proof.screenshot` | The app took the card's screenshot itself (P13, D-P13-07) | `screenshotRef`, `url`, `auto: true` |
+| `architecture.required` | A write was turned away in a new, empty project (P13, D-P13-02) | `callId`, `tool`, `folder`, `reason` |
+| `architecture.answered` | The person answered the questionnaire | `answers[]` (`id`, `question`, `answer`, `assumption?`) |
+| `architecture.proposed` | The model's comparison, accepted or turned away by code | `accepted`, `reason?`, `assumptions[]`, `options[]`, `preferred?`, `spikes?`, `modelId` |
+| `architecture.challenged` | The challenge pass on the preferred option | `target`, `text`, `modelId` |
+| `architecture.decided` | The person confirmed (docs/DECISIONS.md written) or skipped | `outcome` (`decided`, `skipped`), `chosen?`, `path?`, `hash?` |
 | `worker.spawned` / `worker.reported` | Orchestration (P14) | `childSessionId`, `brief` / `childSessionId`, `claimed`, `verified` |
 | `rewind.applied` | User returns to an earlier step | `toSeq`, `restored[]` (paths and hashes) |
-| `proof.card` | A task that changed files finishes (built from the log by `session/proof.ts`, P8) | `files[]`, `checks[]` (real results, `not_run` or `stopped`; `command?`, `exitCode?`, `unit?`, `countsFound?`, `durationMs?`, `seq?`), `build`, `screenshotRef?`, `verdict?` (`done`, `failed`, `not_verified`), `fileStats?[]`, `rounds?`, `ceiling?`, `fromSeq?` |
+| `proof.card` | A task that changed files finishes (built from the log by `session/proof.ts`, P8) | `files[]`, `checks[]` (real results, `not_run` or `stopped`; `command?`, `exitCode?`, `unit?`, `countsFound?`, `durationMs?`, `seq?`), `build`, `screenshotRef?`, `verdict?` (`done`, `failed`, `not_verified`), `fileStats?[]`, `rounds?`, `ceiling?`, `fromSeq?`, `stopped?` (`no_progress`, `quota`, `stopped`, `error`, `limit`), `stuck?`, `screenshotAuto?` |
 | `error` | Anything fails | `where` (`provider`, `tool`, `core`, `db`), `code`, `message` (redacted), `retryable` |
 
 Rules: payloads never hold a secret (P4 and P6 plant marker keys and search the log for them); file contents are not
@@ -444,8 +450,8 @@ model stops (no tool calls) ─▶ Agent.#afterStop
         ▼
    done.defined (task) ─▶ checks/run.ts, each check ─▶ check.started / check.result (counts: checks/counts.ts)
         │ all pass ─▶ verify.ended passed ─▶ proof.card (session/proof.ts, from events only)
-        │ a failure, round < ceiling ─▶ verify.ended fed_back ─▶ turn.ended stop ─▶ turn.started check_failed + message.user source=checks
-        │ a failure at the ceiling ─▶ verify.ended ceiling ─▶ proof.card (failed) ─▶ turn.ended checks_failed
+        │ a failure ─▶ verify.ended fed_back (signature, repeats) ─▶ turn.ended stop ─▶ turn.started check_failed + message.user source=checks
+        │ the same signature N rounds in a row (P13, no ceiling) ─▶ verify.ended no_progress ─▶ proof.card (failed, stuck) ─▶ turn.ended checks_failed
 ```
 
 | Piece | Where |
@@ -522,3 +528,14 @@ model's git tools (packages/tools/git-tools.ts, kind "git") ──ToolServices.g
 | Main | `github-link.ts` (which addresses may open in the system browser) |
 | Renderer | `frame/Git.tsx`: the Git tab, file groups with diffs, the commit box, the branch picker and new-branch dialog, the PR card and its dialog (the model's draft), the sign-in dialog, the Settings row, the home page's git line |
 | Tests | `tests/e2e/github-standin.ts` (the recorded GitHub stand-in on 7312, shared by the core net test and the e2e), `packages/core/src/git/git.net.test.ts`, `tests/e2e/p12.spec.ts` |
+
+## Skills and the architecture gate (P13)
+
+| Where | What |
+|---|---|
+| `packages/core/skills/` | The bundled, approved skills (shipped to `<resources>/skills` by electron-builder's `extraResources`); `architecture-first/questions.json` is the questionnaire, a data file |
+| `packages/core/src/skills/` | `skill-md.ts` (the open format, byte for byte), `service.ts` (bundled + installed, on/off in `skills.state`, install through a staging folder, `host()` for `load_skill`), `select.ts` (one skill for a lower tier, the list for a strong one), `ops.ts` (the window's ops) |
+| `packages/core/src/architecture/` | `detect.ts` (new, empty project: conservative), `service.ts` (the gate's steps, each written to the log; `docs/DECISIONS.md`; the record per environment in `architecture.<environmentId>`) |
+| `packages/tools/src/skill-tool.ts` | `load_skill` (a `loop` tool, origin `skill`), `skillHeader` (skill content, its source, what it cannot do) |
+| `Agent` | `skills` (the slow layer gets the one skill or the list; `skill.loaded`), `architecture.blocked` (checked before the permission gate for write-like calls), `recordArchitecture` (only `architecture.*` events), the verify loop's signature and no-progress stop, `#autoShot` |
+| Renderer | `frame/Skills.tsx` (page, install dialog with warning, remove), `frame/Architecture.tsx` (session card, the steps' dialog, home line), timeline notices `skill` and `architecture`, the card's `stuck` block and "taken by Cairn Code" |

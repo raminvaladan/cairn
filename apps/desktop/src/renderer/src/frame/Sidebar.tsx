@@ -1,4 +1,4 @@
-import { Boxes, ChevronDown, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { Boxes, ChevronDown, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -95,6 +95,7 @@ export function Sidebar({
   onBoard,
   onHome,
   onEnvironments,
+  onSkills,
   activePage,
 }: {
   sessions: SessionSummary[];
@@ -105,12 +106,14 @@ export function Sidebar({
   onNewIn: (folder: string | null, environmentId?: string) => void;
   /** P11: the Environments page. */
   onEnvironments: () => void;
+  /** P13: the Skills page. */
+  onSkills: () => void;
   onPalette: () => void;
   onSettings: () => void;
   /** P8: the overnight board, and an environment's home page. */
   onBoard: () => void;
   onHome: (environmentId: string) => void;
-  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | undefined;
+  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | undefined;
 }) {
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -158,6 +161,16 @@ export function Sidebar({
         >
           <Boxes aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Environments</span>
+        </button>
+        <button
+          type="button"
+          onClick={onSkills}
+          aria-current={activePage?.kind === "skills" ? "page" : undefined}
+          data-testid="skills-button"
+          className={cx(ROW, activePage?.kind === "skills" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <Sparkles aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Skills</span>
         </button>
         <div className="relative">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />

@@ -243,12 +243,20 @@ export const EventPayloads = {
     checks: z.array(z.strictObject({ kind: CheckKind, command: z.string().max(4096) })).max(16),
     by: z.enum(["cairn", "user"]),
   }),
-  /** One round of the verify loop ended (P8): the checks passed, failed and were sent back, or failed at the ceiling. */
+  /**
+   * One round of the verify loop ended (P8): the checks passed, failed and were sent back, or stopped. Since P13 the
+   * loop has no fixed ceiling of rounds (Ramin, 2026-11-13, D-P13-05): it stops on `no_progress` (the same failure
+   * `signature` several rounds in a row). `ceiling` and the `ceiling` outcome stay readable for older logs.
+   */
   "verify.ended": z.strictObject({
     round: z.number().int().positive(),
-    ceiling: z.number().int().positive(),
-    outcome: z.enum(["passed", "fed_back", "ceiling", "stopped"]),
+    ceiling: z.number().int().positive().optional(),
+    outcome: z.enum(["passed", "fed_back", "ceiling", "no_progress", "stopped"]),
     failed: z.array(CheckKind).max(16),
+    /** A short hash of what failed and how (each failing check's kind, exit code and normalised output), P13. */
+    signature: z.string().max(128).optional(),
+    /** How many rounds in a row ended with this same signature (P13). */
+    repeats: z.number().int().positive().optional(),
   }),
   /** The person put a file, or one hunk of it, back to how it was before the session changed it (P8). */
   "file.reverted": z.strictObject({
@@ -350,10 +358,72 @@ export const EventPayloads = {
     lessonNumber: z.string().max(32),
     helped: z.boolean(),
   }),
+  /**
+   * A skill's text was put in front of the model (P13): `how` is `selected` (a lower-tier model gets the one
+   * matching skill, chosen by code) or `loaded` (a strong model asked for it with `load_skill`). `version` is the
+   * SKILL.md's SHA-256 prefix; `source` is where it came from (bundled, or the folder it was installed from).
+   */
   "skill.loaded": z.strictObject({
     skillId: z.string().max(200),
     version: z.string().max(64),
     source: z.string().max(400),
+    how: z.enum(["selected", "loaded"]).optional(),
+  }),
+  /** P13: the app took the proof card's screenshot itself after the task's last change (D-P13-07). */
+  "proof.screenshot": z.strictObject({
+    screenshotRef: Sha256,
+    url: z.string().max(4096),
+    auto: z.literal(true),
+  }),
+  /**
+   * P13, the architecture gate (D-P13-02): a write in a new, empty project was turned away because no architecture
+   * decision is recorded for the environment yet.
+   */
+  "architecture.required": z.strictObject({
+    callId: z.string().min(1).max(64),
+    tool: z.string().max(200),
+    folder: z.string().max(4096),
+    reason: z.string().max(2000),
+  }),
+  /** The person's answers to the architecture questionnaire (the questions come from a data file). */
+  "architecture.answered": z.strictObject({
+    answers: z.array(z.strictObject({ id: z.string().max(64), question: z.string().max(1000), answer: z.string().max(4000), assumption: z.string().max(2000).optional() })).max(64),
+  }),
+  /** The model's comparison of candidate stacks; `accepted` is false when the gate turned it away (fewer than three, a field missing). */
+  "architecture.proposed": z.strictObject({
+    accepted: z.boolean(),
+    reason: z.string().max(2000).optional(),
+    assumptions: z.array(z.string().max(2000)).max(64),
+    options: z
+      .array(
+        z.strictObject({
+          name: z.string().max(200),
+          summary: z.string().max(2000),
+          load: z.string().max(2000),
+          cost: z.string().max(2000),
+          maintenance: z.string().max(2000),
+          aiFluency: z.string().max(2000),
+          breaks: z.string().max(2000),
+          changeCost: z.string().max(2000),
+        }),
+      )
+      .max(12),
+    preferred: z.string().max(200).optional(),
+    spikes: z.string().max(4000).optional(),
+    modelId: z.string().max(200),
+  }),
+  /** The separate challenge pass: a request whose only job is to attack the preferred option. */
+  "architecture.challenged": z.strictObject({
+    target: z.string().max(200),
+    text: z.string().max(20_000),
+    modelId: z.string().max(200),
+  }),
+  /** The person confirmed a choice (written to the project's docs/DECISIONS.md), or skipped and decides the stack themself. */
+  "architecture.decided": z.strictObject({
+    outcome: z.enum(["decided", "skipped"]),
+    chosen: z.string().max(200).optional(),
+    path: z.string().max(4096).optional(),
+    hash: Sha256.optional(),
   }),
   "worker.spawned": z.strictObject({
     childSessionId: Ulid,
@@ -403,9 +473,17 @@ export const EventPayloads = {
     /** `done`: every check that defines done passed; `failed`: one did not; `not_verified`: no check defined done, or none ran. */
     verdict: z.enum(["done", "failed", "not_verified"]).optional(),
     fileStats: z.array(z.strictObject({ path: z.string().max(4096), added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() })).max(10_000).optional(),
-    /** Verify rounds that ran, and the ceiling. */
+    /** Verify rounds that ran, and the ceiling (P8; none since P13). */
     rounds: z.number().int().nonnegative().optional(),
     ceiling: z.number().int().positive().optional(),
+    /**
+     * P13: why the work stopped before the checks passed, and where it is stuck, in plain words (the loop has no
+     * ceiling now: it stops only on no progress, the person's Stop, quota or credit running out, or another limit).
+     */
+    stopped: z.enum(["no_progress", "quota", "stopped", "error", "limit"]).optional(),
+    stuck: z.string().max(4000).optional(),
+    /** P13: the screenshot was taken by the app itself after the task's last change (D-P13-07), not asked by the model. */
+    screenshotAuto: z.boolean().optional(),
     /** The first event of the task the card is about. */
     fromSeq: z.number().int().nonnegative().optional(),
   }),

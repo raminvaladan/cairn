@@ -5,7 +5,7 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Compass, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { blockDirection } from "../lib/bidi";
@@ -468,6 +468,8 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   comment: <MessageSquareText aria-hidden className="size-3.5" />,
   revert: <FileX2 aria-hidden className="size-3.5" />,
   learning: <GraduationCap aria-hidden className="size-3.5" />,
+  skill: <Sparkles aria-hidden className="size-3.5" />,
+  architecture: <Compass aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {

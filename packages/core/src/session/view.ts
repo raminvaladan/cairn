@@ -101,7 +101,10 @@ export interface TaskState {
   card: boolean;
   learningAsked: boolean;
   /** The last verify round's outcome in this task. */
-  lastOutcome?: "passed" | "fed_back" | "ceiling" | "stopped";
+  lastOutcome?: "passed" | "fed_back" | "ceiling" | "no_progress" | "stopped";
+  /** P13: the last failing round's signature, and how many rounds in a row ended with it (the no-progress rule). */
+  lastSignature?: string | undefined;
+  repeats: number;
 }
 
 export class SessionView {
@@ -137,6 +140,8 @@ export class SessionView {
   readonly fileSteps: FileStep[] = [];
   lang = "en";
   lastText: string | undefined;
+  /** P13: skills given to a lower-tier model by code (`skill.loaded` with how "selected"), so the choice stays stable. */
+  readonly skillsSelected = new Set<string>();
   /** P8: the task in hand, the checks that define done for the session (the person's latest choice), and the queue. */
   task: TaskState | undefined;
   doneByUser: { kind: string; command: string }[] | undefined;
@@ -209,7 +214,7 @@ export class SessionView {
         this.openTurn = { turnId: e.turnId ?? e.id, trigger: e.payload.trigger, startedSeq: e.seq, steps: 0 };
         this.turns++;
         this.commentsSinceTurn = 0;
-        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false };
+        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false, repeats: 0 };
         return;
       case "done.defined":
         if (this.task) this.task.done = e.payload.checks;
@@ -220,7 +225,12 @@ export class SessionView {
           this.task.rounds = e.payload.round;
           this.task.dirty = false;
           this.task.lastOutcome = e.payload.outcome;
+          this.task.lastSignature = e.payload.signature;
+          this.task.repeats = e.payload.repeats ?? 0;
         }
+        return;
+      case "skill.loaded":
+        if (e.payload.how !== "loaded") this.skillsSelected.add(e.payload.skillId);
         return;
       case "proof.card":
         if (this.task) this.task.card = true;

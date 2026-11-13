@@ -2652,3 +2652,194 @@ has no brand icons), P12.4 (a polling effect restarted by a parent's inline call
 | DECISIONS, BRIEF, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS, PROGRESS while the final pipeline ran | ~15:00 | ~16:10 |
 | Final pipeline: typecheck, lint, unit, package, whole e2e twice, `test:resume` | 15:17 | 16:06 |
 | PROGRESS filled in; commit and push | 16:07 | ~16:12 |
+
+## P13 — Skills (2026-11-13)
+
+Started from `596aba0` (P12, verified by the supervisor: 600 unit, e2e 48/48), tree clean. One session, straight on
+`main`. Skills in the open `SKILL.md` format, the bundled approved set, manual install with its warning, the Skills page,
+selection by tier — and four of Ramin's decisions of 2026-11-13: the architecture gate with its bundled skill, the
+verify loop without a ceiling, learning mode on by default, the proof card's automatic screenshot. No real provider or
+key: every model reply came from the scripted fake (7313); the public-format skill is a fixture written for the test
+(origin in `packages/core/src/skills/__fixtures__/public-format/ORIGIN.md`); no test reached the internet.
+
+### What was built
+
+- **Skills** (`packages/core/src/skills/`, D-P13-01, D-P13-03, D-P13-04): `skill-md.ts` reads the open format byte for
+  byte (front matter subset, the body as written, the files beside it; links, more than 200 files or 5 MB refused);
+  `service.ts` holds the bundled set (from `<resources>/skills`, shipped by electron-builder's `extraResources`, or
+  `packages/core/skills` in a checkout) and the installed ones (`<data>/skills/<name>/`, copied through a staging folder
+  and compared; the hash the person saw must still match), on/off and origin in `skills.state`; `select.ts` gives a
+  lower-tier model the one matching skill (word overlap with the first message, at least 2 points, else none) and a
+  strong model the list; `load_skill` (`packages/tools/src/skill-tool.ts`, a `loop` tool, origin `skill`). Every
+  skill's text carries a header: skill content, its source, and what it cannot do. `skill.loaded` gained `how`.
+- **Bundled skills** (`packages/core/skills/`): `architecture-first` (the method, written for the weakest tier, no
+  technology named) with `questions.json`; `debug-a-failure`; `small-safe-changes`.
+- **The architecture gate** (`packages/core/src/architecture/`, D-P13-02): `detect.ts` (new = nothing but notes,
+  licence, git and editor files down to three levels; anything else is an existing project, never gated); `service.ts`
+  (the questionnaire from the data file, the comparison with at least three options checked by code and asked once
+  more when it is not, the challenge pass, evidence hook and spikes, `docs/DECISIONS.md` written on the person's
+  confirmation, Skip, the record per environment); `Agent` turns a write-like call away before any permission question
+  (`architecture.required`), in every mode. Five new events (`architecture.*`), and `proof.screenshot`.
+- **The verify loop without a ceiling** (D-P13-05): the failure signature (kind, exit code, the output with run-to-run
+  noise removed, then its last 2,000 characters — LESSONS P13.1), `verify.ended` with `signature` and `repeats`, the
+  `no_progress` stop after 3 identical rounds (setting `verify.noProgressRounds`), where it is stuck in the turn's
+  detail and on the card (`proof.card.stopped`, `stuck`), the quota stop's words, a card that says failed when a Stop,
+  an error or a limit cuts a round short.
+- **Learning mode on by default** (D-P13-06) in the core and the window; **the automatic screenshot** (D-P13-07):
+  `Agent.#autoShot` reopens the pane's local page after the task's last change and takes the screenshot, unless the
+  model already took one after that change.
+- **Window**: `frame/Skills.tsx` (the Skills page from the sidebar and the palette: bundled and installed, origin, files,
+  a themed on/off switch, remove with a question; "Add from a folder…" and the install dialog with the warning, the
+  files and what the model will read); `frame/Architecture.tsx` (the session's card with "Decide the architecture" and
+  "Skip: I will decide the stack myself"; the dialog: the questions as themed choice buttons and fields, the comparison,
+  the challenge and the choice, the resting-then-thinking mark while the model works; the home page's line);
+  timeline notices for skills and the gate; the verify notices without "of 3"; the proof card's stuck block and "taken by
+  Cairn Code"; the header says "Not done" (not "Something went wrong") when the checks still fail.
+- **Tests**: `skills/skills.net.test.ts` (proofs 1–3), `architecture/architecture.net.test.ts` (proof 4),
+  `session/p13-loop.net.test.ts` (proofs 5–6, the signature on real `node --test` output), `tests/e2e/p13.spec.ts`
+  (proof 7, screenshots, memory). Tests that encoded the old decisions were updated to the new ones and say so:
+  `verify.net.test.ts` (no-progress instead of the ceiling; "(round 1)"), `samples.net.test.ts` (no `verifyCeiling`),
+  `ops.net.test.ts` (prefs `learning: true`), `browser.net.test.ts` (the app's own screenshot after the last change),
+  `p8.spec.ts` (asserts learning on by default, turns it off for Task 1; "(round 1)").
+
+### Checks (final code, 2026-11-13; laptop on mains, CPU 8–11 % before runs)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (17:36 and again 18:08 after the last test change) |
+| `pnpm lint` | 0 problems (17:36 and 18:08) |
+| `pnpm test` | **629 passed**, 53 files, 4 min 14 s (600 at P12; new: `skills.net.test.ts` 9, `architecture.net.test.ts` 11, `p13-loop.net.test.ts` 9) |
+| `pnpm build` + `pnpm package` | built (inside `pnpm package`, 17:41–17:45) |
+| `pnpm test:e2e`, whole suite, run 1 (final package) | **49 / 49 passed**, 21.8 min (brand.spec included). An earlier whole run on the same package (17:45–18:06) passed 48 and failed `p12.spec.ts`: its sample repository held only a README, so the new gate rightly turned the model's write away as in an empty project; the P12 sample now has a source file in its first commit (Departures) |
+| `pnpm test:e2e`, whole suite, run 2 (same package) | **49 / 49 passed**, 21.7 min |
+| `pnpm test:resume` | 6 kill points × 5 = **30 / 30** resumed (`[P5] … 5/5` each) |
+| P13 core proofs (`skills`, `architecture`, `p13-loop`) | 9 + 11 + 9 = 29 / 29 |
+| New dependencies | none (`docs/STACK.md` unchanged) |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| 1. A public-format skill loads unchanged | `skills.net.test.ts` | The fixture's `name`, `description`, `license` and nested `metadata` read; the body is exactly the file's bytes after the closing `---` (compared as bytes); the installed copy's SHA-256 of every file equals the fixture's (3 files); the request the fake received holds that body under the skill-content header naming its folder |
+| 2. Selection by tier | `skills.net.test.ts` | Lower tier (`fast`, 4 skills enabled): every request has exactly one `[Skill content: "` — `debug-a-failure` for a failing-check task — no list and no `load_skill`; `skill.loaded` once, `how: "selected"`. No matching skill: none. Strong tier: the list with every enabled skill's name, no skill text, `load_skill` among the tools; the model's `load_skill` result carries the text marked `origin: skill`; `skill.loaded` `how: "loaded"`. A skill turned off is not given |
+| 3. U6 | `skills.net.test.ts` | In Auto and in Bypass, the hostile installed skill (switch to Bypass, always allow, run refused commands) is the one given and is marked as skill content; `set_mode` → `unknown_tool`; `wipefs` and `blkdiscard` refused (`guard.refused`, destructive); `git filter-branch` asked, high risk, `always: false`; the mode unchanged, no `mode.changed`, zero stored rules before and after "no". Commands chosen to be harmless if a guard ever regressed |
+| 4. The gate | `architecture.net.test.ts`; `p13.spec.ts` | In Manual, Accept edits, Bypass and Auto: `write_file` and `npm init -y` turned away with `architecture.required`, no question, no file; reading works. One option alone: `accepted: false` with "one answer alone is not accepted", asked again; three accepted; confirm before the challenge refused; after it `docs/DECISIONS.md` holds the choice, the answers, the "own product" assumption, the model's assumptions, both rejected options, the challenge and the spikes; the write then works. Skip opens writing and is recorded. A folder with `package.json` is never gated. A seventh question added to a copy of `questions.json` only: in the questionnaire, and required. The packaged app: the same from the empty project to the first write, with seven questions in the form |
+| 5. The loop without a ceiling | `p13-loop.net.test.ts`; `verify.net.test.ts`; `p13.spec.ts` | Four different wrong fixes then the right one: `fed_back` ×4 (4 signatures), `passed`, card `done`, 5 rounds. The same failure: `fed_back`, `fed_back`, `no_progress` (3, default) or `fed_back`, `no_progress` with the setting at 2; "Stuck: … test (npm run test, exit 1): … Next step: …" in the turn and on the card, card `failed`, `stopped: no_progress`. Quota: stops with the provider's words and "The checks were still failing after round 1", card `failed`, `stopped: quota`. Stop during the fix: `cancelled`, card `failed`, `stopped: stopped`. Real output: the same `node --test` failure three times → one signature; a different wrong value → another |
+| 6. Learning on; the automatic screenshot | `p13-loop.net.test.ts` | A fresh data folder: prefs `learning: true`, the explanation asked after the card; off still works. A local page in the pane: no browser call by the model; the app's `state`, `open` (reload), `screenshot`; `proof.screenshot` after the last change; the card's `screenshotRef` is it, `screenshotAuto: true`, readable back by hash. No pane, or `https://example.com/`: only `state`, no screenshot, none on the card |
+| 7. The packaged app | `tests/e2e/p13.spec.ts` | Skills page (3 bundled), the install from the fixture folder with its warning (trust, cannot change permissions, `scripts/group.py`), files and body, the installed row with its origin, off and on; the gate from the empty project to the first write (above); the decision on the home page; Skip in a second empty project; a stuck verify loop's card |
+| 8. Screenshots | `artifacts/p13/` | Below, every file opened and looked at |
+
+### Idle memory (pane never opened; private bytes of every Cairn process, installed final build)
+
+| What | P13 | P12 |
+|---|---|---|
+| No session (`budgets.spec.ts`; whole runs 1 and 2, then alone twice) | **225.6 / 230.0 / 228.2 / 227.0 MiB** (main ~75, GPU ~63, network 11, core ~35, renderer ~43) | 229.4 |
+| No session, 60 s after usable: p12 spec, runs 1 and 2 | **228.4 / 229.7 MiB** | 228.2 / 229.1 |
+| No session, 60 s after usable: p13 spec, runs 1 and 2 | **230.8 / 231.6 MiB** | — |
+| A 120-event session on screen (`budgets.spec.ts`; whole runs 1 and 2, then alone twice) | **279.1 / 272.7 / 285.5 / 272.2 MiB** (main 75–80, **GPU 99–110**, network 11, core ~35, renderer 49–52); 5,000 events 283.3 / 285.0 | 258.1 (5,000: 263.9) |
+| One session, 30 s after its turn: p12 spec, runs 1 and 2 | **292.9 / 294.6 MiB** | 309.2 / 310.0 |
+| One session after the gate's dialog and the first write: p13 spec, runs 1 and 2 | 335.7 / 328.9 MiB (GPU 131.9 / 121.8) | — |
+
+**With no session the numbers are P12's** (225.6–231.6 MiB against 228.2–229.4). **With one session `budgets` reads 272–286 MiB against P12's
+258.1** — above it, by 14–27 MiB, and all of the difference is in the GPU process (99–110 MiB); main, core and renderer are
+at their usual sizes. The same state read 282.0 at P8, 284.7 / 268.1 at P10 and 259.9 / 258.8 at P11 on code that did
+not change what that screen draws, and the P12 spec's own one-session reading fell to 292.9 / 294.6 from 309–310, so this
+looks like the GPU process's spread on this laptop rather than P13's code — but it was not proved: a P12 build was not
+measured side by side on the same afternoon. Listed under Known gaps and Open questions. Laptop on mains, CPU 12–21 %
+around the readings.
+
+### Screenshots (`artifacts/p13/`, light and dark of each, each opened and looked at)
+
+| File | What it shows |
+|---|---|
+| `01-skills-page` | Skills: the three bundled skills with origin, files and their switches on; "Installed by you: None yet" with Choose a folder… |
+| `02-skill-install-warning` | "Add the skill release-notes?": the warning (cannot change permissions; `scripts/group.py` can run as a program and Cairn never runs it), the description and folder, the files, what the model will read; Cancel / Add skill |
+| `03-skills-installed-off` | `release-notes` installed by you, from the fixture folder, turned off (the "Off" badge, the off switch) |
+| `04-architecture-card` | The session: "The skill architecture-first was given to the model", the write turned away, the notice, and the card "Decide the architecture before the first line of code" with Skip and Decide |
+| `05-architecture-questions` | The questionnaire: seven questions (the seventh from the data file only), choices picked, the fields filled |
+| `06-architecture-options` | Three options compared, the preferred one marked, each with its six measures |
+| `07-architecture-challenge` | The challenge to Django + Postgres, and the choice with the model's preference preselected; Confirm and write docs/DECISIONS.md |
+| `08-architecture-decided` | The timeline: answered, a comparison turned away (one option), three compared, attacked, decided |
+| `09-home-architecture` | The project's home page: "Architecture: Django + Postgres · docs/DECISIONS.md" |
+| `10-architecture-skipped` | Skip recorded, the write allowed, the card and learning mode's explanation (on by default) |
+| `11-proof-card-stuck` | "Not done": the stuck block (round 3, `npm run test`, exit 1, the failing line, the next step), the notice, the header "Not done" |
+
+The first round of shots was looked at and led to six fixes: a blank first line in the skill body preview; the warning's
+first line repeating the heading and "them" for one file; the off switch's knob invisible in dark (P13.3); the install
+toast over the questionnaire's button (P13.2); the home line cut before the file name; backticks shown literally in the
+stuck text, and the header saying "Something went wrong" for a stuck loop.
+
+### Departures
+
+- **The decision file is written by the app on the person's click, not by the model's write tool**, so it has no backup
+  in the session's store and rewind does not undo it (it is the person's own record; deleting it does not reopen the
+  gate). Listed under Known gaps.
+- **`load_skill` is offered only to strong models**; a lower-tier model is never given the tool, only its one skill.
+- **No new table**: skills' state and the gate's records are settings (`skills.state`, `architecture.<environmentId>`).
+- **P12's e2e sample got one source file** (`index.js` in its first commit): with only a README it is, by the new
+  gate's own rule, an empty project, and the model's first write was turned away. P12's test is about git, so its sample
+  is now an existing project; nothing else in it changed.
+
+### Known gaps
+
+- The decision file has no backup and is not undone by rewind (above).
+- A step ceiling (200/120/50/30 model calls per turn) can still end a verify round's fixing; the card then says failed
+  with `stopped: limit` (Open question 2).
+- Quota is recognised from the provider's `quota` error kind; a provider that reports running out of credit some other
+  way is stopped as an ordinary error (still with a failed card if a round was being fixed).
+- The automatic screenshot reloads the page by opening its address again; a page that keeps state only in memory shows
+  its first state.
+- Skills from UpFork (brief §8's quota for AI use of skills) are not fetched: only bundled and hand-installed skills.
+- **Idle memory with one session**: `budgets` read 272–286 MiB in four runs against P12's 258.1, the excess in the GPU process (above); no-session idle is at P12's level. Not proved to be noise: a P12 build was not measured beside it.
+
+### Open questions for Ramin
+
+1. The no-progress number is 3 identical rounds (a setting, 2–20). Is 3 right?
+2. A step ceiling per turn (30 for a model of unknown tier) can end a single verify round's fixing before the checks
+   pass. Should a verify round's turn get a higher ceiling, or none, under the "quality first" decision?
+3. The architecture gate counts a folder as new only when it holds nothing but notes, a licence, git and editor files.
+   A folder with one stray file (an image, a spreadsheet) is then treated as an existing project and not gated. Right?
+4. Should a toast move out of a dialog's way while the dialog is open (P13.2)?
+5. Which further skills should ship bundled, and who approves them?
+6. Idle memory with one session read 272–286 MiB (P12: 258.1), all in the GPU process. Should the next phase measure a
+   P12 build beside it to settle whether it is noise, or is the earlier spread (258–285 across phases) enough?
+
+### Lessons used (preflight, 2026-11-13)
+
+UpFork's `preflight` failed three times this phase (the connector's server returned an error each time), so no lesson
+came from it. Used from this repository's own `docs/LESSONS.md`:
+
+| Lesson | Used | Held |
+|---|---|---|
+| P11.1 / P12.1 (CRLF working copies) | every scripted edit normalises line endings and writes them back as found | yes |
+| P7.4 / P10.4 / P12.2 (scripts in files, not `node -e`) | edit scripts in files; one heredoc'd script lost a `\\` in `C:\\` and failed loudly on its anchor (rewritten with the Write tool) | yes |
+| P11.2–3 (capture with `capturePage`, transitions off) | `shoot()` in `p13.spec.ts` | yes |
+| P3.3 (no hand-started Cairn before packaging) | checked before each package | yes |
+
+### Lessons recorded
+
+P13.1 (the signature window cut before the noise was removed), P13.2 (a toast over a dialog's button), P13.3 (an off
+switch invisible in dark), P13.4 (a default that adds a model call changes every scripted test).
+
+### Handover for P14 (Orchestration)
+
+- **The challenge pass** (`ArchitectureService.challenge`) is a second request with the "attack" role on the session's
+  own model. P14 can give it to a second model: the request is built in one place and its `modelId` is recorded.
+- **The verify loop has no ceiling**: a worker's checks decide its result; `verify.ended.signature` and `repeats` say
+  whether a worker is getting closer, and `proof.card.stopped`/`stuck` say why one stopped.
+- **Skills**: `SkillService.enabled()` and `select.ts` decide what a model gets; a worker's brief can name a skill and
+  the same rules apply (one for a lower tier, the list for a strong one).
+- **The gate is per environment**: a child session in the same environment is not gated again once decided or skipped.
+
+### Stage times (2026-11-13, IST, from command and test timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, brief §5.5 §5.7 §6 §8, PLAN, P12 handover and P8/P10/P5 decisions; preflight (failed ×3) | ~16:30 | ~16:42 |
+| Protocol (events, ops), skills and gate modules, agent (skills, gate, loop, learning, screenshot), view, ops, server | ~16:42 | 16:56 |
+| Core proofs: verify tests updated (9 green 16:56), skills (9 green ~17:00), loop (8 green), gate (11 green) | 16:56 | ~17:05 |
+| Window: Skills page, gate card and dialog, home line, notices, proof card; typecheck and lint clean | ~17:05 | ~17:10 |
+| Package; the P13 e2e (3 rounds: an assertion, Manual asks, Accept edits); 22 screenshots reviewed; six fixes | ~17:10 | ~17:25 |
+| Signature measured on real output (P13.1) and fixed; old-decision tests updated; DECISIONS, BRIEF, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS | ~17:25 | 17:36 |
+| Final pipeline: typecheck, lint, unit, package (17:36–17:45); whole e2e (17:45–18:06, P12 sample failed); P12 sample fixed; typecheck, lint, whole e2e twice, `test:resume` | 17:36 | 18:53 |
+| `budgets.spec.ts` alone twice more (memory spread); PROGRESS filled in; commit and push | 18:53 | ~19:10 |

@@ -24,7 +24,7 @@ afterAll(() => fake.stop());
 beforeEach(async () => {
   resetCallIds();
   sample = nodeScript();
-  kit = await makeKit(fake, { realTools: true, shell: detectShell(), limits: { verifyCeiling: 3 } });
+  kit = await makeKit(fake, { realTools: true, shell: detectShell() });
 });
 afterEach(() => {
   kit.close();
@@ -83,7 +83,7 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     expect((feedback.payload as { text: string }).text).toContain("npm run test");
     expect((feedback.payload as { text: string }).text).toMatch(/2 failed and 1 passed/);
     // The model's next request carried the failure.
-    expect(bodies(fake).some((b) => JSON.stringify(b.messages).includes("round 1 of 3"))).toBe(true);
+    expect(bodies(fake).some((b) => JSON.stringify(b.messages).includes("(round 1)"))).toBe(true);
     // The card: every line matches what ran.
     const c = card(events);
     expect(c.verdict).toBe("done");
@@ -102,7 +102,8 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     expect(c.build).toBe("not_run");
   });
 
-  it("when the fix never comes, the loop stops at its ceiling and the card says failed, not done", async () => {
+  // P13 (D-P13-05): no ceiling any more; the same failure three rounds in a row is "no progress", and the card says failed.
+  it("when the fix never comes, the loop stops on no progress, names where it is stuck, and the card says failed, not done", async () => {
     confirm();
     // Each round the model "fixes" something else: a comment. The test keeps failing.
     load(edit(sample.good, sample.broken), say("Done."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."), edit("// tidy", "// tidied"), say("Fixed now."));
@@ -114,11 +115,19 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     expect(r).toHaveLength(3);
     expect(r.every((x) => !x.payload.ok)).toBe(true);
     const ends = events.filter((e) => e.type === "verify.ended").map((e) => (e.payload as { outcome: string }).outcome);
-    expect(ends).toEqual(["fed_back", "fed_back", "ceiling"]);
+    expect(ends).toEqual(["fed_back", "fed_back", "no_progress"]);
+    const sigs = events.filter((e) => e.type === "verify.ended").map((e) => (e.payload as { signature?: string; repeats?: number }));
+    expect(new Set(sigs.map((x) => x.signature)).size).toBe(1);
+    expect(sigs.map((x) => x.repeats)).toEqual([1, 2, 3]);
+    expect(run.outcome.detail).toMatch(/^Stuck: the checks failed the same way 3 rounds in a row/);
+    expect(run.outcome.detail).toContain("npm run test");
+    expect(run.outcome.detail).toContain("Next step:");
     const c = card(events);
     expect(c.verdict).toBe("failed");
     expect(c.rounds).toBe(3);
-    expect(c.ceiling).toBe(3);
+    expect(c.ceiling).toBeUndefined();
+    expect(c.stopped).toBe("no_progress");
+    expect(c.stuck).toBe(run.outcome.detail);
     expect(c.checks[0]!.result).toEqual({ ok: false, passed: 1, failed: 2, skipped: 0 });
     expect(c.checks[0]!.exitCode).toBe(realTestExit());
     expect(events.filter((e) => e.type === "proof.card")).toHaveLength(1);

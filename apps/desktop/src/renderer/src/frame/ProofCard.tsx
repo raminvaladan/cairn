@@ -2,7 +2,8 @@
  * The proof card (brief §5.7, §6.2 principle 1): how a task ends, drawn exactly from the `proof.card` event the core
  * built from the log. It says only what that event says: a check that did not run reads "Not run", one stopped reads
  * "Stopped", counts the output did not report read "Counts not reported" (never zeros), and no screenshot is claimed:
- * one is shown only when the event carries its hash (P10).
+ * one is shown only when the event carries its hash (P10). Since P13 the app takes it itself (D-P13-07), and a task the
+ * verify loop could not finish says where it is stuck (D-P13-05).
  */
 import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon } from "lucide-react";
 import type { EventPayload } from "@cairn/protocol";
@@ -54,6 +55,12 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </p>
         </div>
       </header>
+      {card.stuck && (
+        // P13: the loop has no ceiling; when it stops before the checks pass, the card says where it is stuck and what is next.
+        <p className="mx-3.5 mb-2.5 rounded-lg border border-danger/25 bg-danger-soft px-2.5 py-2 text-[12.5px] break-words" data-testid="proof-stuck" data-stopped={card.stopped}>
+          {card.stuck}
+        </p>
+      )}
       <div className="border-t px-3.5 py-2.5">
         <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Checks</p>
         {card.checks.length === 0 ? (
@@ -100,7 +107,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
       )}
       <footer className="flex min-h-11 items-center gap-2 border-t px-3.5 py-2">
         <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
-          {card.screenshotRef ? "Screenshot from the browser pane, taken after the last change." : "No screenshot of the result was taken."} Built from the session's log, not from the model's words.
+          {card.screenshotRef ? (card.screenshotAuto ? "Screenshot taken by Cairn Code after the last change, from the browser pane." : "Screenshot from the browser pane, taken after the last change.") : "No screenshot of the result was taken."} Built from the session's log, not from the model's words.
         </p>
         {onReview && (
           <Button size="sm" onClick={onReview} data-testid="proof-review">

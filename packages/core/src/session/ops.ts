@@ -7,7 +7,7 @@
  */
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
-import { CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
+import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { checksView, confirmChecks } from "../checks/store.js";
 import { gitBranch } from "../checks/git.js";
@@ -111,7 +111,9 @@ export function homeView(opened: OpenedDatabase, environmentId: string): HomeVie
     seen.add(kind.data);
     lastResults.push({ kind: kind.data, ok: p.ok, stopped: p.stopped !== undefined, at: r.ts, sessionId: r.session_id, ...p.counts, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true });
   }
-  return { environmentId, name: env.name, folders, branch: folders[0] ? gitBranch(folders[0]) : null, checks: checksView(opened, environmentId, folders[0] ?? ""), lastResults };
+  // P13: the architecture decision recorded for this environment (or the person's skip), for the home page.
+  const record = ArchitectureRecord.safeParse(new SettingsService(db).get(`architecture.${environmentId}`));
+  return { environmentId, name: env.name, folders, branch: folders[0] ? gitBranch(folders[0]) : null, checks: checksView(opened, environmentId, folders[0] ?? ""), lastResults, architecture: record.success ? record.data : null };
 }
 
 /** Runs one window operation. Throws with plain words when it cannot be done; the server sends them back. */
@@ -152,7 +154,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) === true, notify: settings.get(NOTIFY_KEY) !== false };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
@@ -191,7 +193,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       // Async (they run git and read secure storage): the core server answers these before this function (P11).
       throw new Error("That environment request was not handled.");
     default:
-      // Git and GitHub (P12) are async and answered by the core server's GitService before this function.
-      throw new Error("That git request was not handled.");
+      // Git and GitHub (P12), skills and the architecture gate (P13) are answered by the core server before this function.
+      throw new Error("That request was not handled.");
   }
 }

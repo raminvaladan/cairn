@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
-import { Confiner, LOOP_TOOLS, lineCounts, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, LOAD_SKILL, LOOP_TOOLS, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -39,8 +39,10 @@ import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
 import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
+import { SkillService, type LoadedSkill } from "../skills/service.js";
+import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 
-/** The settings key of learning mode (brief §6.2 principle 8): off unless the person turns it on (D-P8-06). */
+/** The settings key of learning mode (brief §6.2 principle 8): on unless the person turns it off (Ramin, 2026-11-13, D-P13-06; was off, D-P8-06). */
 export const LEARNING_KEY = "learning.mode";
 /** The settings key of the "work ended" notification (principle 6): on unless the person turns it off (D-P8-08). */
 export const NOTIFY_KEY = "notify.workEnded";
@@ -51,8 +53,13 @@ export const LEARNING_PROMPT =
   "each file you changed and what changed in it, the reason for each change, and what the checks that ran showed. " +
   "Say plainly if something is unfinished. Do not call any tools for this, and do not claim anything the checks did not show.]";
 
-/** How many times the verify loop runs the checks in one task before it stops (D-P8-01). */
-export const VERIFY_CEILING = 3;
+/**
+ * The verify loop has no fixed ceiling of rounds (Ramin, 2026-11-13, D-P13-05; it was 3, D-P8-01): it goes on until the
+ * checks that define done pass, and stops only for the person's Stop, quota or credit running out, or no progress —
+ * the same failure signature this many rounds in a row. A setting (`verify.noProgressRounds`), 2 to 20.
+ */
+export const NO_PROGRESS_KEY = "verify.noProgressRounds";
+export const DEFAULT_NO_PROGRESS_ROUNDS = 3;
 /** The last characters of a failing check's output sent to the model (the whole output stays in the backup store). */
 const FEEDBACK_TAIL_CHARS = 6_000;
 
@@ -78,8 +85,8 @@ export interface AgentLimits {
   maxResultChars: number;
   loop: LoopLimits;
   context: Partial<Omit<ContextLimits, "budget">>;
-  /** Rounds of the verify loop per task (P8). */
-  verifyCeiling: number;
+  /** Overrides the no-progress setting: the same failure this many rounds in a row stops the verify loop (P13). */
+  noProgressRounds?: number;
   /** The most one check may run (P8). */
   checkTimeoutMs: number;
 }
@@ -90,7 +97,6 @@ export const DEFAULT_LIMITS: AgentLimits = {
   maxResultChars: 1_000_000,
   loop: DEFAULT_LOOP_LIMITS,
   context: {},
-  verifyCeiling: VERIFY_CEILING,
   checkTimeoutMs: CHECK_TIMEOUT_MS,
 };
 
@@ -126,6 +132,16 @@ export interface AgentOptions {
   variables?: (environmentId: string) => Record<string, string>;
   /** Git and GitHub for a session's folder (P12): the model's git tools call it. Absent: the git tools say so. */
   git?: (sessionId: string) => GitHost;
+  /**
+   * The installed, enabled skills (P13). A lower-tier model is given the one that matches the task; a strong model the
+   * list and `load_skill`. Text only: nothing here reaches the mode, the rules or the guards (U6).
+   */
+  skills?: { enabled(): LoadedSkill[]; host(): SkillHost };
+  /**
+   * The architecture gate (P13, D-P13-02): undefined when writing is open; otherwise why a write in this new, empty
+   * project is turned away. Absent: no gate (the CLI, tests that do not test it).
+   */
+  architecture?: { blocked(environmentId: string, folder: string | undefined): { folder: string; reason: string } | undefined };
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -179,7 +195,7 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.tools ?? [])]);
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.tools ?? [])]);
     this.#gate = options.gate;
     this.#shell = options.shell ?? detectShell();
     this.#ulid = options.ulid ?? defaultUlid;
@@ -227,6 +243,7 @@ export class Agent {
       allowPrivateNetwork: false,
       ...this.#browserFor(run),
       ...(this.#o.git && run.sessionId ? { git: this.#o.git(run.sessionId) } : {}),
+      ...(this.#o.skills ? { skills: this.#o.skills.host() } : {}),
     };
   }
 
@@ -502,6 +519,12 @@ export class Agent {
     return this.#write(target, [{ type: "done.defined", turnId, payload: { checks, by: "user" } }]);
   }
 
+  /** The architecture gate's own events (P13), written by its service between turns. Nothing else may be written this way. */
+  recordArchitecture(sessionId: string, events: NewEvent[]): StoredEvent[] {
+    if (events.some((e) => !e.type.startsWith("architecture."))) throw new Error("Only the architecture gate's events can be recorded here.");
+    return this.#write(this.#target(sessionId), events.map((e) => ({ ...e, turnId: null })));
+  }
+
   /** Queue a message to send when the session's turn ends (principle 6). */
   queueAdd(sessionId: string, text: string): StoredEvent[] {
     const target = this.#target(sessionId);
@@ -538,31 +561,38 @@ export class Agent {
       const checks = (v.task.done ?? []) as { kind: CheckKind; command: string }[];
       if (checks.length > 0) {
         const round = v.task.rounds + 1;
-        const ceiling = this.#limits.verifyCeiling;
         const results = await this.#runChecks(run, checks, round);
         if (results === "cancelled") {
-          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "stopped", failed: [] } }]);
-          this.#writeCard(run);
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "stopped", failed: [] } }]);
+          this.#writeCard(run, { stopped: "stopped", stuck: `Stopped by you while the checks of round ${round} ran. Next step: continue to run them again.` });
           return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
         }
         const failed = results.filter((r) => !r.ok);
         if (failed.length === 0) {
-          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "passed", failed: [] } }]);
-        } else if (round < ceiling) {
-          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "fed_back", failed: failed.map((r) => r.kind) } }]);
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "passed", failed: [] } }]);
+        } else {
+          // No ceiling (D-P13-05): only the same failure, round after round with nothing that moved it, stops the loop.
+          const signature = failureSignature(failed);
+          const repeats = v.task.lastSignature === signature ? v.task.repeats + 1 : 1;
+          const limit = this.#noProgressRounds();
+          if (repeats >= limit) {
+            this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "no_progress", failed: failed.map((r) => r.kind), signature, repeats } }]);
+            const stuck = stuckWords(failed, repeats, round);
+            await this.#autoShot(run);
+            this.#writeCard(run, { stopped: "no_progress", stuck });
+            return this.#close(run, "checks_failed", stuck);
+          }
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "fed_back", failed: failed.map((r) => r.kind), signature, repeats } }]);
           this.#close(run, "stop");
           const next = this.#ulid();
           this.#write(run, [
             { type: "turn.started", turnId: next, payload: { trigger: "check_failed" } },
-            { type: "message.user", turnId: next, payload: { text: feedbackText(failed, round, ceiling), attachments: [], lang: "en", source: "checks" } },
+            { type: "message.user", turnId: next, payload: { text: feedbackText(failed, round, repeats, limit), attachments: [], lang: "en", source: "checks" } },
           ]);
           return "next";
-        } else {
-          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "ceiling", failed: failed.map((r) => r.kind) } }]);
-          this.#writeCard(run);
-          return this.#close(run, "checks_failed", `The checks still fail after ${round} rounds (${failed.map((r) => r.kind).join(", ")}). The work is kept and the proof card shows what failed. Continue to let the model try again, or fix it yourself.`);
         }
       }
+      await this.#autoShot(run);
       this.#writeCard(run);
     } else if (v.task?.lastOutcome === "fed_back" && !v.task.card) {
       // The checks failed and were sent back, and the model stopped without changing anything: not done.
@@ -589,7 +619,46 @@ export class Agent {
   }
 
   #learningOn(): boolean {
-    return new SettingsService(this.#o.opened.db).get(LEARNING_KEY) === true;
+    // On by default (D-P13-06): only the person's own "off" turns it off.
+    return new SettingsService(this.#o.opened.db).get(LEARNING_KEY) !== false;
+  }
+
+  /** The no-progress setting (D-P13-05): a limit given to the agent, else the stored setting, else 3; kept within 2–20. */
+  #noProgressRounds(): number {
+    const stored = new SettingsService(this.#o.opened.db).get(NO_PROGRESS_KEY);
+    const n = this.#limits.noProgressRounds ?? (typeof stored === "number" ? stored : DEFAULT_NO_PROGRESS_ROUNDS);
+    return Math.min(20, Math.max(2, Math.round(n)));
+  }
+
+  /**
+   * The proof card's screenshot, taken by the app (D-P13-07, extends D-P10-06): if the environment's pane shows a page
+   * of this machine when the task ends, the app reloads it after the task's last change and takes the screenshot
+   * itself; the model does not have to ask. No pane, or a page from elsewhere: no screenshot, and the card says so.
+   */
+  async #autoShot(run: Run): Promise<void> {
+    const v = run.view;
+    const env = v.created?.environmentId;
+    if (!this.#o.browser || !this.#o.backups || !env || !v.task || v.task.card || run.abort.signal.aborted) return;
+    // A screenshot the model took itself after the task's last change already shows the result: none is added.
+    let lastChange = -1;
+    let lastShot = -1;
+    for (const e of this.#o.opened.events.read(run.sessionId, { fromSeq: v.task.fromSeq })) {
+      if (e.type === "file.changed" && e.turnId !== null) lastChange = e.seq;
+      else if (e.type === "tool.result" && e.payload.ok && e.payload.screenshotRef) lastShot = e.seq;
+    }
+    if (lastShot > lastChange) return;
+    try {
+      const url = await this.#paneUrl(run, run.abort.signal);
+      if (!url || !isLocalPage(url)) return;
+      const reload = await this.#o.browser({ environmentId: env, sessionId: run.sessionId, request: { op: "open", url } }, run.abort.signal);
+      if (!reload.ok) return;
+      const shot = await this.#o.browser({ environmentId: env, sessionId: run.sessionId, request: { op: "screenshot" } }, run.abort.signal);
+      if (!shot.ok || !shot.png) return;
+      const ref = this.#o.backups.put(Buffer.from(shot.png, "base64")).hash;
+      this.#write(run, [{ type: "proof.screenshot", turnId: v.openTurn?.turnId ?? null, payload: { screenshotRef: ref, url: (reload.url ?? url).slice(0, 4096), auto: true } }]);
+    } catch (error) {
+      this.#o.log.warn("the proof card's screenshot could not be taken", { reason: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** Runs each check in order and records it; "cancelled" when the person stopped the run (the rest are not run). */
@@ -627,7 +696,7 @@ export class Agent {
   }
 
   /** Writes the task's proof card, built from the log alone (`proof.ts`). Once per task. */
-  #writeCard(run: Run): void {
+  #writeCard(run: Run, why?: { stopped: "no_progress" | "quota" | "stopped" | "error" | "limit"; stuck?: string | undefined }): void {
     const v = run.view;
     if (!v.task || v.task.card) return;
     const events = this.#o.opened.events.read(run.sessionId);
@@ -644,7 +713,7 @@ export class Agent {
         return lineCountsOf(before, after);
       },
     });
-    this.#write(run, [{ type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: card }]);
+    this.#write(run, [{ type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}) } }]);
   }
 
   // ─── Starting a run ──────────────────────────────────────────────────────────────────────────────────────────
@@ -911,17 +980,35 @@ export class Agent {
     // message, stable for the session so the cache holds. A strong model is shown every tool.
     const firstMessage = v.entries.find((e) => e.kind === "user")?.text ?? "";
     const keep = new Set(relevantToolNames(this.#tools.names, { tier: passport.tier, firstMessage }));
+    // P13: skills. A lower-tier model gets the one matching skill whole; a strong one the list and load_skill (D-P13-03).
+    const skills = this.#skillsFor(v, passport.tier, firstMessage);
+    if (skills.text) layers.slow.push(skills.text);
+    if (!skills.list) keep.delete(LOAD_SKILL);
     const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
     const build = (state = currentState(v)) =>
       layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder) }, { maxOutputTokens: limits.maxOutputTokens });
-    return { limits, build };
+    return { limits, build, selected: skills.selected };
+  }
+
+  /** What a request carries of the skills: the one selected skill's text (lower tier), or the list (strong). */
+  #skillsFor(v: SessionView, tier: ModelPassport["tier"], firstMessage: string): { text?: string; list: boolean; selected?: LoadedSkill } {
+    const enabled = this.#o.skills?.enabled() ?? [];
+    if (enabled.length === 0) return { list: false };
+    if (!isLowerTier(tier)) return { text: skillList(enabled), list: true };
+    // Stable for the session (the cache): the skill already given, while it is still on; else the best match now.
+    const given = [...v.skillsSelected].map((n) => enabled.find((s) => s.name === n)).find((s) => s !== undefined);
+    const one = given ?? pickOne(enabled, firstMessage);
+    return one ? { text: SkillService.text(one), list: false, selected: one } : { list: false };
   }
 
   async #modelStep(run: Run, model: ReturnType<ProviderService["modelById"]>): Promise<RunOutcome | undefined> {
     const v = run.view;
     const turnId = v.openTurn?.turnId ?? null;
-    const { limits, build } = this.#request(v, model.passport, model.modelKey);
+    const { limits, build, selected } = this.#request(v, model.passport, model.modelKey);
+    if (selected && !v.skillsSelected.has(selected.name)) {
+      this.#write(run, [{ type: "skill.loaded", turnId, payload: { skillId: selected.name, version: selected.folder.skill.sha256.slice(0, 12), source: SkillService.source(selected).slice(0, 400), how: "selected" } }]);
+    }
     // Budgets are compared with the estimate plus a margin for its error (D-P5-05): measured against the fake's
     // usage it runs a few per cent low on English and code, and is not calibrated against a real tokenizer.
     const plan = planCompaction(v, limits, (state) => Math.ceil(estimateRequest(build(state)) * (1 + ESTIMATE_MARGIN)), this.#ulid);
@@ -1012,7 +1099,8 @@ export class Agent {
           // Written even when nothing was shown: it is what counts the failed call as a step of the turn.
           this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "failed" } }]);
           this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: ev.failure.kind, message: ev.failure.message, retryable: false } }]);
-          return this.#close(run, "error", failureWords(ev.failure), ev.failure);
+          const words = ev.failure.kind === "quota" ? quotaWords(ev.failure, v) : failureWords(ev.failure);
+          return this.#close(run, "error", words, ev.failure);
         }
       }
     }
@@ -1062,6 +1150,16 @@ export class Agent {
     }
     const { tool, input } = check;
     const mode = run.view.mode as Mode;
+    // P13, the architecture gate (D-P13-02): in a new, empty project a write waits for the architecture decision. It is
+    // turned away before any permission question, in every mode, and recorded as `architecture.required`.
+    const gated = this.#architectureBlock(run, tool, input);
+    if (gated) {
+      this.#write(run, [
+        { type: "architecture.required", turnId, stepId, payload: { callId: call.callId, tool: tool.name, folder: gated.folder.slice(0, 4096), reason: gated.reason } },
+        result(false, gated.reason, "denied"),
+      ]);
+      return "next";
+    }
     if (call.permission?.decision !== "allow") {
       // A click or a typed text acts on whatever page the pane shows now, so the gate is told which (P10).
       const paneUrl = tool.kind === "browser" && tool.name !== "browser_open" ? await this.#paneUrl(run, run.abort.signal) : undefined;
@@ -1161,10 +1259,19 @@ export class Agent {
       events.push({ type: "tasklist.changed", turnId, stepId, payload: { items: outcome.taskList, inProgressId: inProgress?.id ?? null } });
     }
     for (const f of outcome.fileEffects ?? []) events.push({ type: "file.changed", turnId, stepId, payload: f });
+    if (outcome.skillLoaded) events.push({ type: "skill.loaded", turnId, stepId, payload: { skillId: outcome.skillLoaded.name.slice(0, 200), version: outcome.skillLoaded.version.slice(0, 64), source: outcome.skillLoaded.source.slice(0, 400), how: "loaded" } });
     const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
     if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: outputRef ? (outcome.fullOutput?.length ?? output.length) : output.length } });
     this.#write(run, events);
     return "next";
+  }
+
+  /** Whether this call is a write the architecture gate holds back, and why (P13). Read-only work is never held back. */
+  #architectureBlock(run: Run, tool: Tool<unknown>, input: unknown): { folder: string; reason: string } | undefined {
+    const gate = this.#o.architecture;
+    const created = run.view.created;
+    if (!gate || !created || !writesSomething(tool, input)) return undefined;
+    return gate.blocked(created.environmentId, created.folders[0]);
   }
 
   /** Resolve a stored output for `read_output`: the whole output from the backup store when it was kept there, else the event's. */
@@ -1271,6 +1378,11 @@ export class Agent {
     const v = run.view;
     const turn = v.openTurn;
     const steps = turn?.steps ?? 0;
+    if (turn && reason !== "stop" && reason !== "checks_failed" && v.task && !v.task.card && v.task.lastOutcome === "fed_back") {
+      // P13: the verify loop was cut short (Stop, quota, an error or a limit) with the checks still failing.
+      const stopped = reason === "cancelled" ? "stopped" : failure?.kind === "quota" ? "quota" : reason === "error" ? "error" : "limit";
+      this.#writeCard(run, { stopped, stuck: detail });
+    }
     if (turn) {
       const events: NewEvent[] = [];
       if (v.partial) events.push({ type: "message.model.abandoned", turnId: turn.turnId, stepId: v.partial.messageId, payload: { messageId: v.partial.messageId, reason: "failed" } });
@@ -1296,8 +1408,75 @@ interface CheckOutcome {
   counts: { passed: number; failed: number; skipped: number; unit?: string; countsFound: boolean };
 }
 
-/** The text the verify loop sends back to the model: which checks failed, how, and the end of their output (P8). */
-export function feedbackText(failed: readonly CheckOutcome[], round: number, ceiling: number): string {
+/** Git tools that only read (P12): never held back by the architecture gate. */
+const READ_GIT = new Set(["git_status", "git_diff", "git_log", "github_pr_view"]);
+
+/** A call that can create or change something: a file write, a command that is not read-only, a git write (P13). */
+export function writesSomething(tool: Tool<unknown>, input: unknown): boolean {
+  if (tool.kind === "write") return true;
+  if (tool.kind === "git") return !READ_GIT.has(tool.name);
+  if (tool.kind === "command") {
+    const command = (input as { command?: unknown } | null)?.command;
+    return typeof command !== "string" || !classifyCommand(command).readOnly;
+  }
+  return false;
+}
+
+/** A page of this machine (P13's automatic screenshot): loopback http(s), a `.localhost` name, or a local file. */
+export function isLocalPage(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "file:") return true;
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127\.\d+\.\d+\.\d+$/.test(h);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The failure signature of a verify round (D-P13-05): each failing check's kind and exit code, and the last 2,000
+ * characters of its output with only what changes between two runs of the *same* failure taken out — lines about
+ * durations and start times, numbers with a time unit, clock times and timestamps, memory addresses — and spacing
+ * collapsed. Every other digit stays: an assertion's actual value is how one wrong fix differs from another, so
+ * erasing digits would call two different failures the same. The same signature means nothing moved the failure.
+ */
+export function failureSignature(failed: readonly Pick<CheckOutcome, "kind" | "exitCode" | "tail">[]): string {
+  const parts = [...failed].sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0)).map((r) => `${r.kind}:${r.exitCode}:${normaliseFailure(r.tail)}`);
+  return sha256Hex(parts.join("\n")).slice(0, 16);
+}
+
+/** A check's output with the run-to-run noise taken out (see {@link failureSignature}). */
+export function normaliseFailure(tail: string): string {
+  // The noise is taken out first and the last 2,000 characters kept after: cutting first would let a duration that
+  // printed one digit longer shift the window, and the same failure would read as a new one (LESSONS P13.1).
+  const clean = tail
+    .split("\n")
+    .filter((l) => !/\b(duration|duration_ms|elapsed|start(ed)? at|took|time:)/i.test(l))
+    .join("\n")
+    .replace(/\d{4}-\d\d-\d\d[T ][\d:.]+Z?/g, "#ts")
+    .replace(/\b\d{1,2}:\d\d:\d\d(\.\d+)?\b/g, "#clock")
+    .replace(/\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|m|min)\b/gi, "#t")
+    .replace(/\b0x[0-9a-f]+\b/gi, "#addr")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.slice(-2000);
+}
+
+/** Where the loop is stuck, why, and what the next step would be, in plain words (D-P13-05). */
+export function stuckWords(failed: readonly CheckOutcome[], repeats: number, round: number): string {
+  const first = failed[0]!;
+  const line = first.tail.split("\n").map((l) => l.trim()).filter((l) => /error|fail|expected|cannot|not /i.test(l))[0] ?? first.tail.trim().split("\n").pop() ?? "";
+  return (
+    `Stuck: the checks failed the same way ${repeats} rounds in a row (round ${round}), and nothing the model changed moved the failure. ` +
+    `It fails at ${failed.map((r) => `${r.kind} (${r.command}, exit ${r.exitCode})`).join(", ")}${line ? `: ${line.slice(0, 300)}` : ""}. ` +
+    "Next step: read that failure yourself or give the model a hint about its cause, then continue; or switch to a stronger model and continue."
+  );
+}
+
+/** The text the verify loop sends back to the model: which checks failed, how, and the end of their output (P8, P13). */
+export function feedbackText(failed: readonly CheckOutcome[], round: number, repeats = 1, limit = DEFAULT_NO_PROGRESS_ROUNDS): string {
   const fence = "```";
   const lines = failed.map((r) => {
     const c = r.counts;
@@ -1305,7 +1484,8 @@ export function feedbackText(failed: readonly CheckOutcome[], round: number, cei
     return `- ${r.kind}: \`${r.command}\` exited with code ${r.exitCode}${counts}.\n\nOutput (last part):\n${fence}\n${r.tail.trim() || "(no output)"}\n${fence}`;
   });
   return (
-    `[Cairn ran the checks that define "done" for this task after your change (round ${round} of ${ceiling}). These failed:\n\n${lines.join("\n\n")}\n\n` +
+    `[Cairn ran the checks that define "done" for this task after your change (round ${round}). These failed:\n\n${lines.join("\n\n")}\n\n` +
+    (repeats > 1 ? `This is the same failure as the last round (${repeats} rounds in a row; at ${limit} Cairn stops and tells the person it is stuck). Try a different approach to its cause.\n\n` : "") +
     "Find the cause and fix it in the code (do not weaken or skip the check). When it is fixed, stop: the checks run again automatically.]"
   );
 }
@@ -1384,6 +1564,13 @@ function reasonWords(reason: string): string {
     default:
       return "an error";
   }
+}
+
+/** Quota or credit ran out (the provider said so), P13: where the work stands and what the next step is. */
+function quotaWords(f: ProviderFailure, v: SessionView): string {
+  // The provider's own words first (they say it is the quota or credit); inside a verify loop, where the work stands.
+  if (!v.task || v.task.lastOutcome !== "fed_back") return failureWords(f);
+  return `${failureWords(f)} The checks were still failing after round ${v.task.rounds}, so the task is not done. Next step: add credit or wait for the quota to renew, or switch to another model, then continue.`;
 }
 
 function failureWords(f: ProviderFailure): string {

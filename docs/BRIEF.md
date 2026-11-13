@@ -279,11 +279,16 @@ actually in place and tested.
 When a session opens a project, Cairn detects its checks (type check, lint, tests, build) from the project's own
 scripts and confirms them with the user once. After a change it runs the relevant ones itself and feeds failures back
 to the model, with the matching UpFork lesson when one exists. Where possible "done" is defined before work starts as
-a check that must pass.
+a check that must pass. *(Ramin's decision of 2026-11-13, D-P13-05.)* The loop has **no fixed ceiling of rounds**:
+quality comes before token use. It goes on until the checks that define done pass, and stops only for the person's
+Stop, quota or credit running out, or no progress (the same failure signature several rounds in a row, a setting).
+When it stops it says where it is stuck, why, and the next step, and the card says failed.
 
 A finished task ends in a **proof card**, not prose: files changed, each check with its real result and counts, the
 build, and a screenshot from the browser pane when the task had a visible result. A check that did not run is shown as
-not run. The card never claims what was not executed.
+not run. The card never claims what was not executed. *(Ramin, 2026-11-13, D-P13-07.)* The screenshot is taken by the
+app itself after the task's last change (after a reload) when a page of this machine is open in the pane; it does not
+depend on the model asking.
 
 ### 5.8 Untrusted content
 
@@ -327,7 +332,8 @@ picker and the context meter. Everything is reachable by keyboard; a command pal
 6. **Designed for slow models.** A queue, time remaining, a notification when work ends, an overnight board. Slowness
    that is predictable does not hurt.
 7. **Persian content done right** (§6.6).
-8. **Learning mode.** One switch: after each task Cairn explains what it did, why, and which lesson it used.
+8. **Learning mode.** One switch: after each task Cairn explains what it did, why, and which lesson it used. On by
+   default (Ramin, 2026-11-13, D-P13-06).
 
 Also: a home page per project (checks, branch, open work, recent sessions).
 
@@ -423,7 +429,13 @@ Requirements, each with a test, not aspirations.
 - **Quota.** AI use of lessons, experiences and skills through MCP has a renewable quota; the site stays free for a
   person in a browser. Cairn shows what is left and keeps working when it runs out, without the knowledge.
 - **Skills** use the open `SKILL.md` format. Cairn ships a few approved ones. The user may install more by hand, with
-  a clear warning. For lower tiers the app picks the one matching skill; strong models choose from the list.
+  a clear warning. For lower tiers the app picks the one matching skill; strong models choose from the list. A skill is
+  text and nothing more: it never widens a permission, changes the mode, adds a rule or lifts a guard (U6).
+- **Architecture first** (Ramin's decision, 2026-11-13, D-P13-02). In a new, empty project the write tools stay closed
+  until an architecture decision is recorded, or the person skips it with one click. The app shows a questionnaire (its
+  questions in a data file); the model compares at least three candidate stacks with every assumption; a separate pass
+  attacks the preferred one; the person confirms; the decision is written to the project's `docs/DECISIONS.md` and shown
+  on its home page. Existing projects are never gated. Never a hard-coded preferred technology: the method is the point.
 - UpFork's MCP is described in `C:\Ramin\irinlayer\irinlayer\docs\mcp.md`. Read it; do not assume tool names.
 
 ---
@@ -627,7 +639,9 @@ push is always asked, with its consequences, in every mode (D-P12-01, Ramin, 202
 
 **P13 — Skills.** The `SKILL.md` loader, the bundled approved set, manual install with its warning, selection by tier
 (§8). *Proof:* an existing public-format skill loads unchanged; a lower-tier scripted session receives exactly one
-matching skill; an installed skill cannot widen permissions.
+matching skill; an installed skill cannot widen permissions. With it, Ramin's decisions of 2026-11-13: the architecture
+gate and its bundled skill (§8), the verify loop without a ceiling (§5.7), learning mode on by default (§6.2), and the
+proof card's automatic screenshot (§5.7).
 
 **P14 — Orchestration.** §10 complete: child sessions, briefs, results judged by checks, the three-way offer with
 forecasts, the setting, parent and children shown in the timeline, cost split by model. *Proof:* a scripted leader and

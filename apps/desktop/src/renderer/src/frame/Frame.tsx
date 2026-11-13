@@ -1,4 +1,4 @@
-import { Boxes, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { Boxes, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -15,9 +15,10 @@ import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
 import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
 import { GitHubSettingsRow } from "./Git";
+import { SkillsPage } from "./Skills";
 
 /** A page shown in the centre instead of a session (P8). */
-type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null };
+type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -63,26 +64,28 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
 }
 
 /** What the header says a session is doing; the motions are the mark's eight (D-P2b-10), mapped to real events (D-P7-07). */
-type HeaderState = "thinking" | "working" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
+type HeaderState = "thinking" | "working" | "waiting" | "done" | "notdone" | "failed" | "stopped" | "interrupted";
 
 const STATUS: Record<HeaderState, { motion: MarkMotion | undefined; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
   thinking: { motion: "thinking", tone: "info", text: "Thinking" },
   working: { motion: "working", tone: "info", text: "Working" },
   waiting: { motion: "waiting", tone: "warning", text: "Waiting for you" },
   done: { motion: "done", tone: "success", text: "Done" },
+  // P13: the checks still fail when the work stopped (no progress): the work is not done, nothing "went wrong".
+  notdone: { motion: "failed", tone: "danger", text: "Not done" },
   failed: { motion: "failed", tone: "danger", text: "Something went wrong" },
   stopped: { motion: undefined, tone: "neutral", text: "Stopped" },
   interrupted: { motion: undefined, tone: "warning", text: "Did not finish" },
 };
 
 /** The header's state, from the live run and the last turn. */
-function headerState(running: boolean, summary: SessionState | undefined, waiting: boolean, toolRunning: boolean): HeaderState | undefined {
+function headerState(running: boolean, summary: SessionState | undefined, waiting: boolean, toolRunning: boolean, lastReason?: string): HeaderState | undefined {
   if (running) return waiting ? "waiting" : toolRunning ? "working" : "thinking";
   switch (summary) {
     case "done":
       return "done";
     case "failed":
-      return "failed";
+      return lastReason === "checks_failed" ? "notdone" : "failed";
     case "stopped":
     case "cancelled":
       return "stopped";
@@ -169,10 +172,10 @@ export function Frame() {
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
-  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning) : undefined;
+  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
-  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -253,6 +256,7 @@ export function Frame() {
         run: () => void store.setPrefs({ learning: !store.learning }),
       },
       ...(session?.environmentId ? [{ id: "home", group: "Actions", label: `Show the home of ${session.environmentName}`, icon: <House aria-hidden className="size-4" />, run: () => setPage({ kind: "home", environmentId: session.environmentId! }) }] : []),
+      { id: "skills", group: "Actions", label: "Open skills", icon: <Sparkles aria-hidden className="size-4" />, run: () => setPage({ kind: "skills" }) },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
       {
         id: "ping",
@@ -282,6 +286,10 @@ export function Frame() {
         setSidebarDrawer(false);
       }}
       onSettings={() => setSettingsOpen(true)}
+      onSkills={() => {
+        setPage({ kind: "skills" });
+        setSidebarDrawer(false);
+      }}
       onBoard={() => {
         setPage({ kind: "board" });
         setSidebarDrawer(false);
@@ -382,6 +390,8 @@ export function Frame() {
         <div className="min-h-0 flex-1">
           {page?.kind === "board" ? (
             <BoardPage onOpenSession={openSession} />
+          ) : page?.kind === "skills" ? (
+            <SkillsPage />
           ) : page?.kind === "environments" ? (
             <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
           ) : page?.kind === "environment" ? (

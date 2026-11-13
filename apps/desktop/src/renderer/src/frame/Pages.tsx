@@ -13,6 +13,7 @@ import { useToast } from "../ui/dialog";
 import { ChecksCard } from "./ChecksCard";
 import { when } from "./Sidebar";
 import { HomeGit } from "./Git";
+import { HomeArchitecture } from "./Architecture";
 
 const STATE_WORDS: Record<SessionState, string> = {
   new: "New",
@@ -118,6 +119,7 @@ export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmen
               {h.branch ?? "Not a git repository"}
             </p>
             <HomeGit environmentId={environmentId} />
+            <HomeArchitecture record={h.architecture} />
           </div>
           {folder && (
             <Button variant="primary" onClick={() => onNewIn(folder)}>

@@ -134,6 +134,8 @@ test("P12: GitHub sign-in, a scripted session's commit, push and pull request, t
   git(["init", "-q", "-b", "main", work], root);
   for (const [k, v] of [["user.email", "test@example.invalid"], ["user.name", "Test"], ["core.autocrlf", "false"], ["cairn.githubRepo", REPO]]) git(["config", k!, v!], work);
   writeFileSync(join(work, "README.md"), "# Sample\n");
+  // An existing project (P13): with only a README the architecture gate would rightly treat it as new and empty.
+  writeFileSync(join(work, "index.js"), 'console.log("sample");\n');
   git(["add", "."], work);
   git(["commit", "-q", "-m", "first"], work);
   git(["remote", "add", "origin", bare], work);
