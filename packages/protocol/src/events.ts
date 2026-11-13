@@ -81,7 +81,8 @@ export const EventPayloads = {
   }),
   "turn.ended": z.strictObject({
     /** `context_full`: the pinned items alone no longer fit the budget (P5). */
-    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error", "context_full"]),
+    /** `checks_failed`: the verify loop reached its ceiling of rounds with checks still failing (P8). */
+    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error", "context_full", "checks_failed"]),
     steps: z.number().int().nonnegative(),
     /** The plain explanation shown to the person when the turn did not simply finish (P5). */
     detail: z.string().max(4000).optional(),
@@ -90,6 +91,12 @@ export const EventPayloads = {
     text: z.string().max(1_000_000),
     attachments: z.array(Attachment).max(128).default([]),
     lang: z.string().max(16),
+    /**
+     * Who the message is from when it is not typed by the person now (P8): `checks` is the verify loop sending failing
+     * checks back to the model, `learning` asks for learning mode's explanation, `queue` is a message the person queued
+     * earlier, `comments` carries the person's line comments. Absent: typed by the person.
+     */
+    source: z.enum(["checks", "learning", "queue", "comments"]).optional(),
   }),
   "message.model.delta": z.strictObject({
     text: z.string().max(1_000_000),
@@ -191,6 +198,8 @@ export const EventPayloads = {
     checkId: z.string().min(1).max(64),
     kind: CheckKind,
     command: z.string().max(4096),
+    /** The verify loop's round, from 1 (P8). */
+    round: z.number().int().positive().optional(),
   }),
   "check.result": z.strictObject({
     checkId: z.string().min(1).max(64),
@@ -203,6 +212,57 @@ export const EventPayloads = {
     }),
     durationMs: z.number().nonnegative(),
     outputRef: Sha256.optional(),
+    /** What the counts count (P8): tests for a test runner, errors for a type check, problems for a linter. */
+    unit: z.enum(["tests", "errors", "problems"]).optional(),
+    /** False when the output gave no counts Cairn could read: the counts are then zeros and must not be shown as real. */
+    countsFound: z.boolean().optional(),
+    /** It did not finish: the person stopped it, or it ran past its time limit (P8). */
+    stopped: z.enum(["cancelled", "timeout"]).optional(),
+    /** The last part of the output, for the card and the model (the whole output is at `outputRef`). */
+    tail: z.string().max(20_000).optional(),
+  }),
+  /**
+   * The checks that define "done" for a task, written before work starts (brief §5.7, P8): the environment's confirmed
+   * checks by default, or the ones the person chose. The verify loop runs exactly these.
+   */
+  "done.defined": z.strictObject({
+    checks: z.array(z.strictObject({ kind: CheckKind, command: z.string().max(4096) })).max(16),
+    by: z.enum(["cairn", "user"]),
+  }),
+  /** One round of the verify loop ended (P8): the checks passed, failed and were sent back, or failed at the ceiling. */
+  "verify.ended": z.strictObject({
+    round: z.number().int().positive(),
+    ceiling: z.number().int().positive(),
+    outcome: z.enum(["passed", "fed_back", "ceiling", "stopped"]),
+    failed: z.array(CheckKind).max(16),
+  }),
+  /** The person put a file, or one hunk of it, back to how it was before the session changed it (P8). */
+  "file.reverted": z.strictObject({
+    path: z.string().max(4096),
+    scope: z.enum(["file", "hunk"]),
+    hunk: z.number().int().nonnegative().optional(),
+    /** The file's hash before the revert (null: it did not exist) and after it (null: the revert deleted it). */
+    beforeHash: Sha256.nullable(),
+    afterHash: Sha256.nullable(),
+  }),
+  /** The person commented on a line of a change (P8); the model reads it, with the file and line, in its next request. */
+  "comment.added": z.strictObject({
+    commentId: z.string().min(1).max(64),
+    path: z.string().max(4096),
+    line: z.number().int().positive(),
+    side: z.enum(["new", "old"]),
+    /** The line's text when the comment was made, so the model sees what was meant even if the file changes. */
+    excerpt: z.string().max(2000),
+    text: z.string().min(1).max(20_000),
+  }),
+  /** A message the person queued while the session worked (brief §6.2 principle 6, P8): sent when the turn ends. */
+  "queue.added": z.strictObject({
+    queueId: z.string().min(1).max(64),
+    text: z.string().min(1).max(1_000_000),
+  }),
+  "queue.removed": z.strictObject({
+    queueId: z.string().min(1).max(64),
+    reason: z.enum(["sent", "removed"]),
   }),
   "tasklist.changed": z.strictObject({
     items: z.array(TaskItem).max(64),
@@ -294,6 +354,10 @@ export const EventPayloads = {
     toSeq: z.number().int().nonnegative(),
     restored: z.array(z.strictObject({ path: z.string().max(4096), hash: Sha256 })).max(10_000),
   }),
+  /**
+   * How a task ended (brief §5.7, principle 1), built by code from the log's own events (P8's `proofCard`), never
+   * from the model's words. A check that did not run is `not_run`; one that was stopped is `stopped`.
+   */
   "proof.card": z.strictObject({
     files: z.array(z.string().max(4096)).max(10_000),
     checks: z
@@ -302,6 +366,7 @@ export const EventPayloads = {
           kind: CheckKind,
           result: z.union([
             z.literal("not_run"),
+            z.literal("stopped"),
             z.strictObject({
               ok: z.boolean(),
               passed: z.number().int().nonnegative(),
@@ -309,11 +374,26 @@ export const EventPayloads = {
               skipped: z.number().int().nonnegative(),
             }),
           ]),
+          command: z.string().max(4096).optional(),
+          exitCode: z.number().int().optional(),
+          unit: z.enum(["tests", "errors", "problems"]).optional(),
+          countsFound: z.boolean().optional(),
+          durationMs: z.number().nonnegative().optional(),
+          /** The check.result event this line was read from. */
+          seq: z.number().int().nonnegative().optional(),
         }),
       )
       .max(64),
     build: z.union([z.literal("not_run"), z.strictObject({ ok: z.boolean() })]),
     screenshotRef: Sha256.optional(),
+    /** `done`: every check that defines done passed; `failed`: one did not; `not_verified`: no check defined done, or none ran. */
+    verdict: z.enum(["done", "failed", "not_verified"]).optional(),
+    fileStats: z.array(z.strictObject({ path: z.string().max(4096), added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() })).max(10_000).optional(),
+    /** Verify rounds that ran, and the ceiling. */
+    rounds: z.number().int().nonnegative().optional(),
+    ceiling: z.number().int().positive().optional(),
+    /** The first event of the task the card is about. */
+    fromSeq: z.number().int().nonnegative().optional(),
   }),
   "error": z.strictObject({
     where: z.enum(["provider", "tool", "core", "db"]),

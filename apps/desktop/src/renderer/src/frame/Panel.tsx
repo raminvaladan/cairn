@@ -1,11 +1,12 @@
 import { ArrowLeft, ArrowRight, BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, RotateCw, SquareTerminal } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { ContextItemView, FileDiff } from "@cairn/protocol";
-import { formatDuration, shortPath, toolSubject, type ToolRow } from "../lib/timeline";
+import { useEffect, useMemo, type ReactNode } from "react";
+import type { ContextItemView } from "@cairn/protocol";
+import { formatDuration, shortPath, taskState, toolSubject, type ToolRow } from "../lib/timeline";
+import { Changes as SessionChanges } from "./Changes";
+import { ProofCard } from "./ProofCard";
 import { useLive } from "../live/store";
 import { ContextChip, ContextMeter, IconButton, StateIcon, Tabs, formatTokens } from "../ui/controls";
 import { useToast } from "../ui/dialog";
-import { DiffBlock } from "../ui/diff-block";
 import { cx } from "../ui/presence";
 
 export const PANEL_TABS = [
@@ -24,43 +25,6 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
       <span className="flex size-9 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">{icon}</span>
       <p className="text-[13px] font-medium">{title}</p>
       <p className="max-w-64 text-[12.5px] text-pretty text-muted-foreground">{children}</p>
-    </div>
-  );
-}
-
-/** Every write of the session, newest first, each with its exact diff (loaded from the core when shown). */
-function Changes({ sessionId, rows }: { sessionId: string; rows: ToolRow[] }) {
-  const store = useLive();
-  const writes = rows.filter((r) => r.files.length > 0).reverse();
-  const [diffs, setDiffs] = useState<Record<string, FileDiff[] | string>>({});
-  useEffect(() => {
-    for (const r of writes.slice(0, 20)) {
-      if (diffs[r.callId] !== undefined) continue;
-      store.diff(sessionId, r.callId).then(
-        (d) => setDiffs((all) => ({ ...all, [r.callId]: d })),
-        (e: unknown) => setDiffs((all) => ({ ...all, [r.callId]: e instanceof Error ? e.message : String(e) })),
-      );
-    }
-    // Keyed on the list of writes, not on every row change.
-  }, [sessionId, writes.map((w) => w.callId).join(",")]);
-  if (writes.length === 0)
-    return (
-      <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
-        Every file this session writes shows here with its exact diff.
-      </Empty>
-    );
-  const files = new Set(writes.flatMap((w) => w.files.map((f) => f.path)));
-  return (
-    <div className="flex flex-col gap-3 p-3" data-testid="changes">
-      <p className="px-1 text-[12px] text-muted-foreground">
-        {files.size === 1 ? "1 file" : `${files.size} files`} changed in {writes.length === 1 ? "1 step" : `${writes.length} steps`}, newest first
-      </p>
-      {writes.map((w) => {
-        const d = diffs[w.callId];
-        if (typeof d === "string") return <p key={w.callId} className="px-1 text-[12.5px] text-danger">{d}</p>;
-        if (!d) return <p key={w.callId} className="px-1 text-[12.5px] text-muted-foreground">Loading {w.files[0]?.path}…</p>;
-        return d.map((f) => (f.diff ? <DiffBlock key={`${w.callId}:${f.path}`} path={f.path} diff={f.diff} defaultOpen={false} /> : <p key={`${w.callId}:${f.path}`} className="px-1 text-[12.5px] text-muted-foreground"><span className="font-mono">{f.path}</span>: {f.note}</p>));
-      })}
     </div>
   );
 }
@@ -101,6 +65,8 @@ const KIND_WORD: Record<string, string> = {
 };
 
 function chipKind(item: ContextItemView): string {
+  // A refused call never ran: what is in context is the refusal, not a file (P8, defect c).
+  if (item.kind === "result" && item.status === "refused") return "Refused";
   if (item.kind === "result") return KIND_WORD[item.tool ?? ""] ?? "Result";
   return item.kind === "user" ? "Message" : item.kind === "assistant" ? "Reply" : "Summary";
 }
@@ -151,7 +117,7 @@ function Context({ sessionId }: { sessionId: string }) {
             key={item.id}
             wide
             kind={chipKind(item)}
-            label={shortPath(item.label, folders)}
+            label={chipLabel(item, folders)}
             share={item.tokens / ctx.budget}
             pinned={item.pinned}
             onPin={() => void touch(item, item.pinned ? "unpinned" : "pinned")}
@@ -180,11 +146,18 @@ function Context({ sessionId }: { sessionId: string }) {
   );
 }
 
-const TASK_STATE = { pending: "waiting", in_progress: "running", completed: "done" } as const;
+/** What a chip says: the path or command, or for a refused read what it is: a refusal, with no file content. */
+function chipLabel(item: ContextItemView, folders: readonly string[]): string {
+  const subject = shortPath(item.label, folders);
+  if (item.kind !== "result" || item.status !== "refused") return subject;
+  // Kind "Refused" says what it is; the label says the file was not read, so no content of it is in context.
+  return `${subject} · ${item.tool === "read_file" ? "not read" : "not run"}`;
+}
 
 function Tasks({ sessionId }: { sessionId: string }) {
   const store = useLive();
   const tasks = store.timelines.get(sessionId)?.tasks ?? [];
+  const running = store.isRunning(sessionId);
   if (tasks.length === 0)
     return (
       <Empty icon={<ListChecks aria-hidden className="size-4" />} title="No task list yet">
@@ -195,10 +168,11 @@ function Tasks({ sessionId }: { sessionId: string }) {
     <ol className="flex flex-col p-2">
       {tasks.map((t) => (
         <li key={t.id} className="flex h-9 items-center gap-2.5 rounded-lg px-2 text-[13px]">
-          <StateIcon state={TASK_STATE[t.state]} />
+          <StateIcon state={taskState(t, running)} />
           <span className={cx("min-w-0 flex-1 truncate", t.state === "pending" && "text-muted-foreground")} dir="auto">
             {t.text}
           </span>
+          {taskState(t, running) === "unfinished" && <span className="shrink-0 text-[11.5px] text-warning">Not finished</span>}
           {t.startedAt !== undefined && t.endedAt !== undefined && <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{formatDuration(t.endedAt - t.startedAt)}</span>}
         </li>
       ))}
@@ -232,6 +206,29 @@ function Output({ rows }: { rows: ToolRow[] }) {
   );
 }
 
+/** Every proof card of the session, newest first (principle 1). */
+function Proof({ sessionId, onOpenTab }: { sessionId: string; onOpenTab: (tab: string) => void }) {
+  const store = useLive();
+  const t = store.timelines.get(sessionId);
+  const cards = [...(t?.cards ?? [])].reverse();
+  if (cards.length === 0)
+    return (
+      <Empty icon={<BadgeCheck aria-hidden className="size-4" />} title="No proof yet">
+        A task that changes files ends here with its proof: the checks that ran, their real results, and what changed.
+      </Empty>
+    );
+  return (
+    <div className="flex flex-col gap-3 p-3" data-testid="proof-panel">
+      {cards.map((c, i) => (
+        <div key={c.id} className="flex flex-col gap-1">
+          <p className="px-1 text-[11.5px] text-muted-foreground">{`${i === 0 ? "Latest task · " : ""}${new Date(c.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}</p>
+          <ProofCard card={c.card} folders={t?.folders ?? []} compact onReview={c.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** The right panel (brief §6.1): Changes, Browser, Context, Tasks, Output, Proof, for the open session. */
 export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined }) {
   const store = useLive();
@@ -253,16 +250,24 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
     >
       {/* A scroller is reachable by keyboard (it may hold nothing focusable), so it is a named region with a ring. */}
       <div className="h-full overflow-y-auto outline-offset-[-2px]" tabIndex={0} role="region" aria-label={`${PANEL_TABS.find((t) => t.id === tab)?.label ?? ""} panel`}>
-        {tab === "changes" && (sessionId ? <Changes sessionId={sessionId} rows={tools} /> : none(<FileDiffIcon aria-hidden className="size-4" />))}
+        {tab === "changes" &&
+          (sessionId ? (
+            <SessionChanges
+              sessionId={sessionId}
+              onEmpty={
+                <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
+                  Every file this session changes shows here as one diff, from before the session to now.
+                </Empty>
+              }
+            />
+          ) : (
+            none(<FileDiffIcon aria-hidden className="size-4" />)
+          ))}
         {tab === "browser" && <Browser />}
         {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
         {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
         {tab === "output" && (sessionId ? <Output rows={tools} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
-        {tab === "proof" && (
-          <Empty icon={<BadgeCheck aria-hidden className="size-4" />} title="No proof yet">
-            A finished task ends here with its proof: the checks that ran, their results and what changed.
-          </Empty>
-        )}
+        {tab === "proof" && (sessionId ? <Proof sessionId={sessionId} onOpenTab={onTab} /> : none(<BadgeCheck aria-hidden className="size-4" />))}
       </div>
     </Tabs>
   );

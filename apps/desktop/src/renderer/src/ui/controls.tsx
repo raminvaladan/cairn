@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleDashed, LoaderCircle, Pin, X } from "lucide-react";
+import { Check, ChevronRight, CircleDashed, CirclePause, LoaderCircle, Pin, X } from "lucide-react";
 import { useId, useRef, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { cx } from "./presence";
 
@@ -72,9 +72,10 @@ export function Kbd({ children }: { children: ReactNode }) {
 
 // ─── Status ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type StepState = "waiting" | "running" | "done" | "failed";
+/** `unfinished`: it was in progress when its turn ended, so it never finished (P8): shown still, never as a spinner. */
+export type StepState = "waiting" | "running" | "done" | "failed" | "unfinished";
 
-const STATE_LABEL: Record<StepState, string> = { waiting: "Waiting", running: "In progress", done: "Done", failed: "Failed" };
+const STATE_LABEL: Record<StepState, string> = { waiting: "Waiting", running: "In progress", done: "Done", failed: "Failed", unfinished: "Not finished" };
 
 /** A step's state as an icon with a name for assistive technology: never colour alone (brief §6.7). */
 export function StateIcon({ state, className }: { state: StepState; className?: string }) {
@@ -95,6 +96,8 @@ export function StateIcon({ state, className }: { state: StepState; className?: 
           <X aria-hidden className="size-2.5" strokeWidth={3.5} />
         </span>
       );
+    case "unfinished":
+      return <CirclePause role="img" aria-label={label} className={cx(common, "text-warning")} />;
     default:
       return <CircleDashed role="img" aria-label={label} className={cx(common, "text-subtle-foreground")} />;
   }

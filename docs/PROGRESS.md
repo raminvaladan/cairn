@@ -1805,3 +1805,225 @@ apostrophes, intermittently), P7.5 (an unquoted heredoc ate backslashes in gener
 | Docs; whole `typecheck`, `lint`, `test` (514), `build`, `package` | ~02:55 | 03:06 |
 | First whole e2e: two expected follow-ons fixed (the bridge's key list, a too-short streaming shot); the GPU process's memory investigated (masks, switches, minimizing; cause not found) | 03:06 | ~03:35 |
 | Final `typecheck`, `lint`, `package`; `pnpm test:e2e` twice on the installed build; `pnpm test:resume`; commit and push | ~03:35 | ~04:15 |
+
+## P8 — Changes, checks, proof (2026-11-13)
+
+Started from `141314f` (P7, verified by the supervisor: 514 unit, e2e 42/42), tree clean. One session, straight on
+`main`. The laptop had restarted for a Windows update at 04:14; no stale lock or half-installed copy of the app was found
+(`tasklist` showed no Cairn process before each package and e2e run).
+
+### What was built
+
+- **P7's three defects, each with a test.** (a) A write's `+/−` was the net change in line count, so a one-line edit read
+  "+0 −0"; `file.changed` now carries a real line diff's counts (`@cairn/tools` `lineCounts`; `line-diff.test.ts`, and
+  the e2e sees "+1 −1" on the edit row). (b) A task the model left `in_progress` kept spinning after "Done"; a task is
+  "running" only while its turn runs, else a still pause icon and **"Not finished"** in words, in the task strip and the
+  Tasks tab (`taskState`, `p8.test.ts`, e2e: no "In progress" icon left in the strip). (c) A refused `.env` read was
+  listed as "File .env"; context items carry how their call ended (`ContextItemView.status`), and a refused one is
+  **"Refused · .env · not read"** (`verify.net.test.ts` on the real loop, and the e2e).
+- **Line diffs that keep line endings** (`packages/tools/src/line-diff.ts`): one Myers implementation for a write's
+  counts, the timeline's unified diffs (P7's `session/diff.ts` now uses it) and the Changes tab's hunks; a hunk revert
+  gives back exact bytes (CRLF, BOM, a missing final line break), proven over 500 random edits by SHA-256.
+- **The Changes tab**: one diff per file across all the session's steps (from the backup before the first change to the
+  file now), status (added, modified, deleted, back to the start), **revert per file and per hunk** (asked first; a
+  stale view is refused by hash; the current bytes are backed up first; `file.backup.taken` + `file.changed` with no turn
+  + `file.reverted`, so rewind works across a revert; the model is told), and **a comment on any changed line** (click
+  its number): `comment.added`, read by the model in its next request with the file, the line, its text and the comment;
+  "Send now" asks the model to address them.
+- **The project's checks** (`packages/core/src/checks/`): detected from the project's own scripts and config through its
+  package manager (`detect.ts`), never npm's placeholder test, never a tool the project does not have, `npx --no-install`
+  so nothing downloads; confirmed once per environment on a card of themed ticks and stored (`store.ts`); run with
+  `CI=1`, no colour, ten minutes each, the whole process tree ended on Stop or timeout (`run.ts`); counts read from real
+  output of Vitest, Jest, node:test (TAP and spec), Mocha, tsc and ESLint, and flagged when not found (`counts.ts`).
+- **"Done" defined before work starts**: `done.defined` is written with the task's first message (the confirmed checks,
+  or the person's choice from the composer's target menu) and the timeline says "Done when the tests pass." before the
+  first model call.
+- **The automatic verify loop** (`Agent.#afterStop`): after the model stops, if files changed, the defining checks run;
+  failures go back to the model as one message (`source: "checks"`: command, exit code, counts, the end of the output) in
+  a new `check_failed` turn; at most **3 rounds**, then the card says failed and the turn ends `checks_failed`; a model
+  that stops without a change after a failure ends it the same way; the person's Stop ends the check's tree and the
+  card says "stopped". Rows on the timeline: each check (name, round, command, result, exit code, its output's end), the
+  feedback sent, and a notice per round.
+- **The proof card** (`session/proof.ts`, `frame/ProofCard.tsx`): built from the log only (files, each check's last result
+  with its command, exit code, counts and time, the build, rounds, the verdict from `done.defined`); every confirmed check
+  is listed, so one that did not run reads **"Not run"**; unreported counts read "counts not reported"; no screenshot is
+  claimed. On the timeline and in the **Proof tab** (every card, newest first), with "Review changes".
+- **Learning mode** (principle 8): one switch (composer, palette); after a task's card the model is asked to explain what
+  it did and why, shown as "What was done, and why" with the lessons the log records under it (none until P9).
+- **The project's home page**: folder, git branch (from `.git/HEAD`), confirmed checks with their latest results, "Change
+  checks", open work, recent sessions, "New session here" (sidebar house icon, palette).
+- **Principle 6**: the **queue** (while a turn runs the composer queues; the next queued message starts the next task when
+  the turn ends; listed above the composer, removable), **time remaining** (only with a basis from this session: unfinished
+  tasks at its median task time plus queued messages at its median turn, "estimate"), the **work-ended notification**
+  (Electron `Notification` when no Cairn window is in front, AppUserModelId set; on by default, switch on the board; the
+  log records the status, never the title), and the **overnight board** (working, waiting for you, queued, finished and
+  proven, finished not done, finished not verified; every row opens its session).
+- **Tests**: tools `line-diff.test.ts` (6); core `checks/counts.test.ts` (8, real output samples), `checks/detect.test.ts`
+  (7, detection, branch, the card from events), `session/verify.net.test.ts` (9, the loop on real `node --test` runs),
+  `session/samples.net.test.ts` (4, the three samples); renderer `lib/p8.test.ts` (5); main `notify.test.ts` (3); e2e
+  `p8.spec.ts` (the whole path in the packaged app plus the screenshots). P7's `ops.net.test.ts` expects the two new
+  preference fields.
+
+### Checks (final code, 2026-11-13)
+
+Machine: this laptop, on mains (`Win32_Battery.BatteryStatus` 2), CPU load 14 % before the runs (other sessions).
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (root, desktop main, renderer, e2e) |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **43 files, 556 tests passed** (P7: 36 files, 514), 142 s |
+| `pnpm build` | every package |
+| `pnpm package` | installer **114,592,156 B**, portable **104,328,772 B** |
+| `pnpm test:e2e`, run 1 (installed build) | **43 / 43 passed**, 12.0 min (06:10–06:22; P8's own spec 26.5 s) |
+| `pnpm test:e2e`, run 2 (installed build, right after) | **43 / 43 passed**, 11.6 min (06:23–06:34; P8's spec 26.3 s) |
+| `pnpm test:resume` | **30 / 30**: each of the six crash points 5/5 |
+
+**Proof 1, three samples** (`samples.net.test.ts`, real checks, scripted fake; 4/4, 62 s on the first run):
+
+| Sample | Checks found and confirmed | Round 1 | Round 2 | Card | Card against a by-hand rerun |
+|---|---|---|---|---|---|
+| Plain Node script (`node --test`, 3 tests) | test: `npm run test` | test **failed** (exit 1, 1 passed, 2 failed), fed back | test passed (3, 0) | **done**; test 3 passed 0 failed exit 0 | `npm run test` by hand: exit 0, 3 passed, 0 failed: equal |
+| TypeScript library (tsc + Vitest, 4 tests) | typecheck: `npm run typecheck`; test: `npm run test` | typecheck passed (0 errors), test **failed** (1 passed, 3 failed), fed back | both passed | **done**; typecheck 0 errors, test 4 passed | both commands by hand: exit 0, same counts: equal |
+| TypeScript library, the fix never comes | same | test failed (1, 3) | the model stops without a change | **failed**; test 1 passed 3 failed exit 1 | `npm run test` by hand on the broken files: exit 1, 1 passed, 3 failed: equal |
+| Next.js app (Next 16.4.3 from the pnpm store, offline; `node --test` + `next build`) | test: `pnpm run test`; build: `pnpm run build` | test **failed** (2 failed), build passed, fed back | both passed | **done**; test 2 passed, build ok | both by hand: exit 0, 2 passed: equal |
+
+The ceiling itself (three rounds, then "failed") is proven on the Node sample in `verify.net.test.ts`: rounds
+`fed_back, fed_back, ceiling`, card `failed`, 3 rounds of at most 3, the card's exit code equal to a by-hand run, the
+session listed as `failed` with verdict `failed`.
+
+**Proof 2, "not run"**: the person confirms test and a build check, then narrows "done" to the test; a task changes a
+file: the card lists test (ran, passed) and build **"not_run"**, `build: "not_run"`, one check result in the log
+(`verify.net.test.ts`). A task with changes and no confirmed checks: verdict `not_verified`, no check, nothing claimed
+although the model said "all tests pass". A stopped check is `stopped`, verdict failed (`detect.test.ts`).
+
+**Proof 3, revert and comments** (`verify.net.test.ts`, real files): reverting hunk 2 of 2 leaves the first edit and
+gives the exact expected bytes (SHA-256 equal); a revert against a stale hash is refused; reverting the whole file gives
+the **SHA-256 of the file before the session**; the file then reads "unchanged"; a rewind to just after the edits gives
+the edited bytes back. A comment on line 2 (`side: new`) reaches the model's next request with "commented on src\sum.js,
+line 2", the line's text and the comment; a comment on a line outside the changes is refused. In the e2e, the same on the
+packaged app (a hunk revert, SHA-256 compared; the comment and the revert both in the next request's body).
+
+**Proof 4, the packaged app** (`p8.spec.ts`, the Node sample): the checks card found `npm run test` from
+`package.json script "test"`, confirmed; a task broke the test; round 1 failed (log: `ok: false`, 2 failed), the feedback
+row, round 2 passed; header "Done"; the card `data-verdict=done`, "3 passed · 0 failed", "exit 0"; the log's two
+`check.result` events read back through the bridge; the file's bytes equal the original; defect a ("+1 −1"), b ("Not
+finished", no "In progress" icon) and c ("Refused", ".env · not read", no "File .env"); learning mode's explanation and
+"Lessons used: none recorded"; a message queued while the checks ran, sent after; the Changes tab with 2 hunks, a line
+comment, a hunk revert (SHA-256); the Proof tab with 2 cards; the home page (branch `main`, the check "Passed", 1 recent
+session); the board (1 in "Finished and proven"); a second session in the folder not asked to confirm again; the main log's
+`work ended` line with `status: done` and without the title. 32–35 s on the unpacked build.
+
+### Idle memory (§7.4), beside P7
+
+Measured by `budgets.spec.ts` in both whole runs on the installed build: nothing attached, private bytes 60 s after the
+window became usable, five processes; on mains, CPU load 12–20 % from other sessions.
+
+| What | P8 run 1 | P8 run 2 | P7 |
+|---|---|---|---|
+| No session | **223.6 MiB** | **225.9 MiB** | 221.4 MiB (P7's other runs: 224–226) |
+| A 120-event session on screen | **282.0 MiB** | **267.8 MiB** | 264.4 MiB |
+| A 5,000-event session on screen | **278.5 MiB** | **271.5 MiB** | 267.5 MiB (P7's range with a session: 226–279) |
+| …everything but the GPU process (none / 120 / 5,000) | 159.3 / 171.5 / 178.2 | 161.7 / 168.9 / 172.7 | 158.4 / 164.7 / 175.1 (P7's range 161–177) |
+| …the GPU process | 64.3 / 110.6 / 100.3 | 64.2 / 98.9 / 98.8 | 63.0 / 99.7 / 92.4 (P7: 59–107 for the same build) |
+| …the renderer | 41.2 / 52.1 / 52.4 | 42.1 / 50.7 / 50.6 | 41–52 |
+| Idle CPU over 30 s, all five processes | 0.063 / 0.063 / 0.078 s | 0.125 / 0.047 / 0.141 s | 0.109 / 0.094 / 0.094 s |
+| Launch to usable window | 792 / 783 / 1,060 ms | 768 / 745 / 800 ms | 817 / 806 / 813 ms |
+
+Read plainly: without the GPU process P8 is within 1–7 MiB of P7 (the renderer's bundle grew by the new screens), and
+inside P7's measured range except run 1's 5,000-event reading (178.2 against 177). The totals with a session move with the
+GPU process, which swung 99–111 MiB here as it swung 59–107 MiB in P7 for the same build (cause still unknown, D-P7-12):
+run 1's 282.0 MiB is that swing; run 2 is 3–4 MiB over P7. Not reduced, and not meaningfully worse; the budget is still
+Ramin's question (D-P7-12).
+
+### Screenshots (artifacts/p8/, each opened and looked at)
+
+22 files, light and dark of each, 1280 × 820 at 125 %: `01-checks-detected`, `02-verify-loop-and-proof-card` (the failed
+round opened, the card, "Not finished"), `03-queue-while-checks-run` (the queue, "Running the checks", time left),
+`04-learning-explanation`, `05-changes-comment` (the comment box on line 1), `06-revert-dialog`, `07-proof-tab`,
+`08-context-refused-read`, `09-done-menu`, `10-home-page`, `11-overnight-board`.
+
+Found by looking and fixed before the final run: the composer's folder label collapsed to its icon and the model to
+"fake-…" once the new controls were added (LESSONS P8.2: the "done when" control became an icon outside the shrinking
+group, the folder label got a floor); the status line ran past its width with the time-left basis (now "≈ 3.2 s left
+(estimate)", the basis in its tooltip); the card's rounds sentence ("1 check in the last of 2 rounds") rewritten; the
+refused chip's label cut to "Read of .env refused…" (now ".env · not read" under the kind "Refused"); "1 comment … reads
+them"; the "done when" menu opening over the panel and under the toasts (now aligned to its trigger's end); the empty
+"Working now" group of the board spinning (LESSONS P8.3).
+
+### Departures from the brief or the task, and why
+
+- **No screenshot on the card**: the field exists (`screenshotRef`) and the card says "No screenshot was taken"; the
+  browser pane that takes one is P10.
+- **The "matching UpFork lesson" with a failure** (brief §5.7) is not sent: lessons come with P9's knowledge engine;
+  learning mode reads `lesson.applied` from the log, which nothing writes yet.
+- **Checks run through Cairn, not through the permission gate**: confirming them once is the person's permission
+  (D-P8-03). A check is not a tool call of the model and is not shown as one.
+- **The checks card is not shown for a folder with no checks** (the home page says so): the P7 specs' project has none,
+  and an empty card on every new session would be noise.
+- **P7's `ops.net.test.ts`** now expects `learning` and `notify` in the `prefs` reply.
+- **Next.js sample's test is `node --test`**: Next ships no test runner; the app's code is tested by Node's runner and the
+  app is built by the real `next build`.
+
+### Known gaps
+
+- The notification was proven by its decision and its log line, and by unit tests of what it says; a real Windows toast
+  was not observed by a test (Playwright keeps the window in front).
+- Time remaining is an estimate from the session's own pace; it was checked by unit tests, not against long real runs.
+- The overnight board and the home page read the session list; they refresh when it changes, not on a timer.
+- Counts are read for Vitest, Jest, node:test, Mocha, tsc and ESLint only; other tools are run and judged by exit code,
+  with "counts not reported".
+- A check's live output is not streamed to the screen (its end is shown when it finishes); the status line says which
+  check runs.
+- Unrelated to P8, seen in the screenshots: toasts stay up for a long time when several stack.
+
+### Open questions for Ramin (brief §2; not answered here)
+
+1. **The verify loop's ceiling**: 3 rounds per task (D-P8-01). More rounds cost more model calls; say if you want another
+   number, or one per tier.
+2. **Learning mode off by default, the notification on by default** (D-P8-06, D-P8-08). Your call.
+3. **Should checks also run when the model did not change a file** (a question, a plan)? Now they do not.
+4. Still open from P7: the idle-memory budget (D-P7-12, the measured numbers are above), Auto's policy, an add-a-key screen
+   before P17, the resting motion; and from earlier phases: the policy text, the always-refused list, default providers
+   and models, code signing, quota and prices, terms and privacy text.
+
+### UpFork lessons (preflight at the start)
+
+| Lesson | Used? | Held? |
+|---|---|---|
+| L-X0AC — one changing prop defeats `React.memo`: pass facts that survive reordering | yes: new rows (check, feedback, proof) are replaced only when their own events change; the row's props stay stable | held (unit test: rows keep identity) |
+| L-TPZF — `expect()` costs ms per call: assert once after a loop | yes: the 500-case revert property test collects in the loop | held (the test runs in under a second) |
+| L-VPZW — big seeds time out at 5 s on a busy machine | yes: the sample tests have their own limits (120–420 s) | held |
+| L-N221 — key state by the item's id, hold what must survive one level up | yes: the home page is keyed by its environment, the comment box lives per hunk | held |
+| LESSONS P7.4 (quoted heredocs with apostrophes fail in the agent's shell tool) | yes, and it held again: three heredocs failed the same way this phase; scripts went to files | held |
+| LESSONS P6.3 (TextDecoder strips a BOM) | yes: the Changes tab's decoder keeps the BOM as a character so reverts round-trip | held (BOM case in `line-diff.test.ts`) |
+| L-GATW, L-AJE7, L-GPEG, L-EMF2, L-NCZ9, L-TGAH | not applicable | — |
+
+### Lessons recorded
+
+P8.1 (`pnpm install --offline` with no lock file installed Next.js from the store, 0 downloaded), P8.2 (design: a
+toolbar's one shrinkable label collapses when controls are added; give it a floor), P8.3 (design: an animated running
+icon used as a group header makes an idle board look busy).
+
+### Handover for P10 (browser pane)
+
+- **The card's screenshot**: `proof.card.screenshotRef` (a backup-store hash) is in the schema and the card renders
+  "Screenshot attached" when set; `Agent.#writeCard` builds the card, so a screenshot taken by the pane during the task
+  can be stored and its hash added there. "Where one applies" is P10's rule to write.
+- **Checks** live in `packages/core/src/checks/` and run from `Agent.#afterStop`; a UI check (a page loads, a console is
+  clean) can be one more `CheckKind` only with a schema change (the enum is in `events.ts`), or a separate event.
+- **Timeline rows**: `check`, `feedback`, `proof` rows and their renderers in `TimelineRows.tsx` are the pattern for a
+  browser step; rows are immutable (replace, never mutate).
+- **E2E**: `tests/e2e/p8.spec.ts` builds its sample in a temp folder and shoots each state in both themes with one
+  helper (`both`), which halves the number of runs a surface needs.
+
+### Stage times (2026-11-13, IST, from command and test timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start of phase: BUILD-RULES, brief §5.7 §6.2 §7, PLAN, P7 handover; preflight; reading protocol, agent, view, ops, diff | ~05:00 | ~05:12 |
+| Line diff (defect a), protocol events and ops, checks module, proof, changes, view and agent (verify loop, revert, comments, queue, done, learning), ops | ~05:12 | ~05:30 |
+| Real output samples, core tests (counts 14 green at 05:24), verify loop on real checks (8 green), the three samples (4 green, 62 s) | 05:23 | ~05:35 |
+| Renderer: defects b and c, timeline rows, composer, proof card, Changes tab, checks card, home page, board; main notification; unit tests (21 + 12 green) | ~05:35 | ~05:52 |
+| Unpacked build, the P8 e2e (green on its first run), 22 screenshots reviewed, fixes, second e2e (green) | ~05:52 | ~06:02 |
+| Final `typecheck`, `lint`, `test` (556), `package`; `test:e2e` twice; `test:resume`; docs; commit and push | 06:03 | ~06:45 |

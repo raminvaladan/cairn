@@ -1,4 +1,4 @@
-import { FolderOpen, MessageSquare, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { FolderOpen, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -12,6 +12,10 @@ import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
 import { Session, folderName, type SessionTarget } from "./Session";
 import { Sidebar } from "./Sidebar";
+import { BoardPage, HomePage } from "./Pages";
+
+/** A page shown in the centre instead of a session (P8). */
+type Page = { kind: "board" } | { kind: "home"; environmentId: string };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -122,6 +126,7 @@ export function Frame() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [target, setTarget] = useState<SessionTarget>({ kind: "draft", folder: null });
+  const [page, setPage] = useState<Page | undefined>(undefined);
   const store = useLive();
   // The mark's opening plays once, at launch, on whichever wordmark is showing (D-P2b-08).
   const [opening, setOpening] = useState(true);
@@ -161,8 +166,9 @@ export function Frame() {
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
-  const status = activeSession ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning) : undefined;
-  const title = target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning) : undefined;
+  const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
+  const title = page?.kind === "board" ? "Overnight board" : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -170,11 +176,13 @@ export function Frame() {
   const togglePanel = useCallback(() => (panelInline ? setPanelWanted((v) => !v) : setPanelDrawer((v) => !v)), [panelInline]);
   const openSession = (id: string) => {
     placed.current = true;
+    setPage(undefined);
     setTarget({ kind: "session", id });
     setSidebarDrawer(false);
   };
   const newSession = useCallback((folder: string | null = null) => {
     placed.current = true;
+    setPage(undefined);
     setTarget({ kind: "draft", folder });
     setSidebarDrawer(false);
     requestAnimationFrame(() => document.getElementById("composer")?.focus());
@@ -218,6 +226,15 @@ export function Frame() {
       { id: "open", group: "Actions", label: "Open a folder…", icon: <FolderOpen aria-hidden className="size-4" />, run: () => void pickFolder() },
       { id: "sidebar", group: "Actions", label: "Toggle the sidebar", shortcut: "Ctrl B", icon: <PanelLeft aria-hidden className="size-4" />, run: toggleSidebar },
       { id: "panel", group: "Actions", label: "Toggle the right panel", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel },
+      { id: "board", group: "Actions", label: "Show the overnight board", icon: <Moon aria-hidden className="size-4" />, run: () => setPage({ kind: "board" }) },
+      {
+        id: "learning",
+        group: "Actions",
+        label: store.learning ? "Turn learning mode off" : "Turn learning mode on",
+        icon: <GraduationCap aria-hidden className="size-4" />,
+        run: () => void store.setPrefs({ learning: !store.learning }),
+      },
+      ...(session?.environmentId ? [{ id: "home", group: "Actions", label: `Show the home of ${session.environmentName}`, icon: <House aria-hidden className="size-4" />, run: () => setPage({ kind: "home", environmentId: session.environmentId! }) }] : []),
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
       {
         id: "ping",
@@ -230,7 +247,7 @@ export function Frame() {
       ...store.sessions.map((s) => ({ id: `go-${s.id}`, group: "Sessions", label: s.title, keywords: s.environmentName, icon: <MessageSquare aria-hidden className="size-4" />, run: () => openSession(s.id) })),
     ],
     // openTab and openSession close over setters and panelInline only.
-    [toggleSidebar, togglePanel, newSession, pickFolder, panelInline, store.sessions],
+    [toggleSidebar, togglePanel, newSession, pickFolder, panelInline, store.sessions, store.learning, session],
   );
 
   const sidebar = (
@@ -243,6 +260,15 @@ export function Frame() {
       onNewIn={(folder) => newSession(folder)}
       onPalette={() => setPaletteOpen(true)}
       onSettings={() => setSettingsOpen(true)}
+      onBoard={() => {
+        setPage({ kind: "board" });
+        setSidebarDrawer(false);
+      }}
+      onHome={(environmentId) => {
+        setPage({ kind: "home", environmentId });
+        setSidebarDrawer(false);
+      }}
+      activePage={page}
     />
   );
   const panel = <Panel tab={tab} onTab={setTab} sessionId={activeSession} />;
@@ -279,7 +305,7 @@ export function Frame() {
           <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir="auto" data-testid="session-title">
             {title}
           </h2>
-          {session && (
+          {session && !page && (
             <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
               {session.environmentName}
             </span>
@@ -295,7 +321,7 @@ export function Frame() {
             <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
               <Search aria-hidden className="size-4" />
             </IconButton>
-            {session && (
+            {session && !page && (
             <Menu
               label="Session actions"
               align="end"
@@ -323,7 +349,13 @@ export function Frame() {
           </div>
         </header>
         <div className="min-h-0 flex-1">
-          <Session key={target.kind === "session" ? target.id : `draft:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onOpenTab={openTab} />
+          {page?.kind === "board" ? (
+            <BoardPage onOpenSession={openSession} />
+          ) : page?.kind === "home" ? (
+            <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
+          ) : (
+            <Session key={target.kind === "session" ? target.id : `draft:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onOpenTab={openTab} />
+          )}
         </div>
       </main>
 

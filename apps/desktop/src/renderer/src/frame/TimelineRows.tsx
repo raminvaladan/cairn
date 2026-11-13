@@ -5,11 +5,12 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, CircleAlert, CircleStop, History, KeyRound, Layers, MessageCircleQuestion, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Undo2, Workflow } from "lucide-react";
+import { Bot, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { blockDirection } from "../lib/bidi";
-import { formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type NoticeRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
+import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
+import { ProofCard, resultWords } from "./ProofCard";
 import { Content } from "../ui/content";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
@@ -32,6 +33,10 @@ export interface RowActions {
   waiting: boolean;
   /** The session's folders: paths inside them are shown short. */
   folders: readonly string[];
+  /** Opens a tab of the right panel (the proof card's "Review changes"). */
+  onOpenTab?: ((tab: string) => void) | undefined;
+  /** Lessons the log says were applied in this session (learning mode names them, or says none). */
+  lessons?: readonly string[] | undefined;
 }
 
 /** One timeline row. Memoised: a row re-renders when its own data changed (the projection replaces only those). */
@@ -40,15 +45,66 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "user":
       return <UserMessage row={row} onRewind={a.onRewind} />;
     case "assistant":
-      return <AssistantMessage row={row} />;
+      return <AssistantMessage row={row} lessons={a.lessons} />;
     case "thinking":
       return <Thinking row={row} open={a.open} onToggle={a.onToggle} />;
     case "tool":
       return <ToolStep row={row} {...a} />;
     case "notice":
       return <Notice row={row} modelName={a.modelName} />;
+    case "check":
+      return <CheckStep row={row} open={a.open} onToggle={a.onToggle} />;
+    case "feedback":
+      return <Feedback row={row} open={a.open} onToggle={a.onToggle} />;
+    case "proof":
+      return <ProofRowView row={row} folders={a.folders} onOpenTab={a.onOpenTab} />;
   }
 });
+
+/** A check the verify loop ran: its name and round, the command, the result in words, and the end of its output. */
+function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onToggle: () => void }) {
+  const elapsed = useElapsed(row.at, row.state === "running");
+  const ms = row.durationMs ?? (row.state === "running" ? elapsed : undefined);
+  const result =
+    row.state === "running"
+      ? "running"
+      : resultWords({ kind: row.check, result: row.state === "stopped" ? "stopped" : { ok: row.state === "done", ...(row.counts ?? { passed: 0, failed: 0, skipped: 0 }) }, ...(row.unit ? { unit: row.unit } : {}), countsFound: row.countsFound ?? true });
+  const state: StepState = row.state === "running" ? "running" : row.state === "done" ? "done" : row.state === "stopped" ? "unfinished" : "failed";
+  return (
+    <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state}>
+      <StepRow state={state} title={`${CHECK_NAMES[row.check]} · round ${row.round}`} detail={`${row.command} · ${result}${row.exitCode !== undefined ? ` · exit ${row.exitCode}` : ""}`} duration={ms !== undefined ? formatDuration(ms) : undefined} open={open} onToggle={onToggle}>
+        {row.tail ? (
+          <pre dir="ltr" data-selectable className="max-h-80 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words text-muted-foreground">
+            {row.tail}
+          </pre>
+        ) : (
+          <p className="text-[12.5px] text-muted-foreground">{row.state === "running" ? "Running…" : row.stopped === "timeout" ? "Stopped at its time limit." : "No output."}</p>
+        )}
+      </StepRow>
+    </div>
+  );
+}
+
+/** The failing checks sent back to the model: one quiet row, the exact text a click away. */
+function Feedback({ row, open, onToggle }: { row: FeedbackRow; open: boolean; onToggle: () => void }) {
+  return (
+    <div className={cx(COLUMN, "py-px")} data-row="feedback">
+      <StepRow state="done" title="Sent the failing checks to the model" detail="with the end of their output" open={open} onToggle={onToggle}>
+        <pre dir="ltr" data-selectable className="max-h-80 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words text-muted-foreground">
+          {row.text}
+        </pre>
+      </StepRow>
+    </div>
+  );
+}
+
+function ProofRowView({ row, folders, onOpenTab }: { row: ProofRow; folders: readonly string[]; onOpenTab?: ((tab: string) => void) | undefined }) {
+  return (
+    <div className={cx(COLUMN, "py-2")} data-row="proof">
+      <ProofCard card={row.card} folders={folders} onReview={onOpenTab && row.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
+    </div>
+  );
+}
 
 function RewindButton({ onRewind, what }: { onRewind?: (() => void) | undefined; what: string }) {
   // Always takes its place (no layout shift); it shows on hover or keyboard focus of the row.
@@ -63,17 +119,42 @@ function RewindButton({ onRewind, what }: { onRewind?: (() => void) | undefined;
 function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) | undefined }) {
   const dir = blockDirection(row.text);
   return (
-    <div className={cx(COLUMN, "group flex items-start gap-1 pt-5 pb-2", dir === "rtl" ? "flex-row-reverse" : "")} dir="ltr" data-row="user">
+    <div className={cx(COLUMN, "group flex items-start gap-1 pt-5 pb-2", dir === "rtl" ? "flex-row-reverse" : "")} dir="ltr" data-row="user" data-source={row.source}>
       <span className="flex-1" />
       <RewindButton onRewind={onRewind} what="just after this message" />
-      <div className="max-w-[85%] rounded-2xl bg-muted px-3.5 py-2" dir={dir}>
-        <Content text={row.text} />
+      <div className="flex max-w-[85%] flex-col items-end gap-1">
+        {row.source && (
+          <span className="flex items-center gap-1 px-1 text-[11.5px] text-muted-foreground">
+            {row.source === "queue" ? <ListOrdered aria-hidden className="size-3" /> : <MessageSquareText aria-hidden className="size-3" />}
+            {row.source === "queue" ? "From your queue" : "Your comments on the changes"}
+          </span>
+        )}
+        <div className="rounded-2xl bg-muted px-3.5 py-2" dir={dir}>
+          <Content text={row.text} />
+        </div>
       </div>
     </div>
   );
 }
 
-function AssistantMessage({ row }: { row: AssistantRow }) {
+function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: readonly string[] | undefined }) {
+  if (row.learning) {
+    // Learning mode (principle 8): the model's explanation, and the lessons the log says were used, never its claim.
+    return (
+      <div className={cx(COLUMN, "py-2")} data-row="assistant" data-learning data-streaming={row.streaming || undefined}>
+        <div className="rounded-xl border border-info/25 bg-info-soft/50 px-3.5 py-3">
+          <p className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-info">
+            <GraduationCap aria-hidden className="size-3.5" />
+            What was done, and why
+          </p>
+          <Content text={row.text} />
+          <p className="mt-2 border-t border-info/20 pt-2 text-[12px] text-muted-foreground" data-testid="lessons-used">
+            {lessons && lessons.length > 0 ? `Lessons used in this session: ${lessons.join(", ")}.` : "Lessons used: none recorded in this session's log."}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={cx(COLUMN, "py-2")} data-row="assistant" data-streaming={row.streaming || undefined}>
       <Content text={row.text} />
@@ -371,6 +452,11 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   retry: <RotateCcw aria-hidden className="size-3.5" />,
   resumed: <RotateCcw aria-hidden className="size-3.5" />,
   compacted: <Layers aria-hidden className="size-3.5" />,
+  done: <Target aria-hidden className="size-3.5" />,
+  verify: <CircleCheck aria-hidden className="size-3.5" />,
+  comment: <MessageSquareText aria-hidden className="size-3.5" />,
+  revert: <FileX2 aria-hidden className="size-3.5" />,
+  learning: <GraduationCap aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {

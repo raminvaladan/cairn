@@ -184,17 +184,17 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P8 — Changes, checks, proof
 
-- [ ] Changes tab: diff per file
-- [ ] Revert per file and per hunk
-- [ ] Comment on a line sent back to the model
-- [ ] Detection of the project's checks, confirmed with the user once
-- [ ] Automatic verify loop feeding failures back
-- [ ] "Done" defined by a check before work starts
-- [ ] Proof card (principle 1): files, each check with real result and counts, build, screenshot; not-run shown as not run
-- [ ] Learning mode (principle 8)
-- [ ] Project home page (checks, branch, open work, recent sessions)
-- [ ] Queue, time remaining, notification when work ends, overnight board (principle 6)
-- [ ] Proof: on a TypeScript library, a Next.js app and a plain Node script, a scripted task that breaks a test is caught, fed back, fixed, and ends in a true card
+- [x] Changes tab: diff per file
+- [x] Revert per file and per hunk
+- [x] Comment on a line sent back to the model
+- [x] Detection of the project's checks, confirmed with the user once
+- [x] Automatic verify loop feeding failures back
+- [x] "Done" defined by a check before work starts
+- [x] Proof card (principle 1): files, each check with real result and counts, build, screenshot; not-run shown as not run
+- [x] Learning mode (principle 8)
+- [x] Project home page (checks, branch, open work, recent sessions)
+- [x] Queue, time remaining, notification when work ends, overnight board (principle 6)
+- [x] Proof: on a TypeScript library, a Next.js app and a plain Node script, a scripted task that breaks a test is caught, fed back, fixed, and ends in a true card
 
 ## U1 — UpFork: Cairn's API (UpFork repository, `feat/next`)
 

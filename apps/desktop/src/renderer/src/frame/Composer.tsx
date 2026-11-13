@@ -3,15 +3,16 @@
  * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
-import { ArrowUp, Bot, Eye, FolderGit2, FolderOpen, Globe, Square, Wrench } from "lucide-react";
+import { ArrowUp, Bot, Check, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { Mode } from "@cairn/protocol";
+import type { CheckKind, CheckSpec, Mode } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
-import { MODE_NAMES, formatCost, formatDuration, type Timeline } from "../lib/timeline";
-import { Button, ContextMeter } from "../ui/controls";
+import { timeRemaining } from "../lib/remaining";
+import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, type Timeline } from "../lib/timeline";
+import { Button, ContextMeter, IconButton } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
-import { PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
+import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
 import { cx } from "../ui/presence";
 import type { ContextSnapshot } from "../live/store";
 import { COLUMN } from "./TimelineRows";
@@ -73,6 +74,34 @@ export interface ComposerProps {
   onStop: () => void;
   onContinue?: (() => void) | undefined;
   modelName: (id: string) => string;
+  /** While a turn runs, a message is queued instead of sent (principle 6, P8). */
+  onQueue?: ((text: string) => void) | undefined;
+  onUnqueue?: ((queueId: string) => void) | undefined;
+  /** The checks confirmed for the project and the kinds that define done now (P8). */
+  done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void } | undefined;
+  learning: boolean;
+  onLearning: (on: boolean) => void;
+}
+
+/** "Done when" (brief §5.7): which confirmed checks must pass for a task to be done; a themed menu, one tick per check. */
+function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
+  const on = new Set(done.kinds);
+  // An icon in the toolbar (the folder, model and mode need its width); the words are in its label and on the timeline.
+  return (
+    <Menu
+      label={`Checks that define done: ${done.kinds.length === 0 ? "none" : done.kinds.length === done.confirmed.length ? "all confirmed checks" : done.kinds.map((k) => CHECK_NAMES[k].toLowerCase()).join(", ")}`}
+      width={280}
+      align="end"
+      triggerClassName="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      trigger={<Target aria-hidden className="size-3.5" />}
+      items={done.confirmed.map((c) => ({
+        id: c.kind,
+        label: `${CHECK_NAMES[c.kind]}: ${c.command}`,
+        icon: on.has(c.kind) ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
+        onSelect: () => done.onChange(on.has(c.kind) ? done.kinds.filter((k) => k !== c.kind) : done.confirmed.map((x) => x.kind).filter((k) => on.has(k) || k === c.kind)),
+      }))}
+    />
+  );
 }
 
 export function Composer(p: ComposerProps) {
@@ -98,12 +127,20 @@ export function Composer(p: ComposerProps) {
   };
   const noModel = p.models.length === 0;
   const canSend = text.trim() !== "" && !p.running && !noModel && p.folder !== null;
+  const canQueue = text.trim() !== "" && p.running && p.onQueue !== undefined;
   const send = () => {
+    if (canQueue) {
+      p.onQueue!(text.trim());
+      setText("");
+      requestAnimationFrame(grow);
+      return;
+    }
     if (!canSend) return;
     p.onSend(text.trim());
     setText("");
     requestAnimationFrame(grow);
   };
+  const queue = p.timeline?.queue ?? [];
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -124,6 +161,23 @@ export function Composer(p: ComposerProps) {
 
   return (
     <div className={cx(COLUMN, "pb-3")}>
+      {queue.length > 0 && (
+        <ol className="mb-1.5 flex flex-col gap-1" aria-label="Queued messages" data-testid="queue">
+          {queue.map((q, i) => (
+            <li key={q.queueId} className="flex h-8 min-w-0 items-center gap-2 rounded-xl border bg-card px-3 text-[12.5px]">
+              <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">{i === 0 ? "Next" : `${i + 1}.`}</span>
+              <span className="min-w-0 flex-1 truncate" dir="auto">
+                {q.text}
+              </span>
+              {p.onUnqueue && (
+                <IconButton size="sm" label="Remove from the queue" onClick={() => p.onUnqueue?.(q.queueId)}>
+                  <X aria-hidden className="size-3.5" />
+                </IconButton>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
       <div className="rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15">
         <label className="visually-hidden" htmlFor="composer">
           Message
@@ -139,17 +193,17 @@ export function Composer(p: ComposerProps) {
             grow();
           }}
           onKeyDown={onKey}
-          placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
+          placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
           className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
         />
         <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
             {p.onPickFolder ? (
-              <button type="button" onClick={p.onPickFolder} className={cx(PICKER_TRIGGER, "shrink")} data-testid="folder-picker" title={p.folder ?? "Open a folder"}>
+              <button type="button" onClick={p.onPickFolder} className={cx(PICKER_TRIGGER, "min-w-[4.5rem] shrink")} data-testid="folder-picker" title={p.folder ?? "Open a folder"}>
                 <TriggerLabel icon={p.folder ? <FolderGit2 aria-hidden className="size-3.5" /> : <FolderOpen aria-hidden className="size-3.5" />}>{p.folder ? p.folderLabel : "Open a folder…"}</TriggerLabel>
               </button>
             ) : (
-              <span className={cx(PICKER_TRIGGER, "shrink hover:bg-transparent hover:text-muted-foreground")} title={p.folder ?? undefined} data-testid="environment-name">
+              <span className={cx(PICKER_TRIGGER, "min-w-[4.5rem] shrink hover:bg-transparent hover:text-muted-foreground")} title={p.folder ?? undefined} data-testid="environment-name">
                 <FolderGit2 aria-hidden className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">{p.folderLabel}</span>
               </span>
@@ -194,9 +248,32 @@ export function Composer(p: ComposerProps) {
               triggerClassName={cx(PICKER_TRIGGER, "shrink-0", p.mode === "bypass" && "text-warning")}
             />
           </div>
+          {p.done && p.done.confirmed.length > 0 && <DoneMenu done={p.done} />}
+          <IconButton
+            size="sm"
+            label={p.learning ? "Learning mode is on: after each task the model explains what it did. Turn it off" : "Turn on learning mode: after each task the model explains what it did and why"}
+            aria-pressed={p.learning}
+            onClick={() => p.onLearning(!p.learning)}
+            data-testid="learning-toggle"
+            className="shrink-0"
+          >
+            <GraduationCap aria-hidden className="size-3.5" />
+          </IconButton>
           {p.context && (
             <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`Context: ${used} of ${p.context.budget} tokens. Open the context panel`} data-testid="context-meter">
               <ContextMeter used={used} total={p.context.budget} />
+            </button>
+          )}
+          {p.running && canQueue && (
+            <button
+              type="button"
+              aria-label="Queue this message"
+              title="Queue (Enter): sent when this turn ends"
+              onClick={send}
+              data-testid="queue-button"
+              className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full border border-input bg-card text-foreground transition-colors duration-150 hover:bg-accent"
+            >
+              <ListPlus aria-hidden className="size-4" />
             </button>
           )}
           {p.running ? (
@@ -292,12 +369,15 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   let tone = "text-muted-foreground";
   let action: { label: string; run: () => void } | undefined;
 
+  const left = p.running && t ? timeRemaining({ tasks: t.tasks, turns: t.turns, queued: t.queue.length, now: Date.now() }) : undefined;
   if (p.running && t?.waiting) {
     tone = "text-warning";
     parts.push(t.waiting.kind === "permission" ? "Waiting for your answer to the question above." : "The model asked you a question above.");
   } else if (p.running) {
-    if (live !== undefined) parts.push(`≈ ${Math.round(live)} tokens/s`);
+    if (t?.checking) parts.push(`Running the checks: ${CHECK_NAMES[t.checking.check].toLowerCase()}, round ${t.checking.round}…`);
+    else if (live !== undefined) parts.push(`≈ ${Math.round(live)} tokens/s`);
     else parts.push(t?.rows.some((r) => r.kind === "tool" && r.state === "running") ? "Running a step…" : "Waiting for the model…");
+    if (left) parts.push(`≈ ${formatDuration(left.ms)} left (estimate)`);
     if (cost) parts.push(cost);
   } else if (p.typing && p.context) {
     const f = forecast({ turns: t?.turns ?? [], nextTokens: p.used, prices });
@@ -309,7 +389,7 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
     parts.push(bits.join(" · "));
     parts.push(f.basis);
   } else if (t && (t.lastTurnEnd && t.lastTurnEnd.reason !== "stop")) {
-    tone = t.lastTurnEnd.reason === "error" ? "text-danger" : "text-warning";
+    tone = t.lastTurnEnd.reason === "error" || t.lastTurnEnd.reason === "checks_failed" ? "text-danger" : "text-warning";
     parts.push(t.lastTurnEnd.reason === "cancelled" ? "Stopped." : (t.lastTurnEnd.detail ?? "The turn stopped."));
     if (p.onContinue) action = { label: "Continue", run: p.onContinue };
   } else if (t && t.openTurn && !p.running) {
@@ -325,7 +405,7 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
 
   return (
     <div className="flex h-7 min-w-0 items-center gap-2 px-2 pt-1 text-[12px]" data-testid="status-line" aria-live="polite">
-      <p className={cx("min-w-0 flex-1 truncate", tone)} title={parts.join(" · ")}>
+      <p className={cx("min-w-0 flex-1 truncate", tone)} title={[...parts, ...(left ? [left.basis] : [])].join(" · ")} data-testid="status-text">
         {parts.join(" · ")}
       </p>
       {action && (

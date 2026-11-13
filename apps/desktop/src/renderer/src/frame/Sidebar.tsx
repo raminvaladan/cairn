@@ -1,4 +1,4 @@
-import { ChevronDown, FolderGit2, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { ChevronDown, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -92,6 +92,9 @@ export function Sidebar({
   onNewIn,
   onPalette,
   onSettings,
+  onBoard,
+  onHome,
+  activePage,
 }: {
   sessions: SessionSummary[];
   activeSession: string | undefined;
@@ -101,7 +104,12 @@ export function Sidebar({
   onNewIn: (folder: string) => void;
   onPalette: () => void;
   onSettings: () => void;
+  /** P8: the overnight board, and an environment's home page. */
+  onBoard: () => void;
+  onHome: (environmentId: string) => void;
+  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | undefined;
 }) {
+  const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -126,6 +134,17 @@ export function Sidebar({
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
+        </button>
+        <button
+          type="button"
+          onClick={onBoard}
+          aria-current={activePage?.kind === "board" ? "page" : undefined}
+          data-testid="board-button"
+          className={cx(ROW, activePage?.kind === "board" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <Moon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Overnight board</span>
+          {busy > 0 && <span className="shrink-0 rounded-full bg-info-soft px-1.5 text-[11px] font-medium text-info tabular-nums">{busy}</span>}
         </button>
         <div className="relative">
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -195,6 +214,11 @@ export function Sidebar({
                     <span className="min-w-0 flex-1 truncate">{env.name}</span>
                     <ChevronDown aria-hidden className={cx("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200", !open && "-rotate-90")} />
                   </button>
+                  {env.id !== "none" && (
+                    <IconButton size="sm" label={`Home of ${env.name}: checks, branch, open work`} onClick={() => onHome(env.id)} aria-pressed={activePage?.kind === "home" && activePage.environmentId === env.id} data-testid="home-button">
+                      <House aria-hidden className="size-3.5" />
+                    </IconButton>
+                  )}
                   {env.folder && (
                     <IconButton size="sm" label={`New session in ${env.name}`} onClick={() => onNewIn(env.folder!)}>
                       <Plus aria-hidden className="size-3.5" />

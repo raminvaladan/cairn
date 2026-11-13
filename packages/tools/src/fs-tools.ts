@@ -13,6 +13,7 @@ import { closeSync, fstatSync, mkdirSync, readdirSync, readFileSync, readSync, r
 import { dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { Confiner, underRoot } from "./confine.js";
+import { lineCounts } from "./line-diff.js";
 import { defineTool, type FileEffect, type ToolContext, type ToolOutcome } from "./tool.js";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -38,13 +39,6 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   } catch {
     return null;
   }
-}
-
-function countLines(text: string): number {
-  if (text === "") return 0;
-  let n = 1;
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
-  return n;
 }
 
 function refuseConfinement(reason: string): ToolOutcome {
@@ -282,7 +276,7 @@ export function writeConfined(real: string, newBytes: Uint8Array, before: Uint8A
   }
   const afterText = decodeUtf8(newBytes) ?? "";
   const beforeText = before ? decodeUtf8(before) ?? "" : "";
-  const effect: FileEffect = { path: name, beforeHash, afterHash: sha256(newBytes), added: Math.max(0, countLines(afterText) - countLines(beforeText)), removed: Math.max(0, countLines(beforeText) - countLines(afterText)) };
+  const effect: FileEffect = { path: name, beforeHash, afterHash: sha256(newBytes), ...lineCounts(beforeText, afterText) };
   return { effect, backup: { path: name, hash: beforeHash, bytes: before ? before.length : 0, existed: before !== null } };
 }
 

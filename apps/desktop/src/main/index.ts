@@ -7,13 +7,14 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
+import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, session, utilityProcess, type WebContents } from "electron";
 import { Channel, PROTOCOL_VERSION, CoreStatus, PingResult, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
+import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -72,6 +73,8 @@ const dataDir = resolveDataDir(
   },
 );
 app.setPath("userData", dataDir.dir);
+// Windows shows a notification only for an app with an identity: the installer's appId (electron-builder.config.cjs).
+if (process.platform === "win32") app.setAppUserModelId("dev.upfork.cairn");
 const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
 // `--cairn-probe-first-paint` logs one pixel of each window's first painted frame (the P2b no-flash proof).
 const probeFirstPaint = process.argv.includes("--cairn-probe-first-paint");
@@ -404,7 +407,40 @@ function registerIpc(core: CoreSupervisor): void {
   const batcher = new StreamBatcher((batch) => {
     for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(Channel.sessionStream, batch);
   });
-  core.setSessionSink({ event: (e) => batcher.event(e), outcome: (id, o) => batcher.outcome(id, o) });
+  // Principle 6 (P8): a notification when work ends while the window is not in front.
+  const notifyDeps: NotifyDeps = {
+    anyWindowFocused: () => BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && w.isFocused()),
+    enabled: async () => {
+      const r = await core.sessionOp(dir, { op: "prefs" });
+      return r.op === "prefs" ? r.notify : true;
+    },
+    titleOf: async (sessionId) => {
+      const r = await core.sessionOp(dir, { op: "list" });
+      return r.op === "list" ? (r.sessions.find((s) => s.id === sessionId)?.title ?? "") : "";
+    },
+    show: (words, onClick) => {
+      if (!Notification.isSupported()) return false;
+      const n = new Notification({ title: words.title, body: words.body, silent: false });
+      n.on("click", onClick);
+      n.show();
+      return true;
+    },
+    focus: () => {
+      const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+      if (!win) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    },
+    log: (fields) => log.info("work ended", fields),
+  };
+  core.setSessionSink({
+    event: (e) => batcher.event(e),
+    outcome: (id, o) => {
+      batcher.outcome(id, o);
+      void notifyWorkEnded(notifyDeps, id, o);
+    },
+  });
   const sessionHandlers = createSessionHandlers(
     {
       op: (op) => core.sessionOp(dir, op),

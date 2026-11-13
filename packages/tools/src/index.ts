@@ -10,6 +10,7 @@ export * from "./fetch-url.js";
 export * from "./destructive.js";
 export * from "./secrets.js";
 export * from "./permission.js";
+export * from "./line-diff.js";
 
 import { fetchUrlTool } from "./fetch-url.js";
 import { FILE_TOOLS, FILE_TOOL_NAMES } from "./fs-tools.js";

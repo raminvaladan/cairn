@@ -7,8 +7,10 @@
  */
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
-import { Mode, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
-import type { Agent } from "./agent.js";
+import { CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
+import { LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { checksView, confirmChecks } from "../checks/store.js";
+import { gitBranch } from "../checks/git.js";
 
 export const PINNED_KEY = "sidebar.pinned";
 export const FAVOURITES_KEY = "models.favourites";
@@ -27,7 +29,7 @@ export function sessionState(opened: OpenedDatabase, sessionId: string, running:
   if (!last) return "new";
   if (last.type === "turn.started") return "interrupted";
   const reason = (JSON.parse(last.payload) as { reason?: string }).reason;
-  return reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" ? "failed" : "stopped";
+  return reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" || reason === "checks_failed" ? "failed" : "stopped";
 }
 
 export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSummary[] {
@@ -58,9 +60,52 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
       lastSeq,
       state: sessionState(opened, s.id, running, running && agent.isWaiting(s.id)),
       pinned: pinned.has(s.id),
+      ...boardFacts(opened, s.id),
     });
   }
   return out;
+}
+
+/** What the overnight board shows of a session (P8): its queue, its last proof card's verdict, its last turn's length. */
+function boardFacts(opened: OpenedDatabase, sessionId: string): Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs"> {
+  const { db } = opened;
+  const added = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'queue.added'", sessionId)?.n ?? 0;
+  const removed = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'queue.removed'", sessionId)?.n ?? 0;
+  const card = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'proof.card' ORDER BY seq DESC LIMIT 1", sessionId);
+  const verdict = card ? (JSON.parse(card.payload) as { verdict?: unknown }).verdict : undefined;
+  const ended = db.get<{ ts: string; turn_id: string | null }>("SELECT ts, turn_id FROM events WHERE session_id = ? AND type = 'turn.ended' ORDER BY seq DESC LIMIT 1", sessionId);
+  const began = ended?.turn_id ? db.get<{ ts: string }>("SELECT ts FROM events WHERE session_id = ? AND type = 'turn.started' AND turn_id = ? LIMIT 1", sessionId, ended.turn_id) : undefined;
+  const out: Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs"> = {};
+  if (added - removed > 0) out.queued = added - removed;
+  if (verdict === "done" || verdict === "failed" || verdict === "not_verified") out.verdict = verdict;
+  if (ended && began) out.lastTurnMs = Math.max(0, Date.parse(ended.ts) - Date.parse(began.ts));
+  return out;
+}
+
+/** A project's home page (brief §6.2, P8): its checks, its branch, and the latest result of each check across its sessions. */
+export function homeView(opened: OpenedDatabase, environmentId: string): HomeView {
+  const { repos, db } = opened;
+  const env = repos.environments.get(environmentId);
+  if (!env) throw new Error("No such environment.");
+  const folders = repos.environments.folders(environmentId).map((f) => f.path);
+  const lastResults: HomeView["lastResults"] = [];
+  const seen = new Set<string>();
+  // Newest first across the environment's sessions: the first result of each kind is its latest.
+  const rows = db.all<{ session_id: string; payload: string; ts: string; type: string; seq: number }>(
+    "SELECT e.session_id, e.payload, e.ts, e.type, e.seq FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.environment_id = ? AND e.type IN ('check.started', 'check.result') ORDER BY e.ts DESC, e.seq DESC",
+    environmentId,
+  );
+  const kindOf = new Map<string, string>();
+  for (const r of rows) if (r.type === "check.started") { const p = JSON.parse(r.payload) as { checkId: string; kind: string }; kindOf.set(p.checkId, p.kind); }
+  for (const r of rows) {
+    if (r.type !== "check.result") continue;
+    const p = JSON.parse(r.payload) as { checkId: string; ok: boolean; stopped?: string; counts: { passed: number; failed: number; skipped: number }; unit?: string; countsFound?: boolean };
+    const kind = CheckKind.safeParse(kindOf.get(p.checkId));
+    if (!kind.success || seen.has(kind.data)) continue;
+    seen.add(kind.data);
+    lastResults.push({ kind: kind.data, ok: p.ok, stopped: p.stopped !== undefined, at: r.ts, sessionId: r.session_id, ...p.counts, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true });
+  }
+  return { environmentId, name: env.name, folders, branch: folders[0] ? gitBranch(folders[0]) : null, checks: checksView(opened, environmentId, folders[0] ?? ""), lastResults };
 }
 
 /** Runs one window operation. Throws with plain words when it cannot be done; the server sends them back. */
@@ -99,9 +144,34 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)) };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) === true, notify: settings.get(NOTIFY_KEY) !== false };
     case "prefs.set":
-      settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
+      if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
+      if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
+      if (op.notify !== undefined) settings.set(NOTIFY_KEY, op.notify);
       return { op: "prefs.set" };
+    case "changes":
+      return { op: "changes", files: agent.changes(op.sessionId) };
+    case "revert":
+      return { op: "revert", events: agent.revert(op.sessionId, op.path, op.hunk, op.expectHash) };
+    case "comment":
+      return { op: "comment", events: agent.comment(op.sessionId, op.path, op.line, op.side, op.text) };
+    case "checks": {
+      const env = agent.environmentForFolder(op.folder, false);
+      return { op: "checks", checks: checksView(opened, env?.id ?? null, op.folder) };
+    }
+    case "checks.confirm": {
+      const env = agent.environmentForFolder(op.folder, true)!;
+      confirmChecks(opened, env.id, op.checks);
+      return { op: "checks.confirm", checks: checksView(opened, env.id, op.folder) };
+    }
+    case "done":
+      return { op: "done", events: agent.setDone(op.sessionId, op.kinds) };
+    case "queue.add":
+      return { op: "queue.add", events: agent.queueAdd(op.sessionId, op.text) };
+    case "queue.remove":
+      return { op: "queue.remove", events: agent.queueRemove(op.sessionId, op.queueId) };
+    case "home":
+      return { op: "home", home: homeView(opened, op.environmentId), sessions: listSessions(opened, agent).filter((s) => s.environmentId === op.environmentId) };
   }
 }

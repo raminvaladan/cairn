@@ -89,6 +89,21 @@ export interface FileStep {
   turnId: string | null;
 }
 
+/**
+ * The task in hand (P8): from a person's (or a queued) message through the verify loop's own turns, to its proof card.
+ * `dirty` is set by a file change in a turn and cleared by a verify round, so checks run only after a change.
+ */
+export interface TaskState {
+  fromSeq: number;
+  dirty: boolean;
+  rounds: number;
+  done: { kind: string; command: string }[] | undefined;
+  card: boolean;
+  learningAsked: boolean;
+  /** The last verify round's outcome in this task. */
+  lastOutcome?: "passed" | "fed_back" | "ceiling" | "stopped";
+}
+
 export class SessionView {
   sessionId = "";
   lastSeq = -1;
@@ -122,6 +137,12 @@ export class SessionView {
   readonly fileSteps: FileStep[] = [];
   lang = "en";
   lastText: string | undefined;
+  /** P8: the task in hand, the checks that define done for the session (the person's latest choice), and the queue. */
+  task: TaskState | undefined;
+  doneByUser: { kind: string; command: string }[] | undefined;
+  readonly queue: { queueId: string; text: string; seq: number }[] = [];
+  /** Comments made since the last turn started: the next "continue" asks the model to address them. */
+  commentsSinceTurn = 0;
   /** How many events of each type: cheap facts for tests and the meter. */
   readonly counts = new Map<string, number>();
   turns = 0;
@@ -187,6 +208,44 @@ export class SessionView {
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, trigger: e.payload.trigger, startedSeq: e.seq, steps: 0 };
         this.turns++;
+        this.commentsSinceTurn = 0;
+        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false };
+        return;
+      case "done.defined":
+        if (this.task) this.task.done = e.payload.checks;
+        if (e.payload.by === "user") this.doneByUser = e.payload.checks;
+        return;
+      case "verify.ended":
+        if (this.task) {
+          this.task.rounds = e.payload.round;
+          this.task.dirty = false;
+          this.task.lastOutcome = e.payload.outcome;
+        }
+        return;
+      case "proof.card":
+        if (this.task) this.task.card = true;
+        return;
+      case "queue.added":
+        this.queue.push({ queueId: e.payload.queueId, text: e.payload.text, seq: e.seq });
+        return;
+      case "queue.removed": {
+        const i = this.queue.findIndex((q) => q.queueId === e.payload.queueId);
+        if (i >= 0) this.queue.splice(i, 1);
+        return;
+      }
+      case "comment.added":
+        this.commentsSinceTurn++;
+        this.notes.push({
+          seq: e.seq,
+          text: `[The person commented on ${e.payload.path}, line ${e.payload.line}${e.payload.side === "old" ? " (a line as it was before your change)" : ""}: "${e.payload.excerpt.slice(0, 500)}"
+Their comment: ${e.payload.text}]`,
+        });
+        return;
+      case "file.reverted":
+        this.notes.push({
+          seq: e.seq,
+          text: `[Cairn: the person reverted ${e.payload.scope === "file" ? "all of" : "one hunk of"} ${e.payload.path} to how it was before this session changed it${e.payload.afterHash === null ? " (the file is gone again)" : ""}. Read it again before relying on its contents.]`,
+        });
         return;
       case "turn.ended":
         this.openTurn = undefined;
@@ -194,7 +253,8 @@ export class SessionView {
         return;
       case "message.user":
         this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId });
-        this.lang = e.payload.lang;
+        if (e.payload.source !== "checks" && e.payload.source !== "learning") this.lang = e.payload.lang;
+        if (e.payload.source === "learning" && this.task) this.task.learningAsked = true;
         return;
       case "message.model.delta":
         if (!this.partial || this.partial.messageId !== e.stepId) this.partial = { messageId: e.stepId ?? "", text: "", turnId: e.turnId };
@@ -256,6 +316,9 @@ export class SessionView {
         return;
       }
       case "file.changed":
+        // A person's revert between turns is not the model's edit: the loop detector and the verify loop ignore it.
+        if (e.turnId === null) return;
+        if (this.task) this.task.dirty = true;
         this.fileSteps.push({ callId: this.stepToCall.get(e.stepId ?? "") ?? "", path: e.payload.path, before: e.payload.beforeHash, after: e.payload.afterHash, turnId: e.turnId });
         return;
       case "tasklist.changed":

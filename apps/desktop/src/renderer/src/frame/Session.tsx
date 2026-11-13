@@ -1,9 +1,9 @@
 import { ListChecks } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Mode } from "@cairn/protocol";
+import type { CheckKind, Mode } from "@cairn/protocol";
 import { CairnMark } from "../brand/CairnMark";
 import { AUTO, autoChoice, mineModels, type PickModel } from "../lib/models";
-import { formatDuration, type Row, type TaskView, type Timeline } from "../lib/timeline";
+import { formatDuration, taskState, type Row, type TaskView, type Timeline } from "../lib/timeline";
 import { useLive } from "../live/store";
 import { Button, StateIcon } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
@@ -11,6 +11,7 @@ import { cx } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
 import { Composer } from "./Composer";
 import { COLUMN, TimelineRow } from "./TimelineRows";
+import { ChecksCard } from "./ChecksCard";
 
 const EMPTY: readonly string[] = [];
 
@@ -22,7 +23,9 @@ export function folderName(path: string): string {
 }
 
 /** Elapsed time of a task: finished ones their time, the one in progress ticking from one shared clock while it runs. */
-function TaskTime({ task, now }: { task: TaskView; now: number | undefined }) {
+function TaskTime({ task, now, running }: { task: TaskView; now: number | undefined; running: boolean }) {
+  // A task the turn left in progress never finished: it says so in words, with no clock (P8, defect b).
+  if (taskState(task, running) === "unfinished") return <span className="shrink-0 text-warning">Not finished</span>;
   if (task.startedAt === undefined) return null;
   const end = task.endedAt ?? now;
   if (end === undefined) return null;
@@ -39,8 +42,6 @@ function useClock(live: boolean): number | undefined {
   }, [live]);
   return live ? now : undefined;
 }
-
-const TASK_STATE = { pending: "waiting", in_progress: "running", completed: "done" } as const;
 
 /** The task list under the latest message (brief §6.3): one line folded, every step with its state and time unfolded. */
 export function TaskStrip({ tasks, running }: { tasks: TaskView[]; running: boolean }) {
@@ -66,17 +67,17 @@ export function TaskStrip({ tasks, running }: { tasks: TaskView[]; running: bool
           </span>
           {current && <span className="min-w-0 flex-1 truncate text-muted-foreground">· {current.text}</span>}
           {!current && <span className="flex-1" />}
-          {current && <TaskTime task={current} now={now} />}
+          {current && <TaskTime task={current} now={now} running={running} />}
         </button>
         <div data-open={open || undefined} className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-200 ease-out data-open:grid-rows-[1fr]">
           <ol className="min-h-0 overflow-hidden" inert={!open || undefined}>
             {tasks.map((t) => (
               <li key={t.id} className="flex h-8 items-center gap-2.5 px-3 text-[12.5px] first:border-t">
-                <StateIcon state={TASK_STATE[t.state]} />
+                <StateIcon state={taskState(t, running)} />
                 <span className={cx("min-w-0 flex-1 truncate", t.state === "pending" && "text-muted-foreground")} dir="auto">
                   {t.text}
                 </span>
-                <TaskTime task={t} now={now} />
+                <TaskTime task={t} now={now} running={running} />
               </li>
             ))}
           </ol>
@@ -258,6 +259,8 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
   const loadDiff = useCallback((callId: string) => store.diff(sessionId ?? "", callId), [store, sessionId]);
   const loadOutput = useCallback((callId: string) => store.output(sessionId ?? "", callId), [store, sessionId]);
   const waitingCall = timeline?.waiting?.callId;
+  const lessonList = timeline?.lessons;
+  const lessons = useMemo(() => [...new Set((lessonList ?? []).map((l) => l.lessonNumber))], [lessonList]);
 
   const renderRow = useCallback(
     (i: number) => {
@@ -277,10 +280,12 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
           modelName={modelName}
           waiting={row.kind === "tool" && row.callId === waitingCall && running}
           folders={folders}
+          onOpenTab={onOpenTab}
+          lessons={lessons}
         />
       );
     },
-    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders],
+    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons],
   );
   const rowKey = useCallback((i: number) => rows[i]!.id, [rows]);
 
@@ -301,6 +306,22 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
   const folder = target.kind === "draft" ? target.folder : (summary?.folders[0] ?? timeline?.folders[0] ?? null);
   const folderLabel = sessionId ? (summary?.environmentName ?? (folder ? folderName(folder) : "This computer")) : folder ? folderName(folder) : "";
   const context = sessionId ? store.contexts.get(sessionId) : undefined;
+  const checks = folder ? store.checks.get(folder) : undefined;
+  useEffect(() => {
+    if (folder && !store.checks.has(folder)) store.loadChecks(folder).catch(() => undefined);
+  }, [folder, store]);
+  const confirmed = checks?.confirmed ?? [];
+  const doneKinds = timeline?.done ? timeline.done.checks.map((c) => c.kind) : confirmed.map((c) => c.kind);
+  const done =
+    sessionId && confirmed.length > 0
+      ? {
+          confirmed,
+          kinds: doneKinds,
+          onChange: (kinds: CheckKind[]) => {
+            store.op({ op: "done", sessionId, kinds }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+          },
+        }
+      : undefined;
 
   let body;
   if (loadError) body = <Empty state="empty" title="This session could not be opened" line={loadError} />;
@@ -316,6 +337,12 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
         {body}
       </div>
       {timeline && <TaskStrip tasks={timeline.tasks} running={running} />}
+      {/* Asked once per environment, and only when there is something to confirm (the home page says when there is not). */}
+      {folder && checks && checks.confirmed === null && checks.detected.length > 0 && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <ChecksCard folder={folder} />
+        </div>
+      )}
       <div data-region="composer">
         <Composer
           timeline={timeline}
@@ -336,6 +363,14 @@ export function Session({ target, onStarted, onPickFolder, onOpenTab }: SessionP
           onStop={() => sessionId && void store.cancel(sessionId)}
           onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           modelName={modelName}
+          onQueue={sessionId ? (text) => void store.op({ op: "queue.add", sessionId, text }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          onUnqueue={sessionId ? (queueId) => void store.op({ op: "queue.remove", sessionId, queueId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          done={done}
+          learning={store.learning}
+          onLearning={(on) => {
+            store.setPrefs({ learning: on }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+            toast(on ? "Learning mode is on: after each task the model explains what it did and why." : "Learning mode is off.");
+          }}
         />
       </div>
       <Dialog

@@ -7,7 +7,7 @@
  *
  * Types only from @cairn/protocol: the renderer bundles no schema library for this.
  */
-import type { StoredEvent } from "@cairn/protocol";
+import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed";
 export type Risk = "low" | "medium" | "high";
@@ -27,6 +27,8 @@ interface RowBase {
 export interface UserRow extends RowBase {
   kind: "user";
   text: string;
+  /** Sent from the queue the person filled earlier, or the "address my comments" request (P8). */
+  source?: "queue" | "comments";
 }
 
 export interface AssistantRow extends RowBase {
@@ -36,6 +38,8 @@ export interface AssistantRow extends RowBase {
   /** The person stopped it while it streamed. */
   cut: boolean;
   modelId: string;
+  /** Learning mode's explanation of the task (P8, principle 8). */
+  learning?: boolean;
 }
 
 export interface ThinkingRow extends RowBase {
@@ -73,9 +77,38 @@ export interface ToolRow extends RowBase {
   files: { path: string; added: number; removed: number }[];
 }
 
+/** A check the verify loop ran (P8): its command, round, state, counts and the end of its output. */
+export interface CheckRow extends RowBase {
+  kind: "check";
+  checkId: string;
+  check: CheckKind;
+  command: string;
+  round: number;
+  state: "running" | "done" | "failed" | "stopped";
+  durationMs?: number;
+  exitCode?: number;
+  counts?: { passed: number; failed: number; skipped: number };
+  countsFound?: boolean;
+  unit?: "tests" | "errors" | "problems";
+  tail?: string;
+  stopped?: "cancelled" | "timeout";
+}
+
+/** The failing checks sent back to the model (P8). */
+export interface FeedbackRow extends RowBase {
+  kind: "feedback";
+  text: string;
+}
+
+/** A task's proof card (P8, principle 1), exactly as the core wrote it from the log. */
+export interface ProofRow extends RowBase {
+  kind: "proof";
+  card: EventPayload<"proof.card">;
+}
+
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning";
   tone: Tone;
   text: string;
   detail?: string;
@@ -83,7 +116,14 @@ export interface NoticeRow extends RowBase {
   modelId?: string;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow;
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow;
+
+/** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
+export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
+  if (task.state === "completed") return "done";
+  if (task.state === "in_progress") return running ? "running" : "unfinished";
+  return "waiting";
+}
 
 export interface TaskView {
   id: string;
@@ -140,6 +180,19 @@ export class Timeline {
   lastSpeed: number | undefined;
   /** The last switch the app made itself (brief §6.4's chip). */
   autoSwitch: { to: string; reason: string; seq: number } | undefined;
+  /** P8: the session's proof cards, newest last; what defines done now; queued messages; lessons used; the check running now. */
+  cards: ProofRow[] = [];
+  done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
+  queue: { queueId: string; text: string }[] = [];
+  lessons: { lessonNumber: string; seq: number; trigger: string }[] = [];
+  checking: CheckRow | undefined;
+  /** The seq of the last file change or revert: the Changes tab reads the files again when it moves. */
+  fileSeq = -1;
+  /** Line comments made since the last turn started: the model reads them in its next request. */
+  pendingComments = 0;
+  /** The next model reply is learning mode's explanation. */
+  #learningNext = false;
+  readonly #checkRows = new Map<string, string>();
 
   readonly #index = new Map<string, number>();
   readonly #stepToCall = new Map<string, string>();
@@ -191,12 +244,15 @@ export class Timeline {
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
         this.lastTurnEnd = undefined;
+        this.pendingComments = 0;
         return true;
       case "turn.ended": {
         const turn = this.openTurn;
         if (turn) this.turns.push({ steps: e.payload.steps, durationMs: Math.max(0, at - turn.startedAt), cost: turn.cost, tokensOut: turn.tokensOut });
         this.openTurn = undefined;
         this.waiting = undefined;
+        this.checking = undefined;
+        this.#learningNext = false;
         this.lastTurnEnd = { reason: e.payload.reason, ...(e.payload.detail ? { detail: e.payload.detail } : {}) };
         this.#endStreaming(at);
         // A turn that simply finished needs no row; any other ending says why, in the engine's own words.
@@ -205,14 +261,86 @@ export class Timeline {
         else if (e.payload.reason !== "stop") this.#notice(e, at, "stopped", "warning", STOP_WORDS[e.payload.reason] ?? "The turn stopped.", e.payload.detail);
         return true;
       }
-      case "message.user":
-        this.#push({ kind: "user", id: `u:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text });
+      case "message.user": {
+        const source = e.payload.source;
+        if (source === "checks") this.#push({ kind: "feedback", id: `f:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text });
+        else if (source === "learning") {
+          this.#learningNext = true;
+          this.#notice(e, at, "learning", "info", "Learning mode: Cairn asked the model to explain what it did and why.", undefined);
+        } else this.#push({ kind: "user", id: `u:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text, ...(source === "queue" || source === "comments" ? { source } : {}) });
+        return true;
+      }
+      case "done.defined":
+        this.done = { checks: e.payload.checks, by: e.payload.by };
+        if (e.payload.checks.length > 0)
+          this.#notice(e, at, "done", "neutral", doneWords(e.payload.checks.map((c) => c.kind), e.payload.by), e.payload.checks.map((c) => c.command).join("\n"));
+        return true;
+      case "check.started": {
+        const row: CheckRow = { kind: "check", id: `k:${e.payload.checkId}`, seq: e.seq, lastSeq: e.seq, at, checkId: e.payload.checkId, check: e.payload.kind, command: e.payload.command, round: e.payload.round ?? 1, state: "running" };
+        this.#checkRows.set(e.payload.checkId, row.id);
+        this.#push(row);
+        this.checking = row;
+        return true;
+      }
+      case "check.result": {
+        const id = this.#checkRows.get(e.payload.checkId);
+        const row = id ? this.#get<CheckRow>(id) : undefined;
+        if (row) {
+          const p = e.payload;
+          const next: CheckRow = {
+            ...row,
+            lastSeq: e.seq,
+            state: p.stopped ? "stopped" : p.ok ? "done" : "failed",
+            durationMs: p.durationMs,
+            exitCode: p.exitCode,
+            counts: p.counts,
+            countsFound: p.countsFound ?? true,
+            ...(p.unit ? { unit: p.unit } : {}),
+            ...(p.tail ? { tail: p.tail } : {}),
+            ...(p.stopped ? { stopped: p.stopped } : {}),
+          };
+          this.#set(next);
+        }
+        this.checking = undefined;
+        return true;
+      }
+      case "verify.ended": {
+        const p = e.payload;
+        const names = listWords(p.failed.map((k) => CHECK_NAMES[k]));
+        if (p.outcome === "passed") this.#notice(e, at, "verify", "success", `The checks passed (round ${p.round} of ${p.ceiling}).`, undefined);
+        else if (p.outcome === "fed_back") this.#notice(e, at, "verify", "warning", `${names} failed: sent back to the model to fix (round ${p.round} of ${p.ceiling}).`, undefined);
+        else if (p.outcome === "ceiling") this.#notice(e, at, "verify", "danger", `${names} still failed after ${p.round} rounds: the verify loop stopped.`, undefined);
+        else this.#notice(e, at, "verify", "neutral", "The checks were stopped by you.", undefined);
+        return true;
+      }
+      case "proof.card": {
+        const row: ProofRow = { kind: "proof", id: `p:${e.id}`, seq: e.seq, lastSeq: e.seq, at, card: e.payload };
+        this.#push(row);
+        this.cards = [...this.cards, row];
+        return true;
+      }
+      case "comment.added":
+        this.pendingComments++;
+        this.#notice(e, at, "comment", "neutral", `You commented on ${e.payload.path}, line ${e.payload.line}. The model reads it in its next request.`, e.payload.text);
+        return true;
+      case "file.reverted":
+        this.fileSeq = e.seq;
+        this.#notice(e, at, "revert", "info", e.payload.scope === "file" ? `You reverted ${e.payload.path} to how it was before this session.` : `You reverted one change in ${e.payload.path}.`, undefined);
+        return true;
+      case "queue.added":
+        this.queue = [...this.queue, { queueId: e.payload.queueId, text: e.payload.text }];
+        return true;
+      case "queue.removed":
+        this.queue = this.queue.filter((q) => q.queueId !== e.payload.queueId);
+        return true;
+      case "lesson.applied":
+        this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];
         return true;
       case "message.model.delta": {
         const id = `a:${e.stepId ?? e.id}`;
         const row = this.#get<AssistantRow>(id);
         if (row) this.#set({ ...row, text: row.text + e.payload.text, lastSeq: e.seq });
-        else this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text, streaming: true, cut: false, modelId: e.payload.modelId });
+        else this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text, streaming: true, cut: false, modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
         const s = this.streaming && this.streaming.id === id ? this.streaming : { id, firstAt: at, lastAt: at, chars: 0 };
         this.streaming = { ...s, lastAt: at, chars: s.chars + e.payload.text.length };
         return true;
@@ -232,8 +360,9 @@ export class Timeline {
           if (text.trim() === "") this.#remove(id);
           else this.#set({ ...row, text, streaming: false, cut: e.payload.stopReason === "cancelled", lastSeq: e.seq });
         } else if (text.trim() !== "") {
-          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId });
+          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
         }
+        if (text.trim() !== "") this.#learningNext = false;
         const thinking = this.#get<ThinkingRow>(`t:${e.payload.messageId}`);
         if (thinking) this.#set({ ...thinking, streaming: false, endAt: at, lastSeq: e.seq });
         if (this.openTurn) this.openTurn.steps++;
@@ -298,6 +427,7 @@ export class Timeline {
         if (this.waiting?.callId === e.payload.callId) this.waiting = undefined;
         return true;
       case "file.changed": {
+        this.fileSeq = e.seq;
         const callId = this.#stepToCall.get(e.stepId ?? "");
         if (callId) this.#call(callId, e.seq, (r) => ({ ...r, files: [...r.files, { path: e.payload.path, added: e.payload.added, removed: e.payload.removed }] }));
         return true;
@@ -431,7 +561,24 @@ const STOP_WORDS: Record<string, string> = {
   step_ceiling: "Stopped at the step limit for one turn.",
   loop_detected: "Stopped: the model was going in circles.",
   context_full: "Stopped: the context is full.",
+  checks_failed: "Not done: the checks still fail.",
 };
+
+export const CHECK_NAMES: Record<CheckKind, string> = { typecheck: "Type check", lint: "Lint", test: "Tests", build: "Build" };
+
+const DONE_PHRASE: Record<CheckKind, string> = { typecheck: "the type check", lint: "lint", test: "the tests", build: "the build" };
+
+/** "Done when the type check and the tests pass." — what defines done, said before work starts. */
+export function doneWords(kinds: readonly CheckKind[], by: "cairn" | "user"): string {
+  const verb = kinds.length === 1 && kinds[0] !== "test" ? "passes" : "pass";
+  return `Done when ${listWords(kinds.map((k) => DONE_PHRASE[k]))} ${verb}${by === "user" ? " (your choice)" : ""}.`;
+}
+
+/** "A", "A and B", "A, B and C". */
+export function listWords(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
 
 // ─── Words for a tool row (P7): what the step did, in plain words ──────────────────────────────────────────────
 

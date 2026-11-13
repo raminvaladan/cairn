@@ -7,7 +7,7 @@
  * is already one per frame), so a fast stream costs one render per frame at most.
  */
 import { useSyncExternalStore } from "react";
-import type { AccountView, ContextItemView, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import type { AccountView, CheckSpec, ChecksView, ContextItemView, FileChange, FileDiff, Mode, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
@@ -23,7 +23,7 @@ export interface ContextSnapshot {
 type Listener = () => void;
 
 /** Events that change what the sidebar shows: the list is read again (throttled) when one arrives. */
-const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched"]);
+const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched", "proof.card", "queue.added", "queue.removed"]);
 
 export class LiveStore {
   version = 0;
@@ -95,16 +95,53 @@ export class LiveStore {
 
   async #loadPrefs(): Promise<void> {
     try {
-      this.favourites = (await this.op({ op: "prefs" })).favourites;
+      const p = await this.op({ op: "prefs" });
+      this.favourites = p.favourites;
+      this.learning = p.learning;
+      this.notify = p.notify;
     } catch {
       /* the core is not up yet: none */
     }
+  }
+
+  // ─── P8 ───
+
+  /** Learning mode (principle 8) and the work-ended notification (principle 6): the person's switches. */
+  learning = false;
+  notify = true;
+  /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
+  readonly checks = new Map<string, ChecksView>();
+
+  async setPrefs(patch: { learning?: boolean; notify?: boolean }): Promise<void> {
+    if (patch.learning !== undefined) this.learning = patch.learning;
+    if (patch.notify !== undefined) this.notify = patch.notify;
+    this.#changed();
+    await this.op({ op: "prefs.set", ...patch });
+  }
+
+  async loadChecks(folder: string): Promise<ChecksView> {
+    const c = (await this.op({ op: "checks", folder })).checks;
+    this.checks.set(folder, c);
+    this.#changed();
+    return c;
+  }
+
+  async confirmChecks(folder: string, checks: CheckSpec[]): Promise<ChecksView> {
+    const c = (await this.op({ op: "checks.confirm", folder, checks })).checks;
+    this.checks.set(folder, c);
+    this.#changed();
+    return c;
+  }
+
+  async changes(sessionId: string): Promise<FileChange[]> {
+    return (await this.op({ op: "changes", sessionId })).files;
   }
 
   async setFavourites(favourites: string[]): Promise<void> {
     this.favourites = favourites;
     this.#changed();
     await this.op({ op: "prefs.set", favourites });
+    this.#changed();
   }
 
   /** Reads a session's whole log once, then keeps its timeline current from the stream. */

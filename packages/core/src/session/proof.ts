@@ -1,0 +1,99 @@
+/**
+ * The proof card (brief §5.7, §6.2 principle 1), built by code from the log and nothing else (P8). Every line on it
+ * points at an event: the files from `file.changed`, each check from its last `check.result` in the task (with the
+ * `check.started` that names its command), the rounds from `verify.ended`, the verdict from `done.defined`. The model's
+ * words are never read here, so a reply that says "all tests pass" changes nothing on the card.
+ *
+ * A check that defines done or is confirmed for the project, and has no result in the task, is `not_run`; one the person
+ * stopped, or that ran past its limit, is `stopped`. Neither is ever counted as passed.
+ */
+import type { CheckKind, EventPayload, StoredEvent } from "@cairn/protocol";
+import { CHECK_ORDER } from "../checks/detect.js";
+
+export type ProofCard = EventPayload<"proof.card">;
+
+/** Where the current task began: its first turn that was not the verify loop's own (a person's message, a queued one). */
+export function taskStartSeq(events: readonly StoredEvent[]): number {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.type === "turn.started" && e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") return e.seq;
+  }
+  return 0;
+}
+
+export function proofCard(
+  events: readonly StoredEvent[],
+  o: {
+    fromSeq: number;
+    /** Kinds confirmed for the project: listed even when they did not run, so "not run" is said, not hidden. */
+    confirmed?: readonly CheckKind[];
+    /** Real added/removed for a file from its first and last hash in the task, when both sides can be read. */
+    stat?: (path: string, beforeHash: string | null, afterHash: string) => { added: number; removed: number } | undefined;
+  },
+): ProofCard {
+  const task = events.filter((e) => e.seq >= o.fromSeq);
+  const started = new Map<string, { kind: CheckKind; command: string }>();
+  const results = new Map<CheckKind, { e: Extract<StoredEvent, { type: "check.result" }>; command: string }>();
+  const files = new Map<string, { first: string | null; last: string; added: number; removed: number }>();
+  let done: CheckKind[] | undefined;
+  let rounds = 0;
+  let ceiling: number | undefined;
+  for (const e of task) {
+    switch (e.type) {
+      case "file.changed": {
+        if (e.turnId === null) break; // a person's revert between tasks is not this task's work
+        const f = files.get(e.payload.path);
+        if (f) files.set(e.payload.path, { ...f, last: e.payload.afterHash, added: f.added + e.payload.added, removed: f.removed + e.payload.removed });
+        else files.set(e.payload.path, { first: e.payload.beforeHash, last: e.payload.afterHash, added: e.payload.added, removed: e.payload.removed });
+        break;
+      }
+      case "done.defined":
+        done = e.payload.checks.map((c) => c.kind);
+        break;
+      case "check.started":
+        started.set(e.payload.checkId, { kind: e.payload.kind, command: e.payload.command });
+        break;
+      case "check.result": {
+        const s = started.get(e.payload.checkId);
+        if (s) results.set(s.kind, { e, command: s.command });
+        break;
+      }
+      case "verify.ended":
+        rounds = Math.max(rounds, e.payload.round);
+        ceiling = e.payload.ceiling;
+        break;
+      default:
+        break;
+    }
+  }
+
+  const kinds = new Set<CheckKind>([...(o.confirmed ?? []), ...(done ?? []), ...results.keys()]);
+  const line = (kind: CheckKind): ProofCard["checks"][number] => {
+    const r = results.get(kind);
+    if (!r) return { kind, result: "not_run" };
+    const p = r.e.payload;
+    const base = { kind, command: r.command, exitCode: p.exitCode, durationMs: p.durationMs, seq: r.e.seq, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true };
+    if (p.stopped) return { ...base, result: "stopped" };
+    return { ...base, result: { ok: p.ok, passed: p.counts.passed, failed: p.counts.failed, skipped: p.counts.skipped } };
+  };
+  const checks = CHECK_ORDER.filter((k) => k !== "build" && kinds.has(k)).map(line);
+  if (kinds.has("build")) checks.push(line("build"));
+  const buildLine = kinds.has("build") ? line("build") : undefined;
+  const build: ProofCard["build"] = buildLine && typeof buildLine.result === "object" ? { ok: buildLine.result.ok } : "not_run";
+
+  let verdict: NonNullable<ProofCard["verdict"]>;
+  if (!done || done.length === 0) verdict = "not_verified";
+  else verdict = done.every((k) => { const r = line(k).result; return typeof r === "object" && r.ok; }) ? "done" : "failed";
+
+  const fileStats = [...files].map(([path, f]) => ({ path, ...(o.stat?.(path, f.first, f.last) ?? { added: f.added, removed: f.removed }) }));
+  return {
+    files: [...files.keys()],
+    checks,
+    build,
+    verdict,
+    fileStats,
+    rounds,
+    ...(ceiling !== undefined ? { ceiling } : {}),
+    fromSeq: o.fromSeq,
+  };
+}

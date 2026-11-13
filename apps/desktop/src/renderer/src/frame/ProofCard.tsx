@@ -1,0 +1,105 @@
+/**
+ * The proof card (brief §5.7, §6.2 principle 1): how a task ends, drawn exactly from the `proof.card` event the core
+ * built from the log. It says only what that event says: a check that did not run reads "Not run", one stopped reads
+ * "Stopped", counts the output did not report read "Counts not reported" (never zeros), and no screenshot is claimed.
+ */
+import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon } from "lucide-react";
+import type { EventPayload } from "@cairn/protocol";
+import { CHECK_NAMES, formatDuration, shortPath } from "../lib/timeline";
+import { Button, StateIcon } from "../ui/controls";
+import { cx } from "../ui/presence";
+
+type Card = EventPayload<"proof.card">;
+type Line = Card["checks"][number];
+
+const VERDICT = {
+  done: { icon: BadgeCheck, title: "Done", tone: "text-success", ring: "border-success/30", line: "Every check that defines done passed." },
+  failed: { icon: BadgeX, title: "Not done", tone: "text-danger", ring: "border-danger/30", line: "A check that defines done did not pass." },
+  not_verified: { icon: CircleHelp, title: "Not verified", tone: "text-warning", ring: "border-warning/30", line: "No check defined done for this task, so nothing confirms it works." },
+} as const;
+
+/** "3 passed · 1 failed · 2 skipped", "2 errors", "Counts not reported". */
+export function resultWords(l: Line): string {
+  if (l.result === "not_run") return "Not run";
+  if (l.result === "stopped") return "Stopped before it finished";
+  const r = l.result;
+  if (l.countsFound === false) return r.ok ? "Passed · counts not reported" : "Failed · counts not reported";
+  if (l.unit === "errors") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "error" : "errors"}`;
+  if (l.unit === "problems") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "problem" : "problems"}`;
+  if (l.unit === "tests") return `${r.passed} passed · ${r.failed} failed${r.skipped > 0 ? ` · ${r.skipped} skipped` : ""}`;
+  return r.ok ? "Passed" : "Failed";
+}
+
+function lineState(l: Line): "done" | "failed" | "waiting" | "unfinished" {
+  if (l.result === "not_run") return "waiting";
+  if (l.result === "stopped") return "unfinished";
+  return l.result.ok ? "done" : "failed";
+}
+
+export function ProofCard({ card, folders, onReview, compact = false }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean }) {
+  const v = VERDICT[card.verdict ?? "not_verified"];
+  const Icon = v.icon;
+  const stats = card.fileStats ?? card.files.map((path) => ({ path, added: 0, removed: 0 }));
+  const ran = card.checks.filter((l) => l.result !== "not_run").length;
+  return (
+    <section aria-label={`Proof: ${v.title}`} data-testid="proof-card" data-verdict={card.verdict ?? "not_verified"} className={cx("rounded-xl border bg-card shadow-xs", v.ring)}>
+      <header className="flex items-start gap-2.5 px-3.5 pt-3 pb-2.5">
+        <Icon aria-hidden className={cx("mt-px size-5 shrink-0", v.tone)} />
+        <div className="min-w-0 flex-1">
+          <p className={cx("text-[14px] font-semibold tracking-[-0.01em]", v.tone)}>{v.title}</p>
+          <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+            {v.line} {card.rounds ? `Checked ${card.rounds === 1 ? "once" : `${card.rounds} times`}${card.ceiling ? ` (at most ${card.ceiling})` : ""}; ${ran === 1 ? "1 check" : `${ran} checks`} ran in the last round.` : ""}
+          </p>
+        </div>
+      </header>
+      <div className="border-t px-3.5 py-2.5">
+        <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Checks</p>
+        {card.checks.length === 0 ? (
+          <p className="mt-1 text-[12.5px] text-muted-foreground">No checks are confirmed for this project.</p>
+        ) : (
+          <ul className="mt-1 flex flex-col">
+            {card.checks.map((l) => (
+              <li key={l.kind} className="flex min-h-8 min-w-0 items-center gap-2.5 text-[12.5px]" data-testid="proof-check" data-kind={l.kind} data-result={typeof l.result === "object" ? (l.result.ok ? "passed" : "failed") : l.result}>
+                <StateIcon state={lineState(l)} />
+                <span className="w-20 shrink-0 font-medium">{CHECK_NAMES[l.kind]}</span>
+                <span className={cx("min-w-0 flex-1 truncate", l.result === "not_run" ? "text-muted-foreground" : "")}>{resultWords(l)}</span>
+                {!compact && l.command && <span className="max-w-[14rem] min-w-0 shrink truncate font-mono text-[11.5px] text-muted-foreground" title={l.command}>{l.command}</span>}
+                {l.exitCode !== undefined && <span className={cx("shrink-0 font-mono text-[11.5px] tabular-nums", l.exitCode === 0 ? "text-muted-foreground" : "text-danger")}>exit {l.exitCode}</span>}
+                {l.durationMs !== undefined && <span className="w-14 shrink-0 text-right text-[11.5px] text-muted-foreground tabular-nums">{formatDuration(l.durationMs)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="border-t px-3.5 py-2.5">
+        <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">
+          {stats.length === 1 ? "1 file changed" : `${stats.length} files changed`}
+        </p>
+        <ul className="mt-1 flex flex-col">
+          {stats.slice(0, compact ? 6 : 50).map((f) => (
+            <li key={f.path} className="flex h-6 min-w-0 items-center gap-2 text-[12.5px]">
+              <FileDiffIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]" title={f.path}>
+                {shortPath(f.path, folders)}
+              </span>
+              <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
+                <span className="text-success">+{f.added}</span> <span className="text-danger">−{f.removed}</span>
+              </span>
+            </li>
+          ))}
+          {stats.length > (compact ? 6 : 50) && <li className="text-[12px] text-muted-foreground">and {stats.length - (compact ? 6 : 50)} more</li>}
+        </ul>
+      </div>
+      <footer className="flex min-h-11 items-center gap-2 border-t px-3.5 py-2">
+        <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
+          {card.screenshotRef ? "Screenshot attached." : "No screenshot was taken."} Built from the session's log, not from the model's words.
+        </p>
+        {onReview && (
+          <Button size="sm" onClick={onReview} data-testid="proof-review">
+            Review changes
+          </Button>
+        )}
+      </footer>
+    </section>
+  );
+}

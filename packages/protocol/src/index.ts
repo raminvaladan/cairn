@@ -12,7 +12,7 @@ export * from "./events.js";
 // The internal model format, the model passport, network settings and the catalog (P4).
 export * from "./model.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
-import { EventEnvelope, Mode } from "./events.js";
+import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
 
 /** Bumped on any incompatible change. A peer that sees another number refuses the message. */
 export const PROTOCOL_VERSION = 1 as const;
@@ -160,6 +160,12 @@ export const SessionSummary = z.strictObject({
   lastSeq: z.number().int(),
   state: SessionState,
   pinned: z.boolean(),
+  /** Messages queued to send when the session's turn ends (P8, principle 6). */
+  queued: z.number().int().nonnegative().optional(),
+  /** The last proof card's verdict, for the overnight board (P8). */
+  verdict: z.enum(["done", "failed", "not_verified"]).optional(),
+  /** How long the last finished turn took, ms. */
+  lastTurnMs: z.number().nonnegative().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 
@@ -174,6 +180,8 @@ export const ContextItemView = z.strictObject({
   tokens: z.number().int().nonnegative(),
   pinned: z.boolean(),
   state: z.enum(["in", "trimmed", "dropped", "summarised"]),
+  /** How the result's call ended (P8): `refused` means it did not run, so no file content is in context. */
+  status: z.enum(["ok", "failed", "refused"]).optional(),
 });
 export type ContextItemView = z.infer<typeof ContextItemView>;
 
@@ -187,6 +195,72 @@ export const FileDiff = z.strictObject({
   note: z.string().max(400).optional(),
 });
 export type FileDiff = z.infer<typeof FileDiff>;
+
+/** A check of a project (brief §5.7): what it is, the command, and where Cairn found it (P8). */
+export const CheckSpec = z.strictObject({
+  kind: CheckKind,
+  command: z.string().min(1).max(4096),
+  /** Where it came from, in words: `package.json script "test"`, `tsconfig.json`. */
+  source: z.string().max(400),
+});
+export type CheckSpec = z.infer<typeof CheckSpec>;
+
+/** An environment's checks: what Cairn found, and what the person confirmed (once per environment, stored). */
+export const ChecksView = z.strictObject({
+  environmentId: z.string().max(64).nullable(),
+  detected: z.array(CheckSpec).max(16),
+  /** Null until the person confirms; an empty list means they confirmed "no checks". */
+  confirmed: z.array(CheckSpec).max(16).nullable(),
+  confirmedAt: z.string().max(40).optional(),
+  /** The package manager the commands use, and why (`pnpm-lock.yaml`). */
+  manager: z.string().max(200).optional(),
+});
+export type ChecksView = z.infer<typeof ChecksView>;
+
+/** One line of a hunk as the Changes tab shows it. */
+export const HunkLine = z.strictObject({
+  kind: z.enum(["=", "-", "+"]),
+  text: z.string().max(100_000),
+  oldLine: z.number().int().positive().optional(),
+  newLine: z.number().int().positive().optional(),
+});
+export const HunkView = z.strictObject({
+  index: z.number().int().nonnegative(),
+  header: z.string().max(200),
+  lines: z.array(HunkLine).max(50_000),
+});
+export type HunkView = z.infer<typeof HunkView>;
+
+/** A file the session changed, from its state before the session's first change to its state now (P8). */
+export const FileChange = z.strictObject({
+  path: z.string().max(4096),
+  status: z.enum(["added", "modified", "deleted", "unchanged"]),
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+  hunks: z.array(HunkView).max(10_000),
+  /** The file's hash now (null: it does not exist), which a revert must still match. */
+  currentHash: Sha256.nullable(),
+  /** Why no hunks are shown (binary, too large, changed outside the session, contents no longer available). */
+  note: z.string().max(400).optional(),
+  /** How many steps of the session changed it. */
+  steps: z.number().int().nonnegative(),
+});
+export type FileChange = z.infer<typeof FileChange>;
+
+/** A project's home page (brief §6.2): its checks, branch, open work and recent sessions (P8). */
+export const HomeView = z.strictObject({
+  environmentId: z.string().max(64),
+  name: z.string().max(200),
+  folders: z.array(z.string().max(4096)).max(64),
+  /** The git branch of the first folder, or null when it is not a git repository; `detached at abc1234` when detached. */
+  branch: z.string().max(400).nullable(),
+  checks: ChecksView,
+  /** The latest result of each check kind across the environment's sessions. */
+  lastResults: z
+    .array(z.strictObject({ kind: CheckKind, ok: z.boolean(), stopped: z.boolean(), at: z.string().max(40), sessionId, passed: z.number().int(), failed: z.number().int(), skipped: z.number().int(), unit: z.string().max(16).optional(), countsFound: z.boolean() }))
+    .max(16),
+});
+export type HomeView = z.infer<typeof HomeView>;
 
 const touchAction = z.enum(["pinned", "unpinned", "dropped"]);
 
@@ -204,7 +278,24 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("pin"), sessionId, pinned: z.boolean() }),
   z.strictObject({ op: z.literal("rename"), sessionId, title: z.string().min(1).max(400) }),
   z.strictObject({ op: z.literal("prefs") }),
-  z.strictObject({ op: z.literal("prefs.set"), favourites: z.array(z.string().max(200)).max(500) }),
+  z.strictObject({
+    op: z.literal("prefs.set"),
+    favourites: z.array(z.string().max(200)).max(500).optional(),
+    /** Learning mode (brief §6.2 principle 8): after each task the model explains what it did and why. */
+    learning: z.boolean().optional(),
+    /** A system notification when a run ends while the window is not in front (principle 6). */
+    notify: z.boolean().optional(),
+  }),
+  // P8: the Changes tab, checks, "done", the queue, the home page.
+  z.strictObject({ op: z.literal("changes"), sessionId }),
+  z.strictObject({ op: z.literal("revert"), sessionId, path: z.string().min(1).max(4096), hunk: z.number().int().nonnegative().optional(), expectHash: Sha256.nullable() }),
+  z.strictObject({ op: z.literal("comment"), sessionId, path: z.string().min(1).max(4096), line: z.number().int().positive(), side: z.enum(["new", "old"]), text: z.string().trim().min(1).max(20_000) }),
+  z.strictObject({ op: z.literal("checks"), folder: z.string().min(1).max(4096) }),
+  z.strictObject({ op: z.literal("checks.confirm"), folder: z.string().min(1).max(4096), checks: z.array(CheckSpec).max(16) }),
+  z.strictObject({ op: z.literal("done"), sessionId, kinds: z.array(CheckKind).max(4) }),
+  z.strictObject({ op: z.literal("queue.add"), sessionId, text: z.string().trim().min(1).max(1_000_000) }),
+  z.strictObject({ op: z.literal("queue.remove"), sessionId, queueId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("home"), environmentId: z.string().min(1).max(64) }),
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -238,7 +329,16 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   }),
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500) }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean() }),
+  z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
+  z.strictObject({ op: z.literal("revert"), events: eventList }),
+  z.strictObject({ op: z.literal("comment"), events: eventList }),
+  z.strictObject({ op: z.literal("checks"), checks: ChecksView }),
+  z.strictObject({ op: z.literal("checks.confirm"), checks: ChecksView }),
+  z.strictObject({ op: z.literal("done"), events: eventList }),
+  z.strictObject({ op: z.literal("queue.add"), events: eventList }),
+  z.strictObject({ op: z.literal("queue.remove"), events: eventList }),
+  z.strictObject({ op: z.literal("home"), home: HomeView, sessions: z.array(SessionSummary).max(100_000) }),
 ]);
 export type SessionOpResult = z.infer<typeof SessionOpResult>;
 

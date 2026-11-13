@@ -16,12 +16,12 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { ContentPart, ContextItemView, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
-import { sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
+import type { CheckKind, ContentPart, ContextItemView, FileChange, FileDiff, Mode, ModelPassport, NewEvent, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { layoutContext } from "@cairn/providers";
-import { Confiner, LOOP_TOOLS, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, LOOP_TOOLS, lineCounts, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type Origin, type PermissionGate, type ShellInfo, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -30,6 +30,27 @@ import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js"
 import { SessionView, toolCalls, type CallState } from "./view.js";
 import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
+import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
+import { proofCard } from "./proof.js";
+import { parseCounts, stripAnsi } from "../checks/counts.js";
+import { CHECK_TIMEOUT_MS, runCheck } from "../checks/run.js";
+import { confirmedChecks } from "../checks/store.js";
+
+/** The settings key of learning mode (brief §6.2 principle 8): off unless the person turns it on (D-P8-06). */
+export const LEARNING_KEY = "learning.mode";
+/** The settings key of the "work ended" notification (principle 6): on unless the person turns it off (D-P8-08). */
+export const NOTIFY_KEY = "notify.workEnded";
+
+/** What learning mode asks of the model after a task's proof card (P8). The lessons used are read from the log, not from this reply. */
+export const LEARNING_PROMPT =
+  "[Learning mode is on. The person is learning from this work. In a few short paragraphs, in plain words, explain what you did in this task and why: " +
+  "each file you changed and what changed in it, the reason for each change, and what the checks that ran showed. " +
+  "Say plainly if something is unfinished. Do not call any tools for this, and do not claim anything the checks did not show.]";
+
+/** How many times the verify loop runs the checks in one task before it stops (D-P8-01). */
+export const VERIFY_CEILING = 3;
+/** The last characters of a failing check's output sent to the model (the whole output stays in the backup store). */
+const FEEDBACK_TAIL_CHARS = 6_000;
 
 /** Added to every token estimate before it is compared with a budget. */
 export const ESTIMATE_MARGIN = 0.1;
@@ -53,6 +74,10 @@ export interface AgentLimits {
   maxResultChars: number;
   loop: LoopLimits;
   context: Partial<Omit<ContextLimits, "budget">>;
+  /** Rounds of the verify loop per task (P8). */
+  verifyCeiling: number;
+  /** The most one check may run (P8). */
+  checkTimeoutMs: number;
 }
 
 export const DEFAULT_LIMITS: AgentLimits = {
@@ -61,6 +86,8 @@ export const DEFAULT_LIMITS: AgentLimits = {
   maxResultChars: 1_000_000,
   loop: DEFAULT_LOOP_LIMITS,
   context: {},
+  verifyCeiling: VERIFY_CEILING,
+  checkTimeoutMs: CHECK_TIMEOUT_MS,
 };
 
 export interface AgentOptions {
@@ -343,6 +370,217 @@ export class Agent {
     }
   }
 
+  // ─── P8: changes, revert, comments, done, queue ──────────────────────────────────────────────────────────────
+
+  /** Every file the session changed, from before its first change to now, as hunks (the Changes tab). */
+  changes(sessionId: string): FileChange[] {
+    const events = this.#o.opened.events.read(sessionId);
+    if (events.length === 0) throw new Error("No such session.");
+    const roots = SessionView.from(events.slice(0, 1)).created?.folders ?? [];
+    return changedFiles(events).map((f) => fileChange(f, fileState(f, roots, this.#o.backups)));
+  }
+
+  /**
+   * Puts a file, or one hunk of it, back to how it was before the session first changed it (P8). Refused while a turn
+   * runs, and when the file is no longer what the person looked at (`expectHash`). Guard 2 holds here too: the bytes
+   * being replaced are backed up first, so the revert itself can be rewound; it writes `file.backup.taken`,
+   * `file.changed` (no turn: a person's act) and `file.reverted`, and the model is told in its next request.
+   */
+  revert(sessionId: string, path: string, hunk: number | undefined, expectHash: string | null): StoredEvent[] {
+    if (this.#active.has(sessionId)) throw new SessionBusyError();
+    const target = this.#target(sessionId);
+    if (target.view.openTurn) throw new Error("This session has an unfinished turn. Continue or stop it before reverting.");
+    if (!this.#o.backups) throw new Error("No backup store is configured, so nothing can be reverted.");
+    const events = this.#o.opened.events.read(sessionId);
+    const f = changedFiles(events).find((x) => x.path === path);
+    if (!f) throw new Error("This session did not change that file.");
+    const roots = target.view.created?.folders ?? [];
+    const state = fileState(f, roots, this.#o.backups);
+    if (!state.real) throw new Error("That file is outside this session's folders.");
+    if (state.currentHash !== expectHash) throw new Error("The file changed since the Changes tab was shown. Look at it again before reverting.");
+    const bytes = revertTarget(state, hunk);
+    const afterHash = bytes === null ? null : sha256Hex(bytes);
+    if (afterHash === state.currentHash) return [];
+    const out: NewEvent[] = [];
+    if (state.current) {
+      const put = this.#o.backups.put(state.current);
+      this.#o.opened.repos.backups.record({ path, hash: put.hash, bytes: state.current.length, existed: true, sessionId });
+      out.push({ type: "file.backup.taken", payload: { path, hash: put.hash, bytes: state.current.length, existed: true } });
+    } else {
+      out.push({ type: "file.backup.taken", payload: { path, hash: EMPTY_HASH, bytes: 0, existed: false } });
+    }
+    if (bytes === null) rmSync(state.real, { force: true });
+    else writeAtomic(state.real, bytes);
+    const counts = lineCountsOf(state.current, bytes);
+    if (afterHash !== null) out.push({ type: "file.changed", payload: { path, beforeHash: state.currentHash, afterHash, added: counts.added, removed: counts.removed } });
+    out.push({ type: "file.reverted", payload: { path, scope: hunk === undefined ? "file" : "hunk", ...(hunk !== undefined ? { hunk } : {}), beforeHash: state.currentHash, afterHash } });
+    return this.#write(target, out);
+  }
+
+  /** A comment on a line of a change (P8): written to the log, read by the model in its next request with the file and line. */
+  comment(sessionId: string, path: string, line: number, side: "new" | "old", text: string): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const events = this.#o.opened.events.read(sessionId);
+    const f = changedFiles(events).find((x) => x.path === path);
+    if (!f) throw new Error("This session did not change that file.");
+    const change = fileChange(f, fileState(f, target.view.created?.folders ?? [], this.#o.backups));
+    const found = change.hunks.flatMap((h) => h.lines).find((l) => (side === "new" ? l.newLine === line && l.kind !== "-" : l.oldLine === line && l.kind !== "+"));
+    if (!found) throw new Error(`Line ${line} is not part of this file's changes.`);
+    return this.#write(target, [{ type: "comment.added", payload: { commentId: this.#ulid(), path, line, side, excerpt: found.text.slice(0, 2000), text } }]);
+  }
+
+  /** The person chooses which checks define "done" for this session's tasks (brief §5.7, P8). */
+  setDone(sessionId: string, kinds: readonly CheckKind[]): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const envId = target.view.created?.environmentId;
+    const confirmed = envId ? (confirmedChecks(this.#o.opened, envId)?.checks ?? []) : [];
+    const checks = confirmed.filter((c) => kinds.includes(c.kind)).map((c) => ({ kind: c.kind, command: c.command }));
+    if (checks.length !== new Set(kinds).size) throw new Error("Only checks confirmed for this project can define done.");
+    const turnId = target.view.openTurn?.turnId ?? null;
+    return this.#write(target, [{ type: "done.defined", turnId, payload: { checks, by: "user" } }]);
+  }
+
+  /** Queue a message to send when the session's turn ends (principle 6). */
+  queueAdd(sessionId: string, text: string): StoredEvent[] {
+    const target = this.#target(sessionId);
+    return this.#write(target, [{ type: "queue.added", payload: { queueId: this.#ulid(), text } }]);
+  }
+
+  queueRemove(sessionId: string, queueId: string): StoredEvent[] {
+    const target = this.#target(sessionId);
+    if (!target.view.queue.some((q) => q.queueId === queueId)) throw new Error("That message is no longer in the queue.");
+    return this.#write(target, [{ type: "queue.removed", payload: { queueId, reason: "removed" } }]);
+  }
+
+  /** The `done.defined` a new task starts with: the person's choice for this session, else the project's confirmed checks. */
+  #doneEvents(v: SessionView | undefined, environmentId: string | undefined, turnId: string | null): NewEvent[] {
+    if (v?.doneByUser) return [{ type: "done.defined", turnId, payload: { checks: v.doneByUser as { kind: CheckKind; command: string }[], by: "user" } }];
+    const confirmed = environmentId ? confirmedChecks(this.#o.opened, environmentId)?.checks : undefined;
+    if (!confirmed || confirmed.length === 0) return [];
+    return [{ type: "done.defined", turnId, payload: { checks: confirmed.map((c) => ({ kind: c.kind, command: c.command })), by: "cairn" } }];
+  }
+
+  // ─── P8: after the model says it is done ─────────────────────────────────────────────────────────────────────
+
+  /**
+   * The model stopped calling tools. In order: run the checks that define done if files changed since the last round
+   * (failures go back to the model, up to the ceiling); write the proof card once; ask for learning mode's explanation;
+   * close the turn; send the next queued message. Returns "next" when the loop should go on.
+   */
+  async #afterStop(run: Run): Promise<Next> {
+    const v = run.view;
+    const turnId = v.openTurn?.turnId ?? null;
+    if (v.task?.dirty) {
+      // Checks confirmed after this task began still define done for it: they were set before this round ran.
+      if (!v.task.done) this.#write(run, this.#doneEvents(v, v.created?.environmentId, turnId));
+      const checks = (v.task.done ?? []) as { kind: CheckKind; command: string }[];
+      if (checks.length > 0) {
+        const round = v.task.rounds + 1;
+        const ceiling = this.#limits.verifyCeiling;
+        const results = await this.#runChecks(run, checks, round);
+        if (results === "cancelled") {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "stopped", failed: [] } }]);
+          this.#writeCard(run);
+          return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
+        }
+        const failed = results.filter((r) => !r.ok);
+        if (failed.length === 0) {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "passed", failed: [] } }]);
+        } else if (round < ceiling) {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "fed_back", failed: failed.map((r) => r.kind) } }]);
+          this.#close(run, "stop");
+          const next = this.#ulid();
+          this.#write(run, [
+            { type: "turn.started", turnId: next, payload: { trigger: "check_failed" } },
+            { type: "message.user", turnId: next, payload: { text: feedbackText(failed, round, ceiling), attachments: [], lang: "en", source: "checks" } },
+          ]);
+          return "next";
+        } else {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, ceiling, outcome: "ceiling", failed: failed.map((r) => r.kind) } }]);
+          this.#writeCard(run);
+          return this.#close(run, "checks_failed", `The checks still fail after ${round} rounds (${failed.map((r) => r.kind).join(", ")}). The work is kept and the proof card shows what failed. Continue to let the model try again, or fix it yourself.`);
+        }
+      }
+      this.#writeCard(run);
+    } else if (v.task?.lastOutcome === "fed_back" && !v.task.card) {
+      // The checks failed and were sent back, and the model stopped without changing anything: not done.
+      this.#writeCard(run);
+      return this.#close(run, "checks_failed", "The model stopped without changing anything after the checks failed. The proof card shows what failed. Continue to let it try again, or fix it yourself.");
+    }
+    if (v.task?.card && !v.task.learningAsked && this.#learningOn()) {
+      this.#write(run, [{ type: "message.user", turnId, payload: { text: LEARNING_PROMPT, attachments: [], lang: "en", source: "learning" } }]);
+      return "next";
+    }
+    const outcome = this.#close(run, "stop");
+    const queued = v.queue[0];
+    if (queued && !run.abort.signal.aborted) {
+      const next = this.#ulid();
+      this.#write(run, [
+        { type: "turn.started", turnId: next, payload: { trigger: "user" } },
+        { type: "queue.removed", turnId: next, payload: { queueId: queued.queueId, reason: "sent" } },
+        { type: "message.user", turnId: next, payload: { text: queued.text, attachments: [], lang: detectLang(queued.text), source: "queue" } },
+        ...this.#doneEvents(v, v.created?.environmentId, next),
+      ]);
+      return "next";
+    }
+    return outcome;
+  }
+
+  #learningOn(): boolean {
+    return new SettingsService(this.#o.opened.db).get(LEARNING_KEY) === true;
+  }
+
+  /** Runs each check in order and records it; "cancelled" when the person stopped the run (the rest are not run). */
+  async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number): Promise<CheckOutcome[] | "cancelled"> {
+    const turnId = run.view.openTurn?.turnId ?? null;
+    const cwd = run.view.created?.folders[0] ?? process.cwd();
+    const out: CheckOutcome[] = [];
+    for (const c of checks) {
+      if (run.abort.signal.aborted) return "cancelled";
+      const checkId = this.#ulid();
+      const stepId = this.#ulid();
+      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round } }]);
+      const r = await runCheck({ command: c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs });
+      const clean = stripAnsi(r.output).replace(/\r\n/g, "\n");
+      const counts = parseCounts(c.kind, clean, r.exitCode);
+      const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
+      const ok = !r.stopped && r.exitCode === 0;
+      const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
+      this.#write(run, [
+        {
+          type: "check.result",
+          turnId,
+          stepId,
+          payload: { checkId, ok, exitCode: r.exitCode, counts: { passed: counts.passed, failed: counts.failed, skipped: counts.skipped }, durationMs: r.durationMs, ...(outputRef ? { outputRef } : {}), ...(counts.unit ? { unit: counts.unit } : {}), countsFound: counts.countsFound, ...(r.stopped ? { stopped: r.stopped } : {}), tail },
+        },
+      ]);
+      if (r.stopped === "cancelled") return "cancelled";
+      out.push({ kind: c.kind, command: c.command, ok, exitCode: r.exitCode, tail, counts });
+    }
+    return out;
+  }
+
+  /** Writes the task's proof card, built from the log alone (`proof.ts`). Once per task. */
+  #writeCard(run: Run): void {
+    const v = run.view;
+    if (!v.task || v.task.card) return;
+    const events = this.#o.opened.events.read(run.sessionId);
+    const envId = v.created?.environmentId;
+    const confirmed = envId ? (confirmedChecks(this.#o.opened, envId)?.checks ?? []).map((c) => c.kind) : [];
+    const roots = v.created?.folders ?? [];
+    const card = proofCard(events, {
+      fromSeq: v.task.fromSeq,
+      confirmed,
+      stat: (path, beforeHash, afterHash) => {
+        const before = beforeHash === null ? null : blob(this.#o.backups, beforeHash);
+        const after = currentBytes(roots, path, afterHash);
+        if (before === undefined || after === undefined) return undefined;
+        return lineCountsOf(before, after);
+      },
+    });
+    this.#write(run, [{ type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: card }]);
+  }
+
   // ─── Starting a run ──────────────────────────────────────────────────────────────────────────────────────────
 
   #create(action: Extract<SessionAction, { action: "start" }>): string {
@@ -356,6 +594,7 @@ export class Agent {
       { type: "session.created", payload: { environmentId: env.id, folders: action.folders, title: action.title, mode: action.mode, modelId: model.id } },
       { type: "turn.started", turnId, payload: { trigger: "user" } },
       { type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } },
+      ...this.#doneEvents(undefined, env.id, turnId),
     ]);
     return session.id;
   }
@@ -365,6 +604,17 @@ export class Agent {
    * it is, made on first use and named after the folder (P7, D-P7-05), so its stored rules stay with that folder.
    * Otherwise the shared "This computer" environment, as before.
    */
+  /** A folder's default environment (P8: checks are confirmed per environment), made on first use when `create`. */
+  environmentForFolder(folder: string, create: boolean): { id: string } | undefined {
+    if (create) return this.#environmentFor([folder]);
+    const { repos } = this.#o.opened;
+    const key = folderKey(folder);
+    return repos.environments.list().find((env) => {
+      const own = repos.environments.folders(env.id);
+      return own.length === 1 && folderKey(own[0]!.path) === key;
+    });
+  }
+
   #environmentFor(folders: readonly string[]): { id: string } {
     const { repos } = this.#o.opened;
     if (folders.length === 1) {
@@ -415,9 +665,18 @@ export class Agent {
           const to = this.#o.providers.modelFor(action.switchTo.accountId, action.switchTo.modelKey);
           if (to.id !== v.modelId) events.push({ type: "model.switched", payload: { from: v.modelId, to: to.id, by: "user", reason: action.reason ?? "Switched by the person." } });
         }
-        events.push({ type: "turn.started", turnId, payload: { trigger: action.action === "send" ? "user" : "continue" } });
+        const queued = action.action === "continue" ? v.queue[0] : undefined;
+        events.push({ type: "turn.started", turnId, payload: { trigger: action.action === "send" || queued ? "user" : "continue" } });
         if (action.action === "send") events.push({ type: "message.user", turnId, payload: { text: action.text, attachments: [], lang: detectLang(action.text) } });
-        else if (v.entries.at(-1)?.kind === "assistant") events.push({ type: "message.user", turnId, payload: { text: "Continue.", attachments: [], lang: v.lang } });
+        else if (queued) {
+          // "Continue" on a session with queued messages sends the next one (principle 6).
+          events.push({ type: "queue.removed", turnId, payload: { queueId: queued.queueId, reason: "sent" } });
+          events.push({ type: "message.user", turnId, payload: { text: queued.text, attachments: [], lang: detectLang(queued.text), source: "queue" } });
+        } else if (v.commentsSinceTurn > 0) {
+          // The person's line comments are already in the conversation (as notes); this asks the model to act on them.
+          events.push({ type: "message.user", turnId, payload: { text: "Please address my comments on your changes.", attachments: [], lang: "en", source: "comments" } });
+        } else if (v.entries.at(-1)?.kind === "assistant") events.push({ type: "message.user", turnId, payload: { text: "Continue.", attachments: [], lang: v.lang } });
+        if (action.action === "send" || queued) events.push(...this.#doneEvents(v, v.created?.environmentId, turnId));
         this.#write(run, events);
         return undefined;
       }
@@ -482,7 +741,12 @@ export class Agent {
         continue;
       }
       const last = v.lastEntryOfOpenTurn();
-      if (last?.kind === "assistant" && toolCalls(last).length === 0) return this.#close(run, "stop");
+      if (last?.kind === "assistant" && toolCalls(last).length === 0) {
+        // The model says it is done: the verify loop, the proof card, learning mode and the queue decide what follows.
+        const after = await this.#afterStop(run);
+        if (after === "next") continue;
+        return after;
+      }
       const model = this.#o.providers.modelById(v.modelId);
       const ceiling = this.#limits.stepCeiling ?? STEP_CEILINGS[model.passport.tier];
       if (turn.steps >= ceiling) {
@@ -854,7 +1118,7 @@ export class Agent {
   }
 
   /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
-  #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full", detail?: string, failure?: ProviderFailure): RunOutcome {
+  #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full" | "checks_failed", detail?: string, failure?: ProviderFailure): RunOutcome {
     const v = run.view;
     const turn = v.openTurn;
     const steps = turn?.steps ?? 0;
@@ -869,8 +1133,48 @@ export class Agent {
       events.push({ type: "turn.ended", turnId: turn.turnId, payload: { reason, steps, ...(detail ? { detail } : {}) } });
       this.#write(run, events);
     }
-    const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" ? "failed" : "stopped";
+    const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" || reason === "checks_failed" ? "failed" : "stopped";
     return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };
+  }
+}
+
+interface CheckOutcome {
+  kind: CheckKind;
+  command: string;
+  ok: boolean;
+  exitCode: number;
+  tail: string;
+  counts: { passed: number; failed: number; skipped: number; unit?: string; countsFound: boolean };
+}
+
+/** The text the verify loop sends back to the model: which checks failed, how, and the end of their output (P8). */
+export function feedbackText(failed: readonly CheckOutcome[], round: number, ceiling: number): string {
+  const fence = "```";
+  const lines = failed.map((r) => {
+    const c = r.counts;
+    const counts = c.countsFound ? (c.unit === "tests" ? `, ${c.failed} failed and ${c.passed} passed` : c.unit ? `, ${c.failed} ${c.unit}` : "") : "";
+    return `- ${r.kind}: \`${r.command}\` exited with code ${r.exitCode}${counts}.\n\nOutput (last part):\n${fence}\n${r.tail.trim() || "(no output)"}\n${fence}`;
+  });
+  return (
+    `[Cairn ran the checks that define "done" for this task after your change (round ${round} of ${ceiling}). These failed:\n\n${lines.join("\n\n")}\n\n` +
+    "Find the cause and fix it in the code (do not weaken or skip the check). When it is fixed, stop: the checks run again automatically.]"
+  );
+}
+
+function lineCountsOf(before: Uint8Array | null, after: Uint8Array | null): { added: number; removed: number } {
+  const d = new TextDecoder("utf-8");
+  return lineCounts(before ? d.decode(before) : "", after ? d.decode(after) : "");
+}
+
+function writeAtomic(real: string, bytes: Uint8Array): void {
+  mkdirSync(dirname(real), { recursive: true });
+  const temp = join(dirname(real), `.${sha256Hex(`${process.pid}:${Date.now()}:${Math.random()}`).slice(0, 16)}.cairn-tmp`);
+  try {
+    writeFileSync(temp, bytes);
+    renameSync(temp, real);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
   }
 }
 
@@ -902,13 +1206,16 @@ function currentBytes(roots: readonly string[], path: string, afterHash: string)
 }
 
 /** What a context chip says for an item (P7): the file or command of a result, else what kind of message it is. */
-function itemLabel(id: string, v: SessionView): { label: string; tool?: string } {
+function itemLabel(id: string, v: SessionView): { label: string; tool?: string; status?: "ok" | "failed" | "refused" } {
   if (id.startsWith("r:")) {
     const call = v.calls.get(id.slice(2));
     if (!call) return { label: "Tool result" };
     const input = (call.input ?? {}) as Record<string, unknown>;
     const subject = [input["path"], input["command"], input["pattern"], input["url"]].find((x) => typeof x === "string") as string | undefined;
-    return { label: subject ? subject.slice(0, 400) : call.tool, tool: call.tool };
+    // A refused or denied call never ran: its item holds the refusal, not the file (P8, the ".env" chip of P7).
+    const r = call.result;
+    const status = !r ? undefined : r.code === "denied" ? "refused" : r.ok ? "ok" : "failed";
+    return { label: subject ? subject.slice(0, 400) : call.tool, tool: call.tool, ...(status ? { status } : {}) };
   }
   if (id.startsWith("u:")) return { label: "Your message" };
   if (id.startsWith("a:")) return { label: "Model reply" };

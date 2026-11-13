@@ -123,8 +123,8 @@ most events. Keep this table and those schemas in step.
 | `session.resumed` | Core reopens a session after a crash or restart | `lastSeq`, `reason` (`crash`, `restart`, `user`) |
 | `session.ended` | The session is closed or archived | `result` (`done`, `stopped`, `failed`), `summary?` |
 | `turn.started` | The loop begins a turn | `trigger` (`user`, `check_failed`, `resume`, `worker_result`, `continue` P5) |
-| `turn.ended` | The model stops, the user stops it, or a limit is hit | `reason` (`stop`, `cancelled`, `step_ceiling`, `loop_detected`, `error`, `context_full` P5), `steps`, `detail?` (the plain explanation, P5) |
-| `message.user` | User sends a message | `text`, `attachments[]` (references, never file contents), `lang` |
+| `turn.ended` | The model stops, the user stops it, or a limit is hit | `reason` (`stop`, `cancelled`, `step_ceiling`, `loop_detected`, `error`, `context_full` P5, `checks_failed` P8), `steps`, `detail?` (the plain explanation, P5) |
+| `message.user` | User sends a message | `text`, `attachments[]` (references, never file contents), `lang`, `source?` (`checks`, `learning`, `queue`, `comments`: not typed by the person now, P8) |
 | `message.model.delta` | Model text arrives, **coalesced** (not per token) | `text`, `modelId` |
 | `message.model.completed` | A model message ends | `messageId`, `modelId`, `stopReason` (`cancelled` when the person cut it), `content?` (the whole message in the internal format, P5) |
 | `message.model.abandoned` | A streamed message will not complete (P5) | `messageId`, `reason` (`restart`, `crash`, `failed`), `attempt?` |
@@ -139,8 +139,13 @@ most events. Keep this table and those schemas in step.
 | `question.asked` / `question.answered` | `ask_user` waits for the person (P5) | `callId`, `question`, `options[]` / `callId`, `text`, `by` (`user`, `cancelled`) |
 | `file.backup.taken` | Before every write | `path`, `hash` (content address), `bytes`, `existed` (bool) |
 | `file.changed` | After a write | `path`, `beforeHash`, `afterHash`, `added`, `removed` |
-| `check.started` | A detected check begins | `checkId`, `kind` (`typecheck`, `lint`, `test`, `build`), `command` |
-| `check.result` | A check finishes | `checkId`, `ok`, `exitCode`, `counts` (`passed`, `failed`, `skipped`), `durationMs`, `outputRef` |
+| `check.started` | A detected check begins | `checkId`, `kind` (`typecheck`, `lint`, `test`, `build`), `command`, `round?` (P8) |
+| `check.result` | A check finishes | `checkId`, `ok`, `exitCode`, `counts` (`passed`, `failed`, `skipped`), `durationMs`, `outputRef`, `unit?` (`tests`, `errors`, `problems`), `countsFound?`, `stopped?` (`cancelled`, `timeout`), `tail?` (P8) |
+| `done.defined` | A task starts with confirmed checks, or the person chooses (P8) | `checks[]` (`kind`, `command`), `by` (`cairn`, `user`) |
+| `verify.ended` | A verify round ends (P8) | `round`, `ceiling`, `outcome` (`passed`, `fed_back`, `ceiling`, `stopped`), `failed[]` |
+| `file.reverted` | The person reverts a file or a hunk (P8) | `path`, `scope` (`file`, `hunk`), `hunk?`, `beforeHash`, `afterHash` (null: deleted) |
+| `comment.added` | The person comments on a line of a change (P8) | `commentId`, `path`, `line`, `side` (`new`, `old`), `excerpt`, `text` |
+| `queue.added` / `queue.removed` | A message is queued, sent or removed (P8) | `queueId`, `text` / `queueId`, `reason` (`sent`, `removed`) |
 | `tasklist.changed` | The task-list tool updates the list | `items[]` (`id`, `text`, `state`), `inProgressId` |
 | `context.compacted` | The context manager summarises or drops items | `dropped[]`, `summarised[]`, `tokensBefore`, `tokensAfter`, `step?` (`drop_stale`, `summarise`), `summary?`, `summaryItemId?` (P5) |
 | `context.trimmed` | A large result is shown trimmed (P5) | `itemId`, `callId`, `shownChars`, `totalChars` |
@@ -154,7 +159,7 @@ most events. Keep this table and those schemas in step.
 | `skill.loaded` | A skill enters context | `skillId`, `version`, `source` |
 | `worker.spawned` / `worker.reported` | Orchestration (P14) | `childSessionId`, `brief` / `childSessionId`, `claimed`, `verified` |
 | `rewind.applied` | User returns to an earlier step | `toSeq`, `restored[]` (paths and hashes) |
-| `proof.card` | A task finishes | `files[]`, `checks[]` (with real results or `not_run`), `build`, `screenshotRef?` |
+| `proof.card` | A task that changed files finishes (built from the log by `session/proof.ts`, P8) | `files[]`, `checks[]` (real results, `not_run` or `stopped`; `command?`, `exitCode?`, `unit?`, `countsFound?`, `durationMs?`, `seq?`), `build`, `screenshotRef?`, `verdict?` (`done`, `failed`, `not_verified`), `fileStats?[]`, `rounds?`, `ceiling?`, `fromSeq?` |
 | `error` | Anything fails | `where` (`provider`, `tool`, `core`, `db`), `code`, `message` (redacted), `retryable` |
 
 Rules: payloads never hold a secret (P4 and P6 plant marker keys and search the log for them); file contents are not
@@ -429,3 +434,26 @@ the session's `Timeline`; the sidebar reads `SessionSummary` (state derived in t
 whether a run is live); the context meter and the Context tab read the `context` op (items from `contextItems`, the
 budget from the passport, the fixed system-plus-tools share from the real request the model would get); a step's diff
 reads the `diff` op; a command's whole output the `output` op.
+
+## 12. Changes, checks, proof (P8)
+
+```
+model stops (no tool calls) ─▶ Agent.#afterStop
+   files changed in the task? ─ no ─▶ learning mode? ─▶ close ─▶ next queued message?
+        │ yes
+        ▼
+   done.defined (task) ─▶ checks/run.ts, each check ─▶ check.started / check.result (counts: checks/counts.ts)
+        │ all pass ─▶ verify.ended passed ─▶ proof.card (session/proof.ts, from events only)
+        │ a failure, round < ceiling ─▶ verify.ended fed_back ─▶ turn.ended stop ─▶ turn.started check_failed + message.user source=checks
+        │ a failure at the ceiling ─▶ verify.ended ceiling ─▶ proof.card (failed) ─▶ turn.ended checks_failed
+```
+
+| Piece | Where |
+|---|---|
+| Line diffs | `@cairn/tools` `line-diff.ts`: Myers on lines that keep their endings; `lineCounts` (the real +/− of a write), `hunksOf`, `revertHunk`. `core/session/diff.ts` uses it |
+| Checks | `core/checks/detect.ts` (scripts and config, the package manager), `store.ts` (confirmed per environment, setting `checks.environment.<id>`), `run.ts` (shell, `CI=1`, tree kill, 10 min), `counts.ts` (Vitest, Jest, node:test, Mocha, tsc, ESLint), `git.ts` (branch from `.git/HEAD`) |
+| Loop | `Agent.#afterStop`, `#runChecks`, `#writeCard`, `#doneEvents`; `SessionView.task` (`fromSeq`, `dirty`, `rounds`, `done`, `card`, `learningAsked`, `lastOutcome`), `.queue`, `.doneByUser`, `.commentsSinceTurn`; notes for `comment.added` and `file.reverted` |
+| Changes | `core/session/changes.ts` (`changedFiles`, `fileState`, `fileChange`, `revertTarget`); `Agent.changes`, `revert` (backup first, then `file.backup.taken`, `file.changed` with no turn, `file.reverted`), `comment`, `setDone`, `queueAdd`, `queueRemove`, `environmentForFolder` |
+| Ops | `changes`, `revert`, `comment`, `checks`, `checks.confirm`, `done`, `queue.add`, `queue.remove`, `home`; `prefs` adds `learning` and `notify`; `SessionSummary` adds `queued`, `verdict`, `lastTurnMs`; `ContextItemView.status` |
+| Main | `main/notify.ts`: the work-ended notification (Electron `Notification`, AppUserModelId `dev.upfork.cairn`) |
+| Renderer | `frame/ProofCard.tsx`, `Changes.tsx`, `ChecksCard.tsx`, `Pages.tsx` (home page, overnight board); `lib/remaining.ts`; `Timeline` rows `check`, `feedback`, `proof`, and `cards`, `done`, `queue`, `lessons`, `checking`, `fileSeq`, `pendingComments`; `taskState` |
