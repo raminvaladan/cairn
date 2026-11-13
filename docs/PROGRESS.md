@@ -2428,3 +2428,34 @@ chunks; a log-line check with a time slack that read the previous launch's line.
 | Docs (DECISIONS, THREAT-MODEL, ARCHITECTURE, PLAN, LESSONS) while the final pipeline ran | ~10:40 | ~11:25 |
 | Final pipeline: typecheck, lint, unit, package, whole e2e twice, `test:resume` | 11:05 | 11:48 |
 | `brand.spec.ts` alone 5 times (3 / 5), the log-helper race found and fixed, the test alone 5 times (5 / 5); PROGRESS; commit and push | 11:48 | ~12:15 |
+
+### Follow-up after the supervisor's run
+
+The supervisor's whole run on `bed00e4` failed `shell.spec.ts` "killing the core leaves the window alive; the core
+restarts and the ping works again" at `expect(after).not.toBe(before)` ("Expected: not 20280"), and alone 2 of 3.
+
+**The cause, with evidence: a race in the test, not in the product.** A temporary diagnostic spec (not committed) killed
+the core 6 times and sampled the page every 50 ms after the test's own waits had passed. In all 6: the old core process
+was gone (`tasklist` found no such pid), main logged `core ready` for a new pid, and the status line already named the
+new pid. In 3 of the 6, the ping result still showed the **old** pid for the first sample (678–843 ms after the kill)
+and the new one 70–80 ms later. The test waited for `data-ok="true"` and read the pid at once, but `data-ok="true"` was
+already true from the ping before the kill, so the test could read the old process's ping. So (a) the core is ended and
+(b) main restarts it and reports the new pid; (c) is the cause. Why the window between "ready" and the new ping lands
+inside the test's read more often now than in P6–P10 was not bisected: the cause of the failure is clear without it.
+
+**Fixed:**
+- The test waits for the real thing: a ping pid on the page that is not the old one, then asserts as before
+  (`after !== before`, `ping()` answered by `after`, window count, the restart logged), and adds two checks: the old
+  process is gone (`tasklist`), and the pid the page pinged is the one main reports as the running core.
+- The product's row was showing a dead process's ping as current for that moment. `CoreStatusRow` now drops the last
+  ping when the core leaves "ready" ("no ping yet" while it restarts) and pings the new process when it is ready.
+
+| Check (follow-up code) | Result |
+|---|---|
+| `pnpm typecheck`, `pnpm lint` | 0 errors, 0 problems |
+| `pnpm test` | **588 passed**, 48 files, 212 s |
+| `pnpm package` | built |
+| `shell.spec.ts` "killing the core…" alone, `--repeat-each 20`, final package | **20 / 20**, 2.4 min |
+| `pnpm test:e2e`, whole suite, final package | **46 / 47**, 17.4 min: the core-kill test passed; P2b's "the scrim dims the whole window, Windows' caption buttons included" read the light caption at `#dedede` for `#ffffff` after the palette closed. That test alone `--repeat-each 5` right after: **5 / 5**. It samples the real screen's caption buttons; the shades it read in this phase's runs (`#dedede` light, `#2e2e2f` and `#4c4c4d` dark) look like hovered caption buttons, but that is not proven (the pointer was elsewhere when checked afterwards). P11's diff does not touch the window, the theme or the scrim. Recorded, not re-run as a whole (BUILD-RULES, Time). |
+
+Lesson recorded: P11.8.

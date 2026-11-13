@@ -926,3 +926,25 @@ logLines(dir, "main").find((l) => l.msg === msg && Date.parse(l.ts) >= launchedA
 // after
 logLines(dir, "main").find((l) => l.msg === msg && l.pid === launched.app.pid)
 ```
+
+## P11.8 — A restart test waited for "ping ok" that was already true from before the kill, and read the old pid
+- kind: my-mistake
+- rule: If a test checks that something changed after a restart, wait for the new value itself (a pid different from the old one), never for a flag that was already true before the restart.
+- applies_to: other: e2e tests of a supervised child process restart (Electron main + utility process)
+- packages: @playwright/test 1.65.0, electron 45.3.1
+- assumed: once the status says "ready" and the ping row says `data-ok="true"`, the row shows the new core's ping.
+- happened: `shell.spec.ts` failed `expect(after).not.toBe(before)` with `Expected: not 20280` in a whole run and 2 of 3 alone. A diagnostic sampled the page after the test's waits: the old process was gone and main's status already named the new pid, but the ping row still showed the old pid for 70–80 ms (3 of 6 runs), until the automatic ping of the new core landed.
+- why: `data-ok="true"` was left over from the ping before the kill, so the wait passed at once; the row also kept a dead process's ping on screen while the core restarted.
+- fix: the test polls until the row's pid differs from the old one, then asserts as before plus "old pid gone" and "the pinged pid is main's running core"; the row drops its last ping when the core leaves "ready".
+- check: the test alone 20 times on the packaged build: 20 / 20; the whole e2e suite on the same build (P11 follow-up in PROGRESS).
+- evidence: the diagnostic samples, e.g. `687ms pingPid=20444 status="Core process 1384"`, then `765ms pingPid=1384`.
+- snippet:
+```ts
+// before
+await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
+const after = await corePid(page);
+// after
+await expect.poll(() => corePid(page)).not.toBe(before);
+await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
+const after = await corePid(page);
+```

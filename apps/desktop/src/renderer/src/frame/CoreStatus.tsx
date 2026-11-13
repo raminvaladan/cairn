@@ -31,7 +31,12 @@ export function CoreStatusRow() {
 
   useEffect(() => {
     if (!bridge) return;
-    const stop = bridge.onCoreStatus(setStatus);
+    // A ping belongs to one core process: when the core stops or restarts, its last result is dropped, so the row never
+    // shows a dead process's ping as current (P11 follow-up). The next ready status pings again.
+    const stop = bridge.onCoreStatus((s) => {
+      setStatus(s);
+      if (s.state !== "ready") setPing(undefined);
+    });
     void bridge.getCoreStatus().then(setStatus);
     return stop;
   }, [bridge]);

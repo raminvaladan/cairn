@@ -59,9 +59,16 @@ test("killing the core leaves the window alive; the core restarts and the ping w
 
   await expect(page.getByTestId("core-restarts")).toHaveText("1");
   await expect(page.getByTestId("core-state")).toHaveAttribute("data-state", "ready");
+  // Wait for the ping of the new process, not a state that was already true before the kill: the page's last ping
+  // answered by the old process can still be on screen for ~80 ms after the status turns ready (P11 follow-up).
+  await expect(page.getByTestId("ping-result")).toHaveAttribute("data-pid", /^\d+$/);
+  await expect.poll(() => corePid(page)).not.toBe(before);
   await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
   const after = await corePid(page);
   expect(after).not.toBe(before);
+  // The old process is gone, and the pid the page pinged is the one main reports as the running core.
+  expect(execFileSync("tasklist", ["/FI", `PID eq ${before}`, "/NH"], { encoding: "utf8" }).includes(String(before))).toBe(false);
+  await expect(page.getByTestId("core-state")).toHaveAttribute("title", `Core process ${after}`);
   expect(await app.windowCount()).toBe(windowsBefore);
   expect(page.isClosed()).toBe(false);
   expect(await page.evaluate(() => window.cairn.ping())).toMatchObject({ ok: true, core: { pid: after } });
