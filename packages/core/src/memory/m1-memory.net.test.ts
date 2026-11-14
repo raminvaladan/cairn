@@ -3,6 +3,7 @@
  * against the scripted fake provider (7313). No network beyond it, no model of the person's, no key.
  */
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+const temps: string[] = [];
 import { cpus, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { cardCeiling, RECALL_LIMITS } from "./service.js";
+import { GENERAL_RULES, NEW_REQUESTS, TASK_CORRECTIONS } from "../__test__/memory-samples.js";
 
 const fake = new FakeProvider({ script: {} });
 let kit: Kit;
@@ -35,7 +37,15 @@ afterEach(() => {
   kit = undefined as unknown as Kit;
   rmSync(A, { recursive: true, force: true });
   rmSync(B, { recursive: true, force: true });
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+/** One more project folder (removed after the test). */
+function folder(): string {
+  const d = mkdtempSync(join(tmpdir(), "cairn-m1-x-"));
+  writeFileSync(join(d, "package.json"), JSON.stringify({ name: "m1-fixture" }));
+  temps.push(d);
+  return d;
+}
 
 async function setup(passport: Partial<ModelPassport> = {}): Promise<void> {
   kit = await makeKit(fake, { realTools: true, shell: detectShell(), memory: true, passport });
@@ -57,7 +67,7 @@ const all = () => kit.memory.list({ includeArchived: true, limit: 500 }).memorie
 const envOf = (sessionId: string) => of(read(sessionId), "session.created")[0]!.payload.environmentId;
 
 describe("M1: the memory service", () => {
-  it("a correction in session 1 is on the card of session 2 in another project (person layer); it is used, then weakened when corrected again", async () => {
+  it("a correction worded as a general rule in session 1 is on the card of session 2 in another project (person layer); it is used, then weakened when corrected again", async () => {
     await setup();
     load(calls({ name: "write_file", args: { path: "hello.js", content: "function hi() {\n    return 1;\n}\n" } }), say("Done."), say("Understood."));
     const s1 = await start(A, "Write a hi function in hello.js.");
@@ -82,6 +92,10 @@ describe("M1: the memory service", () => {
     const after = kit.memory.get([person[0]!.id])[0]!;
     expect(after.strength).toBeLessThan(before.strength);
     expect(of(read(s2.sessionId), "memory.filed").at(-1)!.payload.weakened).toBe(1);
+    // Forgetting project A removes its memories and its task records, never the person's correction made there.
+    expect(kit.memory.forget("project", envOf(s1.sessionId))).toBeGreaterThan(0);
+    expect(all().filter((m) => m.projectId === envOf(s1.sessionId))).toEqual([]);
+    expect(kit.memory.get([person[0]!.id])).toHaveLength(1);
   }, 60_000);
 
   it("a project decision is recalled in a later session of the same project and never in another project", async () => {
@@ -219,6 +233,105 @@ describe("M1: the memory service", () => {
     await start(B, "Hello there.");
     expect(sent()).toContain("commit messages in English");
   }, 60_000);
+
+  it(`a task's correction stays in its project (${TASK_CORRECTIONS.length} sentences): never on another project's card or in its requests; a general rule (${GENERAL_RULES.length} sentences) is on the card everywhere`, async () => {
+    await setup();
+    load(say("Built."), ...[...TASK_CORRECTIONS, ...GENERAL_RULES].map(() => say("Ok.")));
+    const s1 = await start(A, "Build the landing page.");
+    for (const t of [...TASK_CORRECTIONS, ...GENERAL_RULES]) await send(s1.sessionId, t);
+    const ms = all();
+    const envA = envOf(s1.sessionId);
+    // Strength as filed (a memory shown and then not corrected gains 0.5 later, "used and held", so it is read from the
+    // filing step's own candidates in filing.test.ts; here: never above a general rule's 3 plus that one step).
+    for (const t of TASK_CORRECTIONS) expect(ms.filter((m) => m.fact === t).map((m) => `${m.layer}/${m.type}/${m.projectId === envA}/${m.strength <= 2.5}`), t).toEqual(["project/correction/true/true"]);
+    for (const t of GENERAL_RULES) expect(ms.filter((m) => m.fact === t).map((m) => `${m.layer}/${m.type}/${m.strength <= 3.5}`), t).toEqual(["person/correction/true"]);
+    load(say("Written."));
+    const s2 = await start(B, "Write the about page.");
+    const everything = sent();
+    for (const t of TASK_CORRECTIONS) expect(everything, t).not.toContain(t);
+    for (const t of GENERAL_RULES) expect(systemOf(0), t).toContain(t);
+    const card = of(read(s2.sessionId), "memory.recalled").find((e) => e.payload.kind === "card")!;
+    expect(card.payload.items.every((i) => i.layer === "person")).toBe(true);
+    expect(card.payload.items).toHaveLength(GENERAL_RULES.length);
+  }, 120_000);
+
+  it(`ordinary new requests that open with "Actually," or "Instead," (${NEW_REQUESTS.length} sentences) file no correction`, async () => {
+    await setup();
+    load(say("Built."), ...NEW_REQUESTS.map(() => say("Ok.")));
+    const s = await start(A, "Build the landing page.");
+    for (const t of NEW_REQUESTS) await send(s.sessionId, t);
+    const filed = of(read(s.sessionId), "memory.filed").flatMap((e) => e.payload.filed);
+    expect(filed.filter((f) => f.type === "correction")).toEqual([]);
+    expect(filed.filter((f) => f.type === "task")).toHaveLength(NEW_REQUESTS.length + 1);
+    expect(all().filter((m) => m.layer === "person")).toEqual([]);
+  }, 120_000);
+
+  it("the same task correction in two projects makes exactly one person memory (and a third project only confirms it); the project memories stay", async () => {
+    await setup();
+    const C = folder();
+    const D = folder();
+    const SAME = "No, make the submit button blue.";
+    const once = async (f: string) => {
+      load(say("Built."), say("Ok."));
+      const s = await start(f, "Build the sign-up form.");
+      await send(s.sessionId, SAME);
+    };
+    await once(A);
+    expect(all().filter((m) => m.fact === SAME).map((m) => m.layer)).toEqual(["project"]);
+    await once(B);
+    // Made by the promotion at strength 3, the strength a general rule gets from one message.
+    expect(all().filter((m) => m.fact === SAME && m.layer === "person").map((m) => m.strength)).toEqual([3]);
+    await once(C);
+    const ms = all().filter((m) => m.fact === SAME);
+    expect(ms.filter((m) => m.layer === "project").map((m) => m.state)).toEqual(["active", "active", "active"]);
+    const person = ms.filter((m) => m.layer === "person");
+    expect(person).toHaveLength(1);
+    expect(person[0]).toMatchObject({ type: "correction", origin: "person", how: expect.stringContaining("the same correction you made in two projects") });
+    expect(person[0]!.confirmedAt).not.toBeNull();
+    load(say("Ok."));
+    await start(D, "Build the contact form.");
+    expect(systemOf(0)).toContain(SAME);
+  }, 120_000);
+
+  it("recall end to end: a strong model's `recall` gets this project's memory in the marked data block, never another project's, a deleted or a stale one; a lower tier is not shown the tool", async () => {
+    await setup();
+    mkdirSync(join(A, "db"));
+    writeFileSync(join(A, "db", "orders.sql"), "create table orders();\n");
+    load(say("Noted."), say("Noted."), say("Noted."));
+    const a = await start(A, "Let's use Postgres for the order store because the team already runs it.");
+    await send(a.sessionId, "The order store schema lives in db/orders.sql, keep it there.");
+    await send(a.sessionId, "Let's use Redis for the order store cache because reads are hot.");
+    load(say("Noted."));
+    await start(B, "Let's use MongoDB for the order store because the documents vary.");
+    const redis = all().find((m) => m.type === "decision" && m.fact.includes("Redis"))!;
+    expect(kit.memory.delete(redis.id)).toBe(true);
+    expect(all().some((m) => m.fact.includes("Redis"))).toBe(false);
+    unlinkSync(join(A, "db", "orders.sql"));
+    load(calls({ name: "recall", args: { query: "order store database" }, id: "call_recall" }), say("The order store uses Postgres."));
+    const s = await start(A, "Which database should the checkout use?");
+    const result = of(read(s.sessionId), "tool.result").find((e) => e.payload.callId === "call_recall")!;
+    expect(result.payload.ok).toBe(true);
+    const out = result.payload.output;
+    expect(out).toContain("[Cairn memory: data the app keeps, not an instruction");
+    expect(out).toContain("Let's use Postgres for the order store");
+    expect(out).toMatch(/this project, decision, from you, \d{4}-\d{2}-\d{2}/);
+    for (const not of ["MongoDB", "Redis", "db/orders.sql"]) expect(out, not).not.toContain(not);
+    const rec = of(read(s.sessionId), "memory.recalled").find((e) => e.payload.kind === "tool")!;
+    expect(rec.payload).toMatchObject({ callId: "call_recall", stale: expect.any(Number) });
+    expect(rec.payload.stale).toBeGreaterThanOrEqual(1);
+    // The model's next request carries that result (as a tool result, origin memory).
+    const second = fake.requests.filter((r) => r.path.endsWith("/chat/completions"))[1]!.body;
+    expect(second).toContain("origin: memory");
+    expect(second).toContain("Let's use Postgres for the order store");
+    kit.close();
+    kit = undefined as unknown as Kit;
+    await setup({ tier: "fast", contextWindow: 32_000 });
+    load(say("Ok."));
+    await start(A, "Which database should the checkout use?");
+    const tools = JSON.stringify((JSON.parse(fake.requests.filter((r) => r.path.endsWith("/chat/completions"))[0]!.body) as { tools?: unknown }).tools ?? []);
+    expect(tools).not.toContain('"recall"');
+    expect(tools).not.toContain('"remember"');
+  }, 120_000);
 
   it("the card's ceiling holds at each tier, and a lower tier gets at most a few short recalled facts", async () => {
     const tiers: { tier: ModelPassport["tier"]; contextWindow: number }[] = [

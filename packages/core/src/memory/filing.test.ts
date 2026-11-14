@@ -3,17 +3,31 @@ import { describe, expect, it } from "vitest";
 import type { StoredEvent } from "@cairn/protocol";
 import { fileWindow, personSignals } from "./filing.js";
 import { overlap, pathsIn, terms } from "./text.js";
+import { GENERAL_RULES, NEW_REQUESTS, SOFT_CORRECTIONS, TASK_CORRECTIONS } from "../__test__/memory-samples.js";
 
 let seq = 0;
 const ev = (type: string, payload: unknown, turnId: string | null = "T1"): StoredEvent => ({ id: `E${String(++seq).padStart(25, "0")}`, sessionId: "S", seq, type, v: 1, ts: "2026-11-14T10:00:00.000Z", turnId, stepId: null, parentId: null, payload, checksum: "" }) as unknown as StoredEvent;
 
 describe("M1 filing signals", () => {
-  it("reads a correction in English and in Persian only after a model reply, and files it in the person layer unless it names the project", () => {
-    expect(personSignals("No, not like that: use single quotes.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "person", origin: "person" });
-    expect(personSignals("نه، این‌طوری نه. همیشه از تب استفاده کن.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "person" });
-    expect(personSignals("No, src/app.ts must keep the old export.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "project" });
+  it("reads a correction in English and in Persian only after a model reply; a task's correction is the project's, a general rule the person's", () => {
+    expect(personSignals("No, not like that: use single quotes.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "project", origin: "person", strength: 2 });
+    expect(personSignals("نه، این‌طوری نه. همیشه از تب استفاده کن.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "person", strength: 3 });
+    expect(personSignals("No, src/app.ts must always keep the old export.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "project" });
     // The first message of a session is a task, not a correction.
     expect(personSignals("No tests yet; add a parser.", { afterModel: false, eventId: "e" }).map((c) => c.type)).not.toContain("correction");
+  });
+
+  it(`a task's correction (${TASK_CORRECTIONS.length} sentences) is filed in the project at strength 2, never the person`, () => {
+    for (const t of TASK_CORRECTIONS) expect(personSignals(t, { afterModel: true, eventId: "e" }), t).toEqual([expect.objectContaining({ type: "correction", layer: "project", strength: 2 })]);
+  });
+
+  it(`a correction worded as a general rule (${GENERAL_RULES.length} sentences) is filed in the person layer at strength 3`, () => {
+    for (const t of GENERAL_RULES) expect(personSignals(t, { afterModel: true, eventId: "e" }), t).toEqual([expect.objectContaining({ type: "correction", layer: "person", strength: 3, how: expect.stringContaining("general rule") })]);
+  });
+
+  it(`"Actually," and "Instead," open a new request (${NEW_REQUESTS.length} sentences): no correction; with a negation or the model's work (${SOFT_CORRECTIONS.length}) they are one`, () => {
+    for (const t of NEW_REQUESTS) expect(personSignals(t, { afterModel: true, eventId: "e" }).filter((c) => c.type === "correction"), t).toEqual([]);
+    for (const t of SOFT_CORRECTIONS) expect(personSignals(t, { afterModel: true, eventId: "e" })[0]?.type, t).toBe("correction");
   });
 
   it("finds a decision with its reason, a forbidden thing, a preference and a location", () => {

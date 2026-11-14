@@ -233,4 +233,5 @@ a written residual risk. A phase that builds a defence names its test file here 
    another form is not caught; the mode, the other guards and the person's eyes still apply.
 26. **Detection by phrases** (M1). The filing step's signals are English and Persian phrases and the log's own events;
    a correction worded otherwise is missed (the person can still type it as "always…"/"never…"), and an ordinary
-   sentence can be filed as a preference. Every memory is on the page with how it was detected, editable and deletable.
+   sentence can be filed as a preference. A task's correction stays in its project; only a general rule, or the same
+   correction in two projects, reaches the person layer (D-M1-15), so a misread correction stays where it was said. Every memory is on the page with how it was detected, editable and deletable.

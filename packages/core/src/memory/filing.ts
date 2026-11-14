@@ -5,8 +5,11 @@
  *
  * The signals detected by code, each named in `how`:
  *  1. **a correction** — a message the person typed after a model reply that opens with or says "no", "not like that",
- *     "wrong", "don't", "I said", "instead", "actually" (and the Persian «نه», «اشتباه», «نکن», «گفتم», «این‌طوری نه»);
- *     also an answer to `ask_user` that says so;
+ *     "wrong", "don't", "stop", "undo", "I said" (and the Persian «نه», «اشتباه», «نکن», «گفتم», «این‌طوری نه»); one that
+ *     opens with "actually" or "instead" only with a negation or a reference to what the model did; also an answer to
+ *     `ask_user` that says so. Filed in the project; in the person layer only when worded as a general rule ("always",
+ *     "never", "from now on", «همیشه», «هرگز» …) and naming nothing of the project, or when the same correction was
+ *     filed in two different projects (the service's promotion);
  *  2. **a refused permission with words** — `permission.answered` deny whose `words` say more than "no";
  *  3. **a reverted change** — `file.reverted` (a file or hunk put back) and `rewind.applied`;
  *  4. **a line comment** — `comment.added` on a change (the person correcting that line);
@@ -57,9 +60,21 @@ export interface FilingResult {
   correctionText: string;
 }
 
-const CORRECTION_START = /^\s*(?:no\b|nope\b|nah\b|not like that|not that\b|that'?s (?:wrong|not (?:right|it|what))|wrong\b|don'?t\b|do not\b|stop\b|undo\b|revert\b|actually\b|instead\b|i said\b|i told you\b|i asked\b|please don'?t\b|you (?:shouldn'?t|should not)\b)|^\s*(?:نه(?:[\s،,.!]|$)|اینطوری نه|این‌طوری نه|این طوری نه|اشتباه|نکن|گفتم|بهت گفتم|نباید)/i;
+const CORRECTION_START = /^\s*(?:no\b|nope\b|nah\b|not like that|not that\b|that'?s (?:wrong|not (?:right|it|what))|wrong\b|don'?t\b|do not\b|stop\b|undo\b|revert\b|i said\b|i told you\b|i asked\b|please don'?t\b|you (?:shouldn'?t|should not)\b)|^\s*(?:نه(?:[\s،,.!]|$)|اینطوری نه|این‌طوری نه|این طوری نه|اشتباه|نکن|گفتم|بهت گفتم|نباید)/i;
 const CORRECTION_ANY = /\b(?:not like that|that'?s (?:wrong|not what i)|i (?:said|told you|asked for|meant)|you (?:shouldn'?t have|should not have|didn'?t|did not|ignored)|wrong (?:file|way|place|approach|command|folder))\b|(?:اشتباه کردی|این‌طوری نه|اینطوری نه|گفته بودم)/i;
-const PREFERENCE = /\b(?:always|never|from now on|i prefer|i'?d prefer|i'?d rather|i like (?:it|my|to)|i want you to|please always|please never|by default|every time)\b|(?:همیشه|هرگز|هیچ‌?وقت|از این به بعد|ترجیح می‌?دهم|ترجیحم)/i;
+/**
+ * A general rule: words that make what the person said true beyond this task. Only text worded so may enter the person
+ * layer from one message (a correction or a preference); anything else said about the work is about this project.
+ */
+const GENERAL = /\b(?:always|never|from now on|i prefer|i'?d prefer|i'?d rather|please always|please never|by default|every time|in (?:all|every) projects?|whatever the project)\b|(?:همیشه|هرگز|هیچ‌?وقت|از این به بعد|ترجیح می‌?دهم|ترجیحم|در همه‌?ی? پروژه‌?ها)/i;
+const PREFERENCE = GENERAL;
+/**
+ * "Actually, …" and "Instead, …" open a new request as often as a correction: they count only with a negation or a
+ * reference to what the model did ("Actually, that's not what I meant", "Instead of your change, …").
+ */
+const SOFT_START = /^\s*(?:actually|instead)\b/i;
+const SOFT_NEGATION = /\b(?:not|never|no|don'?t|do not|didn'?t|did not|wasn'?t|isn'?t|shouldn'?t|wrong|undo|revert)\b|(?:^|\s)(?:نه|نکن|نباید|اشتباه)(?:\s|$|[،,.!])/i;
+const MODEL_REF = /\byou(?:'ve| have)? (?:did|wrote|made|changed|added|removed|used|put|broke|forgot|missed|ignored|picked|chose)\b|\b(?:your|that|this) (?:change|edit|version|code|approach|fix|answer)\b|(?:کردی|نوشتی|ساختی|گذاشتی|عوض کردی|اضافه کردی|حذف کردی)/i;
 const DECISION = /\b(?:let'?s (?:use|go with|keep|stick with|switch to|pick)|we(?:'ll| will| should)? (?:use|go with|keep|stick with|switch to)|(?:i|we) (?:have )?(?:decided|chose|choose|picked|settled on)|(?:the )?decision is|go with|stick with)\b|(?:تصمیم گرفت|استفاده می‌?کنیم|استفاده کنیم|انتخاب کرد)/i;
 const REASON = /\b(?:because|since|so that|as it|given that|due to|the reason is)\b|(?:چون|زیرا|به خاطر|به‌خاطر|به این دلیل)/i;
 const FORBIDDEN = /\b(?:don'?t|do not|never|must not|mustn'?t|please don'?t)\s+(?:ever\s+)?(?:touch|edit|change|modify|delete|remove|rename|commit|push|run|use|install|upgrade|downgrade|add|format|reformat)\b|(?:دست نزن|تغییر نده|پاک نکن|حذف نکن|اجرا نکن|نصب نکن|کامیت نکن)/i;
@@ -81,6 +96,22 @@ function personOrProject(text: string): MemoryLayer {
   return pathsIn(text).length > 0 || PROJECT_WORDS.test(text) ? "project" : "person";
 }
 
+/**
+ * The layer of a correction (or a refusal's words, or a model's proposal in the person's words): the person only when
+ * it is worded as a general rule and names nothing of this project; otherwise this project (a task's correction, "No,
+ * make the button blue", is about this work, not about how the person works everywhere).
+ */
+export function correctionLayer(text: string): MemoryLayer {
+  return GENERAL.test(text) ? personOrProject(text) : "project";
+}
+
+/** Whether a message the person typed after a model reply is a correction (signal 1). */
+export function isCorrection(text: string): boolean {
+  const whole = text.trim();
+  if (CORRECTION_START.test(whole) || CORRECTION_ANY.test(whole.slice(0, 400))) return true;
+  return SOFT_START.test(whole) && (SOFT_NEGATION.test(whole.slice(0, 400)) || MODEL_REF.test(whole.slice(0, 400)));
+}
+
 function linksOf(text: string): MemoryLink[] {
   return [
     ...pathsIn(text).map((value) => ({ kind: "file" as const, value })),
@@ -97,9 +128,12 @@ export function personSignals(text: string, o: { afterModel: boolean; eventId: s
   const add = (c: Omit<Candidate, "origin" | "sourceEventId" | "links"> & { links?: MemoryLink[] }) =>
     out.push({ origin: "person", sourceEventId: o.eventId, links: c.links ?? linksOf(c.fact + " " + (c.detail ?? "")), ...c });
   // A correction: the message as a whole, from its start (the person's words are the memory).
-  if (o.afterModel && (CORRECTION_START.test(whole) || CORRECTION_ANY.test(whole.slice(0, 400)))) {
+  if (o.afterModel && isCorrection(whole)) {
     const fact = cut(whole.split(/\n/)[0]!, 240);
-    add({ layer: FORBIDDEN.test(fact) ? "project" : personOrProject(fact), type: "correction", fact, how: o.how ?? "a correction you typed after the model's reply", strength: 3 });
+    // A general rule about how the person works: the person layer, strength 3 (as a preference). A task's correction:
+    // this project only, strength 2 (it is about this work, and it fades sooner).
+    const layer = correctionLayer(fact);
+    add({ layer, type: "correction", fact, how: o.how ?? (layer === "person" ? "a correction you typed after the model's reply, worded as a general rule" : "a correction you typed after the model's reply"), strength: layer === "person" ? 3 : 2 });
     return out;
   }
   for (const s of sentences(whole)) {
@@ -191,7 +225,9 @@ export function fileWindow(input: FilingInput): FilingResult {
         const path = typeof (call?.input as { path?: unknown } | undefined)?.path === "string" ? ((call!.input as { path: string }).path) : undefined;
         const what = command ? `\`${cut(command, 160)}\`` : path ? `${call!.tool} on ${path}` : (call?.tool ?? "a tool call");
         const fact = cut(words, 240);
-        const layer = FORBIDDEN.test(fact) || path || pathsIn(fact).length > 0 ? "project" : personOrProject(fact);
+        // The person layer only for a general rule that is not about the refused call itself ("Never delete dist" when
+        // refusing `rm -rf dist` is about this project's folder).
+        const layer = path || (command && overlap(fact, command) > 0) ? "project" : correctionLayer(fact);
         candidates.push({ layer, type: FORBIDDEN.test(fact) ? "forbidden" : "correction", origin: "person", fact, detail: `You refused ${what} with these words.`, links: [...linksOf(fact), ...(path ? [{ kind: "file" as const, value: path }] : []), ...(command ? [{ kind: "command" as const, value: cut(command, 400) }] : [])].slice(0, 16), how: "a refused permission, with your words", sourceEventId: e.id, strength: 3 });
         correction(e.seq, `${words} ${command ?? path ?? ""}`);
         break;
@@ -238,7 +274,7 @@ export function fileWindow(input: FilingInput): FilingResult {
           const words = terms(fact);
           const typed = new Set(terms(personText.join(" ")));
           const carried = words.length > 0 && words.filter((w) => typed.has(w)).length / words.length >= 0.7;
-          const layer: MemoryLayer = carried && kind !== "command" && kind !== "location" ? personOrProject(fact) : "project";
+          const layer: MemoryLayer = carried && kind !== "command" && kind !== "location" ? correctionLayer(fact) : "project";
           candidates.push({ layer, type: kind, origin: carried ? "person" : "model", fact, ...(typeof input.why === "string" ? { detail: cut(input.why, 400) } : {}), links: linksOf(fact), how: carried ? "the model proposed it, in your own words" : "the model proposed it (its words, not yours)", sourceEventId: e.id, strength: carried ? 2 : 1 });
         }
         break;

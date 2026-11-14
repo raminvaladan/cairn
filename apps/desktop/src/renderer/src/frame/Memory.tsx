@@ -402,7 +402,7 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
         open={deleting !== undefined}
         onClose={() => setDeleting(undefined)}
         title="Delete this memory?"
-        description="It is deleted for good. Cairn never files it again from the session it came from, and no session reads it from now on."
+        description="It is deleted for good, with anything else Cairn kept from the same message (its task's record). Cairn never files it again from the session it came from, and no session reads it from now on."
         width="sm"
         testId="memory-delete-dialog"
         actions={

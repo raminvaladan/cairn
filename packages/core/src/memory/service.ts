@@ -359,7 +359,45 @@ export class MemoryService {
     replaces = replaces.slice(0, 3);
     const rec = store.insert({ layer, type: c.type, origin: c.origin, projectId: place, strength: c.strength, fact: c.fact, detail: c.detail, links: c.links, sourceSessionId: sessionId, sourceEventId: c.sourceEventId, how: c.how });
     for (const old of replaces) store.setState(old.id, "archived", "A newer memory about the same thing replaced it", rec.id);
+    if (rec.layer === "project" && rec.type === "correction" && rec.origin === "person") this.#promote(store, rec, startedAt);
     return { ...rec, replaced: replaces.length > 0 };
+  }
+
+  /**
+   * The same correction filed in two different projects says something about how the person works: one person memory
+   * is made (or the one already there confirmed), saying so in its `how`; the project memories stay. "The same" is the
+   * filing step's own test: the same words (content HMAC) or 80 % of the words, or a shared link. Strength 3, the
+   * strength a general rule gets from one message (D-M1-15).
+   */
+  #promote(store: MemoryStore, rec: MemoryRecord, startedAt: string | undefined): void {
+    const same = (m: MemoryRecord) => m.contentMac === rec.contentMac || overlap(m.fact, rec.fact) >= 0.8;
+    const others = store
+      .getMany(store.search({ text: rec.fact, links: rec.links.filter((l) => l.kind !== "memory"), projectId: null, anyProject: true, layers: ["project"], types: ["correction"], limit: 12, exclude: new Set([rec.id]) }).map((h) => h.id))
+      .filter((m) => m.state === "active" && m.projectId !== null && m.projectId !== rec.projectId && same(m));
+    const other = others[0];
+    if (!other) return;
+    const person = store
+      .getMany(store.search({ text: rec.fact, projectId: null, layers: ["person"], limit: 8 }).map((h) => h.id))
+      .find((m) => m.state === "active" && (m.contentMac === rec.contentMac || overlap(m.fact, rec.fact) >= 0.8));
+    if (person) {
+      store.touch([person.id], { confirmed: true });
+      return;
+    }
+    if (store.tombstoned(rec.contentMac, null, startedAt)) return;
+    const name = (id: string | null) => (id ? (this.#o.opened.repos.environments.get(id)?.name ?? "another project") : "another project");
+    store.insert({
+      layer: "person",
+      type: "correction",
+      origin: "person",
+      projectId: null,
+      strength: 3,
+      fact: rec.fact,
+      detail: rec.detail,
+      links: [...rec.links.filter((l) => l.kind !== "file"), { kind: "memory" as const, value: rec.id }, { kind: "memory" as const, value: other.id }].slice(0, 16),
+      sourceSessionId: rec.sourceSessionId,
+      sourceEventId: null,
+      how: cut(`the same correction you made in two projects (${name(other.projectId)} and ${name(rec.projectId)})`, 400),
+    });
   }
 
   // ─── Idle: consolidation ─────────────────────────────────────────────────────────────────────────────────
@@ -498,7 +536,8 @@ export class MemoryService {
     const store = this.store();
     if (scope === "project") {
       if (!projectId) throw new Error("Which project? Nothing was forgotten.");
-      return store.delete(store.ids(projectId));
+      // Exactly this project's rows: what Cairn remembers about the person stays, even when it came from this project.
+      return store.delete(store.ids(projectId), { twins: false });
     }
     return store.delete(store.ids(null));
   }

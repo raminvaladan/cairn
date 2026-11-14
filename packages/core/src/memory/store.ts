@@ -364,14 +364,24 @@ export class MemoryStore {
     }
   }
 
-  /** Deleted for good: the row and its index rows go; a tombstone keeps only the HMAC of its words and its source event. */
-  delete(ids: readonly string[]): number {
+  /**
+   * Deleted for good: the row and its index rows go; a tombstone keeps only the HMAC of its words and its source event.
+   * The memories filed from the same message go with it (a correction and its task's history record carry the same
+   * words: deleting one and keeping the other would let the words come back through recall). `twins: false` (forgetting
+   * a project) deletes exactly these rows: the person layer's memory of the same message stays.
+   */
+  delete(ids: readonly string[], o: { twins?: boolean } = {}): number {
     if (ids.length === 0) return 0;
     const now = this.#now();
     let n = 0;
     this.#count = undefined;
+    const all = new Set(ids);
+    if (o.twins !== false) for (const id of ids) {
+      const src = this.#db.get("SELECT source_event_id FROM memories WHERE id = ?", id)?.["source_event_id"] as string | null | undefined;
+      if (src) for (const r of this.#db.all("SELECT id FROM memories WHERE source_event_id = ?", src)) all.add(r["id"] as string);
+    }
     this.#db.transaction(() => {
-      for (const id of ids) {
+      for (const id of all) {
         const r = this.#db.get("SELECT content_mac, source_event_id, project_id FROM memories WHERE id = ?", id);
         if (!r) continue;
         this.#db.run("INSERT INTO memory_tombstones (content_mac, source_event_id, project_id, deleted_at) VALUES (?, ?, ?, ?)", r["content_mac"] as number, (r["source_event_id"] as string | null) ?? null, (r["project_id"] as string | null) ?? null, now);

@@ -1319,3 +1319,22 @@ const parsed = checkDraft(fields); // the same limits, by hand
   db.all(`SELECT id, state, project_id, strength FROM memories WHERE id IN (${top400.map(() => "?").join(",")})`, ...top400);
   ```
 
+## M1.2 — A correction's words say nothing about its scope: "No, make the button blue" is this task's, not the person's
+- kind: my-mistake
+- rule: If a coding agent files the person's corrections as cross-project memory, file them in the project by default; only a general rule ("always", "never", «همیشه») or the same correction in two projects is about the person.
+- applies_to: other: rule-based memory filing from a chat log (any agent with a per-person memory)
+- packages: none (Cairn's own `packages/core/src/memory/filing.ts`)
+- assumed: a correction typed after the model's reply ("no", "stop", "actually", "instead", «نه») is about how the person works, unless it names a file or says "this project".
+- happened: the supervisor's review of `a888628` (2026-11-15): "No, make the button blue", "Actually, add a footer too", «نه دکمه رو آبی کن» were filed in the person layer at strength 3 and sat on the always-present card of every other project; a weak model's small card filled with another task's details. Proof 1 had passed only because its sample sentence was a general rule.
+- why: the start of a sentence marks a correction, not its scope; and "actually"/"instead" open new requests as often as corrections.
+- fix: project by default (strength 2); person only for a general rule (strength 3) or the same correction in two projects (one person memory, strength 3); "actually"/"instead" only with a negation or a reference to the model's work (D-M1-15, D-M1-16).
+- check: `npx vitest run packages/core/src/memory` — 10 task corrections (English and Persian) filed in the project and absent from every request of a session in another project; 8 general rules on that session's card; 8 "Actually,/Instead," requests file no correction; the same correction in three projects makes exactly one person memory.
+- evidence: before: `personSignals("No, make the button blue.", { afterModel: true })` → layer `person`; after → `project`, strength 2; the cross-project test lists all 10 absent and all 8 present.
+- snippet:
+  ```ts
+  // before
+  add({ layer: FORBIDDEN.test(fact) ? "project" : personOrProject(fact), type: "correction", fact, strength: 3 });
+  // after
+  const layer = GENERAL.test(fact) ? personOrProject(fact) : "project";
+  add({ layer, type: "correction", fact, strength: layer === "person" ? 3 : 2 });
+  ```

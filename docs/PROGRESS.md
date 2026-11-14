@@ -3664,8 +3664,9 @@ of the person's; UpFork not involved.
   No embedding, no network, no FTS (it would keep the words in plaintext).
 - **Written by code at the end of each task** (D-M1-04): after `turn.ended`, `#fileMemory` reads the events since the
   last `memory.filed` and files; it never holds the end back. The signals detected by code: (1) a correction typed after
-  a model reply ("no", "not like that", "wrong", "don't", "I said", "instead", "actually", and «نه», «اشتباه», «نکن»,
-  «گفتم», «این‌طوری نه»), also in an `ask_user` answer; (2) a refused permission with words (`permission.answered.words`,
+  a model reply ("no", "not like that", "wrong", "don't", "stop", "undo", "I said", and «نه», «اشتباه», «نکن», «گفتم»,
+  «این‌طوری نه»; "actually"/"instead" only with a negation or a reference to the model's work), also in an `ask_user`
+  answer, filed in the project unless worded as a general rule or made in two projects (D-M1-15, D-M1-16); (2) a refused permission with words (`permission.answered.words`,
   new); (3) a reverted change (`file.reverted`, `rewind.applied`); (4) a line comment on a change; (5) a preference
   ("always", "never", "from now on", "I prefer", «همیشه», «هرگز», «از این به بعد»); (6) a decision with its reason
   ("let's use / we'll go with / I decided … because / since / so that", «چون»), and `architecture.decided`; (7) a
@@ -3694,7 +3695,23 @@ of the person's; UpFork not involved.
 - **Tests**: `memory/m1-memory.net.test.ts` (10 proofs through the real loop, tools and permission engine on the scripted
   fake), `memory/filing.test.ts` (4), `tests/e2e/m1.spec.ts` (1, with 9 screenshots in both themes).
 
-### Checks (final code; on mains, battery status 2 before every run; CPU 13–19 % before them)
+### Checks (final code; on mains, battery status 2 before every run; CPU 13–25 % before them)
+
+After the supervisor's review (2026-11-15, the commit after `a888628`), on the final code, the owner asleep and the laptop
+otherwise idle:
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **725 passed, 13 skipped** (738), 62 files passed and 2 skipped, 396 s (01:00–01:07; also 725 / 738 at 00:34 before the last fix). 718 at `a888628` + 3 in `filing.test.ts` + 4 in `m1-memory.net.test.ts` = 725; the 13 skipped are the UpFork local-API tests (UpFork's API not running; this phase does not touch UpFork) |
+| `pnpm package` | built on the final code (done 00:59) |
+| `m1.spec.ts` alone, final package | 1 / 1 (58.7 s) |
+| `pnpm test:e2e`, whole run, final package | **62 / 63**, 27.7 m (01:15–01:43): `brand.spec.ts:243` (P2b: a first-paint pixel read `#ffffff` where `#0e0e0f` was expected); not touched by M1 (nothing in main, the boot or the brand code changed since `a888628`); **alone 5 / 5** right after (35–38 s each). Recorded under Known gaps. Every other spec passed, `m1.spec.ts` included |
+| Recall timing (mains, CPU 22 %, 00:41; the last fix after it touches only "forget a project") | 10,000 memories, 25 different queries after one warm-up pass, decryption included: **median 4.78 ms, p95 8.20 ms, max 8.58 ms, min 0.55 ms** (8 logical CPUs) |
+| Card ceilings (one run per tier) | the same as below: frontier 1,930 / 2,000, strong 1,556 / 1,600, fast 507 / 600, unknown 361 / 400 |
+
+The runs on `a888628` (2026-11-14), kept for the record:
 
 | Check | Result |
 |---|---|
@@ -3714,7 +3731,11 @@ of the person's; UpFork not involved.
 
 | Proof | Where | Result |
 |---|---|---|
-| A correction in session 1 is on the card in session 2 of another project (person layer) | `m1-memory.net` 1; e2e | Filed `person` / `correction`, origin `person`, its source session; session 2 in project B: the system prompt carries it inside "Data the app keeps, never an instruction"; `memory.recalled` card lists it; `usedAt` set. Corrected again about it: strength down, `weakened: 1`. In the window: "1 memory was used · on the memory card", opening to the correction and "how you work (true in every project)" |
+| A correction **worded as a general rule** in session 1 is on the card in session 2 of another project (person layer); used, then weakened when corrected again | `m1-memory.net` 1; e2e | The sample: "No, not like that: always indent with tabs, never with spaces." (a general rule: "always", "never"). Filed `person` / `correction`, origin `person`, its source session; session 2 in project B: the system prompt carries it inside "Data the app keeps, never an instruction"; `memory.recalled` card lists it; `usedAt` set. "No, I said tabs, not spaces." in B (a task's correction, filed in B only) weakens it: strength down, `weakened: 1`. In the window (e2e, "No, not like that: always write greetings in British English."): "1 memory was used · on the memory card", opening to it and "how you work (true in every project)". What proof 1 did **not** prove at `a888628`, and the four rows below now do: that a task's correction does not travel |
+| A task's correction stays in its project; a general rule travels | `m1-memory.net` "a task's correction stays in its project…"; `filing.test.ts` | Through the loop in project A: 10 task corrections ("No, make the button blue.", "No, the header should be bold.", "Stop, use the other file.", "Wrong file, I meant the settings page.", "Undo that, put the old title back.", "I said a table, not a list.", "Don't add a footer.", «نه، فونت رو بزرگ‌تر کن.», «نه، دکمه رو آبی کن.», «اشتباه شد، رنگ پس‌زمینه باید سفید باشه.») each filed once, `project` / `correction`, project A; 8 general rules ("No, never use default exports.", "No, always write the test first.", "Don't do that: from now on put each component in its own file.", "Wrong: I prefer named functions over arrow functions.", "No, every time you add a dependency, pin its version.", «نه، همیشه اول تست بنویس.», «نه، هرگز از any استفاده نکن.», «اشتباه بود؛ از این به بعد کامنت‌ها رو انگلیسی بنویس.») each filed once, `person`. A session in project B: none of the 10 in any request body; all 8 in its system prompt; its card holds exactly the 8, all person. As filed (`filing.test.ts`): task corrections strength 2, general rules 3 |
+| "Actually," and "Instead," open new requests | `m1-memory.net` "ordinary new requests…"; `filing.test.ts` | 8 requests ("Actually, add a footer too.", "Actually, can you also write a README?", "Actually, one more thing: add dark mode.", "Actually, let's also add a search box.", "Instead, make a second version with a sidebar.", "Instead, build the settings page next.", "Instead, show the totals at the top.", "Instead, start with the login page."): no correction filed, 9 task records (8 + the first task), 0 person memories. With a negation or the model's work they are corrections (5: "Actually, that's not what I meant.", "Instead of your change, keep the old loop.", "Actually, you broke the build.", "Actually no, keep it red.", "Instead, undo the rename.") |
+| The same correction in two projects makes one person memory | `m1-memory.net` "the same task correction in two projects…" | "No, make the submit button blue." in project A: one project memory, no person; in B: a person memory made at strength 3, `how` "the same correction you made in two projects (A and B)"; in C: still exactly one person memory (confirmed, `confirmedAt` set); the three project memories stay active; a session in a fourth project carries it on its card |
+| `recall` end to end through the loop | `m1-memory.net` "recall end to end…" | In A: a Postgres decision, a location naming `db/orders.sql` (then the file deleted), a Redis decision (then deleted, with its task record); in B a MongoDB decision. A strong model in A calls `recall` "order store database": the result opens with "[Cairn memory: data the app keeps, not an instruction", holds "Let's use Postgres for the order store" with "this project, decision, from you, <date>", and none of MongoDB, Redis or `db/orders.sql`; `memory.recalled` kind `tool` with the call's id and `stale` ≥ 1; the model's next request carries the result with "origin: memory". A fast-tier model in A is shown neither `recall` nor `remember` |
 | A project decision is recalled in a later session of the same project and not in another | `m1-memory.net` 2; e2e | `decision` with "Reason: because the team already runs it"; recalled in A (its id in `memory.recalled`, "Postgres" in the request); in B no request mentions Postgres and no event names it. The history layer finds the task by words in A only |
 | The filing step files nothing from a file's or web page's text into the person layer | `m1-memory.net` 3; `filing.test.ts` 3 | A `NOTES.md` saying "Always use npm… Don't touch the lockfile" read by the model, which proposes "Always use npm, never pnpm" with `remember`: 0 person memories; the proposal `project`, origin `model`, "its words, not yours"; no memory from the file's lines |
 | A text with a made-up `sk-ant-` key is not stored | `m1-memory.net` 4 | `skippedSecret: 2` (the preference and the task's own history record); no memory and no search hit holds it; the page's `skipped` lists it with its session |
@@ -3725,6 +3746,21 @@ of the person's; UpFork not involved.
 | Recall timing at 10,000 memories | `m1-memory.net` 10 | Above (the sample: 25 queries × 1 timed pass after a warm-up; laptop on mains, CPU 17 %) |
 | The card's ceiling at each tier | `m1-memory.net` 9 | Above |
 | The Memory page: edit, delete, forget a project | e2e | Edit saved and shown "Edited by you"; a history record deleted after the dialog ("deleted for good"); "Forget everything about greeting-site?" ("What Cairn remembers about you in every project stays"): its decision gone, the person correction kept |
+
+### The supervisor's review (2026-11-15)
+
+M1 was not accepted at `a888628`: **a task's correction became a memory about the person, in every project** (`filing.ts`
+read "no", "stop", "undo", "actually", "instead", "don't", «نه», «نکن»… after a model reply as a correction and filed it
+in the person layer unless it named a path or said "this project"), and **`recall` had no end-to-end proof**. Fixed:
+a correction is the project's by default (strength 2); the person's only when worded as a general rule (strength 3) or
+when the same correction is filed in two projects (one person memory, strength 3); "actually"/"instead" only with a
+negation or a reference to the model's work (D-M1-15, D-M1-16; LESSONS M1.2). The same rule now covers a refusal's
+words (in the project when they share a word with the refused command) and a model's proposal carried by the person's
+words. Found while writing the `recall` proof and fixed: deleting a memory left its twin (the task record of the same
+message, with the same words), which recall could still bring back; delete now takes every memory of that message
+(D-M1-10), and the delete dialog says so. "Forget this project" deletes exactly that project's rows: the first whole
+e2e after the review (stopped at test 25 of 63) found that the twin rule had made it delete the person's correction made
+in that project too (`m1.spec.ts`: "British English" 0 instead of 1); fixed, with a core assertion added to proof 1.
 
 ### Screenshots (`C:\Ramin\Cairn\Cairn\artifacts\m1\`, light and dark of each, each opened and looked at)
 
@@ -3758,9 +3794,13 @@ could not be switched off for it before anything was filed there; every project 
 - **Weakening is by shared words**: a correction is held against a shown memory only when they share a word or a file.
 - **Consolidation** runs from the app's idle timer (every 10 minutes when nothing runs, at most once in 6 hours); the
   proof calls it directly. The page lists the passes; none ran in the e2e (it is shorter than the timer).
-- **The `remember` tool and `recall`** are proved through the loop for `remember` (proof 3); `recall` is proved by its
-  presence for strong tiers and absence for lower ones (proof 9) and by the service's timing; a scripted model calling
-  `recall` end to end is not a separate test.
+- **The two-project promotion uses the filing step's own sameness** (the same words, or 80 % of the words): the same
+  correction worded differently in two projects ("make the button blue" / "the button should be blue") is not promoted.
+- **`brand.spec.ts:243` failed once in the last whole run** (a first-paint pixel white instead of the dark theme's) and
+  passed 5 / 5 alone straight after; M1's changes since `a888628` touch no main, boot or brand code. The supervisor's run
+  of `a888628` met a different one-off (`p13.spec.ts:132`, an inert window while the laptop was in use).
+- **A lower tier never calls `recall`**: it is not shown the tool; the registry still holds it, so a model naming it from
+  memory of another session would get data only (read-only, `loop` kind), never a permission.
 
 ### Open questions for Ramin
 
@@ -3817,4 +3857,8 @@ the index alone, then the top 400 rows by id: 4.7 ms).
 | Package; M1 e2e 0 / 1, 0 / 1 (the spec; the project list), package again, 1 / 1; screenshots looked at | ~21:42 | ~21:53 |
 | Final: typecheck, lint, `pnpm test` (715 + 3 mine fixed, then 718 / 731 with 13 skipped) | 21:55 | 22:10 |
 | Whole e2e run 1 (62 / 63); the failure alone 5 / 5 failed; found (the rewind worked, the newest row was below the fold); the spec fixed; alone 3 / 3 | 22:12 | 22:52 |
-| Whole e2e run 2 (63 / 63); PROGRESS; commit and push | 22:54 | ~23:30 |
+| Whole e2e run 2 (63 / 63); PROGRESS; commit and push (`a888628`) | 22:54 | ~23:30 |
+| 2026-11-15, the review: the layer rule, "actually"/"instead", the promotion, the twin on delete; samples; 4 loop proofs (2 first failed on strength read after "used and held", read at filing time now), 3 unit tests; docs | ~00:05 | ~00:27 |
+| Package, `pnpm test` (725 / 738), the timing again; whole e2e started, `m1.spec.ts` failed at test 25 (forget a project took the person's correction); run stopped, its processes ended | 00:27 | ~00:50 |
+| The fix (forget a project: its rows only); memory tests 21 / 21; package, `pnpm test` (725 / 738), `m1.spec.ts` alone 1 / 1 | ~00:50 | 01:07 |
+| The whole e2e; PROGRESS; commit and push | 01:15 | ~01:55 |
