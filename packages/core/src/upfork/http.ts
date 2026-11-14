@@ -58,7 +58,7 @@ export class UpForkHttp {
   }
 
   /** One request with a small body; the whole answer read. */
-  async request(url: string, init: { method?: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string; signal?: AbortSignal; firstByteMs?: number } = {}): Promise<UpForkResponse> {
+  async request(url: string, init: { method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; signal?: AbortSignal; firstByteMs?: number } = {}): Promise<UpForkResponse> {
     const res = await this.#send(url, init.method ?? "GET", init.headers ?? {}, init.body, init.signal, init.firstByteMs);
     let cached: string | undefined;
     const text = async (): Promise<string> => {
@@ -122,7 +122,7 @@ export class UpForkHttp {
     return new Response(noBody ? null : stream, { status: res.status, headers: res.headers });
   };
 
-  async #send(url: string, method: "GET" | "POST" | "DELETE", headers: Record<string, string>, body: string | undefined, signal: AbortSignal | undefined, firstByteMs?: number) {
+  async #send(url: string, method: "GET" | "POST" | "PUT" | "DELETE", headers: Record<string, string>, body: string | undefined, signal: AbortSignal | undefined, firstByteMs?: number) {
     const settings = this.o.network();
     let route: Route;
     try {

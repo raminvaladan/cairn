@@ -228,6 +228,19 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] A solved error no lesson covered becomes a bare-lesson draft the person edits and sends (policy item 14, Cairn's side)
 - [x] Proof against UpFork's own API on a local database (`pnpm test:upfork`)
 
+## P9b — Cairn uses UpFork's lesson intake (U1c)
+
+- [x] Sign-in asks for `read install lessons`; an older `articles` sign-in keeps working and is offered "Sign in again" (never signed out); a 403 `insufficient_scope` offers the same
+- [x] The draft dialog's two buttons, "Send and publish" (`publish: true`) and "Draft only" (`publish: false`), with one line under them; nothing else sends a lesson (UpFork's lesson-writing tools hidden from every model)
+- [x] Sent through `POST /api/cairn/v1/lessons`: one key per lesson kept until a 2xx and reused on every retry (a cut link, P14b's waiting, a restart); `source`, `appVersion`, `model`; `notPublished` shown; 409, 429 `daily_cap`, 403, 400 by the warning rule
+- [x] "Sent lessons" page from the knowledge card: `GET /lessons` with state, number, `takenOffAt`; "Drop" / "Take off the site", each asked first with its consequence
+- [x] The sharing deal: the question once after the first sign-in (share chosen to start with), the switch with the deal in plain words, "Unlimited while you share"; a per-project "no lessons from this project" switch
+- [x] Scrubbing on this computer before the dialog opens (home paths, the project path and name, user and computer names, e-mail addresses, the app's secret scanner), listed in the dialog; run again on what is sent
+- [x] `cairn.mcp_locks` from `/config` only tightens (proved on the fake and against UpFork's own API)
+- [x] Proof: request log shows no lesson and no `publish: true` without the person's click, in all five modes, Bypass included, with sharing on
+- [x] Proof against UpFork's own API at `0cb0a9e` (`pnpm test:upfork`): both buttons, the same key after a cut link, the kill switch, the cap, an old `articles` sign-in, the sharing switch, take-off
+- [ ] The first-run screen that asks the sharing question (P17's row)
+
 ## P10 — Browser pane
 
 - [x] Pane on Electron's engine, partition per environment (B1)

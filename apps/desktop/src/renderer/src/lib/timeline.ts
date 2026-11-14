@@ -145,7 +145,7 @@ export interface KnowledgeRow extends RowBase {
   lesson?: EventPayload<"lesson.applied"> & { rated?: { helped: boolean; sent: boolean; words?: string | undefined } };
   state?: EventPayload<"knowledge.checked">;
   products?: EventPayload<"knowledge.products">["products"];
-  draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string };
+  draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string; state?: string; number?: string; publish?: boolean };
 }
 
 export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow;
@@ -459,7 +459,12 @@ export class Timeline {
         return true;
       case "lesson.sent": {
         const row = this.#get<KnowledgeRow>(`d:${e.payload.draftId}`);
-        if (row?.draft) this.#set({ ...row, lastSeq: e.seq, draft: { ...row.draft, outcome: e.payload.outcome, words: e.payload.words } });
+        if (row?.draft)
+          this.#set({
+            ...row,
+            lastSeq: e.seq,
+            draft: { ...row.draft, outcome: e.payload.outcome, words: e.payload.words, ...(e.payload.state ? { state: e.payload.state } : {}), ...(e.payload.number ? { number: e.payload.number } : {}), ...(e.payload.publish !== undefined ? { publish: e.payload.publish } : {}) },
+          });
         return true;
       }
       case "message.model.delta": {

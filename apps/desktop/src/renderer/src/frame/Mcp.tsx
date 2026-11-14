@@ -9,9 +9,9 @@
  * a locked row shows a lock and one line saying why. "UpFork knowledge" is one master switch, on by default; a project
  * can turn it off for itself. A tool's description, as every server's text, is data shown as it came.
  */
-import { Ban, Check, ChevronDown, Copy, Hand, LoaderCircle, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, BookOpen, Check, ChevronDown, Copy, ExternalLink, Hand, LoaderCircle, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KnowledgeView, LessonHit, McpLevel, McpServerView, McpToolView, UpForkAccount } from "@cairn/protocol";
+import type { KnowledgeView, LessonHit, McpLevel, McpServerView, McpToolView, SentLesson, UpForkAccount } from "@cairn/protocol";
 import { useLive } from "../live/store";
 import { Badge, Button } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
@@ -41,6 +41,7 @@ export function McpPage() {
   const [selected, setSelected] = useState("upfork");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [view, setView] = useState<"servers" | "sent">("servers");
   const onError = useMemo(() => fail(toast), [toast]);
 
   const loadAccount = useCallback(
@@ -61,6 +62,7 @@ export function McpPage() {
   const replace = (s: McpServerView) => setServers((list) => list?.map((x) => (x.id === s.id ? s : x)));
   const server = servers?.find((s) => s.id === selected) ?? servers?.[0];
 
+  if (view === "sent") return <SentLessonsPage host={account?.host} onBack={() => setView("servers")} />;
   return (
     <div className="@container h-full overflow-y-auto" data-testid="mcp-page">
       <div className="mx-auto flex w-full max-w-[60rem] flex-col gap-4 px-6 py-6">
@@ -80,7 +82,8 @@ export function McpPage() {
           </Button>
         </div>
 
-        <KnowledgeCard account={account} knowledge={knowledge} onAccount={(a, k) => (setAccount(a), k && setKnowledge(k), void loadServers())} onKnowledge={setKnowledge} />
+        <KnowledgeCard account={account} knowledge={knowledge} onAccount={(a, k) => (setAccount(a), k && setKnowledge(k), void loadServers())} onKnowledge={setKnowledge} onSent={() => setView("sent")} />
+        <SharingQuestion open={account?.state === "signed_in" && knowledge !== undefined && !knowledge.sharingAsked} onKnowledge={setKnowledge} />
 
         {error && <p className="text-[12.5px] text-danger">{error}</p>}
         {!servers && !error && (
@@ -139,7 +142,7 @@ export function McpPage() {
 
 // ─── UpFork: the account and the knowledge switch ───────────────────────────────────────────────────────────────
 
-function KnowledgeCard({ account, knowledge, onAccount, onKnowledge }: { account: UpForkAccount | undefined; knowledge: KnowledgeView | undefined; onAccount: (a: UpForkAccount, k?: KnowledgeView) => void; onKnowledge: (k: KnowledgeView) => void }) {
+function KnowledgeCard({ account, knowledge, onAccount, onKnowledge, onSent }: { account: UpForkAccount | undefined; knowledge: KnowledgeView | undefined; onAccount: (a: UpForkAccount, k?: KnowledgeView) => void; onKnowledge: (k: KnowledgeView) => void; onSent: () => void }) {
   const store = useLive();
   const toast = useToast();
   const [searching, setSearching] = useState(false);
@@ -157,8 +160,8 @@ function KnowledgeCard({ account, knowledge, onAccount, onKnowledge }: { account
           </p>
           {signedIn && q && (
             <p className="mt-1 text-[12px] text-muted-foreground tabular-nums" data-testid="knowledge-quota">
-              {q.limit === null ? "No limit on lessons this week." : `${q.remaining ?? 0} of ${q.limit} lesson lookups left`}
-              {q.renewsAt ? ` · renews ${new Date(q.renewsAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}
+              {q.unlimitedBy === "sharing" ? "Unlimited while you share" : q.limit === null ? "No limit on lessons this week." : `${q.remaining ?? 0} of ${q.limit} lesson lookups left`}
+              {q.renewsAt && q.unlimitedBy !== "sharing" ? ` · renews ${new Date(q.renewsAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}
               {knowledge?.spentUntil ? " · used up: sessions carry on without lessons" : ""}
             </p>
           )}
@@ -190,13 +193,26 @@ function KnowledgeCard({ account, knowledge, onAccount, onKnowledge }: { account
             </p>
           )}
           {account?.update && <p className="mt-0.5 text-[12px] text-warning">{account.update}</p>}
+          {signedIn && account.scopeWords && (
+            <p className="mt-0.5 text-[12px] text-warning" data-testid="upfork-scope-words">
+              {account.scopeWords}
+            </p>
+          )}
         </div>
+        {signedIn && account.scopeWords ? <UpForkSignIn label="Sign in again" onDone={(a) => (onAccount(a), void store.op({ op: "upfork.account" }).then((x) => onAccount(x.account, x.knowledge)))} /> : null}
+        {signedIn ? (
+          <Button size="sm" onClick={onSent} data-testid="sent-lessons-open">
+            <BookOpen aria-hidden className="size-3.5" />
+            Sent lessons
+          </Button>
+        ) : null}
         <Button size="sm" onClick={() => setSearching(true)} data-testid="lesson-search-open">
           <Search aria-hidden className="size-3.5" />
           Search lessons…
         </Button>
         {signedIn ? null : <UpForkSignIn label={account?.state === "needs_sign_in" ? "Sign in again" : "Sign in to UpFork"} onDone={(a) => (onAccount(a), void store.op({ op: "upfork.account" }).then((x) => onAccount(x.account, x.knowledge)))} />}
       </div>
+      {signedIn && knowledge && <SharingRow knowledge={knowledge} onKnowledge={onKnowledge} />}
       <ProjectSwitches knowledge={knowledge} onChanged={() => void store.op({ op: "upfork.account" }).then((r) => onKnowledge(r.knowledge))} />
       <SearchDialog open={searching} onClose={() => setSearching(false)} />
     </section>
@@ -284,21 +300,258 @@ function ProjectSwitches({ knowledge, onChanged }: { knowledge: KnowledgeView | 
   const envs = store.environments;
   if (!knowledge || envs.length === 0) return null;
   const off = new Set(knowledge.offProjects);
+  const noLessons = new Set(knowledge.lessonsOffProjects);
   return (
     <details className="group border-t" data-testid="knowledge-projects">
       <summary className="flex h-9 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-muted-foreground hover:text-foreground">
         <ChevronDown aria-hidden className="size-3.5 transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none" />
-        Per project{off.size > 0 ? ` · off in ${off.size}` : ""}
+        Per project{off.size > 0 ? ` · knowledge off in ${off.size}` : ""}
+        {noLessons.size > 0 ? ` · no lessons from ${noLessons.size}` : ""}
       </summary>
+      <div className="flex items-center gap-3 border-t px-3.5 py-1.5 text-[11.5px] text-subtle-foreground">
+        <span className="min-w-0 flex-1">Project</span>
+        <span className="w-[4.5rem] text-center">Knowledge</span>
+        <span className="w-[4.5rem] text-center">Lessons</span>
+      </div>
       <ul className="flex flex-col divide-y border-t">
         {envs.map((e) => (
-          <li key={e.id} className="flex min-w-0 items-center gap-3 px-3.5 py-2" data-testid="knowledge-project" data-environment={e.id}>
-            <span className="min-w-0 flex-1 truncate text-[13px]">{e.name}</span>
-            <Switch on={!off.has(e.id)} label={`UpFork knowledge in ${e.name}`} onChange={(on) => void store.op({ op: "knowledge.project", environmentId: e.id, enabled: on }).then(onChanged, fail(toast))} />
+          <li key={e.id} className="flex min-w-0 items-center gap-3 px-3.5 py-2" data-testid="knowledge-project" data-environment={e.id} data-lessons={noLessons.has(e.id) ? "off" : "on"}>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px]">{e.name}</span>
+              {noLessons.has(e.id) || off.has(e.id) ? <span className="block text-[11.5px] text-muted-foreground">Cairn drafts and sends no lesson from this project.</span> : null}
+            </span>
+            <span className="flex w-[4.5rem] justify-center">
+              <Switch on={!off.has(e.id)} label={`UpFork knowledge in ${e.name}`} onChange={(on) => void store.op({ op: "knowledge.project", environmentId: e.id, enabled: on }).then(onChanged, fail(toast))} />
+            </span>
+            <span className="flex w-[4.5rem] justify-center">
+              <Switch on={!noLessons.has(e.id)} label={`Lessons from ${e.name}`} onChange={(on) => void store.op({ op: "knowledge.lessons.project", environmentId: e.id, enabled: on }).then(onChanged, fail(toast))} testId="lessons-project-switch" />
+            </span>
           </li>
         ))}
       </ul>
     </details>
+  );
+}
+
+// ─── The sharing deal and the sent lessons (P9b, policy item 14) ────────────────────────────────────────────────
+
+const DEAL = "Share the lessons you choose to send, and UpFork's knowledge has no quota. Off, your plan's quota applies. Nothing is sent by itself: each lesson goes only when you press a button in its dialog.";
+
+function SharingRow({ knowledge, onKnowledge }: { knowledge: KnowledgeView; onKnowledge: (k: KnowledgeView) => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const sharing = knowledge.sharing;
+  const set = (on: boolean) => store.op({ op: "upfork.sharing", enabled: on }).then((r) => (onKnowledge(r.knowledge), toast(r.words, { tone: "success" })), fail(toast));
+  return (
+    <div className="flex min-w-0 items-start gap-3 border-t px-3.5 py-2.5" data-testid="sharing-row" data-sharing={sharing?.enabled ? "on" : "off"}>
+      <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-info-soft text-info">
+        <Share2 aria-hidden className="size-3.5" />
+      </span>
+      <div className="min-w-[12rem] flex-1">
+        <p className="text-[13px] font-medium">Share lessons</p>
+        <p className="mt-0.5 text-[12px] text-muted-foreground">{DEAL}</p>
+        {sharing && !sharing.ruleOn && <p className="mt-0.5 text-[12px] text-warning">UpFork has the no-quota deal off for everyone right now, so your plan's quota applies either way.</p>}
+      </div>
+      <Switch on={sharing?.enabled ?? false} label={`Sharing lessons is ${sharing?.enabled ? "on" : "off"}`} onChange={(on) => void set(on)} testId="sharing-switch" />
+    </div>
+  );
+}
+
+/** Asked once, the first time the person signs in to UpFork on this computer; "share" is chosen to start with. */
+function SharingQuestion({ open, onKnowledge }: { open: boolean; onKnowledge: (k: KnowledgeView) => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const [choice, setChoice] = useState<"on" | "off">("on");
+  const [later, setLater] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await store.op({ op: "upfork.sharing", enabled: choice === "on" });
+      onKnowledge(r.knowledge);
+      toast(r.words, { tone: "success" });
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const option = (value: "on" | "off", title: string, words: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={choice === value}
+      onClick={() => setChoice(value)}
+      data-testid={`sharing-choice-${value}`}
+      className={cx("flex w-full min-w-0 items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors duration-150", choice === value ? "border-primary bg-primary/5" : "hover:bg-muted/50")}
+    >
+      <span className={cx("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", choice === value ? "border-primary" : "border-input")}>
+        <span className={cx("size-2 rounded-full transition-opacity duration-150", choice === value ? "bg-primary opacity-100" : "opacity-0")} />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-[13px] font-medium">{title}</span>
+        <span className="block text-[12px] text-muted-foreground">{words}</span>
+      </span>
+    </button>
+  );
+  return (
+    <Dialog
+      open={open && !later}
+      onClose={() => setLater(true)}
+      title="Share the lessons you choose to send?"
+      description="You can change this any time on this page, and turn lessons off for any project."
+      width="md"
+      testId="sharing-question"
+      actions={
+        <Button variant="primary" onClick={() => void save()} disabled={busy} data-primary data-testid="sharing-save">
+          Save my choice
+        </Button>
+      }
+    >
+      <div role="radiogroup" aria-label="Sharing lessons" className="flex flex-col gap-2">
+        {option("on", "Share my lessons", "UpFork's knowledge with no quota. A lesson still goes only when you press a button in its dialog.")}
+        {option("off", "Don't share", "Your plan's quota of lesson lookups. You can still send a lesson when you choose to.")}
+      </div>
+    </Dialog>
+  );
+}
+
+const STATE_WORDS: Record<string, { label: string; tone: "neutral" | "success" | "warning" | "danger" | "info" }> = {
+  waiting: { label: "Draft on your account", tone: "neutral" },
+  published: { label: "Published · unverified", tone: "warning" },
+  dropped: { label: "Dropped", tone: "neutral" },
+  also_seen: { label: "Confirmed another lesson", tone: "success" },
+};
+
+/** The lessons Cairn sent from this account (GET /lessons): each with its state; "Drop" or "Take off the site", asked first. */
+function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: () => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const [list, setList] = useState<{ lessons: SentLesson[]; words: string } | undefined>(undefined);
+  const [asking, setAsking] = useState<SentLesson | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void store.op({ op: "upfork.lessons" }).then((r) => setList({ lessons: r.lessons, words: r.words }), fail(toast));
+  }, [store, toast]);
+  const base = host ? `${host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https"}://${host}` : "https://upfork.dev";
+  const live = (l: SentLesson) => l.state === "published" && !l.takenOffAt;
+  const remove = async () => {
+    if (!asking) return;
+    setBusy(true);
+    try {
+      const r = await store.op({ op: "upfork.lessons.remove", id: asking.id });
+      setList({ lessons: r.lessons, words: r.words });
+      toast(r.words, { tone: "success" });
+      setAsking(undefined);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="@container h-full overflow-y-auto" data-testid="sent-lessons-page">
+      <div className="mx-auto flex w-full max-w-[52rem] flex-col gap-4 px-6 py-6">
+        <div>
+          <Button size="sm" variant="ghost" onClick={onBack} data-testid="sent-lessons-back">
+            <ArrowLeft aria-hidden className="size-3.5" />
+            MCP servers
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
+            <BookOpen aria-hidden className="size-5" />
+          </span>
+          <div className="min-w-[16rem] flex-1">
+            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Sent lessons</h2>
+            <p className="text-[12.5px] text-muted-foreground">The lessons you sent to UpFork from Cairn, newest first. A draft stays yours alone; a published one is on UpFork in your name. You can drop a draft or take a published lesson off the site.</p>
+          </div>
+        </div>
+        <section className="rounded-xl border bg-card shadow-xs" data-testid="sent-lessons">
+          {!list ? (
+            <p className="flex items-center gap-2 px-3.5 py-3 text-[12.5px] text-muted-foreground">
+              <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
+              Reading the list from UpFork…
+            </p>
+          ) : list.lessons.length === 0 ? (
+            <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground" data-testid="sent-lessons-words">
+              {list.words}
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y">
+              {list.lessons.map((l) => {
+                const s = l.takenOffAt ? { label: "Taken off the site", tone: "neutral" as const } : (STATE_WORDS[l.state] ?? { label: l.state, tone: "neutral" as const });
+                const page = live(l) && l.number ? `${base}/lessons/${l.number}` : undefined;
+                return (
+                  <li
+                    key={l.id}
+                    className={cx("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-3", page && "cursor-pointer hover:bg-muted/40")}
+                    onClick={page ? () => void window.cairn?.sessions.openExternal(page) : undefined}
+                    data-testid="sent-lesson"
+                    data-state={l.takenOffAt ? "taken_off" : l.state}
+                  >
+                    <div className="min-w-[14rem] flex-1">
+                      <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                        {l.number ? <span className="font-mono text-[12px] text-muted-foreground">{l.number}</span> : null}
+                        <span className="min-w-0 break-words" dir="auto">
+                          {l.title}
+                        </span>
+                        <Badge tone={s.tone}>{s.label}</Badge>
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-muted-foreground">
+                        {[l.topic, l.model, l.appVersion ? `Cairn ${l.appVersion}` : "", l.createdAt ? new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    {page && (
+                      <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(page))} data-testid="sent-lesson-open">
+                        <ExternalLink aria-hidden className="size-3.5" />
+                        Open on UpFork
+                      </Button>
+                    )}
+                    {l.state === "waiting" && (
+                      <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">
+                        Drop
+                      </Button>
+                    )}
+                    {live(l) && (
+                      <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-takeoff">
+                        Take off the site
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+      <Dialog
+        open={asking !== undefined}
+        onClose={() => setAsking(undefined)}
+        title={asking?.state === "published" ? `Take ${asking.number ?? "this lesson"} off the site?` : "Drop this draft?"}
+        description={
+          asking?.state === "published"
+            ? "Its page on UpFork will answer “not found” and searches stop showing it. Its number stays yours; you cannot put it back from Cairn."
+            : "It is removed from your UpFork account. Nothing was published, so nobody else saw it."
+        }
+        width="sm"
+        testId="sent-lesson-confirm"
+        actions={
+          <>
+            <Button onClick={() => setAsking(undefined)}>Keep it</Button>
+            <Button variant="danger" onClick={() => void remove()} disabled={busy} data-testid="sent-lesson-confirm-button">
+              {asking?.state === "published" ? "Take off the site" : "Drop"}
+            </Button>
+          </>
+        }
+      >
+        {asking && (
+          <p className="text-[12.5px] break-words" dir="auto">
+            {asking.title}
+          </p>
+        )}
+      </Dialog>
+    </div>
   );
 }
 

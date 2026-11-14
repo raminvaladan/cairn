@@ -179,6 +179,8 @@ export class SessionView {
   readonly errorsSearched = new Set<string>();
   readonly unsolved: { query: string; callId?: string | undefined; command?: string | undefined; seq: number }[] = [];
   readonly drafts = new Map<string, { state: "waiting" | "sent" | "dismissed" | "failed"; seq: number }>();
+  /** P9b: the session already said that this project drafts no lesson. */
+  lessonsOffNoted = false;
   /** The session's "knowledge off" mark: the latest preflight was skipped because the switch is off (here or for the project). */
   knowledgeOff = false;
   /** How many events of each type: cheap facts for tests and the meter. */
@@ -300,6 +302,7 @@ export class SessionView {
         if (e.payload.how !== "loaded") this.skillsSelected.add(e.payload.skillId);
         return;
       case "knowledge.checked": {
+        if (e.payload.trigger === "draft") this.lessonsOffNoted = true;
         if (e.payload.trigger === "preflight" && e.turnId) this.knowledgeTurns.add(e.turnId);
         if (e.payload.trigger === "error" && e.payload.query) {
           this.errorsSearched.add(errorKey(e.payload.query));

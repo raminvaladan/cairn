@@ -50,6 +50,8 @@ test.beforeEach(() => {
   upfork.dropNextToken = false;
   upfork.quotaUsed = 0;
   upfork.drafts.length = 0;
+  upfork.intake.length = 0;
+  upfork.sharing = { enabled: false, changedAt: null };
   upfork.ratings.length = 0;
   notes.called.length = 0;
 });
@@ -128,6 +130,16 @@ async function signIn(app: CairnApp, page: Page, o: { shotWhileWaiting?: boolean
   expect(r.status).toBe(200);
   await expect(page.getByTestId("upfork-signin-dialog")).toBeHidden({ timeout: 30_000 });
   await expect(page.getByTestId("upfork-account")).toHaveAttribute("data-state", "signed_in");
+  await answerSharing(page);
+}
+
+/** P9b: the sharing question comes once after the first sign-in; P9's specs answer "Don't share" (the plan's quota). */
+async function answerSharing(page: Page): Promise<void> {
+  const q = page.getByTestId("sharing-question");
+  await expect(q).toBeVisible({ timeout: 20_000 });
+  await q.getByTestId("sharing-choice-off").click();
+  await q.getByTestId("sharing-save").click();
+  await expect(q).toBeHidden({ timeout: 20_000 });
 }
 
 function project(): string {
@@ -197,11 +209,13 @@ test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a
   // One menu for a whole group: "Always allow for all" leaves the locked rows asking.
   await page.locator('[data-testid="mcp-group"][data-group="write"]').getByTestId("mcp-group-menu").click();
   await page.getByRole("menuitem", { name: "Always allow for all" }).click();
-  await expect(row("draft_lesson")).toHaveAttribute("data-level", "ask");
-  await row("draft_lesson").locator('[data-level="block"]').click();
-  await expect(row("draft_lesson")).toHaveAttribute("data-level", "block");
-  await row("draft_lesson").locator('[data-level="ask"]').click();
-  await expect(row("draft_lesson")).toHaveAttribute("data-level", "ask");
+  await expect(row("dispute_lesson")).toHaveAttribute("data-level", "ask");
+  await row("dispute_lesson").locator('[data-level="block"]').click();
+  await expect(row("dispute_lesson")).toHaveAttribute("data-level", "block");
+  await row("dispute_lesson").locator('[data-level="ask"]').click();
+  await expect(row("dispute_lesson")).toHaveAttribute("data-level", "ask");
+  // P9b: UpFork's lesson-writing tool is never shown (a lesson leaves only from the draft dialog's buttons).
+  await expect(row("draft_lesson")).toHaveCount(0);
   await mcpTop(page);
   await shoot(app, page, "mcp-upfork");
   await page.locator('[data-testid="mcp-group"][data-group="write"]').scrollIntoViewIfNeeded();
@@ -264,7 +278,7 @@ test("a session: the error's lesson with its trust word, Helped sent on the pers
   // Nothing sent so far but the named calls.
   expect(new Set(upfork.calls().map((c) => c.tool))).toEqual(new Set(["preflight", "search_lessons", "search_products"]));
   expect(upfork.ratings).toEqual([]);
-  expect(upfork.drafts).toEqual([]);
+  expect(upfork.intake).toEqual([]);
   await shoot(app, page, "session-lesson", lesson);
   // Helped: noted, then sent only because the person pressed "Send to UpFork".
   await lesson.getByTestId("lesson-helped").click();
@@ -281,9 +295,9 @@ test("a session: the error's lesson with its trust word, Helped sent on the pers
   // The "Sent to UpFork" toast of the rating goes first, so the shot shows the dialog's own buttons.
   await expect(page.getByText(`Sent to UpFork: ${FAKE_LESSON.number} helped here.`)).toBeHidden({ timeout: 20_000 });
   await shoot(app, page, "draft-dialog");
-  await page.getByTestId("draft-send").click();
+  await page.getByTestId("draft-only").click();
   await expect(draft).toHaveAttribute("data-outcome", "sent", { timeout: 20_000 });
-  expect(upfork.drafts.map((d) => d["title"])).toEqual(["The gizmo check needs fixed.txt before it passes"]);
+  expect(upfork.intake.map((d) => [d.title, d.publish])).toEqual([["The gizmo check needs fixed.txt before it passes", false]]);
   await shoot(app, page, "session-draft-sent", draft);
 });
 
@@ -305,6 +319,7 @@ test("a dropped link mid-sign-in says so and the next try works; UpFork blocked 
   const back2 = upfork.consent(await lastOpened(app));
   expect((await fetch(back2)).status).toBe(200);
   await expect(page.getByTestId("upfork-account")).toHaveAttribute("data-state", "signed_in", { timeout: 30_000 });
+  await answerSharing(page);
   await closeApp(app);
   current = undefined;
 

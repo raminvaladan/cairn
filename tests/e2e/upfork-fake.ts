@@ -21,6 +21,22 @@ export interface FakeRequest {
   /** Whether a bearer token came with it (never the token itself). */
   bearer: boolean;
   at: number;
+  /** P9b: the JSON body of a write to Cairn's API (fake data only; read by the request-log proofs). */
+  json?: Record<string, unknown>;
+}
+
+/** A lesson that reached the fake intake (U1c §2). */
+export interface FakeIntake {
+  id: string;
+  key: string;
+  state: "waiting" | "published" | "dropped";
+  number: string | null;
+  title: string;
+  rule: string;
+  topic: string;
+  publish: boolean;
+  takenOffAt: string | null;
+  body: Record<string, unknown>;
 }
 
 interface Code {
@@ -82,6 +98,21 @@ export class UpForkFake {
   readonly drafts: Record<string, unknown>[] = [];
   readonly ratings: { tool: string; args: Record<string, unknown> }[] = [];
   readonly revoked: string[] = [];
+  /** P9b: the lesson intake, as U1c built it. */
+  readonly intake: FakeIntake[] = [];
+  /** `lessons.intake_publish` (the kill switch): off, every intake waits as a draft and says why. */
+  intakePublish = true;
+  /** `lessons.bare_drafts_per_day`. */
+  dailyCap = 10;
+  /** Take the next intake, then drop the connection before answering (the link cut after the lesson arrived). */
+  dropNextIntakeAfterTaking = false;
+  /** The member's sharing choice (U1c §3) and the deal (`cairn.sharing_unlimited`). */
+  sharing: { enabled: boolean; changedAt: string | null } = { enabled: false, changedAt: null };
+  sharingRule = true;
+  /** `cairn.mcp_locks` in `/config` → settings (U1c §5). */
+  mcpLocks: unknown = {};
+  /** The scope each token was given (from the consent's request). */
+  readonly #scopes = new Map<string, string>();
   #server: Server | undefined;
   readonly #sockets = new Set<Socket>();
   readonly #codes = new Map<string, Code>();
@@ -123,7 +154,7 @@ export class UpForkFake {
    * Plays the browser on the consent page: the person is signed in on the site and presses Allow (or Cancel). Returns
    * the address the browser goes to next (Cairn's loopback or `cairn://`), with a fresh code bound to the challenge.
    */
-  consent(authorizeUrl: string, allow = true): string {
+  consent(authorizeUrl: string, allow = true, scope?: string): string {
     const u = new URL(authorizeUrl);
     const redirect = u.searchParams.get("redirect_uri") ?? "";
     const state = u.searchParams.get("state") ?? "";
@@ -135,7 +166,7 @@ export class UpForkFake {
       return back.href;
     }
     const code = `upfc_fake_${randomBytes(12).toString("hex")}`;
-    this.#codes.set(code, { challenge: u.searchParams.get("code_challenge") ?? "", redirect, scope: u.searchParams.get("scope") ?? "", used: false });
+    this.#codes.set(code, { challenge: u.searchParams.get("code_challenge") ?? "", redirect, scope: scope ?? u.searchParams.get("scope") ?? "", used: false });
     back.search = new URLSearchParams({ code, state, iss: this.base }).toString();
     return back.href;
   }
@@ -170,6 +201,13 @@ export class UpForkFake {
         // not JSON
       }
     }
+    if (url.pathname.startsWith("/api/cairn/v1/") && body && req.method !== "GET") {
+      try {
+        entry.json = JSON.parse(body) as Record<string, unknown>;
+      } catch {
+        // not JSON
+      }
+    }
     this.log.push(entry);
     if (this.blocked) {
       req.socket.destroy();
@@ -184,12 +222,12 @@ export class UpForkFake {
     const signedIn = token !== undefined && (this.#access.get(token) ?? 0) > Date.now();
 
     if (url.pathname === "/api/cairn/v1/config") {
-      const version = "fake-config-1";
+      const version = `fake-config-${createHash("sha256").update(JSON.stringify(this.mcpLocks)).digest("hex").slice(0, 8)}`;
       if (req.headers["if-none-match"] === `"${version}"`) {
         res.writeHead(304, { etag: `"${version}"` }).end();
         return;
       }
-      json(200, { version, refreshSeconds: 3600, app: { minVersion: "0.0.0", latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: {} }, { etag: `"${version}"` });
+      json(200, { version, refreshSeconds: 3600, app: { minVersion: "0.0.0", latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: { "cairn.mcp_locks": this.mcpLocks, "cairn.sharing_unlimited": this.sharingRule } }, { etag: `"${version}"` });
       return;
     }
     if (url.pathname === "/oauth/token" && req.method === "POST") {
@@ -213,8 +251,9 @@ export class UpForkFake {
       if (f.get("grant_type") === "refresh_token") {
         const r = f.get("refresh_token") ?? "";
         if (!this.#refresh.get(r)) return json(400, { error: "invalid_grant", error_description: "This sign-in has ended." });
+        const scope = this.#scopes.get(r) ?? "read install articles";
         this.#refresh.delete(r);
-        return json(200, this.#issue("read install articles"));
+        return json(200, this.#issue(scope));
       }
       return json(400, { error: "unsupported_grant_type" });
     }
@@ -228,7 +267,29 @@ export class UpForkFake {
     if (url.pathname.startsWith("/api/cairn/v1/")) {
       if (!signedIn) return json(401, { error: "invalid_token", error_description: "Sign in again." }, { "www-authenticate": 'Bearer realm="cairn", error="invalid_token"' });
       if (url.pathname === "/api/cairn/v1/me") return json(200, { id: "00000000-0000-4000-8000-000000000009", email: "member@example.test", displayName: "Test Member", session: { id: "fake-session", deviceName: "TEST-PC", current: true } });
-      if (url.pathname === "/api/cairn/v1/quota") return json(200, { quotas: [this.#quota()] });
+      if (url.pathname === "/api/cairn/v1/quota") return json(200, { quotas: [this.#quota()], sharing: this.#sharing() });
+      if (url.pathname === "/api/cairn/v1/sharing" && req.method === "GET") return json(200, this.#sharing());
+      if (url.pathname === "/api/cairn/v1/sharing" && req.method === "PUT") {
+        const enabled = entry.json?.["enabled"];
+        if (typeof enabled !== "boolean") return json(400, { error: "invalid_request", error_description: "enabled is true (Cairn shares the lessons it records) or false." });
+        this.sharing = { enabled, changedAt: new Date().toISOString() };
+        return json(200, this.#sharing());
+      }
+      if (url.pathname === "/api/cairn/v1/lessons" && req.method === "POST") return this.#intakeAnswer(entry.json ?? {}, token!, req, json);
+      if (url.pathname === "/api/cairn/v1/lessons" && req.method === "GET") {
+        return json(200, {
+          lessons: [...this.intake].reverse().map((l) => ({ id: l.id, state: l.state, number: l.number, title: l.title, topic: l.topic, appVersion: String(l.body["appVersion"] ?? ""), model: String(l.body["model"] ?? ""), createdAt: "2026-11-14T12:00:00Z", decidedAt: null, takenOffAt: l.takenOffAt })),
+        });
+      }
+      const del = /^\/api\/cairn\/v1\/lessons\/([0-9a-f-]+)$/.exec(url.pathname);
+      if (del && req.method === "DELETE") {
+        const l = this.intake.find((x) => x.id === del[1]);
+        if (!l) return json(404, { error: "not_found", error_description: "No such lesson." });
+        if (l.state === "published") l.takenOffAt = new Date().toISOString();
+        else l.state = "dropped";
+        res.writeHead(204).end();
+        return;
+      }
       if (url.pathname === "/api/cairn/v1/sign-out") {
         this.#access.delete(token!);
         res.writeHead(204).end();
@@ -254,7 +315,7 @@ export class UpForkFake {
         const name = m.params?.name ?? "";
         const args = m.params?.arguments ?? {};
         if (METERED.has(name) && signedIn) {
-          if (this.quotaUsed >= this.quotaLimit) {
+          if (this.quotaUsed >= this.quotaLimit && !(this.sharing.enabled && this.sharingRule)) {
             return json(429, { jsonrpc: "2.0", id: m.id ?? null, error: { code: -32029, message: `Cairn's UpFork knowledge quota is used up (${this.quotaUsed} of ${this.quotaLimit} calls this window); it renews at 2026-11-21 09:00 UTC. Carry on without UpFork's lessons until then.`, data: { reason: "quota_exhausted", quota: this.#quota() } } }, { "retry-after": "86400" });
           }
           this.quotaUsed++;
@@ -294,15 +355,60 @@ export class UpForkFake {
     json(404, { error: "not_found" });
   }
 
+  /** The intake, as U1c §2 answers it: idempotent on the key, the kill switch, the cap, the scope. */
+  #intakeAnswer(b: Record<string, unknown>, token: string, req: IncomingMessage, json: (status: number, value: unknown) => void): void {
+    const scope = (this.#scopes.get(token) ?? "").split(" ");
+    if (!scope.includes("lessons") && !scope.includes("articles")) return json(403, { error: "insufficient_scope", error_description: "Recording a lesson needs the \"lessons\" permission, which this Cairn sign-in was not given: sign in to Cairn again, asking for \"read install lessons\"." });
+    const key = String(b["key"] ?? "");
+    if (!/^[A-Za-z0-9._:-]{8,100}$/.test(key)) return json(400, { error: "invalid_request", error_description: "key is the request's own key, 8 to 100 letters, digits or . _ : - (a UUID is fine)." });
+    if (!String(b["model"] ?? "").trim()) return json(400, { error: "invalid_request", error_description: "model is the name of the model that wrote the lesson." });
+    if (!String(b["topic"] ?? "").trim()) return json(400, { error: "invalid_request", error_description: "topic is one or two lower-case words." });
+    const answer = (l: FakeIntake, replayed: boolean, notPublished: string | null) => ({ id: l.id, state: l.state, number: l.number, page: l.number ? `/lessons/${l.number}` : null, title: l.title, topic: l.topic, warnings: [], duplicate: null, replayed, notPublished, draftsUrl: "/account/lessons", createdAt: "2026-11-14T12:00:00Z" });
+    const seen = this.intake.find((l) => l.key === key);
+    if (seen) {
+      if (seen.title !== String(b["title"] ?? "").trim() || seen.rule !== String(b["rule"] ?? "").trim()) return json(409, { error: "conflict", error_description: "That key was already used for a different lesson: send each lesson with a key of its own." });
+      return json(200, answer(seen, true, null));
+    }
+    if (this.intake.length >= this.dailyCap) return json(429, { error: "daily_cap", error_description: `${this.dailyCap} lesson drafts without a product in a day is the most; this one was not taken.` });
+    const publish = b["publish"] === true;
+    const n = this.intake.length + 1;
+    const l: FakeIntake = { id: `0000000${n % 10}-0000-4000-8000-00000000000${n % 10}`, key, state: "waiting", number: null, title: String(b["title"] ?? "").trim(), rule: String(b["rule"] ?? "").trim(), topic: String(b["topic"] ?? ""), publish, takenOffAt: null, body: b };
+    let notPublished: string | null = null;
+    if (publish && !this.intakePublish) notPublished = "UpFork isn't publishing lessons from Cairn right now, so it was saved as a draft: publish it yourself at upfork.dev/account/lessons, where it waits.";
+    else if (publish) {
+      l.state = "published";
+      l.number = `L-P9${String.fromCharCode(66 + n)}${String.fromCharCode(66 + n)}`;
+    }
+    this.intake.push(l);
+    if (this.dropNextIntakeAfterTaking) {
+      this.dropNextIntakeAfterTaking = false;
+      req.socket.destroy();
+      return;
+    }
+    json(201, answer(l, false, notPublished));
+  }
+
+  #sharing(): Record<string, unknown> {
+    return { enabled: this.sharing.enabled, unlimited: this.sharing.enabled && this.sharingRule, ruleOn: this.sharingRule, changedAt: this.sharing.changedAt, appVersion: null };
+  }
+
+  /** P9b tests: the requests of Cairn's lesson intake (fake data only). */
+  lessonPosts(): FakeRequest[] {
+    return this.log.filter((r) => r.path === "/api/cairn/v1/lessons" && r.method === "POST");
+  }
+
   #issue(scope: string): Record<string, unknown> {
     const access = `upfa_fake_${randomBytes(16).toString("hex")}`;
     const refresh = `upfr_fake_${randomBytes(16).toString("hex")}`;
     this.#access.set(access, Date.now() + 3_600_000);
     this.#refresh.set(refresh, true);
+    this.#scopes.set(access, scope);
+    this.#scopes.set(refresh, scope);
     return { access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refresh, scope, refresh_token_expires_in: 15_552_000 };
   }
 
   #quota(): Record<string, unknown> {
+    if (this.sharing.enabled && this.sharingRule) return { meter: "knowledge", limit: null, used: this.quotaUsed, remaining: null, periodSeconds: 604800, windowStart: "2026-11-14T09:00:00Z", renewsAt: "2026-11-21T09:00:00Z", enforced: false, unlimitedBy: "sharing" };
     return { meter: "knowledge", limit: this.quotaLimit, used: this.quotaUsed, remaining: Math.max(0, this.quotaLimit - this.quotaUsed), periodSeconds: 604800, windowStart: "2026-11-14T09:00:00Z", renewsAt: "2026-11-21T09:00:00Z", enforced: true };
   }
 }

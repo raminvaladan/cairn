@@ -6,7 +6,7 @@
  *    task with the project's dependencies and the task's first sentence; `search_lessons` with the exact error text when
  *    a command or a check fails; `search_products` before a component is built (install before writing);
  *  - on the person's action only: a search they type, "helped" / "did not help" sent as `confirm_lesson` /
- *    `dispute_lesson`, a bare lesson sent as `draft_lesson` (policy item 14).
+ *    `dispute_lesson`, a bare lesson sent through UpFork's lesson intake (`lessons.ts`, P9b; policy item 14).
  *
  * Nothing else. Each automatic call is bounded in time and a failure of any kind (UpFork unreachable, the quota spent,
  * signed out) ends in a state the session shows and carries on from: the knowledge is never what stops a task.
@@ -16,18 +16,22 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { LessonHit, ProductHit, TrustWord, type KnowledgeView, type LessonDraftFields, type QuotaView } from "@cairn/protocol";
+import { LessonHit, ProductHit, TrustWord, type KnowledgeView, type QuotaView } from "@cairn/protocol";
 import { SettingsService, type OpenedDatabase } from "@cairn/db";
 import type { Logger } from "@cairn/logging";
 import type { UpForkAuth } from "./auth.js";
 import type { RemoteConfig } from "./config.js";
 import { UpForkError, upforkCause, type UpForkHttp } from "./http.js";
+import { readSharing } from "./lessons.js";
 import { QuotaSpentError, UPFORK_SERVER, type McpHub } from "./mcp.js";
 
 const ENABLED_KEY = "upfork.knowledge.enabled";
 const PROJECTS_KEY = "upfork.knowledge.projects";
 const SPENT_KEY = "upfork.knowledge.spent";
 const QUOTA_KEY = "upfork.knowledge.quota";
+const SHARING_KEY = "upfork.sharing";
+const SHARING_ASKED_KEY = "upfork.sharing.asked";
+const LESSON_PROJECTS_KEY = "upfork.lessons.projects";
 
 /** Why the engine does not call UpFork right now (shown as the session's "knowledge off" mark and its words). */
 export type KnowledgeSkip = "off" | "project_off" | "signed_out" | "unavailable" | "spent";
@@ -81,6 +85,26 @@ export class KnowledgeEngine {
     if (on) delete p[environmentId];
     else p[environmentId] = false;
     this.#settings().set(PROJECTS_KEY, p);
+  }
+
+  /** "No lessons from this project": it never drafts or sends one (P9b, policy item 14). */
+  lessonsEnabled(environmentId: string | undefined): boolean {
+    if (!environmentId) return true;
+    const p = (this.#settings().get(LESSON_PROJECTS_KEY) as Record<string, boolean> | undefined) ?? {};
+    return p[environmentId] !== false;
+  }
+
+  setLessonsProject(environmentId: string, on: boolean): void {
+    const p = { ...((this.#settings().get(LESSON_PROJECTS_KEY) as Record<string, boolean> | undefined) ?? {}) };
+    if (on) delete p[environmentId];
+    else p[environmentId] = false;
+    this.#settings().set(LESSON_PROJECTS_KEY, p);
+  }
+
+  /** The sharing deal as UpFork last said it (`/quota` or `PUT /sharing`); kept so the page shows it at once. */
+  setSharing(sharing: KnowledgeView["sharing"], asked: boolean): void {
+    if (sharing) this.#settings().set(SHARING_KEY, sharing);
+    if (asked) this.#settings().set(SHARING_ASKED_KEY, true);
   }
 
   /** The quota is spent until this time (cleared once it has passed). */
@@ -138,6 +162,9 @@ export class KnowledgeEngine {
       reachable: this.#reachable,
       offProjects: Object.entries((this.#settings().get(PROJECTS_KEY) as Record<string, boolean> | undefined) ?? {}).filter(([, on]) => on === false).map(([id]) => id).slice(0, 1000),
       words: words.slice(0, 800),
+      sharing: signedIn ? ((this.#settings().get(SHARING_KEY) as KnowledgeView["sharing"] | undefined) ?? null) : null,
+      sharingAsked: this.#settings().get(SHARING_ASKED_KEY) === true,
+      lessonsOffProjects: Object.entries((this.#settings().get(LESSON_PROJECTS_KEY) as Record<string, boolean> | undefined) ?? {}).filter(([, on]) => on === false).map(([id]) => id).slice(0, 1000),
       config: { source: config.source, version: config.body.version.slice(0, 64), fetchedAt: config.fetchedAt },
     };
   }
@@ -148,10 +175,11 @@ export class KnowledgeEngine {
     if (!token) return;
     try {
       const res = await this.#o.http.request(`${this.#o.baseUrl}/api/cairn/v1/quota`, { headers: { authorization: `Bearer ${token}`, accept: "application/json" }, ...(signal ? { signal } : {}) });
-      const body = (await res.json()) as { quotas?: { meter?: string; limit?: number | null; used?: number; remaining?: number | null; renewsAt?: string | null; enforced?: boolean }[] } | null;
+      const body = (await res.json()) as { quotas?: { meter?: string; limit?: number | null; used?: number; remaining?: number | null; renewsAt?: string | null; enforced?: boolean; unlimitedBy?: string | null }[]; sharing?: Record<string, unknown> } | null;
       const q = body?.quotas?.find((x) => x.meter === "knowledge");
+      if (res.status === 200 && body?.sharing && typeof body.sharing === "object") this.setSharing(readSharing(body.sharing), false);
       if (res.status === 200 && q) {
-        this.#settings().set(QUOTA_KEY, { limit: q.limit ?? null, used: q.used ?? 0, remaining: q.remaining ?? null, renewsAt: q.renewsAt ?? null, enforced: q.enforced !== false });
+        this.#settings().set(QUOTA_KEY, { limit: q.limit ?? null, used: q.used ?? 0, remaining: q.remaining ?? null, renewsAt: q.renewsAt ?? null, enforced: q.enforced !== false, ...(q.unlimitedBy === "sharing" ? { unlimitedBy: "sharing" } : {}) });
         if (q.remaining !== 0) this.#settings().delete(SPENT_KEY);
         this.#reachable = "yes";
       }
@@ -287,21 +315,6 @@ export class KnowledgeEngine {
       return res.ok ? { ok: true, words: input.helped ? `Sent to UpFork: ${input.lessonNumber} helped here.` : `Sent to UpFork: ${input.lessonNumber} did not help here.` } : { ok: false, words: `UpFork did not take it: ${res.text.slice(0, 300)}` };
     } catch (error) {
       return { ok: false, words: `${(upforkCause(error)?.message ?? "UpFork could not be reached").replace(/\.$/, "")}. Nothing was sent; try again later.` };
-    }
-  }
-
-  /** A bare lesson the person read, edited and chose to send (`draft_lesson` without a product). */
-  async sendDraft(fields: LessonDraftFields, model: string): Promise<{ ok: boolean; words: string; draftId?: string }> {
-    if (!this.#o.auth.signedIn) return { ok: false, words: "Sign in to UpFork to send this draft. It stays here until you do." };
-    const args: Record<string, unknown> = { ...fields, model: model.slice(0, 60), learned_by: "ai" };
-    try {
-      const res = await this.#o.hub.call(UPFORK_SERVER, "draft_lesson", args);
-      if (!res.ok) return { ok: false, words: `UpFork did not take the draft: ${res.text.slice(0, 500)}` };
-      const id = (res.structured as { id?: unknown } | undefined)?.id;
-      return { ok: true, words: "Sent to UpFork as a draft. It is yours alone until you publish it on upfork.dev (Account → Lessons).", ...(typeof id === "string" ? { draftId: id.slice(0, 64) } : {}) };
-    } catch (error) {
-      if (error instanceof QuotaSpentError) return { ok: false, words: "UpFork refused it because the quota is used up. The draft stays here." };
-      return { ok: false, words: `${(upforkCause(error)?.message ?? "UpFork could not be reached").replace(/\.$/, "")}. The draft stays here; send it again later.` };
     }
   }
 }

@@ -241,6 +241,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           products: (task, environmentId, signal) => upfork(dir).knowledge.products(task, environmentId, signal),
           modelTools: (environmentId) => upfork(dir).modelTools(environmentId),
           upforkOpen: (environmentId) => upfork(dir).knowledge.skip(environmentId) === undefined,
+          lessonsEnabled: (environmentId) => upfork(dir).knowledge.lessonsEnabled(environmentId),
         },
         ...(browser ? { browser } : {}),
         ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
@@ -496,7 +497,23 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     const u = upfork(dir);
     const result = await u.op(op, () => ({
       rate: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.rated", payload: { lessonNumber: r.lessonNumber, helped: r.helped, sent: r.sent, words: r.words.slice(0, 800) } }]) }),
-      draftSent: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.sent", payload: { draftId: r.draftId, outcome: r.outcome, words: r.words.slice(0, 800), ...(r.upforkDraftId ? { upforkDraftId: r.upforkDraftId } : {}) } }]) }),
+      draftSent: (sessionId, r) => ({
+        events: agent(dir).recordKnowledge(sessionId, [
+          {
+            type: "lesson.sent",
+            payload: {
+              draftId: r.draftId,
+              outcome: r.outcome,
+              words: r.words.slice(0, 800),
+              ...(r.upforkDraftId ? { upforkDraftId: r.upforkDraftId.slice(0, 64) } : {}),
+              ...(r.publish !== undefined ? { publish: r.publish } : {}),
+              ...(r.state ? { state: r.state.slice(0, 40) } : {}),
+              ...(r.number ? { number: r.number.slice(0, 16) } : {}),
+              ...(r.notPublished ? { notPublished: r.notPublished.slice(0, 800) } : {}),
+            },
+          },
+        ]),
+      }),
       context: (sessionId) => agent(dir).knowledgeContext(sessionId),
     }));
     // Signed in or out: list the servers' tools again, so a strong model has the right ones from its next request.

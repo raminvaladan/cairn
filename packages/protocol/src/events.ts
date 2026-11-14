@@ -418,7 +418,8 @@ export const EventPayloads = {
    * quota spent (until `renewsAt`), UpFork unreachable, or turned off by UpFork; the session carries on either way.
    */
   "knowledge.checked": z.strictObject({
-    trigger: z.enum(["preflight", "error", "products"]),
+    /** `draft` (P9b): a solved error was not drafted because the project is marked "no lessons from this project". */
+    trigger: z.enum(["preflight", "error", "products", "draft"]),
     outcome: z.enum(["lessons", "none", "skipped"]),
     state: z.enum(["off", "project_off", "signed_out", "unavailable", "spent", "unreachable"]).optional(),
     words: z.string().max(800).optional(),
@@ -445,12 +446,25 @@ export const EventPayloads = {
     query: z.string().max(400),
     callId: z.string().max(64).optional(),
     fields: z.record(z.string().max(40), z.string().max(4000)),
+    /**
+     * P9b: what the scrubber replaced on this computer before the person read it (paths under the home folder, the user
+     * and computer names, e-mail addresses, secret-shaped values, the project folder's name). Local only: never sent.
+     */
+    replaced: z
+      .array(z.strictObject({ kind: z.enum(["home", "path", "user", "computer", "email", "secret", "project"]), from: z.string().max(200), to: z.string().max(80), count: z.number().int().positive() }))
+      .max(50)
+      .optional(),
   }),
   "lesson.sent": z.strictObject({
     draftId: z.string().max(64),
     outcome: z.enum(["sent", "failed", "dismissed"]),
     words: z.string().max(800),
     upforkDraftId: z.string().max(64).optional(),
+    /** P9b: the person's button ("Send and publish" true, "Draft only" false), and what UpFork made of it. */
+    publish: z.boolean().optional(),
+    state: z.string().max(40).optional(),
+    number: z.string().max(16).optional(),
+    notPublished: z.string().max(800).optional(),
   }),
   /**
    * A skill's text was put in front of the model (P13): `how` is `selected` (a lower-tier model gets the one

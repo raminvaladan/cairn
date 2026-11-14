@@ -106,8 +106,9 @@ describe.skipIf(!up && !required)("P9 against the local UpFork API", () => {
     const checked = of(kit.opened.events.read(r.sessionId), "knowledge.checked").map((e) => e.payload);
     expect(checked[0]).toMatchObject({ trigger: "preflight", outcome: "skipped", state: "spent" });
     expect(checked[1]).toMatchObject({ trigger: "error", outcome: "skipped", state: "spent" });
-    // UpFork refused the metered call before the tool ran (counted as refused, not as a call); nothing else was sent.
-    expect(usage(member)).toMatchObject({ calls: [], refused: 1 });
+    // UpFork refused the metered call before the tool ran (counted as refused, not as a call that ran); nothing else was sent.
+    // Since U1c (§6) UpFork also writes the refusal to mcp_calls, as `refused`, so an operator sees it.
+    expect(usage(member)).toMatchObject({ calls: ["preflight:refused"], refused: 1 });
   }, 120_000);
 
   it("with UpFork unreachable after sign-in (its requests sent to a dead proxy) the app keeps the sign-in and the session completes", async () => {
@@ -136,8 +137,8 @@ describe.skipIf(!up && !required)("P9 against the local UpFork API", () => {
     const drafted = of(kit.opened.events.read(r.sessionId), "lesson.drafted")[0]!.payload;
     expect(draftsOf(member)).toEqual([]);
     const fields = { ...(drafted.fields as Record<string, string>), title: "The flux check needs primed.txt before it passes", rule: "If you see QX-7781, write primed.txt first.", topic: "testing" } as never;
-    const sent = await kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields }, recorder);
-    expect(sent).toMatchObject({ words: expect.stringContaining("Sent to UpFork as a draft") });
+    const sent = await kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields, publish: false }, recorder);
+    expect(sent).toMatchObject({ outcome: "sent", state: "waiting", words: expect.stringContaining("Saved on UpFork as a draft") });
     expect(draftsOf(member)).toEqual(["The flux check needs primed.txt before it passes"]);
     const out = await kit.upfork!.auth.signOut();
     expect(out.words).toContain("UpFork ended this computer's sign-in");

@@ -14,9 +14,13 @@ import { UpForkAuth, UPFORK_ACCOUNT_ID } from "./auth.js";
 import { RemoteConfig } from "./config.js";
 import { UpForkHttp } from "./http.js";
 import { KnowledgeEngine } from "./knowledge.js";
+import { LessonIntake } from "./lessons.js";
+import { localContext, scrubFields } from "./scrub.js";
 import { McpHub, UPFORK_SERVER } from "./mcp.js";
 
 export const DEFAULT_UPFORK_URL = "https://upfork.dev";
+
+const KIND_WORDS: Record<string, string> = { home: "a path in your home folder", path: "the project's path", user: "your user name", computer: "this computer's name", email: "an e-mail address", secret: "something shaped like a secret", project: "the project folder's name" };
 
 /** UpFork's origin from the environment, with an override refused unless https or loopback http. */
 export function upforkUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -48,6 +52,8 @@ export interface UpForkServiceOptions {
   redirect?: "loopback" | "scheme";
   onUpForkRequest?: (method: string, tool?: string) => void;
   timeouts?: { preflightMs: number; errorMs: number; productsMs: number };
+  /** Pauses between tries of a lesson send whose path is closed (tests shorten them). */
+  lessonRetryDelaysMs?: readonly number[];
   /** Tests: the route UpFork's requests take (an unreachable proxy for UpFork alone). */
   route?: (url: string) => Promise<Route>;
 }
@@ -55,9 +61,12 @@ export interface UpForkServiceOptions {
 /** Lesson ops that write to a session's log go through the agent (the one writer of the log). */
 export interface KnowledgeRecorder {
   rate(sessionId: string, input: { lessonNumber: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
-  draftSent(sessionId: string, input: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string }): { events: unknown[] };
-  /** What the session used (for "versions" and "model" when a rating or draft is sent). */
-  context(sessionId: string): { versions: string; model: string; draft?: (draftId: string) => boolean };
+  draftSent(
+    sessionId: string,
+    input: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string; publish?: boolean; state?: string; number?: string; notPublished?: string },
+  ): { events: unknown[] };
+  /** What the session used (for "versions" and "model" when a rating or draft is sent), and its project. */
+  context(sessionId: string): { versions: string; model: string; draft?: (draftId: string) => boolean; environmentId?: string | undefined; folder?: string | undefined };
 }
 
 export class UpForkService {
@@ -67,6 +76,7 @@ export class UpForkService {
   readonly auth: UpForkAuth;
   readonly hub: McpHub;
   readonly knowledge: KnowledgeEngine;
+  readonly lessons: LessonIntake;
 
   constructor(o: UpForkServiceOptions) {
     this.baseUrl = o.baseUrl ?? upforkUrl();
@@ -103,6 +113,16 @@ export class UpForkService {
       ...(o.onUpForkRequest ? { onUpForkRequest: o.onUpForkRequest } : {}),
     });
     this.knowledge = new KnowledgeEngine({ opened: o.opened, hub: this.hub, auth: this.auth, config: this.config, http: this.http, baseUrl: this.baseUrl, log: o.log, ...(o.timeouts ? { timeouts: o.timeouts } : {}) });
+    this.lessons = new LessonIntake({
+      opened: o.opened,
+      http: this.http,
+      auth: this.auth,
+      baseUrl: this.baseUrl,
+      log: o.log,
+      appVersion: o.appVersion,
+      ...(o.lessonRetryDelaysMs ? { retryDelaysMs: o.lessonRetryDelaysMs } : {}),
+      ...(o.onUpForkRequest ? { onRequest: (method: string, path: string) => o.onUpForkRequest!(method, `api${path}`) } : {}),
+    });
     if (o.background) {
       this.config.start();
       this.auth.startBackground();
@@ -174,13 +194,52 @@ export class UpForkService {
         return { op: "lesson.rate", events: events as never, words };
       }
       case "lesson.draft.send": {
+        // The draft dialog's "Send and publish" or "Draft only": the only path by which a lesson leaves Cairn.
         const rec = recorder();
         const ctx = rec.context(op.sessionId);
         if (ctx.draft && !ctx.draft(op.draftId)) throw new Error("That draft is not in this session, or it was already sent or dismissed.");
-        const r = await this.knowledge.sendDraft(op.fields as LessonDraftFields, ctx.model);
-        const { events } = rec.draftSent(op.sessionId, { draftId: op.draftId, outcome: r.ok ? "sent" : "failed", words: r.words, ...(r.draftId ? { upforkDraftId: r.draftId } : {}) });
-        return { op: "lesson.draft.send", events: events as never, words: r.words };
+        const refuse = (reason: "project_off" | "scrubbed", words: string, extra: Record<string, unknown> = {}) => ({ op: "lesson.draft.send" as const, events: [], words, outcome: "refused" as const, reason, ...extra });
+        if (!this.knowledge.lessonsEnabled(ctx.environmentId) || (ctx.environmentId && !this.knowledge.projectEnabled(ctx.environmentId))) {
+          return refuse("project_off", "This project is marked “no lessons from this project”, so Cairn sends no lesson from it. Nothing was sent. Turn lessons on for it under Settings → MCP servers to send this one.");
+        }
+        // The scrubber runs again on what the person sends: an edit that added a path, a name or an address is caught
+        // here, before anything leaves, and comes back to be read again.
+        const fields = op.fields as LessonDraftFields;
+        const again = scrubFields(fields as unknown as Record<string, string | undefined>, localContext(ctx.folder));
+        if (again.replaced.length > 0) {
+          return refuse("scrubbed", `Your edit added ${again.replaced.map((r) => KIND_WORDS[r.kind]).filter((w, i, a) => a.indexOf(w) === i).join(", ")}. Nothing was sent. Cairn replaced it with neutral words in the dialog: read it again, then choose a button.`, { fields: again.fields as unknown as LessonDraftFields, replaced: again.replaced });
+        }
+        const r = await this.lessons.send({ draftId: op.draftId, fields, publish: op.publish, model: ctx.model, ...(op.freshKey ? { freshKey: true } : {}) });
+        const { events } = rec.draftSent(op.sessionId, {
+          draftId: op.draftId,
+          outcome: r.ok ? "sent" : "failed",
+          words: r.words,
+          publish: op.publish,
+          ...(r.ok ? { upforkDraftId: r.id, state: r.state, ...(r.number ? { number: r.number } : {}), ...(r.notPublished ? { notPublished: r.notPublished } : {}) } : {}),
+        });
+        return r.ok
+          ? { op: "lesson.draft.send", events: events as never, words: r.words, outcome: "sent", state: r.state, ...(r.number ? { number: r.number } : {}), ...(r.notPublished ? { notPublished: r.notPublished } : {}) }
+          : { op: "lesson.draft.send", events: events as never, words: r.words, outcome: "refused", reason: r.reason };
       }
+      case "upfork.lessons": {
+        const r = await this.lessons.list();
+        return { op: "upfork.lessons", lessons: r.lessons, words: r.words };
+      }
+      case "upfork.lessons.remove": {
+        const r = await this.lessons.remove(op.id);
+        return { op: "upfork.lessons.remove", lessons: r.lessons, words: r.words };
+      }
+      case "upfork.sharing": {
+        const r = await this.lessons.setSharing(op.enabled);
+        if (r.ok) {
+          this.knowledge.setSharing(r.sharing ?? null, true);
+          await this.knowledge.refreshQuota().catch(() => undefined);
+        }
+        return { op: "upfork.sharing", knowledge: this.knowledge.view(), words: r.words };
+      }
+      case "knowledge.lessons.project":
+        this.knowledge.setLessonsProject(op.environmentId, op.enabled);
+        return { op: "knowledge.lessons.project", environmentId: op.environmentId, enabled: this.knowledge.lessonsEnabled(op.environmentId) };
       case "lesson.draft.dismiss": {
         const { events } = recorder().draftSent(op.sessionId, { draftId: op.draftId, outcome: "dismissed", words: "Dismissed: nothing was sent." });
         return { op: "lesson.draft.dismiss", events: events as never };

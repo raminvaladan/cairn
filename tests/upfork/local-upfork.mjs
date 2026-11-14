@@ -6,7 +6,7 @@
 // It needs the API built from UpFork's repository into a folder outside both repositories and running against a
 // database of its own (P9 used `upfork_p9`; never Ramin's `upfork`). Settings from the environment:
 //   CAIRN_UPFORK_API   the API's address (default http://127.0.0.1:5781)
-//   PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE   (default localhost 5433 postgres postgres upfork_p9)
+//   PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE   (default localhost 5433 postgres postgres upfork_p9b; P9 used upfork_p9)
 //   PSQL               psql.exe (default PostgreSQL 18 under Program Files)
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -18,7 +18,7 @@ const pg = {
   PGPORT: process.env.PGPORT ?? "5433",
   PGUSER: process.env.PGUSER ?? "postgres",
   PGPASSWORD: process.env.PGPASSWORD ?? "postgres",
-  PGDATABASE: process.env.PGDATABASE ?? "upfork_p9",
+  PGDATABASE: process.env.PGDATABASE ?? "upfork_p9b",
 };
 if (pg.PGDATABASE === "upfork") throw new Error("local-upfork: refusing to touch the database `upfork` (it is Ramin's own). Use a database of your own.");
 
@@ -158,7 +158,14 @@ export function draftsOf(member) {
 /** Removes the member and everything the API wrote for them. */
 export function removeMember(member) {
   const id = quote(member.id);
+  // A member who published a lesson stays (UpFork keeps a lesson's author, as for `ensureBareLesson`'s): a throwaway
+  // row in this proof's own database, signed out (its grants and sessions removed).
+  if (sql(`select count(*) from lesson_drafts where author_id = ${id} and lesson_id is not null`) !== "0") {
+    sql(`begin; delete from oauth_grants where user_id = ${id}; delete from oauth_codes where user_id = ${id}; delete from sessions where user_id = ${id}; commit;`);
+    return;
+  }
   sql(`begin;
+    delete from cairn_lesson_sharing where user_id = ${id};
     delete from mcp_calls where user_id = ${id};
     delete from lesson_vouches where user_id = ${id};
     delete from lesson_drafts where author_id = ${id};
@@ -172,4 +179,35 @@ export function removeMember(member) {
     delete from users where id = ${id};
     delete from cairn_plans where key = ${quote(member.plan)};
     commit;`);
+}
+
+// ─── P9b: the lesson intake (U1c) ───────────────────────────────────────────────────────────────────────────────
+
+/** A lesson setting in `site_settings` (`lessons.intake_publish` on/off, `lessons.bare_drafts_per_day`), or removed. */
+export function setSiteSetting(key, value) {
+  if (value === null) sql(`delete from site_settings where key = ${quote(key)}`);
+  else sql(`insert into site_settings (key, value) values (${quote(key)}, ${quote(value)}) on conflict (key) do update set value = excluded.value, updated_at = now()`);
+}
+
+/** A Cairn setting (`cairn.mcp_locks`, `cairn.sharing_unlimited`), as an operator would set it; JSON. */
+export function setCairnSetting(key, value) {
+  sql(`update cairn_settings set value = ${quote(JSON.stringify(value))}::jsonb where key = ${quote(key)}`);
+}
+
+/** What UpFork holds of the member's lessons from Cairn, read from its own tables. */
+export function intakeRows(member) {
+  return sql(`select d.intake_key || '|' || d.state || '|' || coalesce(l.number, '') || '|' || (l.published_in_app_at is not null) || '|' || (l.owner_approved_at is not null) || '|' || coalesce(l.published_app_version, '') || '|' || (l.removed_by_author_at is not null) || '|' || d.title
+              from lesson_drafts d left join article_lessons l on l.id = d.lesson_id
+              where d.author_id = ${quote(member.id)} and d.source = 'cairn' order by d.created_at`)
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const [key, state, number, inApp, ownerApproved, version, takenOff, ...title] = line.split("|");
+      return { key, state, number: number || null, publishedInApp: inApp === "true", ownerApproved: ownerApproved === "true", version, takenOff: takenOff === "true", title: title.join("|") };
+    });
+}
+
+/** The member's sharing row (U1c §3). */
+export function sharingRow(member) {
+  return sql(`select enabled from cairn_lesson_sharing where user_id = ${quote(member.id)}`) || null;
 }

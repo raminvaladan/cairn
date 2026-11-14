@@ -31,6 +31,7 @@ import { estimateRequest, estimateTokens } from "../context/tokens.js";
 import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
 import { SessionView, errorKey, toolCalls, type CallState } from "./view.js";
 import type { KnowledgeAnswer } from "../upfork/knowledge.js";
+import { localContext, scrubFields } from "../upfork/scrub.js";
 import type { LessonHit, ProductHit } from "@cairn/protocol";
 import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
@@ -106,6 +107,8 @@ export interface AgentKnowledge {
   modelTools(environmentId: string | undefined): Tool<unknown>[];
   /** Whether UpFork's own tools may reach the model in this project now (its knowledge on, signed in, quota left). */
   upforkOpen(environmentId: string | undefined): boolean;
+  /** P9b: whether this project drafts and sends lessons ("no lessons from this project" turns it off). */
+  lessonsEnabled(environmentId: string | undefined): boolean;
 }
 
 /** P9: how many lessons a request carries at once: two or three compact rules (brief §8), the error's own first. */
@@ -1495,6 +1498,13 @@ export class Agent {
     const v = run.view;
     const pending = v.unsolved.find((u) => solved.command !== undefined && u.command !== undefined && u.command.trim() === solved.command.trim());
     if (!pending) return;
+    // "No lessons from this project" (P9b): nothing is drafted, and the session says so once.
+    if (this.#o.knowledge && !this.#o.knowledge.lessonsEnabled(v.created?.environmentId)) {
+      if (!v.lessonsOffNoted) {
+        this.#write(run, [{ type: "knowledge.checked", turnId: v.openTurn?.turnId ?? null, payload: { trigger: "draft", outcome: "skipped", state: "project_off", count: 0, words: "This error is solved and no lesson covered it, but this project is marked “no lessons from this project”, so Cairn drafted none and sends nothing." } }]);
+      }
+      return;
+    }
     const changed = [...new Set(v.fileSteps.filter((f) => (f.seq ?? 0) > pending.seq).map((f) => f.path))].slice(0, 12);
     const program = (solved.command ?? "").trim().split(/\s+/)[0]?.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase() || "tooling";
     const shortError = pending.query.replace(/\s+/g, " ").slice(0, 80);
@@ -1511,7 +1521,16 @@ export class Agent {
       evidence: stripAnsi(solved.output).trim().split("\n").slice(-6).join("\n").slice(0, 2000) || `${solved.command ?? "The command"} exited 0.`,
       topic: program.replace(/[^a-z0-9.+#-]/g, "").slice(0, 40) || "tooling",
     };
-    this.#write(run, [{ type: "lesson.drafted", turnId: v.openTurn?.turnId ?? null, payload: { draftId: this.#ulid(), query: pending.query.slice(0, 400), ...(pending.callId ? { callId: pending.callId } : {}), fields } }]);
+    // Scrubbed on this computer before the person reads it (policy item 14): what was replaced goes with the draft.
+    const scrubbed = scrubFields(fields, localContext(v.created?.folders[0]));
+    for (const [k, value] of Object.entries(scrubbed.fields)) scrubbed.fields[k] = value.slice(0, 4000);
+    this.#write(run, [
+      {
+        type: "lesson.drafted",
+        turnId: v.openTurn?.turnId ?? null,
+        payload: { draftId: this.#ulid(), query: scrubFields({ q: pending.query }, localContext(v.created?.folders[0])).fields.q.slice(0, 400), ...(pending.callId ? { callId: pending.callId } : {}), fields: scrubbed.fields, ...(scrubbed.replaced.length > 0 ? { replaced: scrubbed.replaced } : {}) },
+      },
+    ]);
   }
 
   /** The person's rating or a draft's fate (P9 ops), written to the log by its one writer. Only these events. */
@@ -1521,7 +1540,7 @@ export class Agent {
   }
 
   /** What a rating or a draft sent to UpFork names: the packages in use (from the project) and the session's model. */
-  knowledgeContext(sessionId: string): { versions: string; model: string; draft: (draftId: string) => boolean } {
+  knowledgeContext(sessionId: string): { versions: string; model: string; draft: (draftId: string) => boolean; environmentId: string | undefined; folder: string | undefined } {
     const v = this.#target(sessionId).view;
     let model = "a model through Cairn Code";
     try {
@@ -1529,7 +1548,13 @@ export class Agent {
     } catch {
       // the model row is gone: keep the plain words
     }
-    return { versions: projectVersions(v.created?.folders[0]), model: model.slice(0, 60), draft: (id) => v.drafts.get(id)?.state === "waiting" || v.drafts.get(id)?.state === "failed" };
+    return {
+      versions: projectVersions(v.created?.folders[0]),
+      model: model.slice(0, 60),
+      draft: (id) => v.drafts.get(id)?.state === "waiting" || v.drafts.get(id)?.state === "failed",
+      environmentId: v.created?.environmentId,
+      folder: v.created?.folders[0],
+    };
   }
 
   #originOf = (tool: string): Origin => this.#tools.get(tool)?.origin ?? "app";

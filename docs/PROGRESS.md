@@ -3468,3 +3468,173 @@ load).
 | Whole e2e run 1 (55 / 58: three CSP findings, P9.3); the fix; package; design + P9 specs 10 / 10 | 14:11 | 14:48 |
 | Whole e2e run 2 (57 / 58: idle budget); `budgets` alone 5 times (4 / 5, memory at the line); the SDK loaded lazily (D-P9-17); package; P9 e2e and `budgets` 5 / 5 | 14:48 | 16:06 |
 | Final: typecheck, lint, `pnpm test` (697), `pnpm test:upfork` (5); the API stopped; PROGRESS and the other docs; commit and push | 16:07 | ~16:30 |
+
+## P9b — Cairn uses UpFork's lesson intake (2026-11-14)
+
+Started from `10eb185` (P9, verified), tree clean. One session, straight on `main`. UpFork's side is U1c on `feat/next` at
+`0cb0a9e` (verified, not deployed): the proof is against **UpFork's own API built from that commit**
+(`git archive 0cb0a9e backend db` into `C:\Ramin\Cairn\p9b-upfork`, outside both repositories, so not even `bin`/`obj`
+landed in UpFork's tree), on 5781, **database `upfork_p9b`** (migrations 0001–0101 from empty, `db/apply.ps1 -Seed`,
+101 rows in `schema_migrations`), `Site__PublicUrl=http://127.0.0.1:5781`; and against the fake UpFork (7312) for the
+window. Never upfork.dev, never the database `upfork`, no real account, token or key. Nothing written to UpFork's
+repository. Every shape used was read from U1c's code (`CairnLessons.cs`, `CairnEndpoints.cs`, `LessonSettings.cs`) and
+`docs/cairn-api.md` §"U1c" at `0cb0a9e`, not assumed.
+
+Ramin's decision of 2026-11-14 (the two buttons) is D-P9b-01 in his terms.
+
+### What was built
+
+- **Sign-in with `read install lessons`** (`upfork/auth.ts`, D-P9b-03). A P9 sign-in (`read install articles`) keeps
+  working (UpFork accepts `articles` for lessons); the account says "Signed in with the older permission set… Sign in
+  again once to switch", with **Sign in again** beside it. Signing in again replaces the tokens without a sign-out and
+  revokes the old refresh token (later if UpFork is unreachable). A 403 `insufficient_scope` corrects the stored scope
+  and offers the same.
+- **The draft dialog's two buttons** (`frame/Knowledge.tsx`, D-P9b-01/02): **Send and publish** (`publish: true`) and
+  **Draft only** (`publish: false`), with one line under them ("Send and publish: published on UpFork at once, in your
+  name, labelled “unverified”. Draft only: kept as a draft on your UpFork account, yours alone until you publish it
+  there."). The card then shows the number and "Unverified", or the draft's words. UpFork's `draft_lesson` and
+  `draft_team_lesson` are hidden from every model; the P9 `draft_lesson` path is gone from the app.
+- **The intake** (`upfork/lessons.ts` `LessonIntake.send`, D-P9b-04/05/06): `POST /api/cairn/v1/lessons` with the
+  fields in camelCase, `key` (one UUID per draft, in the settings table until a 2xx, also as `Idempotency-Key`),
+  `source: "cairn"`, `appVersion`, `model`. A closed path is tried again with the same key (1, 3, 8, 20 s) inside one
+  click; across a restart the key is read back. `notPublished` shown; 409 offers **Send as a new lesson**; 429
+  `daily_cap`, 403, 400, 401 each in the warning rule's four parts.
+- **Sent lessons** (`frame/Mcp.tsx` `SentLessonsPage`, D-P9b-11): from the knowledge card; `GET /lessons` with state,
+  number, model, version, date and `takenOffAt`; **Drop** (waiting) and **Take off the site** (published), each asked
+  first with its consequence; a published row opens its page on UpFork.
+- **The sharing deal** (D-P9b-07): the question once after the first sign-in ("Share my lessons" chosen to start
+  with, **Save my choice**; closing sends nothing and asks again), the **Share lessons** switch on the card with the
+  deal in plain words, "Unlimited while you share" where the quota is shown (`unlimitedBy: "sharing"`), read back from
+  `PUT /sharing` and `/quota`. Sharing on sends nothing by itself.
+- **"No lessons from this project"** (D-P9b-08): a **Lessons** switch per project beside **Knowledge**; off, a solved
+  error drafts nothing and the session says so once; a draft from before is refused in words.
+- **Scrubbing** (`upfork/scrub.ts`, D-P9b-09): the project path → `<project>`, other home paths → `~`, user and
+  computer names, e-mail addresses, anything `redactString` (the logs' scanner) flags, the project folder's name;
+  listed in the dialog ("Replaced on this computer before you read it"); run again by the core on what is sent.
+- **`cairn.mcp_locks`** (`upfork/config.ts` `remoteLocks`, D-P9b-10): read per key so it can only tighten. P9's reader
+  dropped a real U1c value whole (`writeAskAtMost` is a list there, a boolean in P9's schema): fixed (LESSONS P9b.1).
+- **Tests**: `upfork/p9b-lessons.net.test.ts` (12, the fake), `upfork/p9b-local-api.net.test.ts` (8, UpFork's own API,
+  in `pnpm test:upfork`), `tests/e2e/p9b.spec.ts` (4); the fake UpFork answers U1c's intake, list, delete, sharing,
+  scopes per token and `cairn.mcp_locks`; `tests/upfork/local-upfork.mjs` reads `lesson_drafts`, `article_lessons` and
+  `cairn_lesson_sharing`.
+
+### Checks (final code; on mains, battery status 2 before every run)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **716 / 717**, 62 files, 370 s (18:58–19:04), UpFork's API up (so the 13 local-API tests ran inside it too). 697 before + 12 (`p9b-lessons.net`) + 8 (`p9b-local-api.net`) = 717. The one failure: `packages/tools/src/run-command.test.ts` "ends the whole process tree on timeout" (`expected 0 to be greater than 0`); not touched by P9b; **alone 5 times: 5 / 5** (Known gaps) |
+| `pnpm test:upfork` (UpFork's API at `0cb0a9e`, 5781, `upfork_p9b`) | **13 / 13** (P9's 5 + P9b's 8), 32 s |
+| `pnpm package` | built (final package after the last change) |
+| P9b e2e (`p9b.spec.ts`) + P9 e2e (`p9.spec.ts`), first package | 7 / 8, then the eighth fixed in the spec (a second session keeps Bypass, so no confirm dialog) and 1 / 1 alone |
+| `pnpm test:e2e`, whole run 1, final package | 60 / 62, 32.3 m (19:10–19:42): `design.spec.ts:500` (5,000-event scroll: reached row 1,668 of 2,003) and `p10.spec.ts:379` (P10 2 separation: test timeout in the pane's address bar). Neither spec nor its code is touched by P9b. Alone on the same package: `design.spec.ts:500` **4 / 5** (the fifth: longest task 314 ms against 50, CPU at 51 % from other work on the laptop); `p10.spec.ts:379` **5 / 5** |
+| `pnpm test:e2e`, **whole run 2**, same final package | **62 / 62**, 28.1 m (19:55–20:23) (58 before + 4 in `p9b.spec.ts`) |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| Both buttons; published reads "unverified" on UpFork | `p9b-local-api` 2 | Draft only → `lesson_drafts.state` `waiting`; Send and publish → `published` with an `L-` number, `published_in_app_at` set, `published_app_version` `0.1.0`, `owner_approved_at` empty; `GET /api/v1/lessons/L-…` contains `"unverified"`; two different keys |
+| A retry with the same key after a cut link makes one lesson | `p9b-local-api` 3 (a CONNECT proxy drops UpFork's first `201`); `p9b-lessons` 2 | UpFork's tables: **1** lesson; the answer `replayed`, "not made twice"; on the fake 2 POSTs with the same key, 1 intake. A send that never got through keeps its key in the database and a new `LessonIntake` (the app restarted) sends the same key; the key is forgotten after the 2xx |
+| The kill switch off shows `notPublished` | `p9b-local-api` 4 (`lessons.intake_publish=off` in UpFork's `site_settings`); `p9b-lessons` 3 | `state: waiting`, "UpFork isn't publishing lessons from Cairn right now…" shown |
+| The cap | `p9b-local-api` 4 (`lessons.bare_drafts_per_day=1`); `p9b-lessons` 3 | 429 `daily_cap` → "…Send it again tomorrow"; nothing made |
+| 409 | `p9b-lessons` 3 | an edit after a landed try: `conflict` with "Send as a new lesson"; that button makes a second lesson with a new key |
+| An old `articles` sign-in still works | `p9b-local-api` 5 (UpFork's OAuth gave `read install articles`); `p9b-lessons` 4 | sent; the account's scope words; signing in again: still signed in throughout, words gone, the old refresh token revoked; a `read install` sign-in → 403 → "Sign in again and allow “Record lessons in your name”" |
+| The sharing switch lifts the quota, off restores it | `p9b-local-api` 6 (`cairn_lesson_sharing.enabled` t / f); `p9b-lessons` 6; e2e 2 | on: `limit null`, `unlimitedBy: "sharing"`, "Unlimited while you share"; off: the plan's 3 (UpFork) / 50 (fake) |
+| Take-off from Sent lessons | `p9b-local-api` 7; `p9b-lessons` 5; e2e 3 | the published lesson's page 404 on UpFork, `removed_by_author_at` set, the number kept; the waiting one `dropped` |
+| No lesson and no `publish: true` without the click, every mode, sharing on | `p9b-lessons` "in every permission mode…" | Manual, Accept edits, Plan, Auto, Bypass; the model calls `mcp__upfork__draft_lesson` and `draft_lesson` in each: the fake's log holds **0** intake POSTs, **0** `draft_lesson` / `draft_team_lesson` calls, **0** bodies with `publish: true`; drafts made where the mode ran the commands (Bypass at least); then one click: exactly 1 POST, 1 `publish: true`. e2e 1: 0 POSTs before the clicks in Bypass with sharing on |
+| Per-project off | `p9b-lessons` 7; e2e 4 | no `lesson.drafted`, one `knowledge.checked` (`draft`, `project_off`) with its words; a send refused `project_off`; 0 POSTs |
+| Scrubbing | `p9b-lessons` 8 and "the scrubber" (2); e2e 1 | the project path, a home path, the user, the computer, an address, a fake `sk-ant-` key replaced and listed (the key as `sk-a…`); `moonbeam@1.2.0` kept; an edit adding an address → `scrubbed`, nothing sent, the scrubbed fields back |
+| `cairn.mcp_locks` tightens, never loosens | `p9b-lessons` 9; `p9b-local-api` 8 (set in UpFork's `cairn_settings`) | `search_products`, `buy_link`, `get_lesson` locked at "needs approval"; `confirm_lesson` named `fixed` stays asking; `install_product` hidden; an unknown key `allow` ignored; `writeAskAtMost: false` and empty lists leave the bundled locks as they were |
+
+### Screenshots (`C:\Ramin\Cairn\Cairn\artifacts\p9b\`, light and dark of each, each opened and looked at)
+
+`draft-dialog-buttons` (the replaced list, the fields, the two buttons and the line under them), `draft-sent-both`
+(one card "Saved on UpFork as a draft…", the other `L-…` "Unverified"), `sharing-question`, `sharing-on` ("Unlimited
+while you share", the Share lessons row), `sharing-off`, `sent-lessons`, `sent-lesson-takeoff-confirm`,
+`sent-lessons-after` ("Taken off the site", "Dropped"), `project-lessons-off` (the Knowledge and Lessons columns),
+`session-no-lessons`. One finding fixed after looking: with sharing on the quota line read "Unlimited while you share ·
+renews Nov 21"; the renewal date is now left out while the quota is lifted (the final whole runs took the shots again).
+
+### Departures
+
+- **Scope `read install lessons`, and still the hiding of `draft_lesson`**: the scope alone would let a model call it
+  (UpFork accepts `lessons` for it), so the bundled locks hide it (D-P9b-02).
+- **The sharing question lives on the MCP page**, asked once after the first sign-in, not on a first-run screen (P17's).
+- **A remote `fixed` lock is read as "at most needs approval"**, not as Cairn's "runs with no switch" (D-P9b-10).
+- **Retries inside one click only**: after a restart the person presses the button again (the key is kept), so nothing
+  ever leaves on a click made before the restart without a new one (D-P9b-04).
+
+### Known gaps
+
+- **`run-command.test.ts` "ends the whole process tree on timeout"** failed once in the whole `pnpm test` run (716 /
+  717) and passed 5 / 5 alone; P9b's diff does not touch `packages/tools/src/run-command*`.
+- **A retry after a changed choice**: if a "Draft only" try reached UpFork but its answer was lost, and the person then
+  presses "Send and publish", UpFork answers the replay as the draft it holds; Cairn says so ("an earlier try… had
+  reached UpFork as a draft… Publish it at upfork.dev"), but cannot publish it from the app.
+- **The scrubber knows shapes, not meaning** (THREAT-MODEL residual 20): a colleague's name or a private host name in
+  prose passes it; the person reads every field first.
+- **Only the MCP page asks the sharing question**: a person who signs in from the waiting banner is asked the next time
+  they open the page.
+- **The timing specs under load**: `design.spec.ts:500` failed in whole run 1 and once in 5 alone, on timing, with the laptop at 51 % CPU from other work; whole run 2 passed it. Recorded, not changed.
+- The screenshots in `artifacts/p9b/` were taken again by both whole runs on the final package (the `sharing-on` line without the renewal date).
+
+### Open questions for Ramin
+
+1. **What the sharing question does when it is closed.** Built: nothing is sent and it asks again next time; the
+   switch shows "off" (UpFork's default for a member who never chose). Example: a person presses Escape on the question;
+   they have the plan's quota until they choose. Recommendation: keep it: a choice they never made should not be
+   recorded as theirs, and "share" is preselected so one click accepts it.
+2. **Should a "Draft only" lesson be publishable from Cairn later?** Built: no; it waits on upfork.dev (Account →
+   Lessons), as U1c offers no publish call for an existing draft. Example: a person sends Draft only, reads it again a
+   day later and wants it public. Recommendation: UpFork adds `POST /lessons/{id}/publish` for the author's own draft,
+   and Sent lessons gets "Publish" on a waiting row, asked first.
+3. **Per-project "no lessons" by default for some folders?** Built: on for every project until switched off. Example:
+   a client project the person never wants a lesson from. Recommendation: P17's first run asks it per project with the
+   sharing question; meanwhile the switch is one click on the MCP page.
+
+### Lessons used (preflight, 2026-11-14)
+
+UpFork's `preflight` with this phase's packages and task returned 10 lessons, none about idempotent intakes, OAuth
+scopes or scrubbing. `search_lessons` "idempotency key retry after restart duplicate request": 0; "redact home
+directory path username from text before upload": 0 (3 near, not the same problem); "psql boolean concatenated text
+true false not t f": 0 (3 near, not it). Used:
+
+| Lesson | Used | Held |
+|---|---|---|
+| L-TPZF (one `expect` after a loop) | the every-mode proof asserts once over the whole log | yes |
+| L-VPZW (Vitest timeouts on a busy machine) | the net tests carry their own timeouts (60–240 s) | yes |
+| P9.2 (psql CRLF) | `local-upfork.mjs` keeps splitting on `\r?\n` | yes |
+| P14.3 (`\\` and quotes through Bash heredocs) | struck four times (a heredoc with apostrophes stopped bash); every patch then went through a script file written with Write | yes |
+| P11.2–3, P14.4 (capture with `capturePage`, transitions off) | `shoot()` | yes |
+
+### Lessons recorded
+
+P9b.1 (one zod schema over a growing remote object drops every key when one type differs: the `cairn.mcp_locks` bug),
+P9b.2 (`boolean || text` is "true"/"false" while psql prints a bare boolean as "t"), P9b.3 (UpFork's near-duplicate
+check keeps a repeated test lesson a draft and says so in `notPublished`).
+
+### Handover
+
+- **A lesson leaves only through `lesson.draft.send` → `LessonIntake.send`**; keep it so (THREAT-MODEL M7). A new
+  surface that wants to send one must open the same dialog.
+- **The key store** is `upfork.lesson.keys` in settings (draft id → UUID); a phase that deletes sessions should leave
+  it or drop the key with the draft.
+- **P17 (first run)**: ask the sharing question there with `upfork.sharing`; `KnowledgeView.sharingAsked` says whether
+  it was answered on this computer; the per-project switches are `knowledge.project` and `knowledge.lessons.project`.
+- **UpFork**: open question 2 asks for a publish call for an existing draft.
+- **The local API**: `C:\Ramin\Cairn\p9b-upfork\api` (built at `0cb0a9e`), database `upfork_p9b` on 5433 (safe to drop;
+  members who published stay, signed out). Stopped at the end.
+
+### Stage times (2026-11-14, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, P9's section, `cairn-api.md` U1c and U1c's code; preflight, three searches | ~17:30 | ~17:45 |
+| UpFork's API from `git archive 0cb0a9e` built outside both repos; `upfork_p9b` 0001–0101 with the seed; started on 5781 | ~17:40 | ~17:50 |
+| Core: scope, intake, sent lessons, sharing, scrubber, locks, ops, agent; the fake | ~17:50 | ~18:25 |
+| Core proofs on the fake (12 / 12) and against UpFork's API (13 / 13), each failure read and fixed | 18:30 | ~18:38 |
+| Window: the dialog, the card, the question, Sent lessons, per-project switches; typecheck, lint | ~18:38 | ~18:44 |
+| Docs (DECISIONS, LESSONS, THREAT-MODEL, PLAN); package; P9b + P9 e2e 7 / 8 (18:51–18:56), the spec fixed, 1 / 1; screenshots looked at | ~18:44 | ~18:58 |
+| Final: typecheck, lint, `pnpm test` 716 / 717 and the one alone 5 / 5, `test:upfork` 13 / 13, package, whole e2e 60 / 62, the two alone, whole e2e 62 / 62 | 18:58 | 20:23 |

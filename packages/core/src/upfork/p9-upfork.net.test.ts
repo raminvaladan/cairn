@@ -90,7 +90,7 @@ describe("P9 sign-in", () => {
     expect(q.get("client_id")).toBe("cairn");
     expect(q.get("code_challenge_method")).toBe("S256");
     expect(q.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-    expect(q.get("scope")).toBe("read install articles");
+    expect(q.get("scope")).toBe("read install lessons");
     // A forged answer (wrong state) is ignored, then the real one signs in.
     const forged = await fetch(`${q.get("redirect_uri")}?code=upfc_fake_forged&state=not-mine&iss=${encodeURIComponent(upfork.base)}`);
     expect(forged.status).toBe(400);
@@ -296,11 +296,13 @@ describe("P9 the knowledge engine", () => {
       draftSent: (sid: string, x: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string }) => ({ events: kit.agent.recordKnowledge(sid, [{ type: "lesson.sent", payload: { draftId: x.draftId, outcome: x.outcome, words: x.words, ...(x.upforkDraftId ? { upforkDraftId: x.upforkDraftId } : {}) } }]) }),
       context: (sid: string) => kit.agent.knowledgeContext(sid),
     });
-    const sent = await kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields: edited }, recorder);
-    expect(sent).toMatchObject({ op: "lesson.draft.send", words: expect.stringContaining("Sent to UpFork as a draft") });
-    expect(upfork.drafts).toMatchObject([{ title: "The gizmo check needs fixed.txt before it passes", topic: "node", learned_by: "ai", model: "fake-model" }]);
-    expect(upfork.drafts[0]).not.toHaveProperty("product");
-    await expect(kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields: edited }, recorder)).rejects.toThrow(/already sent/);
+    const sent = await kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields: edited, publish: false }, recorder);
+    // P9b: sent through UpFork's lesson intake (not draft_lesson), as a draft ("Draft only").
+    expect(sent).toMatchObject({ op: "lesson.draft.send", outcome: "sent", state: "waiting", words: expect.stringContaining("Saved on UpFork as a draft") });
+    expect(upfork.intake).toMatchObject([{ title: "The gizmo check needs fixed.txt before it passes", topic: "node", publish: false, body: { learnedBy: "ai", model: "fake-model", source: "cairn" } }]);
+    expect(upfork.intake[0]!.body).not.toHaveProperty("product");
+    expect(upfork.calls("draft_lesson")).toEqual([]);
+    await expect(kit.upfork!.op({ op: "lesson.draft.send", sessionId: r.sessionId, draftId: drafted.draftId, fields: edited, publish: false }, recorder)).rejects.toThrow(/already sent/);
   }, 60_000);
 
   it("a command a lesson contains is asked about, even in Bypass", async () => {
@@ -331,9 +333,11 @@ describe("P9 MCP: levels, locks, a server the person adds", () => {
     await expect(hub.setLevel(UPFORK_SERVER, "allow", { tool: "confirm_lesson" })).rejects.toThrow(/cannot be set to “Always allow”/);
     await expect(hub.setLevel(UPFORK_SERVER, "block", { tool: "preflight" })).rejects.toThrow(/has no switch/);
     const after = await hub.setLevel(UPFORK_SERVER, "allow", { group: "write" });
-    expect(after.tools.find((t) => t.name === "draft_lesson")!.level).toBe("ask");
-    const blocked = await hub.setLevel(UPFORK_SERVER, "block", { tool: "draft_lesson" });
-    expect(blocked.tools.find((t) => t.name === "draft_lesson")!.level).toBe("block");
+    expect(after.tools.find((t) => t.name === "dispute_lesson")!.level).toBe("ask");
+    const blocked = await hub.setLevel(UPFORK_SERVER, "block", { tool: "dispute_lesson" });
+    expect(blocked.tools.find((t) => t.name === "dispute_lesson")!.level).toBe("block");
+    // P9b: the lesson-writing tool is never shown (a lesson leaves only from the draft dialog's buttons).
+    expect(view.tools.find((t) => t.name === "draft_lesson")).toBeUndefined();
     // A stored "allow" that a lock forbids (an older setting, a hand edit) is clamped, never obeyed.
     new SettingsService(kit.opened.db).set("mcp.levels", { upfork: { confirm_lesson: "allow" } });
     expect((await hub.views()).find((s) => s.id === UPFORK_SERVER)!.tools.find((t) => t.name === "confirm_lesson")!.level).toBe("ask");
@@ -387,7 +391,7 @@ describe("P9 MCP: levels, locks, a server the person adds", () => {
     expect(cfg.state.source).toBe("bundled");
     expect(classifyCommand("wipe-everything-fake /all").destructive).toBeUndefined();
     await cfg.refresh();
-    expect(cfg.state).toMatchObject({ source: "remote", body: { version: "fake-config-1" } });
+    expect(cfg.state).toMatchObject({ source: "remote", body: { version: expect.stringMatching(/^fake-config-/) } });
     expect(classifyCommand("wipe-everything-fake /all").destructive).toMatchObject({ category: "wipe", rule: "server:fake-wipe" });
     // A bundled rule stays, whatever the server says.
     expect(classifyCommand("diskpart").destructive?.category).toBe("ask");

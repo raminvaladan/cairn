@@ -19,7 +19,7 @@ export type Route = { kind: "direct" } | { kind: "http"; host: string; port: num
 
 export interface HttpRequest {
   url: string;
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   /** Secret-bearing (the key travels here). Never logged; never put in an error. */
   headers: Record<string, string>;
   body?: string;

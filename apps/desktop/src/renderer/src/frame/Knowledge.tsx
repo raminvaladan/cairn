@@ -15,6 +15,7 @@ import { useLive } from "../live/store";
 import { Badge, Button, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
+import { UpForkSignIn } from "./Mcp";
 import { COLUMN } from "./TimelineRows";
 
 const FIELD =
@@ -239,41 +240,71 @@ function checkDraft(fields: Record<string, string>): { ok: true; value: LessonDr
   };
 }
 
+const REPLACED_KIND: Record<string, string> = { home: "Home folder", path: "Project path", user: "Your user name", computer: "This computer’s name", email: "E-mail address", secret: "Secret", project: "Project name" };
+
+type Refusal = { words: string; reason?: string };
+
+/**
+ * The drafted lesson's card and its dialog (policy item 14; Ramin's decision of 2026-11-14): the person reads the
+ * lesson, may edit it, and chooses "Send and publish" or "Draft only". Those two buttons are the only way a lesson
+ * leaves Cairn. What the scrubber replaced on this computer before they read it is listed at the top.
+ */
 function DraftCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string }) {
   const store = useLive();
   const toast = useToast();
   const d = row.draft!;
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...d.fields }));
-  const [busy, setBusy] = useState(false);
+  const [replaced, setReplaced] = useState(() => d.replaced ?? []);
+  const [busy, setBusy] = useState<"publish" | "draft" | undefined>(undefined);
+  const [refusal, setRefusal] = useState<Refusal | undefined>(undefined);
+  const [lastPublish, setLastPublish] = useState(false);
   const parsed = checkDraft(fields);
   const done = d.outcome === "sent" || d.outcome === "dismissed";
-  const send = async () => {
+  const send = async (publish: boolean, freshKey = false) => {
     if (!parsed.ok) return;
-    setBusy(true);
+    setBusy(publish ? "publish" : "draft");
+    setLastPublish(publish);
     try {
-      const r = await store.op({ op: "lesson.draft.send", sessionId, draftId: d.draftId, fields: parsed.value });
-      toast(r.words, { tone: r.words.startsWith("Sent") ? "success" : "danger" });
-      if (r.words.startsWith("Sent")) setEditing(false);
+      const r = await store.op({ op: "lesson.draft.send", sessionId, draftId: d.draftId, fields: parsed.value, publish, ...(freshKey ? { freshKey: true } : {}) });
+      if (r.outcome === "sent") {
+        setRefusal(undefined);
+        setEditing(false);
+        toast(r.words, { tone: r.notPublished ? "neutral" : "success" });
+        return;
+      }
+      if (r.reason === "scrubbed" && r.fields) {
+        setFields({ ...(r.fields as unknown as Record<string, string>), kind: fields["kind"] ?? "tools" });
+        setReplaced((x) => [...x, ...(r.replaced ?? [])]);
+      }
+      setRefusal({ words: r.words, ...(r.reason ? { reason: r.reason } : {}) });
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+      setRefusal({ words: e instanceof Error ? e.message : String(e) });
     } finally {
-      setBusy(false);
+      setBusy(undefined);
     }
   };
   const dismiss = () => store.op({ op: "lesson.draft.dismiss", sessionId, draftId: d.draftId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
   return (
-    <Card icon={<Lightbulb aria-hidden className="size-3.5" />} title="No UpFork lesson covered this error, and it is solved now" testId="draft-row" data={{ "data-draft": d.draftId, "data-outcome": d.outcome ?? "waiting" }}>
+    <Card icon={<Lightbulb aria-hidden className="size-3.5" />} title="No UpFork lesson covered this error, and it is solved now" testId="draft-row" data={{ "data-draft": d.draftId, "data-outcome": d.outcome ?? "waiting", ...(d.state ? { "data-state": d.state } : {}) }}>
       <p className="font-mono text-[12px] break-words text-foreground/80" dir="auto">
         {d.query}
       </p>
       {done ? (
         <p className="mt-2 text-[12px] text-muted-foreground" data-testid="draft-outcome">
+          {d.state === "published" && d.number ? (
+            <span className="mr-1.5 inline-flex items-center gap-1.5 align-middle">
+              <span className="font-mono text-foreground/80">{d.number}</span>
+              <Badge tone="warning">Unverified</Badge>
+            </span>
+          ) : null}
           {d.words}
         </p>
       ) : (
         <>
-          <p className="mt-1.5 text-[12px] text-muted-foreground">Cairn drafted a lesson from this session so the next builder does not lose the time. Nothing is sent until you read it and press Send.{d.outcome === "failed" && d.words ? ` Last try: ${d.words}` : ""}</p>
+          <p className="mt-1.5 text-[12px] text-muted-foreground">
+            Cairn drafted a lesson from this session so the next builder does not lose the time. Nothing is sent until you read it and choose a button.{d.outcome === "failed" && d.words ? ` Last try: ${d.words}` : ""}
+          </p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Button size="sm" variant="primary" onClick={() => setEditing(true)} data-testid="draft-open">
               <PenLine aria-hidden className="size-3.5" />
@@ -289,19 +320,58 @@ function DraftCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string })
         open={editing}
         onClose={() => setEditing(false)}
         title="Send this lesson to UpFork?"
-        description="It goes as a draft, about no product, in your name. It stays yours alone until you publish it on upfork.dev, where UpFork checks it first."
+        description="Read it and change anything you like. It goes in your name, about no product, only when you choose a button below."
         width="lg"
         testId="draft-dialog"
         actions={
           <>
             <Button onClick={() => setEditing(false)}>Not now</Button>
-            <Button variant="primary" onClick={() => void send()} disabled={busy || !parsed.ok} data-testid="draft-send">
-              Send to UpFork
+            <Button onClick={() => void send(false)} disabled={busy !== undefined || !parsed.ok} data-testid="draft-only">
+              {busy === "draft" ? "Sending…" : "Draft only"}
             </Button>
+            <Button variant="primary" onClick={() => void send(true)} disabled={busy !== undefined || !parsed.ok} data-testid="draft-publish">
+              {busy === "publish" ? "Sending…" : "Send and publish"}
+            </Button>
+          </>
+        }
+        note={
+          <>
+            <span className="font-medium text-foreground/80">Send and publish</span>: published on UpFork at once, in your name, labelled “unverified”. <span className="font-medium text-foreground/80">Draft only</span>: kept as a draft on your UpFork account, yours alone until you publish it there.
           </>
         }
       >
         <div className="flex flex-col gap-2.5">
+          {replaced.length > 0 && (
+            <div className="rounded-lg border bg-muted/40 px-3 py-2" data-testid="draft-replaced">
+              <p className="text-[12px] font-medium">Replaced on this computer before you read it</p>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {replaced.map((x, i) => (
+                  <li key={`${x.kind}:${x.from}:${i}`} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-muted-foreground" data-kind={x.kind}>
+                    <span className="shrink-0 text-foreground/80">{REPLACED_KIND[x.kind] ?? x.kind}</span>
+                    <span className="min-w-0 font-mono break-all">{x.from}</span>
+                    <span aria-hidden>→</span>
+                    <span className="font-mono">{x.to}</span>
+                    {x.count > 1 ? <span className="tabular-nums">×{x.count}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {refusal && (
+            <div className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-[12.5px]" data-testid="draft-refusal" data-reason={refusal.reason ?? "other"}>
+              <p>{refusal.words}</p>
+              {refusal.reason === "conflict" && (
+                <Button size="sm" className="mt-2" onClick={() => void send(lastPublish, true)} disabled={busy !== undefined} data-testid="draft-new-key">
+                  Send as a new lesson
+                </Button>
+              )}
+              {refusal.reason === "scope" && (
+                <div className="mt-2">
+                  <UpForkSignIn label="Sign in again" onDone={() => setRefusal(undefined)} />
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <p className="text-[12px] font-medium text-muted-foreground">Kind</p>
             <div className="mt-1">

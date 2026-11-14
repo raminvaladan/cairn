@@ -47,6 +47,8 @@ export const QuotaView = z.strictObject({
   remaining: z.number().int().nonnegative().nullable(),
   renewsAt: iso.nullable(),
   enforced: z.boolean(),
+  /** U1c: the quota has no limit because the member shares the lessons they choose to send ("unlimited while you share"). */
+  unlimitedBy: z.enum(["sharing"]).optional(),
 });
 export type QuotaView = z.infer<typeof QuotaView>;
 
@@ -67,6 +69,11 @@ export const UpForkAccount = z.strictObject({
   revokePending: z.boolean().optional(),
   /** This version is older than the minimum UpFork supports (remote configuration): the words to show. */
   update: text(600).optional(),
+  /**
+   * P9b: the sign-in's permissions are not the current set (a P9 sign-in with `articles`, or one UpFork refused for
+   * lessons): what that means and how to move, in plain words. The person stays signed in.
+   */
+  scopeWords: text(600).optional(),
 });
 export type UpForkAccount = z.infer<typeof UpForkAccount>;
 
@@ -83,6 +90,15 @@ export const KnowledgeView = z.strictObject({
   /** The projects (environment ids) that turned UpFork knowledge off for themselves. */
   offProjects: z.array(z.string().max(64)).max(1000),
   words: text(800),
+  /**
+   * The sharing deal (policy item 14, U1c §3): the member shares the lessons they choose to send and has the knowledge
+   * without a quota. Null: not signed in, or not read yet. Sharing never sends anything by itself.
+   */
+  sharing: z.strictObject({ enabled: z.boolean(), unlimited: z.boolean(), ruleOn: z.boolean(), changedAt: iso.nullable() }).nullable(),
+  /** The person has answered the sharing question on this computer (asked once, the first time they sign in). */
+  sharingAsked: z.boolean(),
+  /** The projects (environment ids) marked "no lessons from this project": they never draft or send one. */
+  lessonsOffProjects: z.array(z.string().max(64)).max(1000),
   config: z.strictObject({ source: z.enum(["bundled", "remote", "cached"]), version: text(64), fetchedAt: iso.nullable() }),
 });
 export type KnowledgeView = z.infer<typeof KnowledgeView>;
@@ -148,6 +164,33 @@ export const LessonDraftFields = z.strictObject({
 export type LessonDraftFields = z.infer<typeof LessonDraftFields>;
 
 const events = z.array(EventEnvelope).max(1000);
+
+/** A lesson Cairn sent from this account, as UpFork's `GET /api/cairn/v1/lessons` lists it (U1c §2). Data, shown as text. */
+export const SentLesson = z.strictObject({
+  id: z.string().max(64),
+  /** `waiting` (a draft on the member's account), `published`, `dropped`, or another state UpFork names. */
+  state: text(40),
+  number: z.string().max(16).nullable(),
+  title: text(300),
+  topic: text(60),
+  appVersion: text(40),
+  model: text(80),
+  createdAt: iso,
+  decidedAt: iso.nullable(),
+  /** Taken off the site by its author (a published one): its page answers 404 and searches drop it; the number stays. */
+  takenOffAt: iso.nullable(),
+});
+export type SentLesson = z.infer<typeof SentLesson>;
+
+/** One thing the scrubber replaced in a lesson before the person read it (policy item 14): local data, never sent. */
+export const ScrubReplacement = z.strictObject({
+  kind: z.enum(["home", "path", "user", "computer", "email", "secret", "project"]),
+  /** What was there, shortened (a secret only by its first characters). */
+  from: text(200),
+  to: text(80),
+  count: z.number().int().positive(),
+});
+export type ScrubReplacement = z.infer<typeof ScrubReplacement>;
 const serverId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
 
 export const UpForkOps = [
@@ -165,7 +208,19 @@ export const UpForkOps = [
   z.strictObject({ op: z.literal("knowledge.search"), query: z.string().trim().min(2).max(2000) }),
   /** "Helped" / "Did not help": recorded here; sent to UpFork only when `send` is the person's choice. */
   z.strictObject({ op: z.literal("lesson.rate"), sessionId, lessonNumber: z.string().regex(/^[LT]-[A-Z0-9]{4}$/), helped: z.boolean(), send: z.boolean(), note: z.string().max(1000).optional() }),
-  z.strictObject({ op: z.literal("lesson.draft.send"), sessionId, draftId: z.string().min(1).max(64), fields: LessonDraftFields }),
+  /**
+   * The person's click in the draft dialog (Ramin's decision of 2026-11-14): "Send and publish" (`publish: true`) or
+   * "Draft only" (`publish: false`). Only this op ever sends a lesson, and only the window's two buttons send it.
+   * `freshKey`: after UpFork said the key was used for a different lesson (409), the person chose to send it as a new one.
+   */
+  z.strictObject({ op: z.literal("lesson.draft.send"), sessionId, draftId: z.string().min(1).max(64), fields: LessonDraftFields, publish: z.boolean(), freshKey: z.boolean().optional() }),
+  /** The sent-lessons page (policy item 14): the list, and a drop / take-off the person confirmed. */
+  z.strictObject({ op: z.literal("upfork.lessons") }),
+  z.strictObject({ op: z.literal("upfork.lessons.remove"), id: z.string().min(1).max(64) }),
+  /** The sharing deal, the person's choice (the first-sign-in question or the switch). */
+  z.strictObject({ op: z.literal("upfork.sharing"), enabled: z.boolean() }),
+  /** "No lessons from this project": it never drafts or sends one. */
+  z.strictObject({ op: z.literal("knowledge.lessons.project"), environmentId: z.string().min(1).max(64), enabled: z.boolean() }),
   z.strictObject({ op: z.literal("lesson.draft.dismiss"), sessionId, draftId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("mcp.servers") }),
   z.strictObject({ op: z.literal("mcp.add"), name: z.string().trim().min(1).max(80), url: z.string().trim().min(8).max(2000) }),
@@ -191,7 +246,24 @@ export const UpForkOpResults = [
   z.strictObject({ op: z.literal("knowledge.project"), environmentId: z.string().max(64), enabled: z.boolean() }),
   z.strictObject({ op: z.literal("knowledge.search"), total: z.number().int().nonnegative(), lessons: z.array(LessonHit).max(20), words: text(800) }),
   z.strictObject({ op: z.literal("lesson.rate"), events, words: text(800) }),
-  z.strictObject({ op: z.literal("lesson.draft.send"), events, words: text(800) }),
+  z.strictObject({
+    op: z.literal("lesson.draft.send"),
+    events,
+    words: text(800),
+    /** sent: UpFork took it (state waiting or published); refused: it did not, and `reason` says what the window offers. */
+    outcome: z.enum(["sent", "refused"]),
+    reason: z.enum(["signed_out", "scope", "conflict", "daily_cap", "check", "scrubbed", "project_off", "unreachable", "other"]).optional(),
+    state: text(40).optional(),
+    number: z.string().max(16).optional(),
+    notPublished: text(800).optional(),
+    /** `scrubbed`: the person's edit added something the scrubber replaces; these are the fields it would send, to read again. */
+    fields: LessonDraftFields.optional(),
+    replaced: z.array(ScrubReplacement).max(50).optional(),
+  }),
+  z.strictObject({ op: z.literal("upfork.lessons"), lessons: z.array(SentLesson).max(200), words: text(800) }),
+  z.strictObject({ op: z.literal("upfork.lessons.remove"), lessons: z.array(SentLesson).max(200), words: text(800) }),
+  z.strictObject({ op: z.literal("upfork.sharing"), knowledge: KnowledgeView, words: text(800) }),
+  z.strictObject({ op: z.literal("knowledge.lessons.project"), environmentId: z.string().max(64), enabled: z.boolean() }),
   z.strictObject({ op: z.literal("lesson.draft.dismiss"), events }),
   z.strictObject({ op: z.literal("mcp.servers"), servers: z.array(McpServerView).max(100) }),
   z.strictObject({ op: z.literal("mcp.add"), server: McpServerView }),

@@ -19,3 +19,7 @@ export function mcpCall(token: string, name: string, args: Record<string, unknow
 export function ensureBareLesson(errorText: string): Promise<string>;
 export function draftsOf(member: Member): string[];
 export function removeMember(member: Member): void;
+export function setSiteSetting(key: string, value: string | null): void;
+export function setCairnSetting(key: string, value: unknown): void;
+export function intakeRows(member: Member): { key: string; state: string; number: string | null; publishedInApp: boolean; ownerApproved: boolean; version: string; takenOff: boolean; title: string }[];
+export function sharingRow(member: Member): string | null;

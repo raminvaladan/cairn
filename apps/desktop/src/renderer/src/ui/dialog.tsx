@@ -18,6 +18,7 @@ export function Dialog({
   description,
   children,
   actions,
+  note,
   width = "md",
   testId,
 }: {
@@ -28,6 +29,8 @@ export function Dialog({
   children?: ReactNode;
   /** The buttons at the bottom; the last is the primary one. Every dialog that asks something ends in a button. */
   actions?: ReactNode;
+  /** One line under the buttons that says what each does (P9b's draft dialog). */
+  note?: ReactNode;
   width?: "sm" | "md" | "lg";
   testId?: string;
 }) {
@@ -117,7 +120,15 @@ export function Dialog({
           </button>
         </div>
         {children && <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 text-[13px]">{children}</div>}
-        {actions && <div className="flex shrink-0 items-center justify-end gap-2 border-t bg-background/40 px-5 py-3">{actions}</div>}
+        {actions && !note && <div className="flex shrink-0 items-center justify-end gap-2 border-t bg-background/40 px-5 py-3">{actions}</div>}
+        {actions && note && (
+          <div className="shrink-0 border-t bg-background/40 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+            <p className="mt-2 text-right text-[11.5px] text-pretty text-muted-foreground" data-testid={testId ? `${testId}-note` : undefined}>
+              {note}
+            </p>
+          </div>
+        )}
       </div>
     </div>,
     document.body,

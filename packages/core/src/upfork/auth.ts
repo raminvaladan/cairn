@@ -29,8 +29,14 @@ import { UpForkError, type UpForkHttp } from "./http.js";
 /** The account id P14b's connectivity knows UpFork's sign-in by (`credentialsChanged`, `signInEndsAt`). */
 export const UPFORK_ACCOUNT_ID = "upfork";
 export const CLIENT_ID = "cairn";
-/** `read install` for the knowledge engine and installs; `articles` because `draft_lesson` needs it (U1b, tools/list). */
-export const SCOPE = "read install articles";
+/**
+ * `read install` for the knowledge engine and installs; `lessons` for the lesson intake and the vouches (U1c,
+ * `irinlayer/docs/cairn-api.md` §1, read 2026-11-14). A sign-in made before P9b holds `read install articles`: UpFork
+ * still accepts it for every lesson call, so it keeps working, and the account says how to move to the narrower scope.
+ */
+export const SCOPE = "read install lessons";
+/** The scope P9 asked for; a token with it still records lessons (`articles` is accepted for `lessons`). */
+export const OLD_SCOPE = "read install articles";
 export const SCHEME_REDIRECT = "cairn://auth/callback";
 const TOKENS = "upfork:tokens";
 const REVOKE = "upfork:revoke-pending";
@@ -151,7 +157,33 @@ export class UpForkAuth {
       ...(state === "signed_in" && s.refresh ? { refresh: s.refresh } : {}),
       ...(pending ? { revokePending: true } : {}),
       ...(update ? { update } : {}),
+      ...(t && this.scopeOutdated ? { scopeWords: this.mayRecordLessons ? "Signed in with the older permission set (it also allows writing articles). It keeps working. Sign in again once to switch to the narrower one, “Record lessons in your name”: you stay signed in meanwhile." : "This sign-in may not record lessons on UpFork. Sign in again and allow “Record lessons in your name” to send lessons; everything else keeps working meanwhile." } : {}),
     };
+  }
+
+  /** The token was given the P9 scope (`articles`, no `lessons`): it works, and a fresh sign-in narrows it. */
+  get scopeOutdated(): boolean {
+    const t = this.#tokens();
+    return t !== undefined && !t.scope.split(/\s+/).includes("lessons");
+  }
+
+  /**
+   * UpFork refused a lesson call for want of the `lessons` scope (403 insufficient_scope): the stored scope is wrong
+   * about what UpFork granted, so it is corrected to what UpFork says (no lesson scope), and the account offers a fresh
+   * sign-in. The person stays signed in: every other call keeps working.
+   */
+  markScopeRefused(): void {
+    const t = this.#tokens();
+    if (!t) return;
+    const scope = t.scope.split(/\s+/).filter((x) => x && x !== "lessons" && x !== "articles");
+    this.#saveTokens({ ...t, scope: scope.join(" ") });
+    this.#changed();
+  }
+
+  /** Whether the token's scope lets Cairn record lessons (`lessons`, or the older `articles`). */
+  get mayRecordLessons(): boolean {
+    const scope = this.#tokens()?.scope.split(/\s+/) ?? [];
+    return scope.includes("lessons") || scope.includes("articles");
   }
 
   get signedIn(): boolean {
@@ -267,6 +299,14 @@ export class UpForkAuth {
     try {
       const body = await this.#trade(flow, code);
       const now = this.#now();
+      // Signing in again while signed in (the move to the narrower scope): the old refresh token is ended at UpFork,
+      // later if UpFork cannot be reached now. The person is never signed out for it.
+      const replaced = this.#tokens();
+      if (replaced && replaced.refresh !== body.refresh) {
+        void this.#revoke(replaced.refresh).then((ok) => {
+          if (!ok) this.#o.secrets().set(REVOKE, replaced.refresh);
+        });
+      }
       this.#saveTokens({ access: body.access, refresh: body.refresh, accessExpiresAt: now + body.expiresIn * 1000, refreshExpiresAt: now + body.refreshExpiresIn * 1000, scope: body.scope });
       this.#refreshFailures = 0;
       const prior = this.#stored();

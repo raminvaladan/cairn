@@ -9,8 +9,8 @@
  *  - `commands.destructive`: added to Guard 3's list (`setServerDestructiveRules`), never removing a bundled entry;
  *    `commands.safe` is **not** applied: a server rule must not let Auto mode run a command without asking;
  *  - `app.minVersion`: an older app says so and does not sign in;
- *  - the locks on UpFork's tools in Cairn (`settings["cairn.mcp_locks"]`, a key the server does not send yet): they can
- *    only add to the bundled locks below.
+ *  - the locks on UpFork's tools in Cairn (`settings["cairn.mcp_locks"]`, served since U1c): they can only add to the
+ *    bundled locks below (`remoteLocks`).
  */
 import { z } from "zod";
 import { SettingsService, type OpenedDatabase } from "@cairn/db";
@@ -59,8 +59,33 @@ export const BUNDLED_LOCKS: Locks = {
   fixed: ["preflight", "search_lessons"],
   askAtMost: ["draft_lesson", "confirm_lesson", "dispute_lesson", "draft_team_lesson", "install_product"],
   writeAskAtMost: true,
-  hidden: ["sign_in"],
+  // P9b: a lesson leaves Cairn only from the draft dialog's two buttons (Ramin's decision of 2026-11-14), so UpFork's
+  // lesson-writing tools are never shown to a model; a call to one is refused as an unknown tool.
+  hidden: ["sign_in", "draft_lesson", "draft_team_lesson"],
 };
+
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/**
+ * UpFork's `cairn.mcp_locks` (U1c §5: `{ fixed?, askAtMost?, writeAskAtMost?, hidden? }`, each a list of tool names),
+ * read so that it can only tighten. Each key is read on its own (one wrong key never drops the others) and each name
+ * is checked (a wrong one is skipped):
+ *  - `askAtMost` and `writeAskAtMost` (a list, as UpFork serves it): those tools are at most "needs approval";
+ *  - `fixed`: a tool UpFork fixes that Cairn does not itself drive gets no "always allow" either (Cairn's own fixed
+ *    tools run without a switch, which for any other tool would loosen it), so it joins `askAtMost`;
+ *  - `hidden`: never shown to the model or on the page;
+ *  - `writeAskAtMost: true` (the older boolean form) keeps the rule on; `false` cannot turn it off.
+ */
+export function remoteLocks(value: unknown): { askAtMost: string[]; hidden: string[]; writeAskAtMost: boolean } {
+  const v = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const names = (x: unknown): string[] => (Array.isArray(x) ? x.filter((n): n is string => typeof n === "string" && TOOL_NAME.test(n)).slice(0, 100) : []);
+  const fixed = names(v["fixed"]).filter((n) => !BUNDLED_LOCKS.fixed.includes(n));
+  return {
+    askAtMost: [...new Set([...names(v["askAtMost"]), ...names(v["writeAskAtMost"]), ...fixed])],
+    hidden: names(v["hidden"]),
+    writeAskAtMost: v["writeAskAtMost"] === true,
+  };
+}
 
 const CACHE_KEY = "upfork.config.cache";
 
@@ -99,11 +124,11 @@ export class RemoteConfig {
   }
 
   #build(body: RemoteConfigBody, source: ConfigState["source"], fetchedAt: string | null): ConfigState {
-    const remote = Locks.partial().safeParse(body.settings["cairn.mcp_locks"]);
-    const extra = remote.success ? remote.data : {};
+    const extra = remoteLocks(body.settings["cairn.mcp_locks"]);
     const union = (a: readonly string[], b: readonly string[] | undefined) => [...new Set([...a, ...(b ?? [])])];
     const locks: Locks = {
-      fixed: union(BUNDLED_LOCKS.fixed, extra.fixed),
+      // Only Cairn's own app-driven tools are fixed (they run without a switch); the server cannot add to this list.
+      fixed: [...BUNDLED_LOCKS.fixed],
       askAtMost: union(BUNDLED_LOCKS.askAtMost, extra.askAtMost),
       // Stricter only: the remote copy may turn this on, never off.
       writeAskAtMost: BUNDLED_LOCKS.writeAskAtMost || extra.writeAskAtMost === true,

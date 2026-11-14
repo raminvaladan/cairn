@@ -1245,3 +1245,56 @@ const parsed = LessonDraftFields.safeParse(fields);
 import type { LessonDraftFields } from "@cairn/protocol";
 const parsed = checkDraft(fields); // the same limits, by hand
 ```
+
+## P9b.1 — A remote JSON object parsed with one zod schema loses every key when one key's type differs from the server's
+- kind: my-mistake
+- rule: If a server's settings object can grow or change a key's type, parse each key on its own: one wrong type in `z.object({...}).partial()` drops the whole object.
+- applies_to: zod@>=4 <5
+- packages: zod@4.6.7
+- assumed: That `Locks.partial().safeParse(remote)` would take the keys that fit and ignore the rest.
+- happened: UpFork's U1c serves `cairn.mcp_locks` as `{ fixed?, askAtMost?, writeAskAtMost?, hidden? }`, each a list; Cairn's P9 schema had `writeAskAtMost: z.boolean()`. A value with `writeAskAtMost: ["buy_link"]` failed the whole parse, so `askAtMost` and `hidden` from the same object were silently not applied (no lock tightened).
+- why: `safeParse` is all or nothing for an object; `.partial()` makes keys optional, not individually tolerant.
+- fix: `remoteLocks()` in `upfork/config.ts` reads each key separately, accepts the list form, checks each name, ignores unknown keys.
+- check: `p9b-lessons.net.test.ts` "cairn.mcp_locks…" and `p9b-local-api.net.test.ts` (the setting changed in UpFork's own database): `search_products` and `buy_link` read "needs approval".
+- evidence: found by reading U1c's `CairnLessons.LocksProblem` against P9's schema; the new tests lock both rows at "ask" on the fake and on UpFork's own API.
+- snippet:
+  ```ts
+  // before
+  const remote = Locks.partial().safeParse(body.settings["cairn.mcp_locks"]); // one bad key: {}
+  // after
+  const names = (x: unknown) => (Array.isArray(x) ? x.filter((n) => typeof n === "string" && TOOL_NAME.test(n)) : []);
+  const askAtMost = [...names(v["askAtMost"]), ...names(v["writeAskAtMost"])];
+  ```
+
+## P9b.2 — PostgreSQL `boolean || text` gives "true"/"false", while psql -tA prints a bare boolean column as "t"/"f"
+- kind: not-in-docs
+- rule: If a psql -tA row built with `||` compares a boolean to "t", it never matches: a boolean cast to text in an expression is "true"/"false"; only a bare boolean column prints "t".
+- applies_to: other: PostgreSQL 18 psql -tA
+- packages: other: PostgreSQL 18 (Windows), psql.exe -tA
+- assumed: That every boolean psql prints is "t" or "f".
+- happened: `select (x is not null) || '|' || …` printed `true|…`; the helper compared with "t" and read every published lesson as not published from the app.
+- why: the text cast of boolean is 'true'/'false'; psql's own output for a boolean column is 't'/'f'.
+- fix: compare with "true" in `intakeRows` (tests/upfork/local-upfork.mjs); a bare column (`sharingRow`) keeps "t".
+- check: `pnpm test:upfork`: `intakeRows(member)[1].publishedInApp` is true for the lesson UpFork published.
+- evidence: the failing assertion `expected { …(8) } to match object { number: 'L-YY71', …(3) }`, then 13 / 13.
+- snippet:
+  ```sql
+  select (now() is not null) || '';   -- true
+  select (now() is not null);         -- t   (psql -tA)
+  ```
+
+## P9b.3 — UpFork refuses to publish a lesson that reads like one already published, and says so in notPublished
+- kind: not-in-docs
+- rule: If a proof that publishes test lessons on a kept database gets state "waiting" with notPublished "It repeats L-…", give each run's lesson words of its own.
+- applies_to: other: UpFork API U1c (`POST /api/cairn/v1/lessons`, feat/next 0cb0a9e)
+- packages: other: UpFork Upfork.Api built at 0cb0a9e
+- assumed: That a title with a run number in it is new enough.
+- happened: The second run's "Send and publish" answered `{"state":"waiting","notPublished":"It repeats L-14ZQ, “The valve check QP-381047 needs primed.txt (case 3b61fccd-7)”, already published…"}`. An earlier run's published lesson also answered the next run's error search, so no draft was made at all.
+- why: UpFork's near-duplicate check compares the words of a lesson's title and rule; its search matches most of an error's words.
+- fix: each test lesson's error, title and rule use random words (`p9b-local-api.net.test.ts` `drafted()`).
+- check: `pnpm test:upfork` again on the same database: green.
+- evidence: before: 2 failures with the notPublished above; after: 13 / 13.
+- snippet:
+  ```ts
+  const word = () => Array.from({ length: 7 }, () => "bcdfghjklmnpqrstvwz"[Math.floor(Math.random() * 19)]).join("");
+  ```
