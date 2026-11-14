@@ -27,6 +27,8 @@ import { skillOp } from "./skills/ops.js";
 import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
 import { Connectivity, type ConnectivityOptions } from "./connectivity.js";
+import { UpForkService, type UpForkServiceOptions } from "./upfork/service.js";
+import { UPFORK_ACCOUNT_ID } from "./upfork/auth.js";
 
 export interface CoreServerOptions {
   runtime: CoreInfo["runtime"];
@@ -51,6 +53,12 @@ export interface CoreServerOptions {
   skillsDir?: string;
   /** P14b: overrides of the connection checks (tests: an injected clock, probe, backoff or internet targets). */
   connectivity?: Partial<Omit<ConnectivityOptions, "log" | "onStatus">>;
+  /**
+   * P9: overrides for UpFork inside Cairn (tests: the address, the redirect, shorter timeouts, a request log). By default
+   * the address is `CAIRN_UPFORK_URL` or upfork.dev, and the background work (the remote configuration, the renewal)
+   * runs in the app, or under Node when `CAIRN_UPFORK_URL` names an address.
+   */
+  upfork?: Partial<Pick<UpForkServiceOptions, "baseUrl" | "redirect" | "onUpForkRequest" | "timeouts" | "background">>;
 }
 
 type AgentBrowser = (call: { environmentId: string; sessionId: string; request: BrowserRequest }, signal: AbortSignal) => Promise<BrowserReply>;
@@ -157,7 +165,41 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   const catalog = Catalog.bundled();
 
   // P14b: one view of the network for the whole process; its status goes to main for the indicator.
-  const connectivity = new Connectivity({ ...opts.connectivity, log: opts.log, onStatus: (status) => send({ v: PROTOCOL_VERSION, kind: "connectivity.status", status }) });
+  const connectivity = new Connectivity({
+    ...opts.connectivity,
+    log: opts.log,
+    onStatus: (status) => send({ v: PROTOCOL_VERSION, kind: "connectivity.status", status }),
+    // P9: UpFork's sign-in has a known end (its refresh token's): the warning before a long task can say so.
+    signInEndsAt: (accountId) => opts.connectivity?.signInEndsAt?.(accountId) ?? (accountId === UPFORK_ACCOUNT_ID ? [...upforks.values()].map((u) => u.auth.signInEndsAt()).find((x) => x !== undefined) : undefined),
+  });
+
+  // P9: UpFork inside Cairn, per data directory (its tokens live in that directory's secret store).
+  const upforks = new Map<string, UpForkService>();
+  function upfork(dir: string): UpForkService {
+    let u = upforks.get(dir);
+    if (!u) {
+      const p = providers(dir);
+      const redirect = opts.upfork?.redirect ?? (process.env["CAIRN_UPFORK_REDIRECT"] === "scheme" ? "scheme" : undefined);
+      u = new UpForkService({
+        opened: database(dir),
+        secrets: () => secretStore(dir),
+        network: () => p.network(),
+        systemProxy,
+        log: opts.log,
+        appVersion: CORE_VERSION,
+        interrupt: () => connectivity.interrupt(),
+        onCredentialsChanged: (id) => connectivity.credentialsChanged(id),
+        background: opts.upfork?.background ?? (opts.runtime === "electron" || process.env["CAIRN_UPFORK_URL"] !== undefined),
+        ...(opts.upfork?.baseUrl ? { baseUrl: opts.upfork.baseUrl } : {}),
+        ...(redirect ? { redirect } : {}),
+        ...(opts.upfork?.onUpForkRequest ? { onUpForkRequest: opts.upfork.onUpForkRequest } : {}),
+        ...(opts.upfork?.timeouts ? { timeouts: opts.upfork.timeouts } : {}),
+      });
+      upforks.set(dir, u);
+      if (u.auth.signedIn) u.warm();
+    }
+    return u;
+  }
 
   const services = new Map<string, ProviderService>();
   function providers(dir: string): ProviderService {
@@ -192,6 +234,14 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         skills: skills(dir),
         architecture: { blocked: (environmentId, folder) => architectures(dir).blocked(environmentId, folder) },
         connectivity,
+        // P9: the knowledge engine and the MCP servers' tools.
+        knowledge: {
+          preflight: (input, signal) => upfork(dir).knowledge.preflight(input, signal),
+          searchError: (text, environmentId, signal) => upfork(dir).knowledge.searchError(text, environmentId, signal),
+          products: (task, environmentId, signal) => upfork(dir).knowledge.products(task, environmentId, signal),
+          modelTools: (environmentId) => upfork(dir).modelTools(environmentId),
+          upforkOpen: (environmentId) => upfork(dir).knowledge.skip(environmentId) === undefined,
+        },
         ...(browser ? { browser } : {}),
         ...(opts.agentLimits ? { limits: opts.agentLimits } : {}),
       });
@@ -328,7 +378,12 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
           let result;
           try {
-            result = (await environmentOp(msg.dir, msg.op)) ?? (await gits(msg.dir).op(msg.op)) ?? (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ?? runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
+            result =
+              (await environmentOp(msg.dir, msg.op)) ??
+              (await gits(msg.dir).op(msg.op)) ??
+              (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ??
+              (await upforkOp(msg.dir, msg.op)) ??
+              runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);
             opts.log.warn("session op refused", { op: msg.op.op, reason: words });
@@ -435,6 +490,20 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     }
   }
 
+  /** The UpFork, knowledge, lesson and MCP ops (P9); undefined for every other op. */
+  async function upforkOp(dir: string, op: Parameters<typeof runSessionOp>[2]): Promise<ReturnType<typeof runSessionOp> | undefined> {
+    if (!/^(upfork|knowledge|lesson|mcp)\./.test(op.op)) return undefined;
+    const u = upfork(dir);
+    const result = await u.op(op, () => ({
+      rate: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.rated", payload: { lessonNumber: r.lessonNumber, helped: r.helped, sent: r.sent, words: r.words.slice(0, 800) } }]) }),
+      draftSent: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.sent", payload: { draftId: r.draftId, outcome: r.outcome, words: r.words.slice(0, 800), ...(r.upforkDraftId ? { upforkDraftId: r.upforkDraftId } : {}) } }]) }),
+      context: (sessionId) => agent(dir).knowledgeContext(sessionId),
+    }));
+    // Signed in or out: list the servers' tools again, so a strong model has the right ones from its next request.
+    if (result && (op.op === "upfork.signin.poll" || op.op === "upfork.signout") && u.auth.signedIn) u.warm();
+    return result;
+  }
+
   /** The environment ops (P11), async because they run git; undefined for every other op. */
   async function environmentOp(dir: string, op: Parameters<typeof runSessionOp>[2]): Promise<ReturnType<typeof runSessionOp> | undefined> {
     const e = (): EnvironmentService => environments(dir);
@@ -475,6 +544,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     for (const [id, a] of running) a.cancel(id);
     for (const bg of backgrounds.values()) bg.killAll();
     backgrounds.clear();
+    for (const u of upforks.values()) u.close();
+    upforks.clear();
     for (const { db } of databases.values()) db.close();
     databases.clear();
     secretStores.clear();

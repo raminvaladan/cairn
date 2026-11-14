@@ -14,7 +14,7 @@ import type { Plugin } from "vite";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 /** Workspace packages resolve to their TypeScript source (the `source` export condition), so no prebuild is needed. */
-const conditions = ["source", "node", "import", "module", "default"];
+const conditions = ["cairn-source", "node", "import", "module", "default"];
 
 /** The same policy main sends as a header, also as a meta tag in the built page: if one is ever lost, the other holds. */
 const CSP_META =
@@ -65,7 +65,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(here, "src/renderer"),
-    resolve: { conditions: ["source", "browser", "import", "module", "default"] },
+    resolve: { conditions: ["cairn-source", "browser", "import", "module", "default"] },
     plugins: [react(), tailwindcss(), cspMeta()],
     server: { port: 7310, strictPort: true, host: "127.0.0.1" },
     build: {

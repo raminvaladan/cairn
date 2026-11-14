@@ -1,0 +1,603 @@
+/**
+ * The MCP servers page (P9; Ramin's decision of 2026-11-14, policy item 20), laid out like Claude's connector page:
+ * per server a title row (its name, its address with a copy button, Disconnect, a "…" menu), its tools grouped
+ * read-only / write with a count and one permission menu per group, and each tool a row separated by a rule: a readable
+ * title, its description with "Show more", its inputs, "The whole schema", and three buttons opposite it: always allow,
+ * needs approval, blocked. The levels are enforced by the permission gate in the core, not only shown here.
+ *
+ * UpFork is built in. Its locks come with the remote configuration (a bundled copy otherwise) and can only be stricter:
+ * a locked row shows a lock and one line saying why. "UpFork knowledge" is one master switch, on by default; a project
+ * can turn it off for itself. A tool's description, as every server's text, is data shown as it came.
+ */
+import { Ban, Check, ChevronDown, Copy, Hand, LoaderCircle, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KnowledgeView, LessonHit, McpLevel, McpServerView, McpToolView, UpForkAccount } from "@cairn/protocol";
+import { useLive } from "../live/store";
+import { Badge, Button } from "../ui/controls";
+import { Dialog, useToast } from "../ui/dialog";
+import { Menu } from "../ui/menu";
+import { cx } from "../ui/presence";
+import { TRUST } from "./Knowledge";
+import { Switch } from "./Skills";
+
+const FIELD =
+  "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15";
+
+const LEVELS: { level: McpLevel; label: string; Icon: typeof Check }[] = [
+  { level: "allow", label: "Always allow", Icon: Check },
+  { level: "ask", label: "Needs approval", Icon: Hand },
+  { level: "block", label: "Blocked", Icon: Ban },
+];
+const LEVEL_LABEL: Record<McpLevel, string> = { allow: "Always allow", ask: "Needs approval", block: "Blocked" };
+
+const fail = (toast: ReturnType<typeof useToast>) => (e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+
+export function McpPage() {
+  const store = useLive();
+  const toast = useToast();
+  const [servers, setServers] = useState<McpServerView[] | undefined>(undefined);
+  const [account, setAccount] = useState<UpForkAccount | undefined>(undefined);
+  const [knowledge, setKnowledge] = useState<KnowledgeView | undefined>(undefined);
+  const [selected, setSelected] = useState("upfork");
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const onError = useMemo(() => fail(toast), [toast]);
+
+  const loadAccount = useCallback(
+    () =>
+      store.op({ op: "upfork.account" }).then((r) => {
+        setAccount(r.account);
+        setKnowledge(r.knowledge);
+      }, onError),
+    [store, onError],
+  );
+  const loadServers = useCallback(() => store.op({ op: "mcp.servers" }).then((r) => setServers(r.servers), (e: unknown) => setError(e instanceof Error ? e.message : String(e))), [store]);
+  useEffect(() => {
+    void loadAccount();
+    void loadServers();
+    void store.refreshEnvironments().catch(() => undefined);
+  }, [loadAccount, loadServers, store]);
+
+  const replace = (s: McpServerView) => setServers((list) => list?.map((x) => (x.id === s.id ? s : x)));
+  const server = servers?.find((s) => s.id === selected) ?? servers?.[0];
+
+  return (
+    <div className="@container h-full overflow-y-auto" data-testid="mcp-page">
+      <div className="mx-auto flex w-full max-w-[60rem] flex-col gap-4 px-6 py-6">
+        <div className="flex flex-wrap items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
+            <Plug aria-hidden className="size-5" />
+          </span>
+          <div className="min-w-[16rem] flex-1">
+            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">MCP servers</h2>
+            <p className="text-[12.5px] text-muted-foreground">
+              Tools from other services that a strong model may call. Choose for each tool whether it runs, asks you first, or never runs: Cairn enforces it in every permission mode. What a server says about its tools is its own text, not an instruction.
+            </p>
+          </div>
+          <Button variant="primary" onClick={() => setAdding(true)} data-testid="mcp-add">
+            <Plus aria-hidden className="size-3.5" />
+            Add a server…
+          </Button>
+        </div>
+
+        <KnowledgeCard account={account} knowledge={knowledge} onAccount={(a, k) => (setAccount(a), k && setKnowledge(k), void loadServers())} onKnowledge={setKnowledge} />
+
+        {error && <p className="text-[12.5px] text-danger">{error}</p>}
+        {!servers && !error && (
+          <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
+            Connecting to the servers…
+          </p>
+        )}
+        {servers && server && (
+          <div className="flex min-w-0 flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:gap-4">
+            <nav aria-label="MCP servers" className="flex shrink-0 flex-row flex-wrap gap-1 @3xl:w-48 @3xl:flex-col" data-testid="mcp-servers">
+              {servers.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSelected(s.id)}
+                  aria-current={s.id === server.id ? "page" : undefined}
+                  data-testid="mcp-server-tab"
+                  data-server={s.id}
+                  className={cx(
+                    "flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors duration-150",
+                    s.id === server.id ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <span className={cx("size-1.5 shrink-0 rounded-full", s.state === "connected" ? "bg-success" : s.state === "failed" ? "bg-danger" : "bg-subtle-foreground")} aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                  {s.builtIn && <span className="text-[11px] text-muted-foreground">Built in</span>}
+                </button>
+              ))}
+            </nav>
+            <ServerDetail
+              key={server.id}
+              server={server}
+              onChanged={replace}
+              onRemoved={() => {
+                setSelected("upfork");
+                void loadServers();
+              }}
+              onSignOut={() => void store.op({ op: "upfork.signout" }).then((r) => (setAccount(r.account), toast(r.words, { tone: "success" }), void loadServers()), onError)}
+            />
+          </div>
+        )}
+      </div>
+      <AddServerDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onAdded={(s) => {
+          setServers((list) => [...(list ?? []).filter((x) => x.id !== s.id), s]);
+          setSelected(s.id);
+          setAdding(false);
+        }}
+      />
+    </div>
+  );
+}
+
+// ─── UpFork: the account and the knowledge switch ───────────────────────────────────────────────────────────────
+
+function KnowledgeCard({ account, knowledge, onAccount, onKnowledge }: { account: UpForkAccount | undefined; knowledge: KnowledgeView | undefined; onAccount: (a: UpForkAccount, k?: KnowledgeView) => void; onKnowledge: (k: KnowledgeView) => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const [searching, setSearching] = useState(false);
+  const setOn = (on: boolean) => store.op({ op: "knowledge.set", enabled: on }).then((r) => onKnowledge(r.knowledge), fail(toast));
+
+  const q = knowledge?.quota;
+  const signedIn = account?.state === "signed_in";
+  return (
+    <section className="rounded-xl border bg-card shadow-xs" data-testid="knowledge-card">
+      <div className="flex min-w-0 flex-wrap items-start gap-3 px-3.5 py-3">
+        <div className="min-w-[14rem] flex-1">
+          <p className="text-[13.5px] font-medium">UpFork knowledge</p>
+          <p className="mt-0.5 text-[12.5px] text-muted-foreground" data-testid="knowledge-words">
+            {knowledge?.words ?? "Reading…"}
+          </p>
+          {signedIn && q && (
+            <p className="mt-1 text-[12px] text-muted-foreground tabular-nums" data-testid="knowledge-quota">
+              {q.limit === null ? "No limit on lessons this week." : `${q.remaining ?? 0} of ${q.limit} lesson lookups left`}
+              {q.renewsAt ? ` · renews ${new Date(q.renewsAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}
+              {knowledge?.spentUntil ? " · used up: sessions carry on without lessons" : ""}
+            </p>
+          )}
+        </div>
+        <Switch on={knowledge?.enabled ?? true} label={`UpFork knowledge is ${knowledge?.enabled === false ? "off" : "on"}`} onChange={(on) => void setOn(on)} testId="knowledge-switch" />
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-3.5 py-2.5" data-testid="upfork-account" data-state={account?.state ?? "loading"}>
+        <div className="min-w-[14rem] flex-1 text-[12.5px]">
+          {signedIn ? (
+            <>
+              <p>
+                Signed in as <span className="font-medium">{account.displayName ?? "your UpFork account"}</span>
+                {account.email ? <span className="text-muted-foreground"> · {account.email}</span> : null}
+              </p>
+              <p className="text-[12px] text-muted-foreground">
+                {account.deviceName ? `This computer shows as “Cairn Code · ${account.deviceName}”. ` : ""}
+                {account.signInEndsAt ? `Stays signed in while you use Cairn; ends ${new Date(account.signInEndsAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} if unused.` : ""}
+              </p>
+              {account.refresh && !account.refresh.ok && (
+                <p className="mt-0.5 text-[12px] text-warning" data-testid="upfork-refresh-words">
+                  {account.refresh.words}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-muted-foreground">
+              {account?.state === "needs_sign_in" ? "UpFork ended this sign-in. Sign in again for its knowledge; your own keys keep working." : `Not signed in to ${account?.host ?? "UpFork"}. Signing in opens your browser.`}
+              {account?.revokePending ? " A sign-out is still to be confirmed with UpFork." : ""}
+            </p>
+          )}
+          {account?.update && <p className="mt-0.5 text-[12px] text-warning">{account.update}</p>}
+        </div>
+        <Button size="sm" onClick={() => setSearching(true)} data-testid="lesson-search-open">
+          <Search aria-hidden className="size-3.5" />
+          Search lessons…
+        </Button>
+        {signedIn ? null : <UpForkSignIn label={account?.state === "needs_sign_in" ? "Sign in again" : "Sign in to UpFork"} onDone={(a) => (onAccount(a), void store.op({ op: "upfork.account" }).then((x) => onAccount(x.account, x.knowledge)))} />}
+      </div>
+      <ProjectSwitches knowledge={knowledge} onChanged={() => void store.op({ op: "upfork.account" }).then((r) => onKnowledge(r.knowledge))} />
+      <SearchDialog open={searching} onClose={() => setSearching(false)} />
+    </section>
+  );
+}
+
+/**
+ * Signing in to UpFork: opens the system browser on UpFork's consent page and waits (a slow link is fine), polling the
+ * core; closes by itself when the browser comes back. Used on this page and by the waiting banner (P14b's hook).
+ */
+export function UpForkSignIn({ label, onDone, size = "sm" }: { label: string; onDone?: (a: UpForkAccount) => void; size?: "sm" | "md" }) {
+  const store = useLive();
+  const toast = useToast();
+  const [signing, setSigning] = useState<{ flowId: string; url: string; words?: string; failed?: boolean } | undefined>(undefined);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const poll = useCallback(
+    (flowId: string) => {
+      timer.current = window.setTimeout(() => {
+        store.op({ op: "upfork.signin.poll", flowId }).then(
+          (r) => {
+            if (r.poll.state === "waiting") return poll(flowId);
+            if (r.poll.state === "done" && r.poll.account) {
+              setSigning(undefined);
+              onDone?.(r.poll.account);
+              toast(`Signed in to UpFork${r.poll.account.displayName ? ` as ${r.poll.account.displayName}` : ""}.`, { tone: "success" });
+            } else setSigning((x) => (x ? { ...x, failed: true, ...(r.poll.words ? { words: r.poll.words } : {}) } : x));
+          },
+          () => poll(flowId),
+        );
+      }, 1200);
+    },
+    [store, onDone, toast],
+  );
+  const start = async () => {
+    try {
+      const r = await store.op({ op: "upfork.signin.start" });
+      setSigning({ flowId: r.start.flowId, url: r.start.authorizeUrl });
+      void window.cairn?.sessions.openExternal(r.start.authorizeUrl);
+      poll(r.start.flowId);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    }
+  };
+  const cancel = () => {
+    window.clearTimeout(timer.current);
+    if (signing) void store.op({ op: "upfork.signin.cancel", flowId: signing.flowId }).catch(() => undefined);
+    setSigning(undefined);
+  };
+  return (
+    <>
+      <Button size={size} variant="primary" onClick={() => void start()} data-testid="upfork-signin">
+        <LogIn aria-hidden className="size-3.5" />
+        {label}
+      </Button>
+      <Dialog
+        open={signing !== undefined}
+        onClose={cancel}
+        title={signing?.failed ? "Sign-in did not finish" : "Finish signing in in your browser"}
+        description={signing?.failed ? signing.words : "Cairn opened UpFork's sign-in page. Sign in there and press Allow; this closes by itself. A slow link is fine: it waits."}
+        width="sm"
+        testId="upfork-signin-dialog"
+        actions={
+          <>
+            <Button onClick={cancel}>Cancel</Button>
+            {signing?.failed ? (
+              <Button variant="primary" onClick={() => (cancel(), void start())} data-testid="upfork-signin-retry">
+                Try again
+              </Button>
+            ) : (
+              <Button variant="primary" onClick={() => signing && void window.cairn?.sessions.openExternal(signing.url)} data-testid="upfork-signin-reopen">
+                Open the page again
+              </Button>
+            )}
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function ProjectSwitches({ knowledge, onChanged }: { knowledge: KnowledgeView | undefined; onChanged: () => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const envs = store.environments;
+  if (!knowledge || envs.length === 0) return null;
+  const off = new Set(knowledge.offProjects);
+  return (
+    <details className="group border-t" data-testid="knowledge-projects">
+      <summary className="flex h-9 cursor-pointer list-none items-center gap-2 px-3.5 text-[12.5px] text-muted-foreground hover:text-foreground">
+        <ChevronDown aria-hidden className="size-3.5 transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none" />
+        Per project{off.size > 0 ? ` · off in ${off.size}` : ""}
+      </summary>
+      <ul className="flex flex-col divide-y border-t">
+        {envs.map((e) => (
+          <li key={e.id} className="flex min-w-0 items-center gap-3 px-3.5 py-2" data-testid="knowledge-project" data-environment={e.id}>
+            <span className="min-w-0 flex-1 truncate text-[13px]">{e.name}</span>
+            <Switch on={!off.has(e.id)} label={`UpFork knowledge in ${e.name}`} onChange={(on) => void store.op({ op: "knowledge.project", environmentId: e.id, enabled: on }).then(onChanged, fail(toast))} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const store = useLive();
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<{ words: string; lessons: LessonHit[] } | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (query.trim().length < 2) return;
+    setBusy(true);
+    try {
+      const r = await store.op({ op: "knowledge.search", query: query.trim() });
+      setResult({ words: r.words, lessons: r.lessons });
+    } catch (e) {
+      setResult({ words: e instanceof Error ? e.message : String(e), lessons: [] });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Search UpFork's lessons"
+      description="A search you make yourself. It works even with UpFork knowledge off."
+      width="lg"
+      testId="lesson-search-dialog"
+      actions={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button variant="primary" onClick={() => void run()} disabled={busy || query.trim().length < 2} data-testid="lesson-search-run">
+            Search
+          </Button>
+        </>
+      }
+    >
+      <input className={FIELD} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void run()} placeholder="An error's text, or a package and what you are doing" aria-label="Search lessons" data-testid="lesson-search-input" autoFocus />
+      {result && (
+        <div className="mt-3" data-testid="lesson-search-result">
+          <p className="text-[12px] text-muted-foreground">{result.words}</p>
+          <ul className="mt-1.5 flex flex-col divide-y rounded-lg border">
+            {result.lessons.map((l) => (
+              <li key={l.number} className="px-3 py-2">
+                <p className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="font-mono text-[12px]">{l.number}</span>
+                  <span className="min-w-0 flex-1 font-medium">{l.title}</span>
+                  <Badge tone={TRUST[l.trust].tone}>{TRUST[l.trust].label}</Badge>
+                </p>
+                <p className="mt-0.5 text-[12.5px] text-muted-foreground">{l.rule}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+// ─── One server ────────────────────────────────────────────────────────────────────────────────────────────────
+
+function ServerDetail({ server, onChanged, onRemoved, onSignOut }: { server: McpServerView; onChanged: (s: McpServerView) => void; onRemoved: () => void; onSignOut: () => void }) {
+  const store = useLive();
+  const toast = useToast();
+  const [removing, setRemoving] = useState(false);
+  const read = server.tools.filter((t) => t.readOnly);
+  const write = server.tools.filter((t) => !t.readOnly);
+  const level = (to: McpLevel, which: { tool?: string; group?: "read" | "write" }) =>
+    store.op({ op: "mcp.level", serverId: server.id, level: to, ...which }).then((r) => onChanged(r.server), fail(toast));
+  const refresh = () => store.op({ op: "mcp.refresh", serverId: server.id }).then((r) => onChanged(r.server), fail(toast));
+  const copy = () => void navigator.clipboard.writeText(server.url).then(() => toast("Address copied.", { tone: "success" }), fail(toast));
+
+  return (
+    <section className="min-w-0 flex-1 rounded-xl border bg-card shadow-xs" data-testid="mcp-server" data-server={server.id} data-state={server.state}>
+      <header className="flex min-w-0 items-center gap-2 border-b px-3.5 py-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+          <Plug aria-hidden className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] font-semibold">
+            {server.name}
+            {server.builtIn && <Badge tone="info">Built in</Badge>}
+            {server.state === "failed" && <Badge tone="danger">Not connected</Badge>}
+            {server.state === "signed_out" && <Badge tone="warning">Signed out</Badge>}
+          </p>
+          <p className="flex min-w-0 items-center gap-1 text-[12px] text-muted-foreground">
+            <span className="truncate font-mono" title={server.url} data-testid="mcp-url">
+              {server.url}
+            </span>
+            <button type="button" onClick={copy} aria-label="Copy the address" title="Copy the address" className="inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-accent hover:text-foreground" data-testid="mcp-copy">
+              <Copy aria-hidden className="size-3.5" />
+            </button>
+          </p>
+        </div>
+        {(server.builtIn ? server.state !== "signed_out" : true) && (
+          <Button size="sm" onClick={() => (server.builtIn ? onSignOut() : setRemoving(true))} data-testid="mcp-disconnect">
+            <LogOut aria-hidden className="size-3.5" />
+            {server.builtIn ? "Disconnect (sign out)" : "Disconnect"}
+          </Button>
+        )}
+        <Menu
+          label={`${server.name} actions`}
+          align="end"
+          trigger={<MoreHorizontal aria-hidden className="size-4" />}
+          triggerClassName="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+          items={[
+            { id: "refresh", label: "List its tools again", icon: <RefreshCw aria-hidden className="size-4" />, onSelect: () => void refresh() },
+            { id: "copy", label: "Copy the address", icon: <Copy aria-hidden className="size-4" />, onSelect: copy },
+            ...(server.builtIn ? [] : ["separator" as const, { id: "remove", label: "Remove this server", danger: true, icon: <Trash2 aria-hidden className="size-4" />, onSelect: () => setRemoving(true) }]),
+          ]}
+        />
+      </header>
+      {server.words && <p className={cx("border-b px-3.5 py-2 text-[12.5px]", server.state === "failed" ? "text-danger" : "text-muted-foreground")}>{server.words}</p>}
+      {server.tools.length === 0 ? (
+        <p className="px-3.5 py-4 text-[12.5px] text-muted-foreground">{server.state === "failed" ? "No tools listed: the server could not be reached." : "This server lists no tools."}</p>
+      ) : (
+        <>
+          <ToolGroup title="Read-only tools" tools={read} serverId={server.id} onLevel={level} group="read" />
+          <ToolGroup title="Tools that can change or send something" tools={write} serverId={server.id} onLevel={level} group="write" />
+        </>
+      )}
+      <Dialog
+        open={removing}
+        onClose={() => setRemoving(false)}
+        title={`Remove ${server.name}?`}
+        description="Cairn stops connecting to it and forgets its tools' settings. Nothing on the server changes."
+        width="sm"
+        testId="mcp-remove-dialog"
+        actions={
+          <>
+            <Button onClick={() => setRemoving(false)}>Cancel</Button>
+            <Button variant="primary" onClick={() => void store.op({ op: "mcp.remove", serverId: server.id }).then(() => (setRemoving(false), onRemoved()), fail(toast))} data-testid="mcp-remove-confirm">
+              Remove
+            </Button>
+          </>
+        }
+      />
+    </section>
+  );
+}
+
+function ToolGroup({ title, tools, serverId, onLevel, group }: { title: string; tools: McpToolView[]; serverId: string; onLevel: (to: McpLevel, which: { tool?: string; group?: "read" | "write" }) => void; group: "read" | "write" }) {
+  if (tools.length === 0) return null;
+  const levels = new Set(tools.filter((t) => !t.lock?.fixed).map((t) => t.level));
+  const summary = levels.size === 1 ? LEVEL_LABEL[[...levels][0]!] : "Mixed";
+  return (
+    <div className="border-b last:border-b-0" data-testid="mcp-group" data-group={group}>
+      <div className="flex h-10 items-center gap-2 bg-muted/40 px-3.5">
+        <p className="min-w-0 flex-1 truncate text-[12.5px] font-medium">
+          {title} <span className="font-normal text-muted-foreground tabular-nums">{tools.length}</span>
+        </p>
+        <Menu
+          label={`${title}: one level for all`}
+          align="end"
+          width={230}
+          trigger={
+            <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground" data-testid="mcp-group-menu">
+              {summary}
+              <ChevronDown aria-hidden className="size-3.5" />
+            </span>
+          }
+          triggerClassName="inline-flex h-7 items-center rounded-md px-2 hover:bg-accent hover:text-foreground"
+          items={LEVELS.map((l) => ({ id: l.level, label: `${l.label} for all`, icon: <l.Icon aria-hidden className="size-4" />, onSelect: () => onLevel(l.level, { group }) }))}
+        />
+      </div>
+      <ul className="flex flex-col divide-y">
+        {tools.map((t) => (
+          <ToolRow key={t.name} tool={t} serverId={serverId} onLevel={(to) => onLevel(to, { tool: t.name })} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ToolRow({ tool, onLevel }: { tool: McpToolView; serverId: string; onLevel: (to: McpLevel) => void }) {
+  const [more, setMore] = useState(false);
+  const [schema, setSchema] = useState(false);
+  const long = tool.description.length > 180 || tool.description.includes("\n");
+  const inputs = tool.inputs.length === 0 ? "Takes no inputs" : `Takes ${tool.inputs.length} input${tool.inputs.length === 1 ? "" : "s"}: ${tool.inputs.join(", ")}`;
+  return (
+    <li className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 px-3.5 py-3" data-testid="mcp-tool" data-tool={tool.name} data-level={tool.level} data-locked={tool.lock ? (tool.lock.fixed ? "fixed" : "limited") : "no"}>
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium break-words">
+          {tool.title} <span className="font-mono text-[11.5px] font-normal text-subtle-foreground">{tool.name}</span>
+        </p>
+        {tool.description && (
+          <>
+            <p className={cx("mt-0.5 text-[12.5px] text-muted-foreground whitespace-pre-wrap break-words", !more && long && "line-clamp-2")} dir="auto" data-testid="mcp-tool-description">
+              {tool.description}
+            </p>
+            {long && (
+              <button type="button" onClick={() => setMore((m) => !m)} className="text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" data-testid="mcp-show-more">
+                {more ? "Show less" : "Show more"}
+              </button>
+            )}
+          </>
+        )}
+        <p className="mt-1 text-[12px] text-subtle-foreground" data-testid="mcp-inputs">
+          {inputs}
+        </p>
+        <button type="button" onClick={() => setSchema((s) => !s)} aria-expanded={schema} className="mt-0.5 inline-flex items-center gap-1 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" data-testid="mcp-schema-toggle">
+          <ChevronDown aria-hidden className={cx("size-3.5 transition-transform duration-150 motion-reduce:transition-none", schema && "rotate-180")} />
+          The whole schema
+        </button>
+        {schema && (
+          <pre className="mt-1.5 max-h-64 overflow-auto rounded-lg border bg-muted/50 p-2.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words" data-testid="mcp-schema">
+            {tool.schema}
+          </pre>
+        )}
+        {tool.lock && (
+          <p className="mt-1.5 flex items-start gap-1.5 text-[12px] text-muted-foreground" data-testid="mcp-lock">
+            <Lock aria-hidden className="mt-[2px] size-3.5 shrink-0" />
+            <span>{tool.lock.reason}</span>
+          </p>
+        )}
+      </div>
+      <div role="radiogroup" aria-label={`${tool.title}: permission`} className="flex shrink-0 items-center gap-0.5 rounded-lg border bg-background p-0.5">
+        {LEVELS.map(({ level, label, Icon }) => {
+          const chosen = tool.level === level;
+          const allowed = !tool.lock || (!tool.lock.fixed && tool.lock.allowed.includes(level));
+          return (
+            <button
+              key={level}
+              type="button"
+              role="radio"
+              aria-checked={chosen}
+              aria-label={label}
+              title={allowed ? label : `${label}: not allowed for this tool`}
+              disabled={!allowed && !chosen}
+              onClick={() => allowed && !chosen && onLevel(level)}
+              data-testid="mcp-level"
+              data-level={level}
+              className={cx(
+                "inline-flex size-7 items-center justify-center rounded-md transition-colors duration-150 disabled:opacity-35",
+                chosen ? (level === "block" ? "bg-danger-soft text-danger" : level === "ask" ? "bg-warning-soft text-warning" : "bg-success-soft text-success") : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                tool.lock?.fixed && "cursor-default",
+              )}
+            >
+              <Icon aria-hidden className="size-4" />
+            </button>
+          );
+        })}
+      </div>
+    </li>
+  );
+}
+
+function AddServerDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (s: McpServerView) => void }) {
+  const store = useLive();
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const add = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const r = await store.op({ op: "mcp.add", name: name.trim(), url: url.trim() });
+      onAdded(r.server);
+      setName("");
+      setUrl("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Add an MCP server"
+      description="A server you trust, over Streamable HTTP. Its tools are listed for you to set, read-only ones allowed and the others asking first."
+      width="sm"
+      testId="mcp-add-dialog"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={() => void add()} disabled={busy || !name.trim() || url.trim().length < 8} data-testid="mcp-add-confirm">
+            {busy ? "Connecting…" : "Add server"}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2.5">
+        <label className="text-[12px] font-medium text-muted-foreground" htmlFor="mcp-name">
+          Name
+        </label>
+        <input id="mcp-name" className={FIELD} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Team notes" data-testid="mcp-name-input" />
+        <label className="text-[12px] font-medium text-muted-foreground" htmlFor="mcp-url">
+          Address
+        </label>
+        <input id="mcp-url" className={cx(FIELD, "font-mono")} value={url} maxLength={2000} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" data-testid="mcp-url-input" spellCheck={false} />
+        {error && (
+          <p className="text-[12px] text-danger" data-testid="mcp-add-error">
+            {error}
+          </p>
+        )}
+      </div>
+    </Dialog>
+  );
+}

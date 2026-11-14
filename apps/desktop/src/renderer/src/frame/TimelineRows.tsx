@@ -8,6 +8,7 @@
 import { Bot, Compass, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
+import { KnowledgeRowView } from "./Knowledge";
 import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
@@ -63,6 +64,8 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
       return <Feedback row={row} open={a.open} onToggle={a.onToggle} />;
     case "proof":
       return <ProofRowView row={row} folders={a.folders} onOpenTab={a.onOpenTab} sessionId={a.sessionId} />;
+    case "knowledge":
+      return <KnowledgeRowView row={row} sessionId={a.sessionId} />;
     case "result":
       return (
         <div className={cx(COLUMN, "py-1")} data-row="result">
@@ -322,7 +325,7 @@ function Refusal({ row }: { row: ToolRow }) {
     <div className="mt-1 mb-1 ml-8 flex items-start gap-2 rounded-lg bg-danger-soft px-3 py-2 text-[12.5px]" data-testid="refusal" role="note">
       <ShieldAlert aria-hidden className="mt-px size-4 shrink-0 text-danger" />
       <div className="min-w-0">
-        <p className="font-medium text-danger">{r.guard === "destructive" ? "Cairn refused to run this destructive command: wiping a whole disk or a drive root is refused in every mode." : "Cairn refused this: it is outside the session's folder."}</p>
+        <p className="font-medium text-danger">{r.guard === "destructive" ? "Cairn refused to run this destructive command: wiping a whole disk or a drive root is refused in every mode." : r.guard === "mcp_blocked" ? "Cairn refused this tool: it is blocked on the MCP servers page." : "Cairn refused this: it is outside the session's folder."}</p>
         <p className="mt-0.5 text-foreground/80" dir="auto">
           {r.reason}
         </p>

@@ -8,7 +8,7 @@
       "node"
     ],
     "customConditions": [
-      "source"
+      "cairn-source"
     ]
   },
   "include": [
@@ -23,6 +23,7 @@
     "**/node_modules",
     "**/dist",
     "**/out",
-    "tests/e2e"
+    "tests/e2e",
+    "tests/upfork"
   ]
 }

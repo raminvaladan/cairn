@@ -80,6 +80,9 @@ export class PermissionEngine implements PermissionGate {
       if (danger) return { ask: dangerousAsk(danger.reason, danger.consequence, danger.detail) };
     }
 
+    // ── P9: an MCP tool's level (the MCP page), before any stored rule or mode, so neither can loosen it. ──
+    if (tool.kind === "mcp") return mcpDecision(tool, input, mode);
+
     // ── Credentials check (§5.8): a credentials-looking file is asked about in every mode, before mode logic. ──
     if (tool.name === "read_file") {
       const finding = this.#credentialCheck(input);
@@ -115,6 +118,8 @@ export class PermissionEngine implements PermissionGate {
         return this.#browserByMode(tool, input, mode);
       case "git":
         return this.#gitByMode(tool, input, mode);
+      case "mcp":
+        return mcpDecision(tool, input, mode);
     }
   }
 
@@ -443,4 +448,34 @@ function diffPreview(oldText: string, newText: string): string {
   const o = oldText.split("\n").slice(0, 20).map((l) => `- ${l}`).join("\n");
   const n = newText.split("\n").slice(0, 20).map((l) => `+ ${l}`).join("\n");
   return `${o}\n${n}`;
+}
+
+/**
+ * P9 (Ramin's decision of 2026-11-14): an MCP tool's level decides, in every mode, before rules. `block`: refused, as a
+ * guard refusal the timeline shows. `ask`: asked every time, Bypass and Auto included, and "always" is never offered
+ * (the level is changed on the MCP page, where a lock can forbid it). `allow`: runs. Plan mode refuses a tool that is
+ * not read-only whatever its level. A tool without its MCP facts is treated as blocked: never guessed.
+ */
+export function mcpDecision(tool: Tool<unknown>, input: unknown, mode: Mode): GateDecision {
+  const m = tool.mcp;
+  if (!m) return { refuse: { guard: "mcp_blocked", reason: `${tool.name} has no permission level, so Cairn does not run it.` } };
+  if (m.level === "block") {
+    return { refuse: { guard: "mcp_blocked", reason: `${m.title} (${m.serverName}) is blocked on the MCP page, so Cairn refused it. The person can change that in Settings → MCP servers.` } };
+  }
+  if (mode === "plan" && !m.readOnly) {
+    return { decision: "deny", by: "mode", reason: `Plan mode is read-only, and ${m.title} on ${m.serverName} is not a read-only tool.` };
+  }
+  if (m.level === "ask") {
+    const detail = JSON.stringify(input ?? {}, null, 2).slice(0, 8000);
+    const what = m.readOnly ? "It only reads." : `It can change or send something on ${m.serverName}.`;
+    return {
+      ask: {
+        sentence: `Cairn wants to call ${m.title} on ${m.serverName}. ${what}${m.lockReason ? ` ${m.lockReason}` : ""}`,
+        detail,
+        risk: m.readOnly ? "low" : "medium",
+        remember: false,
+      },
+    };
+  }
+  return { decision: "allow", by: "mode" };
 }

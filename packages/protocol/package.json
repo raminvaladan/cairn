@@ -10,7 +10,7 @@
   },
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "cairn-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }

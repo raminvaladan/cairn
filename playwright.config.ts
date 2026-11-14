@@ -1,5 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
+// P9: the installed app talks to UpFork. In the tests it never reaches upfork.dev: by default UpFork is a port of this
+// machine where nothing listens (7310), so its background work fails at once; P9's spec starts its fake on 7312.
+process.env["CAIRN_UPFORK_URL"] ??= "http://127.0.0.1:7310";
+
 /**
  * End-to-end proofs of P1, run against the packaged build (`pnpm package` first), installed per-user by the global
  * setup. `pnpm test:e2e`. Serial: each test starts its own app instance and some kill processes.

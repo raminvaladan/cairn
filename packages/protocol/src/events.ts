@@ -199,7 +199,7 @@ export const EventPayloads = {
   }),
   "guard.refused": z.strictObject({
     callId: z.string().min(1).max(64),
-    guard: z.enum(["confinement", "destructive"]),
+    guard: z.enum(["confinement", "destructive", "mcp_blocked"]),
     reason: z.string().max(2000),
   }),
   "tool.started": z.strictObject({
@@ -389,14 +389,68 @@ export const EventPayloads = {
     currency: z.string().max(8),
     estimated: z.boolean(),
   }),
+  /**
+   * The knowledge engine put a lesson in front of the model (P9): from `preflight` at the start of a task, or from
+   * `search_lessons` with an error's exact text. The lesson is data (its trust word is a label of evidence, never an
+   * instruction); `title`, `rule`, `trust` and `page` are what UpFork sent, kept for the provenance row.
+   */
   "lesson.applied": z.strictObject({
     lessonNumber: z.string().max(32),
     trigger: z.enum(["preflight", "error"]),
     stepId: Ulid.nullable(),
+    title: z.string().max(300).optional(),
+    rule: z.string().max(600).optional(),
+    trust: z.enum(["unverified", "published", "confirmed", "approved", "doubtful", "outdated"]).optional(),
+    page: z.string().max(400).optional(),
+    /** The call whose failure it was found for (trigger `error`). */
+    callId: z.string().max(64).optional(),
   }),
+  /** "Helped" / "Did not help" (P9). `sent`: the person also chose to send it to UpFork, and what came of it. */
   "lesson.rated": z.strictObject({
     lessonNumber: z.string().max(32),
     helped: z.boolean(),
+    sent: z.boolean().optional(),
+    words: z.string().max(800).optional(),
+  }),
+  /**
+   * P9: what the knowledge engine did at a point of the task, so the session shows it and the model is told plainly.
+   * `skipped` with `state`: off (the master switch, the session's "knowledge off" mark), off for the project, the
+   * quota spent (until `renewsAt`), UpFork unreachable, or turned off by UpFork; the session carries on either way.
+   */
+  "knowledge.checked": z.strictObject({
+    trigger: z.enum(["preflight", "error", "products"]),
+    outcome: z.enum(["lessons", "none", "skipped"]),
+    state: z.enum(["off", "project_off", "signed_out", "unavailable", "spent", "unreachable"]).optional(),
+    words: z.string().max(800).optional(),
+    count: z.number().int().nonnegative(),
+    /** For `error`: the text searched (as UpFork reads a paste, 200 characters) and the call that failed. */
+    query: z.string().max(400).optional(),
+    callId: z.string().max(64).optional(),
+    /** The command or check that failed, so its later pass can be recognised as the fix. */
+    command: z.string().max(2000).optional(),
+    renewsAt: z.string().max(40).optional(),
+  }),
+  /** P9, install before writing: UpFork products that may fit the component the task asks for (data, an offer). */
+  "knowledge.products": z.strictObject({
+    products: z
+      .array(z.strictObject({ slug: z.string().max(200), title: z.string().max(300), summary: z.string().max(600), price: z.string().max(120), license: z.string().max(120), url: z.string().max(400) }))
+      .max(3),
+  }),
+  /**
+   * P9 (policy item 14): an error no lesson covered was solved in this session, so Cairn drafted a bare lesson for the
+   * person to read, edit and send. Nothing is sent until they do (`lesson.sent`).
+   */
+  "lesson.drafted": z.strictObject({
+    draftId: z.string().max(64),
+    query: z.string().max(400),
+    callId: z.string().max(64).optional(),
+    fields: z.record(z.string().max(40), z.string().max(4000)),
+  }),
+  "lesson.sent": z.strictObject({
+    draftId: z.string().max(64),
+    outcome: z.enum(["sent", "failed", "dismissed"]),
+    words: z.string().max(800),
+    upforkDraftId: z.string().max(64).optional(),
   }),
   /**
    * A skill's text was put in front of the model (P13): `how` is `selected` (a lower-tier model gets the one

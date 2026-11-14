@@ -1,4 +1,4 @@
-import { Boxes, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { Boxes, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -16,9 +16,10 @@ import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
 import { GitHubSettingsRow } from "./Git";
 import { SkillsPage } from "./Skills";
+import { McpPage } from "./Mcp";
 
 /** A page shown in the centre instead of a session (P8). */
-type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" };
+type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -180,7 +181,7 @@ export function Frame() {
   const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
-  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -262,6 +263,7 @@ export function Frame() {
       },
       ...(session?.environmentId ? [{ id: "home", group: "Actions", label: `Show the home of ${session.environmentName}`, icon: <House aria-hidden className="size-4" />, run: () => setPage({ kind: "home", environmentId: session.environmentId! }) }] : []),
       { id: "skills", group: "Actions", label: "Open skills", icon: <Sparkles aria-hidden className="size-4" />, run: () => setPage({ kind: "skills" }) },
+      { id: "mcp", group: "Actions", label: "Open MCP servers and UpFork", icon: <Plug aria-hidden className="size-4" />, run: () => setPage({ kind: "mcp" }) },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
       {
         id: "ping",
@@ -293,6 +295,10 @@ export function Frame() {
       onSettings={() => setSettingsOpen(true)}
       onSkills={() => {
         setPage({ kind: "skills" });
+        setSidebarDrawer(false);
+      }}
+      onMcp={() => {
+        setPage({ kind: "mcp" });
         setSidebarDrawer(false);
       }}
       onBoard={() => {
@@ -343,6 +349,12 @@ export function Frame() {
           {session && !page && (
             <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
               {session.environmentName}
+            </span>
+          )}
+          {session && !page && timeline?.knowledgeOff && (
+            // P9: the small "knowledge off" mark: this task started with UpFork knowledge switched off.
+            <span className="hidden shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-5 text-muted-foreground sm:inline-flex" title="UpFork knowledge is off: Cairn sent nothing to UpFork for this task." data-testid="knowledge-off-mark">
+              Knowledge off
             </span>
           )}
           {session && !page && session.environmentId !== null && session.branches?.some(Boolean) && (
@@ -397,6 +409,8 @@ export function Frame() {
             <BoardPage onOpenSession={openSession} />
           ) : page?.kind === "skills" ? (
             <SkillsPage />
+          ) : page?.kind === "mcp" ? (
+            <McpPage />
           ) : page?.kind === "environments" ? (
             <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
           ) : page?.kind === "environment" ? (

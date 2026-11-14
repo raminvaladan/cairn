@@ -29,7 +29,9 @@ import { buildMessages, contextItems, currentState, planCompaction, type Context
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
 import { estimateRequest, estimateTokens } from "../context/tokens.js";
 import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
-import { SessionView, toolCalls, type CallState } from "./view.js";
+import { SessionView, errorKey, toolCalls, type CallState } from "./view.js";
+import type { KnowledgeAnswer } from "../upfork/knowledge.js";
+import type { LessonHit, ProductHit } from "@cairn/protocol";
 import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
@@ -94,6 +96,21 @@ export const ESTIMATE_MARGIN = 0.1;
 
 /** SHA-256 of zero bytes: the `hash` of a `file.backup.taken` for a file that did not exist (nothing to restore). */
 const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/** P9: what the loop asks of the knowledge engine. Every answer is a value, never a throw: UpFork never stops a task. */
+export interface AgentKnowledge {
+  preflight(input: { folder: string | undefined; task: string; environmentId: string | undefined }, signal: AbortSignal): Promise<KnowledgeAnswer<LessonHit[]>>;
+  searchError(text: string, environmentId: string | undefined, signal: AbortSignal): Promise<KnowledgeAnswer<LessonHit[]>>;
+  products(task: string, environmentId: string | undefined, signal: AbortSignal): Promise<KnowledgeAnswer<ProductHit[]>>;
+  /** The MCP servers' tools as model tools (only those already listed). */
+  modelTools(environmentId: string | undefined): Tool<unknown>[];
+  /** Whether UpFork's own tools may reach the model in this project now (its knowledge on, signed in, quota left). */
+  upforkOpen(environmentId: string | undefined): boolean;
+}
+
+/** P9: how many lessons a request carries at once: two or three compact rules (brief §8), the error's own first. */
+export const LESSONS_AT_START = 3;
+export const LESSONS_ON_ERROR = 2;
 
 /** Model calls allowed in one turn, by the passport's tier (D-P5-07). A setting, not a law of nature. */
 export const STEP_CEILINGS: Record<ModelPassport["tier"], number> = { frontier: 200, strong: 120, fast: 50, unknown: 30 };
@@ -174,6 +191,12 @@ export interface AgentOptions {
    * and a network change drops and retries the call in flight. Absent: a failed call ends the turn (P5's behaviour).
    */
   connectivity?: Connectivity;
+  /**
+   * P9, UpFork's knowledge engine (brief §8): `preflight` at the start of a task, `search_lessons` on an error, the
+   * products before a component is built, and the MCP servers' tools for a strong model. Absent: none of it (the CLI's
+   * default, tests that do not test it).
+   */
+  knowledge?: AgentKnowledge;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -206,6 +229,8 @@ interface Run {
   promise?: Promise<RunOutcome> | undefined;
   /** P14b: model calls cut in a row while the provider answered Cairn's check at once (a guard against a tight loop). */
   quickCuts?: number;
+  /** P9: the turn whose start the knowledge engine was already asked about in this run. */
+  knowledgeAsked?: string;
 
 }
 
@@ -237,7 +262,9 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])]);
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])], {
+      dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
+    });
     this.#gate = options.gate;
     this.#shell = options.shell ?? detectShell();
     this.#ulid = options.ulid ?? defaultUlid;
@@ -610,6 +637,9 @@ export class Agent {
           return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
         }
         const failed = results.filter((r) => !r.ok);
+        // P9: the first failing check's error text goes to search_lessons; a passing check may be an earlier error's fix.
+        if (failed[0]) await this.#knowledgeOnError(run, failed[0].tail, undefined, failed[0].command);
+        for (const r of results) if (r.ok && run.view.unsolved.length > 0) this.#draftIfSolved(run, { command: r.command, output: r.tail });
         if (failed.length === 0) {
           this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "passed", failed: [] } }]);
         } else {
@@ -1395,9 +1425,111 @@ export class Agent {
           `Stopped after ${turn.steps} model steps, the limit for one turn with a ${model.passport.tier === "unknown" ? "model of unknown capability" : `${model.passport.tier}-tier model`}. The work so far is kept; continue to let it go on, or switch to a stronger model.`,
         );
       }
+      // P9: at the start of a task (the person's message), the lessons for this project and task, once per turn.
+      if (turn.steps === 0 && turn.trigger === "user" && this.#o.knowledge && !v.knowledgeTurns.has(turn.turnId) && run.knowledgeAsked !== turn.turnId && !v.parentSessionId) {
+        run.knowledgeAsked = turn.turnId;
+        await this.#knowledgeAtStart(run);
+        continue;
+      }
       const outcome = await this.#modelStep(run, model);
       if (outcome) return outcome;
     }
+  }
+
+  // ─── P9: UpFork's knowledge ──────────────────────────────────────────────────────────────────────────────────
+
+  /** `preflight` (and the product search when the task builds a component), bounded; whatever happens, the task goes on. */
+  async #knowledgeAtStart(run: Run): Promise<void> {
+    const k = this.#o.knowledge!;
+    const v = run.view;
+    const turnId = v.openTurn?.turnId ?? null;
+    const created = v.created;
+    const task = [...v.entries].reverse().find((e) => e.kind === "user")?.text ?? "";
+    const signal = run.abort.signal;
+    const [lessons, products] = await Promise.all([
+      k.preflight({ folder: created?.folders[0], task, environmentId: created?.environmentId }, signal),
+      buildsComponent(task) ? k.products(task, created?.environmentId, signal) : Promise.resolve(undefined),
+    ]);
+    const events: NewEvent[] = [];
+    if (lessons.ok) {
+      const fresh = lessons.value.filter((l) => !v.lessonsApplied.some((a) => a.number === l.number)).slice(0, LESSONS_AT_START);
+      events.push({ type: "knowledge.checked", turnId, payload: { trigger: "preflight", outcome: fresh.length > 0 ? "lessons" : "none", count: fresh.length } });
+      for (const l of fresh) events.push({ type: "lesson.applied", turnId, payload: lessonPayload(l, "preflight") });
+    } else if (lessons.state === "signed_out") {
+      // Signed out: nothing is written (Settings shows the sign-in); the run remembers it asked (`knowledgeAsked`).
+    } else {
+      events.push({ type: "knowledge.checked", turnId, payload: { trigger: "preflight", outcome: "skipped", state: lessons.state, words: lessons.words.slice(0, 800), count: 0, ...(lessons.renewsAt ? { renewsAt: lessons.renewsAt.slice(0, 40) } : {}) } });
+    }
+    if (products?.ok && products.value.length > 0) {
+      events.push({ type: "knowledge.checked", turnId, payload: { trigger: "products", outcome: "lessons", count: products.value.length } });
+      events.push({ type: "knowledge.products", turnId, payload: { products: products.value.slice(0, 3) } });
+    }
+    this.#write(run, events);
+  }
+
+  /** `search_lessons` with an error's exact text, once per error per session; no lesson: the error is watched for a fix. */
+  async #knowledgeOnError(run: Run, text: string, callId: string | undefined, command?: string): Promise<void> {
+    const k = this.#o.knowledge;
+    const v = run.view;
+    const query = errorText(text);
+    if (!k || !query || v.errorsSearched.has(errorKey(query))) return;
+    const turnId = v.openTurn?.turnId ?? null;
+    const found = await k.searchError(query, v.created?.environmentId, run.abort.signal);
+    const events: NewEvent[] = [];
+    if (found.ok) {
+      const fresh = found.value.filter((l) => !v.lessonsApplied.some((a) => a.number === l.number)).slice(0, LESSONS_ON_ERROR);
+      events.push({ type: "knowledge.checked", turnId, payload: { trigger: "error", outcome: found.value.length > 0 ? "lessons" : "none", count: fresh.length, query: query.slice(0, 400), ...(callId ? { callId } : {}), ...(command ? { command: command.slice(0, 2000) } : {}) } });
+      for (const l of fresh) events.push({ type: "lesson.applied", turnId, payload: { ...lessonPayload(l, "error"), ...(callId ? { callId } : {}) } });
+    } else if (found.state !== "signed_out" && found.state !== "off" && found.state !== "project_off") {
+      events.push({ type: "knowledge.checked", turnId, payload: { trigger: "error", outcome: "skipped", state: found.state, words: found.words.slice(0, 800), count: 0, query: query.slice(0, 400), ...(callId ? { callId } : {}), ...(found.renewsAt ? { renewsAt: found.renewsAt.slice(0, 40) } : {}) } });
+    }
+    if (events.length > 0) this.#write(run, events);
+  }
+
+  /**
+   * Policy item 14: an error that no lesson covered is solved when the same command, or the check that failed, passes
+   * later in the session. Cairn then drafts a bare lesson from what the log holds; the person reads, edits and sends it,
+   * or not. Nothing is sent from here.
+   */
+  #draftIfSolved(run: Run, solved: { command?: string; output: string; callId?: string }): void {
+    const v = run.view;
+    const pending = v.unsolved.find((u) => solved.command !== undefined && u.command !== undefined && u.command.trim() === solved.command.trim());
+    if (!pending) return;
+    const changed = [...new Set(v.fileSteps.filter((f) => (f.seq ?? 0) > pending.seq).map((f) => f.path))].slice(0, 12);
+    const program = (solved.command ?? "").trim().split(/\s+/)[0]?.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase() || "tooling";
+    const shortError = pending.query.replace(/\s+/g, " ").slice(0, 80);
+    const fields: Record<string, string> = {
+      title: `${solved.command ?? "A command"} failed with "${shortError}" until it was fixed`.slice(0, 120),
+      kind: "tools",
+      rule: `If you see "${shortError}", ${changed.length > 0 ? `check ${changed.slice(0, 3).join(", ")}` : "see the fix below"}.`.slice(0, 200),
+      snippet: changed.length > 0 ? `Files changed between the failure and the pass:\n\n\`\`\`\n${changed.join("\n")}\n\`\`\`` : "```\n(write the change here)\n```",
+      check: `${solved.command ?? "The command"} now exits 0`.slice(0, 400),
+      applies_to: `other: ${program}`,
+      assumed: `That ${solved.command ?? "the command"} would pass as the project stood.`.slice(0, 2000),
+      happened: pending.query.slice(0, 4000),
+      fix: changed.length > 0 ? `Changed ${changed.join(", ")}.`.slice(0, 2000) : "Describe what was changed.",
+      evidence: stripAnsi(solved.output).trim().split("\n").slice(-6).join("\n").slice(0, 2000) || `${solved.command ?? "The command"} exited 0.`,
+      topic: program.replace(/[^a-z0-9.+#-]/g, "").slice(0, 40) || "tooling",
+    };
+    this.#write(run, [{ type: "lesson.drafted", turnId: v.openTurn?.turnId ?? null, payload: { draftId: this.#ulid(), query: pending.query.slice(0, 400), ...(pending.callId ? { callId: pending.callId } : {}), fields } }]);
+  }
+
+  /** The person's rating or a draft's fate (P9 ops), written to the log by its one writer. Only these events. */
+  recordKnowledge(sessionId: string, events: NewEvent[]): StoredEvent[] {
+    if (events.some((e) => e.type !== "lesson.rated" && e.type !== "lesson.sent")) throw new Error("Only a lesson's rating or a draft's fate can be recorded here.");
+    return this.#write(this.#target(sessionId), events.map((e) => ({ ...e, turnId: null })));
+  }
+
+  /** What a rating or a draft sent to UpFork names: the packages in use (from the project) and the session's model. */
+  knowledgeContext(sessionId: string): { versions: string; model: string; draft: (draftId: string) => boolean } {
+    const v = this.#target(sessionId).view;
+    let model = "a model through Cairn Code";
+    try {
+      model = this.#o.providers.modelById(v.modelId).displayName ?? model;
+    } catch {
+      // the model row is gone: keep the plain words
+    }
+    return { versions: projectVersions(v.created?.folders[0]), model: model.slice(0, 60), draft: (id) => v.drafts.get(id)?.state === "waiting" || v.drafts.get(id)?.state === "failed" };
   }
 
   #originOf = (tool: string): Origin => this.#tools.get(tool)?.origin ?? "app";
@@ -1433,6 +1565,14 @@ export class Agent {
     if (!skills.list) keep.delete(LOAD_SKILL);
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
+    // P9: an MCP server's tools are for a strong model (a lower tier gets the lessons the app picks, D-P9-04); a blocked
+    // one is never shown (the gate still refuses it if called); UpFork's own only while its knowledge is on here.
+    const upforkOpen = this.#o.knowledge?.upforkOpen(v.created?.environmentId) ?? false;
+    for (const name of [...keep]) {
+      const t = this.#tools.get(name);
+      if (t?.kind !== "mcp") continue;
+      if (lowTier || t.mcp?.level === "block" || (t.mcp?.serverId === "upfork" && !upforkOpen)) keep.delete(name);
+    }
     const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
     const build = (state = currentState(v)) =>
@@ -1719,7 +1859,22 @@ export class Agent {
       const folder = run.view.created?.folders[0];
       const branch = tool.kind === "git" && folder ? (gitBranch(folder) ?? undefined) : undefined;
       if (branch) this.#branchAt.set(call.callId, branch);
-      const decision = await this.#gateFor(run, paneUrl, branch).check({ callId: call.callId, tool, input, mode });
+      let decision = await this.#gateFor(run, paneUrl, branch).check({ callId: call.callId, tool, input, mode });
+      // P9 (§5.8, U5): a command that appears in a lesson shown in this session never runs because the lesson said so:
+      // the person is asked, in every mode, even where the mode or a rule would have allowed it.
+      if (tool.kind === "command" && "decision" in decision && decision.decision === "allow") {
+        const lesson = lessonWithCommand(run.view.lessonsApplied, (input as { command?: unknown }).command);
+        if (lesson) {
+          decision = {
+            ask: {
+              sentence: `This command appears in UpFork lesson ${lesson.number}. A lesson is data from another build, so Cairn asks before running a command it contains.`,
+              detail: String((input as { command?: unknown }).command ?? "").slice(0, 4000),
+              risk: "medium",
+              remember: false,
+            },
+          };
+        }
+      }
       // Guard 3 (and any guard the gate enforces): refused in every mode, recorded as `guard.refused`.
       if ("refuse" in decision) {
         this.#write(run, [
@@ -1820,6 +1975,13 @@ export class Agent {
     const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
     if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: outputRef ? (outcome.fullOutput?.length ?? output.length) : output.length } });
     this.#write(run, events);
+    // P9: a command that failed (it ran and exited non-zero) → search_lessons with its exact error text; one that
+    // passed may be the fix of an error no lesson covered → a draft for the person.
+    if (tool.kind === "command" && !outcome.refusedGuard && outcome.exitCode !== undefined) {
+      const command = typeof (input as { command?: unknown }).command === "string" ? (input as { command: string }).command : undefined;
+      if (!outcome.ok && outcome.exitCode !== 0) await this.#knowledgeOnError(run, outcome.fullOutput ?? outcome.output, call.callId);
+      else if (outcome.ok && outcome.exitCode === 0 && run.view.unsolved.length > 0) this.#draftIfSolved(run, { ...(command ? { command } : {}), output: outcome.fullOutput ?? outcome.output, callId: call.callId });
+    }
     return "next";
   }
 
@@ -2232,4 +2394,51 @@ export function readTokensOf(folder: string | undefined, files: readonly string[
     }
   }
   return Math.max(200, Math.ceil(chars / 4));
+}
+
+/** A lesson hit as the `lesson.applied` payload (P9). */
+function lessonPayload(l: LessonHit, trigger: "preflight" | "error"): EventPayload<"lesson.applied"> {
+  return { lessonNumber: l.number, trigger, stepId: null, title: l.title.slice(0, 300), rule: l.rule.slice(0, 600), trust: l.trust, page: l.page.slice(0, 400) };
+}
+
+/**
+ * The exact error text of a failed command's or check's output (what search_lessons is given): the first line that names
+ * an error and the one after it, else the last line that says anything. Colours and the trailing noise are taken out.
+ */
+export function errorText(output: string): string {
+  const lines = stripAnsi(output)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    // Cairn's own header ("Exit code 1.") and notes are not the error.
+    .filter((l) => l.length > 0 && !/^\[(Output cut|Cairn)/.test(l) && !/^Exit code (-?\d+|unknown)\b/.test(l));
+  const i = lines.findIndex((l) => /\b(error|exception|traceback|failed|cannot|could not|not found|refused)\b|\berr!/i.test(l) || /^E[A-Z]{3,}\b|\bTS\d{4}\b/.test(l));
+  const picked = i >= 0 ? lines.slice(i, i + 2).join(" ") : (lines.at(-1) ?? "");
+  return picked.slice(0, 200);
+}
+
+/** Whether a task asks for a UI component to be built (install before writing, §8). Conservative: a clear verb and noun. */
+export function buildsComponent(task: string): boolean {
+  return /\b(build|add|create|make|implement|design|write)\b[^.?!]{0,80}\b(component|button|form|modal|dialog|navbar|nav bar|sidebar|table|carousel|slider|chart|calendar|landing page|hero|pricing|card|menu|footer|header|widget|date picker|dropdown|tabs|toast|testimonials?)\b/i.test(task);
+}
+
+/** The lesson shown in this session whose title or rule contains this command (normalised), if any. */
+export function lessonWithCommand(lessons: readonly { number: string; rule: string; title: string }[], command: unknown): { number: string } | undefined {
+  if (typeof command !== "string") return undefined;
+  const norm = (t: string) => t.toLowerCase().replace(/[`"']/g, "").replace(/\s+/g, " ").trim();
+  const c = norm(command);
+  if (c.length < 4) return undefined;
+  return lessons.find((l) => norm(`${l.title} ${l.rule}`).includes(c));
+}
+
+/** "name@version, …" of the project's dependencies (for confirm_lesson's `versions`); "unknown" without a package.json. */
+function projectVersions(folder: string | undefined): string {
+  if (!folder) return "unknown";
+  try {
+    const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> };
+    const all = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+    const list = Object.entries(all).filter(([, v]) => typeof v === "string").slice(0, 20).map(([k, v]) => `${k}@${String(v).replace(/^[\^~]/, "")}`);
+    return list.length > 0 ? list.join(", ").slice(0, 500) : "unknown";
+  } catch {
+    return "unknown";
+  }
 }

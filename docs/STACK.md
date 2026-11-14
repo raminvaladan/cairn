@@ -264,3 +264,23 @@ and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every c
 - **P5 (2026-11-12):** no new package. `zod` 4.6.7 (MIT, already pinned) is now also a direct dependency of
   `@cairn/tools` and a dev dependency of `@cairn/core` (its test kit). No GPL, AGPL or source-available licence added.
 - P17 produces the full SBOM and the third-party notices for the shipped app; P18 audits it.
+
+## P9 — the MCP client (2026-11-14, `npm view` the same day)
+
+| Package | Version pinned | Where | Licence | Its dependencies (installed) |
+|---|---|---|---|---|
+| `@modelcontextprotocol/client` | 2.4.0 (latest, published 2026-10-23) | dependency of `@cairn/core`, bundled into the core | Apache-2.0 | `@modelcontextprotocol/core` 2.4.0 (Apache-2.0), `zod` ^4.2.0 (uses our 4.6.7), `jose` 6.2.17, `cross-spawn` 7.0.6, `eventsource` 3.0.7, `eventsource-parser` 3.1.1, `pkce-challenge` 5.0.1 (all MIT) |
+| `@modelcontextprotocol/server` | 2.4.0 | root dev dependency: the fake MCP servers of the tests only, never shipped | Apache-2.0 | `@modelcontextprotocol/core` 2.4.0, `zod` |
+| `zod` | 4.6.7 (already pinned) | now also a root dev dependency (the tests' fake servers) | MIT | — |
+
+- Why the 2.x client and not `@modelcontextprotocol/sdk` 1.32.2: it is the official TypeScript SDK's current
+  generation (UpFork's own `scripts/mcp-check.mjs` already checks its server with both, `CLIENTS` in that file), its
+  zod peer is 4 (ours), and it negotiates the protocol versions UpFork serves (stateless, 2025-11-25 and 2026-07-28).
+  Only its Streamable HTTP transport is used; its OAuth helpers are not (Cairn's sign-in is UpFork's own, D-P9-02).
+- Its `fetch` option is given Cairn's own transport (`UpForkHttp.fetch`), so every MCP request honours the proxy
+  settings and the slow-link timeouts (§7.2, §7.8).
+- `eventsource-parser` exports a `source` condition that points at its TypeScript source, which clashed with the
+  workspace's own condition of the same name; the workspace's is now `cairn-source` (D-P9-15, LESSONS P9.1).
+- The SDK is loaded with `import()` on the first MCP connection, so an idle core never carries it (D-P9-17): the core
+  bundle is 680 KB and the SDK an 834 KB chunk.
+- No GPL, AGPL or source-available licence added.

@@ -7,12 +7,12 @@
   "type": "module",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "cairn-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./fake": {
-      "source": "./src/fake/index.ts",
+      "cairn-source": "./src/fake/index.ts",
       "types": "./dist/fake/index.d.ts",
       "default": "./dist/fake/index.js"
     }

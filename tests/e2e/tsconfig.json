@@ -11,7 +11,7 @@
       "node"
     ],
     "customConditions": [
-      "source"
+      "cairn-source"
     ]
   },
   "include": [

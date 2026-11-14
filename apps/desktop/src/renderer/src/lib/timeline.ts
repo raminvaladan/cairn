@@ -78,7 +78,7 @@ export interface ToolRow extends RowBase {
   exitCode?: number;
   code?: string;
   permission?: PermissionView;
-  refused?: { guard: "confinement" | "destructive"; reason: string };
+  refused?: { guard: "confinement" | "destructive" | "mcp_blocked"; reason: string };
   question?: { question: string; options: string[]; answer?: string; by?: "user" | "cancelled" };
   files: { path: string; added: number; removed: number }[];
   /** P14: a `split_task` call carries the three-way offer and the choice. */
@@ -134,7 +134,21 @@ export interface NoticeRow extends RowBase {
   modelId?: string;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow;
+/**
+ * P9, UpFork's knowledge in the session (principle 3, provenance): a lesson put in front of the model (with its trust
+ * word, why it came, and "Helped" / "Did not help"), what the engine could not do (off, the quota spent, UpFork not
+ * reachable), the products offered before a component is built, and a bare-lesson draft for the person to send.
+ */
+export interface KnowledgeRow extends RowBase {
+  kind: "knowledge";
+  variant: "lesson" | "state" | "products" | "draft";
+  lesson?: EventPayload<"lesson.applied"> & { rated?: { helped: boolean; sent: boolean; words?: string | undefined } };
+  state?: EventPayload<"knowledge.checked">;
+  products?: EventPayload<"knowledge.products">["products"];
+  draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string };
+}
+
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -219,6 +233,8 @@ export class Timeline {
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
   queue: { queueId: string; text: string }[] = [];
   lessons: { lessonNumber: string; seq: number; trigger: string }[] = [];
+  /** P9: the session's "knowledge off" mark (its latest task started with UpFork knowledge switched off). */
+  knowledgeOff = false;
   checking: CheckRow | undefined;
   /** The seq of the last file change or revert: the Changes tab reads the files again when it moves. */
   fileSeq = -1;
@@ -424,7 +440,28 @@ export class Timeline {
         return true;
       case "lesson.applied":
         this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];
+        this.#push({ kind: "knowledge", variant: "lesson", id: `l:${e.payload.lessonNumber}`, seq: e.seq, lastSeq: e.seq, at, lesson: e.payload });
         return true;
+      case "lesson.rated": {
+        const row = this.#get<KnowledgeRow>(`l:${e.payload.lessonNumber}`);
+        if (row?.lesson) this.#set({ ...row, lastSeq: e.seq, lesson: { ...row.lesson, rated: { helped: e.payload.helped, sent: e.payload.sent === true, words: e.payload.words } } });
+        return true;
+      }
+      case "knowledge.checked":
+        if (e.payload.trigger === "preflight") this.knowledgeOff = e.payload.outcome === "skipped" && (e.payload.state === "off" || e.payload.state === "project_off");
+        if (e.payload.outcome === "skipped" && e.payload.state && e.payload.state !== "signed_out") this.#push({ kind: "knowledge", variant: "state", id: `k:${e.id}`, seq: e.seq, lastSeq: e.seq, at, state: e.payload });
+        return true;
+      case "knowledge.products":
+        if (e.payload.products.length > 0) this.#push({ kind: "knowledge", variant: "products", id: `p:${e.id}`, seq: e.seq, lastSeq: e.seq, at, products: e.payload.products });
+        return true;
+      case "lesson.drafted":
+        this.#push({ kind: "knowledge", variant: "draft", id: `d:${e.payload.draftId}`, seq: e.seq, lastSeq: e.seq, at, draft: e.payload });
+        return true;
+      case "lesson.sent": {
+        const row = this.#get<KnowledgeRow>(`d:${e.payload.draftId}`);
+        if (row?.draft) this.#set({ ...row, lastSeq: e.seq, draft: { ...row.draft, outcome: e.payload.outcome, words: e.payload.words } });
+        return true;
+      }
       case "message.model.delta": {
         const id = `a:${e.stepId ?? e.id}`;
         const row = this.#get<AssistantRow>(id);

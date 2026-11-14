@@ -586,3 +586,30 @@ model's git tools (packages/tools/git-tools.ts, kind "git") ──ToolServices.g
   waitedMs, checks, how); `error.notice`; `proof.card.pauses` and `orchestra.result.pauses`; the abandoned reason
   `connection`. **Messages added**: `net.signal`, `providers.key.set` (main → core), `connectivity.status` (core → main);
   channels `connection*`, `providersSetKey`, `power*`.
+
+## UpFork inside Cairn (P9)
+
+```
+window: MCP servers page (frame/Mcp.tsx), the session's knowledge rows (frame/Knowledge.tsx), the waiting banner
+   │ session.op upfork.* / knowledge.* / lesson.* / mcp.*            ▲ events (lesson.applied, knowledge.*, lesson.*)
+   ▼                                                                  │
+main ── openExternal (UpFork's or GitHub's pages only) ── cairn://auth/callback → upfork.signin.callback
+   ▼
+core/server.ts ── upfork(dir): UpForkService ─┬─ UpForkHttp (the providers' transport: proxy, timeouts, interrupt)
+                                              ├─ RemoteConfig (/api/cairn/v1/config, cached, bundled fallback, locks)
+                                              ├─ UpForkAuth (PKCE, loopback/cairn://, secret store upfork:tokens)
+                                              ├─ McpHub (@modelcontextprotocol/client: UpFork + added servers, levels)
+                                              └─ KnowledgeEngine (preflight, search_lessons, search_products, quota)
+Agent ── knowledge: AgentKnowledge ── #knowledgeAtStart (before a task's first model step), #knowledgeOnError (a failed
+         command or check), #draftIfSolved (a later pass), MCP tools in the ToolRegistry's dynamic list (strong only)
+PermissionEngine ── mcpDecision (the level, before rules and mode); the agent's lesson-command guard
+```
+
+| Where | What |
+|---|---|
+| Protocol | `upfork.ts`: `UpForkAccount` (never a token), `KnowledgeView`, `LessonHit` with `TrustWord`, `ProductHit`, `QuotaView`, `McpLevel`, `McpLock`, `McpToolView`, `McpServerView`, `LessonDraftFields`, the 17 ops; events `lesson.applied` (title, rule, trust, page, callId), `lesson.rated` (sent, words), `knowledge.checked`, `knowledge.products`, `lesson.drafted`, `lesson.sent`; `guard.refused` guard `mcp_blocked` |
+| Tools | `tool.ts`: kind `mcp`, `McpToolMeta`, a tool's own `inputSchema`, `ToolRegistry`'s `dynamic` tools; `permission.ts`: `mcpDecision`; `destructive.ts`: `setServerDestructiveRules` (only adds) |
+| Core | `upfork/http.ts`, `config.ts`, `auth.ts`, `mcp.ts`, `knowledge.ts`, `service.ts`; `session/view.ts`: lessons as data notes, the searched errors, the unsolved ones, drafts; `session/agent.ts`: the three knowledge points, the lesson-command guard, `recordKnowledge`, `knowledgeContext` |
+| Main | `upfork-link.ts` (UpFork's origin, `cairn://` link from a second instance or `open-url`); the scheme registered only when a sign-in needs it |
+| Renderer | `frame/Mcp.tsx` (the page, `UpForkSignIn`), `frame/Knowledge.tsx` (lesson, state, products and draft rows; the trust words), the "Knowledge off" mark in the header, the waiting banner's UpFork sign-in |
+| Tests | `tests/e2e/upfork-fake.ts` (7312), `tests/e2e/mcp-fake.ts` (7311, the official server SDK), `tests/upfork/local-upfork.mjs` (a local UpFork API: members, consent, lessons, its own tables), `packages/core/src/upfork/p9-upfork.net.test.ts`, `p9-local-api.net.test.ts` (`pnpm test:upfork`), `upfork.test.ts`, `apps/desktop/src/main/upfork-link.test.ts`, `tests/e2e/p9.spec.ts` |

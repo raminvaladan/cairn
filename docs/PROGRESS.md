@@ -3259,3 +3259,212 @@ P14b.1 (Electron 45's main has no network-change event: compare `net.isOnline()`
 | Package; P14b e2e and shots (the architecture gate in an empty project); "before" shots on the P14 build; shots looked at, three fixes | 23:48 | ~00:00 |
 | Final: typecheck, lint, unit suite, package, resume proof | 00:01 | 00:13 |
 | Whole e2e runs 1–4 on the final package; PROGRESS, LESSONS, DECISIONS, ARCHITECTURE, THREAT-MODEL; commit and push | 00:13 | ~02:05 |
+
+## P9 — UpFork inside Cairn (2026-11-14)
+
+Started from `82c7436` (P14b, verified), tree clean. One session, straight on `main`. UpFork's server side is U1
+(`18e972a`) and U1b (`03392be`, `66cf51e`) on `feat/next` of `C:\Ramin\irinlayer\irinlayer`, not deployed: so the
+proof is against **UpFork's own API built from that branch into `C:\Ramin\Cairn\p9-upfork\api` (outside both
+repositories), on port 5781, with a database of its own (`upfork_p9`, migrations 0001–0099 applied from empty by
+`db/apply.ps1 -Seed`)**, and against a fake UpFork (7312) for everything the app's window does. Never upfork.dev,
+never Ramin's database `upfork`, no real account, token or key. Nothing written to the UpFork repository.
+
+Ramin's decisions of 2026-11-14 (policy item 20) are D-P9-01 in his terms. Every tool name, input and answer shape
+used was read from the local API's `tools/list` and `docs/cairn-api.md` / `docs/mcp.md`, not assumed.
+
+### What was built
+
+- **Sign-in** (`packages/core/src/upfork/auth.ts`, D-P9-02): UpFork's built-in public app `cairn`, PKCE S256, the
+  system browser on the consent page, the answer on a loopback listener (`127.0.0.1`, a random port) or, with no port,
+  `cairn://auth/callback` (main registers the scheme for this user only then and forwards the link from a second
+  instance or `open-url`); `state` and `iss` checked. Scope `read install articles`. Tokens only in the secret store.
+  The code traded again only for a failure before the request left; a refresh that cannot reach UpFork keeps the
+  person signed in and retries with backoff; only `invalid_grant` ends it; sign-out revokes, or later when UpFork is
+  back. Every UpFork and MCP request goes through the providers' transport (`upfork/http.ts`): the proxy settings,
+  the slow-link timeouts, P14b's network-change interrupt. P14b's hook: `credentialsChanged("upfork")` on every
+  sign-in change, `signInEndsAt("upfork")` from the refresh token's end, and the waiting banner's "Sign in again" for
+  an UpFork account opens the browser sign-in.
+- **Remote configuration** (`upfork/config.ts`, D-P9-10): `/api/cairn/v1/config` read in the background (ETag,
+  `refreshSeconds`), never waited on; the last copy kept, else the bundled one. Destructive command rules only added
+  to Guard 3 (`setServerDestructiveRules`); `safe` rules not applied; the knowledge and install-before-writing
+  switches; the minimum version; the MCP locks as data.
+- **The MCP client** (`upfork/mcp.ts`, `@modelcontextprotocol/client` 2.4.0, Streamable HTTP): UpFork's server built
+  in (the access token in the header, one refresh after a 401, the quota's 429 `-32029`), servers a person adds
+  (https, or http to this machine only); the tools listed with their titles, descriptions, inputs and whole schemas;
+  per-tool levels stored and clamped by the locks; the tools as model tools of kind `mcp` (strong tiers only).
+- **The gate** (`packages/tools/src/permission.ts` `mcpDecision`, D-P9-07): the level decides before rules and mode:
+  blocked is a guard refusal (`mcp_blocked`) in every mode; needs approval asks in every mode, never "always"; Plan
+  refuses a non-read-only tool. A blocked tool is never shown to the model and refused if called.
+- **The knowledge engine** (`upfork/knowledge.ts`, `session/agent.ts`, D-P9-04/05/08/09/11): `preflight` before a
+  task's first model step (the project's `package.json` dependencies and the task's first sentence); `search_lessons`
+  with a failed command's or check's exact error text, once per error per session; `search_products` before a
+  component is built. Three lessons at the start, two on an error, as data notes with their trust word; a command a
+  shown lesson contains asked about in every mode (U5). The master switch (on by default) and a per-project switch:
+  off, nothing at all goes to UpFork and the session says "Knowledge off". The quota read and shown; spent, the
+  session carries on and no metered call is sent until it renews. A search by hand works with the switch off.
+- **The feedback loop** (D-P9-12, D-P9-14): "Helped" / "Did not help" recorded in the log, sent as `confirm_lesson` /
+  `dispute_lesson` only when the person chooses "Send to UpFork"; a solved error that no lesson covered becomes a
+  draft prefilled from the log, which the person reads, edits and sends as a bare lesson (`draft_lesson`, no product).
+- **The window**: the MCP servers page (`frame/Mcp.tsx`): the UpFork knowledge card (the master switch, the quota,
+  the account with sign-in and sign-out, per-project switches, a lesson search), the servers' list, and per server the
+  title row (name, address with copy, Disconnect, "…"), the groups (read-only / write, a count, one level menu), each
+  tool a ruled row with its title, description and "Show more", inputs, "The whole schema" and the three level buttons;
+  locked rows with a lock and why. In a session (`frame/Knowledge.tsx`): a lesson row (why it came, the trust word,
+  the rule, Helped / Did not help, Open on UpFork), the knowledge state notes, the products offer, the draft card and
+  its dialog. "Knowledge off" in the header. A sidebar entry and a palette action.
+- **Tests**: `upfork/p9-upfork.net.test.ts` (16 core proofs on the fakes), `upfork/p9-local-api.net.test.ts` (5, against
+  UpFork's own API; `pnpm test:upfork`), `upfork/upfork.test.ts` (12), `apps/desktop/src/main/upfork-link.test.ts` (2),
+  `tests/e2e/p9.spec.ts` (4), the fakes `tests/e2e/upfork-fake.ts` and `tests/e2e/mcp-fake.ts` (the official server SDK).
+
+### Checks (final code; laptop on mains, battery status 2, CPU 10–25 % before the runs)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm test` | **697 passed**, 60 files, 329 s on the final code (16:07–16:13; 403 s at 13:56) (662 at P14b; new: `p9-upfork.net.test.ts` 16, `p9-local-api.net.test.ts` 5 against UpFork's own API, `upfork.test.ts` 12, `upfork-link.test.ts` 2) |
+| `pnpm test:upfork` (UpFork's API on 5781, database `upfork_p9`) | **5 / 5** (also inside `pnpm test`, the API being up) |
+| `pnpm build` + `pnpm package` | built (the final package 15:41, after D-P9-17) |
+| After the last two fixes (P9.3, D-P9-17) | `design.spec.ts` 6 / 6, `p9.spec.ts` 4 / 4 (twice), `budgets.spec.ts` idle 5 / 5, typecheck, lint, `pnpm test` 697, `pnpm test:upfork` 5 / 5, all on the final code |
+| `pnpm test:e2e`, whole run 1 (installed package before the last fix) | 55 / 58, 26.9 min (14:11–14:38): the three `design.spec.ts` CSP checks (2 violations each): one zod schema imported as a value into the window (LESSONS P9.3). Fixed, packaged again; `design.spec.ts` 6 / 6 and `p9.spec.ts` 4 / 4 on the final package |
+| `pnpm test:e2e`, whole run 2 (final package, installed) | **57 / 58**, 30.9 min (14:48–15:19): `budgets.spec.ts:70` idle CPU of the 120-event session 2.3 % of one core over 30 s (limit 2; run 1: 0.3 / 0.3 / 0.4 %, run 2: 0.9 / 2.3 / 0.2 %; the core's own CPU the same in both, 0.58 s). Alone 5 times on that package: 4 / 5 (idle CPU 0.2–1.8 % in all 15 samples; repeat 4 failed on total memory, 300.1 MiB against 300, with the GPU process at its upper level, 115.9; its 5,000-event reading without the GPU process was 191.1 against 190). P9 had added 2–3 MiB at idle: fixed by loading the MCP SDK lazily (D-P9-17). On the final package alone 5 times: **5 / 5** (idle CPU 0.2–0.6 %, totals 231.5–291.2 MiB, without the GPU process 169.0–188.0) |
+| Idle memory (`budgets.spec`, runs 1 and 2; MiB total / GPU) | no session 236.9 / 63.2 and 220.1 / 51.4; 120 events 294.0 / 111.8 and 241.4 / 65.3; 5,000 events 288.6 / 103.4 and 239.1 / 58.7 (P14b: 229.4, 294.1, 287.0). On the final package (lazy SDK), 5 runs: no session 231.5–235.5 / 62.5–63.8; 120 events 276.2–291.2 / 95.0–114.7; 5,000 events 247.1–289.1 / 59.1–102.7; the core 35.5–41.6 MiB |
+| P9 e2e (`p9.spec.ts`) | 4 / 4 (alone on the unpacked build, and in the whole run) |
+| New dependencies | `@modelcontextprotocol/client` 2.4.0 (core), `@modelcontextprotocol/server` 2.4.0 and `zod` 4.6.7 (root, tests only); STACK.md |
+
+### Proofs
+
+| Proof | Where | Result |
+|---|---|---|
+| A scripted task whose error has a lesson gets that lesson and records it | `p9-local-api` 2 (UpFork's own API); `p9-upfork` "a scripted error…"; e2e 2 | Against UpFork's API: the published bare lesson (made through UpFork's own `draft_lesson` and publish) came back for the exact error text, `lesson.applied` (`error`, `unverified`, its rule), UpFork's `mcp_calls` for the member: `preflight:ok`, `search_lessons:ok`, quota used 2. On the fake, the model's next request carries the lesson as data with its trust word; in the window the lesson row shows "Unverified" and the rule |
+| With the quota spent the session completes | `p9-local-api` 3; `p9-upfork` | UpFork's own 429 `-32029`: `knowledge.checked` `spent` at the start and on the error, the session done; UpFork recorded 1 refused and **no** call; the fake: one metered call met the 429 and the error's search was never sent |
+| With UpFork unreachable the session completes | `p9-local-api` 4 (UpFork's requests alone sent to a dead proxy); `p9-upfork`; e2e 3 | `unreachable` at the start and on the error, done; the renewal failed and the person stayed signed in; UpFork received nothing |
+| Nothing is sent to UpFork without a user action except §8's calls | every P9 test reads the request log | Only `preflight`, `search_lessons`, `search_products` before the person acts; `confirm_lesson` and `draft_lesson` only after their ops (UpFork's `mcp_calls`: `confirm_lesson:ok` appears only after "Send to UpFork"); master switch off: **0 requests** to UpFork in the session (fake log), e2e 4 the same in the window |
+| Sign-in on a slow link | `p9-upfork`; e2e 1 | Every answer from UpFork 2.5 s late: signed in |
+| A link dropped mid-flow | `p9-upfork`; e2e 3 | The connection cut after the code was sent: "the link dropped after the code was sent, and a code is good only once, so Cairn did not send it again"; Try again signs in |
+| UpFork blocked after sign-in: the app opens and works | e2e 3; `p9-upfork` | The app relaunched with UpFork refusing every connection: still "Signed in", a session done with the person's own key, "The connection to 127.0.0.1 was cut. Cairn carries on without UpFork's lessons…"; only `invalid_grant` (UpFork ended the sign-in) asks to sign in again |
+| Sign-out revokes | `p9-upfork`; `p9-local-api` 5 | Revoked at once; with UpFork unreachable, signed out here and revoked when it came back |
+| `cairn://` return | `p9-upfork`; `upfork-link.test.ts` | Only the waiting flow's own `state` taken, then signed in; main takes only `cairn://auth/callback` |
+| Permission levels | `p9-upfork` "a server the person adds…"; `upfork.test.ts`; e2e 1 | The model called all three of the added server's tools in Bypass: allowed ran, blocked was `guard.refused` (`mcp_blocked`) and never shown to the model, needs-approval asked with `always: false`; each level in each of the five modes |
+| A locked row cannot be raised | `p9-upfork` "UpFork's locks…"; e2e 1 | `confirm_lesson` → "always allow" refused in words, `preflight` has no switch, a group "allow" leaves `draft_lesson` asking, a hand-stored "allow" clamped to "ask"; in the window the allow button is disabled |
+| A server the person adds | `p9-upfork`; e2e 1 | Built with the official server SDK on 7311: three tools listed with titles, inputs ("Takes 3 inputs: text, tag, colour") and the whole schema (its `enum`); a LAN http address refused |
+| A bare-lesson draft | `p9-upfork`; `p9-local-api` 5; e2e 2 | An error with no lesson, then the same command passing: `lesson.drafted` prefilled; nothing sent until the person's edited draft; UpFork's `lesson_drafts` holds exactly that title, about no product |
+| Lessons are data (U5) | `p9-upfork` "a command a lesson contains…" | `warm-cache` (in the lesson's rule) asked in Bypass, `always: false` |
+| Remote configuration | `p9-upfork` | Bundled at start; the server's copy taken in the background; its `wipe` rule added to Guard 3, a bundled rule kept; 304 next time; unreachable keeps the copy in force |
+
+### Screenshots (`C:\Ramin\Cairn\Cairn\artifacts\p9\`, light and dark of each, each opened and looked at)
+
+`mcp-upfork` (the page from its top: the knowledge card, the account, UpFork's title row, the read-only group),
+`mcp-upfork-locks` (the write group: every row locked at "needs approval" with its reason), `mcp-notes` (a server the
+person adds: a blocked tool, the whole schema open), `knowledge-off`, `signin-waiting`, `signin-dropped`,
+`session-lesson` (the lesson row with "Unverified", the products offer, the draft card), `lesson-helped-dialog`,
+`draft-dialog`, `session-draft-sent`, `blocked-works`, `session-knowledge-off` (the header's "Knowledge off").
+One finding fixed after looking: with the right panel open the page was narrow and each tool's three buttons wrapped
+under its text; the row is now two columns (its words | the buttons) and the server list goes beside the detail only
+when the page itself is wide (container query).
+
+### Departures
+
+- **Sign-in is not yet a gate on the whole app** (D-P9-03): brief §1 makes it required; the first-run flow that would
+  ask for it is P17's. Everything that existed works signed out; UpFork's knowledge needs the sign-in.
+- **Scope `read install articles`, not `read install`** (cairn-api.md says the latter is enough): `draft_lesson`
+  needs `articles` on UpFork's side. The extra article tools it opens are locked at "needs approval".
+- **Lower tiers get lessons, not MCP tools** (D-P9-04): the brief's "compact rules for lower tiers" is built; a lower
+  tier is also not shown a person's MCP servers' tools (a small model is shown only the tools it needs, §5.4).
+- **`commands.safe` from the remote configuration is not applied** (D-P9-10): only additions that make Cairn stricter.
+- **UpFork's "Disconnect" is "Disconnect (sign out)"**: it is built in and cannot be removed; turning its knowledge off
+  is the master switch.
+- **Servers a person adds: Streamable HTTP only** (D-P9-13): no stdio server, no authorization header or OAuth for them.
+
+### Known gaps
+
+- **Which rule touched which change** (principle 3's fullest form): each lesson is a row at the point it came, with its
+  rule and Helped / Did not help, and learning mode names the lessons used; a link from a lesson to the edit it led to
+  is not built (PLAN line left open).
+- **Install before writing stops at the offer**: the products are shown and the model is told; installing is the
+  model's `install_product` (asks first) or the person's own. No "Install" button that writes the files from the window.
+- **The draft is prefilled by code from the log**, not by the model: the person writes the rule and the fix in their
+  own words more often than not (the dialog makes that easy). A model-written draft is a later step.
+- **The `cairn://` return** is proved in the core (`schemeCallback`: the waiting flow's own state only) and in main's
+  argument parsing (`upfork-link.test.ts`); the operating system's real hand-over of a `cairn://` link to a second
+  instance was not exercised (that needs the scheme registered in the test machine's registry, which the tests avoid).
+- **The consent page itself was not seen**: no UpFork site ran; the tests play the browser by sending the consent the
+  site sends to the API (`/api/v1/oauth/approve`), as UpFork's own `cairn-check.mjs` does.
+- **The access token in a long outage**: after an hour unreachable the access token has expired; the first call when
+  UpFork is back gets a 401, refreshes once and repeats (U1's rule). Proved for the refresh; the 401-then-repeat path
+  of the MCP fetch is covered by code reading and the fake's `expireAccess`, not by a timed hour.
+- **The lesson-command guard reads text** (THREAT-MODEL residual risk 18); **a server can lie about read-only**
+  (residual risk 17).
+- **The whole e2e suite ran twice before the last two fixes** (55 / 58, then 57 / 58; each failure explained and fixed
+  above). After them (the window's draft check, P9.3; the lazy SDK, D-P9-17) the specs they touch ran on the final
+  package (`design.spec.ts`, `p9.spec.ts`, `budgets.spec.ts` idle × 5), with typecheck, lint and `pnpm test`; the
+  supervisor's whole run is the next.
+
+### Open questions for Ramin
+
+1. **When must sign-in be required?** Built: the app works signed out; UpFork's knowledge needs the sign-in.
+   Example: a person installs Cairn on a train with no network, adds their own key and works; they sign in later.
+   Recommendation: require it at P17's first run, with "Skip for now" only when UpFork cannot be reached, because
+   §7.8 says sign-in must never be the thing that fails.
+2. **A narrower UpFork scope for lesson drafts.** Built: `read install articles`. Example: signing in to Cairn also
+   lets it (after asking) create an article draft in the member's name. Recommendation: UpFork adds a `lessons`
+   scope for `draft_lesson` / `my_lesson_drafts`, and Cairn asks for `read install lessons`.
+3. **Default level of a read-only tool on a server the person adds.** Built: always allow (as UpFork's free read
+   tools). Example: a server that marks a writing tool read-only gets it run without asking (residual risk 17).
+   Recommendation: keep "always allow" for UpFork's own read tools, and make "needs approval" the default for every
+   tool of a server the person adds until they change it.
+4. **Preflight on every task, or once per session?** Built: each task the person sends (one metered call each).
+   Example: a 30-message session uses 30 lookups of the 500 a week. Recommendation: keep per task while the quota is
+   generous; later, skip it when the project's dependencies and the task's words have not changed.
+
+### Lessons used (preflight, 2026-11-14)
+
+UpFork's `preflight` (signed out, guest) with this phase's packages answered 10 lessons, none about OAuth, Electron
+deep links or the MCP SDK; `search_lessons` for "modelcontextprotocol client streamable http" found none (one near,
+not the same problem). Used:
+
+| Lesson | Used | Held |
+|---|---|---|
+| L-TPZF (one `expect` after a loop) | the e2e polls single conditions | yes |
+| L-VPZW (Vitest timeouts on a busy machine) | the net tests carry their own timeouts (30–120 s) | yes |
+| P14.3 (`\\` through a quoted heredoc) | struck twice (a regex and a template literal written through Bash); fixed with the Edit and Write tools | yes |
+| P11.2–3, P14.4 (capture with `capturePage`, transitions off) | `shoot()` | yes |
+| P3.3 (no hand-started Cairn before packaging) | checked before each package | yes |
+
+### Lessons recorded
+
+P9.1 (a workspace export condition named `source` makes tsc check `eventsource-parser`'s own source), P9.2 (`psql -tA`
+on Windows ends rows with CRLF), P9.3 (one zod schema imported as a value into the strict-CSP window adds CSP violations at
+load).
+
+### Handover for P15 (Gateway) and the memory service
+
+- **UpFork's account in Cairn** is `UpForkService` per data folder (`server.ts` `upfork(dir)`): `auth.accessToken()`
+  gives a fresh access token (refreshed in the background; never a sign-out on a network failure), `auth.signInEndsAt()`
+  the sign-in's end, and P14b's `Connectivity` is told on every change (`credentialsChanged("upfork")`). The gateway's
+  provider account should use the account id `upfork` (or map to it), so a 401 from the gateway makes the session
+  wait for UpFork's sign-in and the banner opens the browser.
+- **Every request to UpFork** should go through `UpForkHttp` (proxy, timeouts, network-change interrupt).
+- **The remote configuration** is `RemoteConfig.state`: `models` (the catalog, empty today) is read but not used yet:
+  P15/P16 read it there. `features.upfork_models` and `free_pool` are there too.
+- **For the memory service**: the session log now holds what UpFork's knowledge did (`knowledge.checked`,
+  `lesson.applied` with title, rule and trust, `lesson.rated`, `lesson.drafted`, `lesson.sent`). A memory of
+  "what helped in this project" can be built from `lesson.rated` without asking UpFork again.
+- **UpFork's side** (hand-over note in the session notes folder, `p9-handover.md`): the `articles` scope, the
+  `cairn.mcp_locks` public setting, the intake endpoint and notifications, refused calls only in `cairn_usage_daily`.
+
+### Stage times (2026-11-14, IST, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: BUILD-RULES, brief §5.2 §5.8 §7 §8 §12, PROGRESS (P14b hand-over, P13), UpFork's `cairn-api.md` and `mcp.md`; preflight (answered), `search_lessons` (none) | ~12:40 | ~13:00 |
+| The local UpFork API: `upfork_p9` migrated (0001–0099, seed), the API built outside both repos and started on 5781; its real `tools/list` (guest 8, signed in 39); a bare lesson drafted and published through it | ~12:55 | ~13:15 |
+| Protocol, the core's UpFork layer (http, config, auth, mcp, knowledge, service), the gate, the agent and the view, the server; the `cairn-source` rename | ~13:10 | ~13:35 |
+| Core proofs on the fakes: 15 (then 16), the fakes (UpFork; the SDK-built server) | ~13:30 | ~13:45 |
+| Main (`upfork-link.ts`), the window (the MCP page, the knowledge rows, the banner's sign-in, the header mark), unit tests | ~13:40 | ~13:55 |
+| The proof against UpFork's own API (`p9-local-api`, `pnpm test:upfork`): 5 / 5 | ~13:45 | ~13:55 |
+| typecheck, lint, the unit and net suite (697) | 13:56 | 14:04 |
+| Package; P9 e2e (4 / 4) and its screenshots, looked at; the row and server-list layout fixed; package again | ~13:55 | 14:12 |
+| Whole e2e run 1 (55 / 58: three CSP findings, P9.3); the fix; package; design + P9 specs 10 / 10 | 14:11 | 14:48 |
+| Whole e2e run 2 (57 / 58: idle budget); `budgets` alone 5 times (4 / 5, memory at the line); the SDK loaded lazily (D-P9-17); package; P9 e2e and `budgets` 5 / 5 | 14:48 | 16:06 |
+| Final: typecheck, lint, `pnpm test` (697), `pnpm test:upfork` (5); the API stopped; PROGRESS and the other docs; commit and push | 16:07 | ~16:30 |

@@ -1186,3 +1186,62 @@ const sig = (i: NodeJS.Dict<NetworkInterfaceInfo[]>) =>
   Object.entries(i).flatMap(([n, l]) => (l ?? []).filter((a) => !a.internal).map((a) => `${n}=${a.address}`)).sort().join(",");
 setInterval(() => { const s = sig(networkInterfaces()); if (s !== last) { last = s; send("changed"); } }, 3_000).unref();
 ```
+
+## P9.1 — A workspace export condition named "source" makes tsc type-check eventsource-parser's own .ts source (TS5097)
+- kind: not-in-docs
+- rule: If tsc fails inside node_modules with TS5097 after adding @modelcontextprotocol/client, your customConditions "source" matches a dependency's own "source" export: rename yours (e.g. "cairn-source").
+- applies_to: @modelcontextprotocol/client@>=2.4 <3, eventsource-parser@>=3.1 <4, typescript@>=6 <7
+- packages: @modelcontextprotocol/client@2.4.0, eventsource-parser@3.1.1, typescript@6.0.3, vitest@5.1.0, electron-vite@6.0.0
+- assumed: An export condition called "source" was the workspace's own convention: only our packages would answer it, everything else would resolve to its built `dist`.
+- happened: `npx tsc -p tsconfig.json --noEmit` → `node_modules/.pnpm/eventsource-parser@3.1.1/node_modules/eventsource-parser/src/index.ts(1,42): error TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.` (and two more in `src/parse.ts`).
+- why: eventsource-parser's package.json exports `".": { "source": "./src/index.ts", "import": "./dist/index.js", … }`. With `customConditions: ["source"]` TypeScript picks its raw source (not a declaration file, so `skipLibCheck` does not cover it) and checks it under our compiler options. Vite and Vitest with `resolve.conditions: ["source", …]` would bundle that source too.
+- fix: renamed the workspace's condition to `cairn-source` in every package's `exports`, the four tsconfigs' `customConditions`, `vitest.config.ts` and `electron.vite.config.ts` (D-P9-15).
+- check: `npx tsc -p tsconfig.json --noEmit` prints nothing; `pnpm package` builds; the unit and net suites pass.
+- evidence: `node_modules/.pnpm/eventsource-parser@3.1.1/node_modules/eventsource-parser/package.json` "exports"; P9 commit.
+- snippet:
+```jsonc
+// packages/*/package.json, before: "exports": { ".": { "source": "./src/index.ts", "default": "./dist/index.js" } }
+// after:
+"exports": { ".": { "cairn-source": "./src/index.ts", "types": "./dist/index.d.ts", "default": "./dist/index.js" } }
+// tsconfig.json: "customConditions": ["cairn-source"]   vitest/electron-vite: conditions: ["cairn-source", "node", "import", "module", "default"]
+```
+
+## P9.2 — psql -tA on Windows ends each row with CRLF: split("\n") leaves "\r" on every value but the last
+- kind: tools
+- rule: If rows read from `psql -tA` on Windows fail an exact comparison ("preflight:ok\r"), split on /\r?\n/, not "\n".
+- applies_to: other: psql 18 on Windows, Node 22 execFileSync
+- packages: other: PostgreSQL 18 psql.exe, node 22.23.1
+- assumed: `psql -tA` prints one row per line with "\n", as on Linux.
+- happened: `expected [ 'preflight:ok\r', …(1) ] to deeply equal [ 'preflight:ok', 'search_lessons:ok' ]` — every row but the last kept a carriage return.
+- why: psql writes its output in text mode on Windows, so "\n" becomes "\r\n"; `.trim()` on the whole output removes only the last one.
+- fix: `.split(/\r?\n/).filter(Boolean)` in `tests/upfork/local-upfork.mjs`.
+- check: `npx vitest run packages/core/src/upfork/p9-local-api.net.test.ts` → 5 passed, with the usage rows compared exactly.
+- evidence: the failing assertion above, then 5/5 after the change.
+- snippet:
+```js
+// before
+sql(`select tool || ':' || outcome from mcp_calls where …`).split("\n")
+// after
+sql(`select tool || ':' || outcome from mcp_calls where …`).split(/\r?\n/).filter(Boolean)
+```
+
+## P9.3 — One zod schema imported as a value into a renderer with a no-eval CSP adds CSP violations at load
+- kind: not-in-docs
+- rule: If a strict-CSP renderer starts reporting securitypolicyviolation after you import a zod schema (not just its type), check the schema module stays type-only there; validate by hand in the window.
+- applies_to: zod@>=4 <5, other: an Electron renderer with a CSP without 'unsafe-eval'
+- packages: zod@4.6.7, electron@45.3.1, vite@8.3.8
+- assumed: Importing one schema (`LessonDraftFields`) to `safeParse` a form in the window costs nothing but bytes; the renderer already imported `@cairn/protocol` (types only).
+- happened: `design.spec.ts` (three tests that never opened the form): `expect(await cspViolations(page)).toBe(0)` → `Received: 2`, in both themes, at load.
+- why: with only `import type`, the bundler drops the protocol module from the renderer; one value import brings the whole module (every zod schema) into the bundle, and zod 4 probes `new Function("")` to decide whether it may compile fast parsers. The probe is caught by zod, but Chromium still reports it as a CSP violation.
+- fix: the window checks the draft's fields by hand with the same limits (`checkDraft` in `frame/Knowledge.tsx`); the renderer imports the protocol as types only again. The core parses the op with zod where it enters, as before.
+- check: `pnpm package`, then `npx playwright test tests/e2e/design.spec.ts` → the three tests pass with 0 CSP violations.
+- evidence: e2e whole run 1 of P9 (3 failures, all `cspViolations` 2), then the re-run after the change.
+- snippet:
+```ts
+// before (renderer)
+import { LessonDraftFields } from "@cairn/protocol";
+const parsed = LessonDraftFields.safeParse(fields);
+// after
+import type { LessonDraftFields } from "@cairn/protocol";
+const parsed = checkDraft(fields); // the same limits, by hand
+```

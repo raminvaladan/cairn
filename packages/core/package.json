@@ -6,20 +6,21 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
-    "@cairn/protocol": "workspace:*",
-    "@cairn/logging": "workspace:*",
     "@cairn/db": "workspace:*",
+    "@cairn/logging": "workspace:*",
+    "@cairn/protocol": "workspace:*",
     "@cairn/providers": "workspace:*",
-    "@cairn/tools": "workspace:*"
+    "@cairn/tools": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0"
   },
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "cairn-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./entry": {
-      "source": "./src/entry.ts",
+      "cairn-source": "./src/entry.ts",
       "types": "./dist/entry.d.ts",
       "default": "./dist/entry.js"
     }

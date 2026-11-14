@@ -12,7 +12,7 @@
     "jsx": "react-jsx",
     "types": [],
     "customConditions": [
-      "source"
+      "cairn-source"
     ]
   },
   "include": [

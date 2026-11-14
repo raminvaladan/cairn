@@ -1,0 +1,203 @@
+/**
+ * UpFork inside Cairn, per data directory (P9): the address, the remote configuration, the sign-in, the MCP hub and
+ * the knowledge engine, and the window's `upfork.*`, `knowledge.*`, `lesson.*` and `mcp.*` ops.
+ *
+ * Where UpFork is: `https://upfork.dev`, unless the app was started with `CAIRN_UPFORK_URL` (a local API or the fake in
+ * tests). An override must be https, or http to this machine only, so a token never crosses a network in clear.
+ */
+import type { LessonDraftFields, NetworkSettings, SessionOp, SessionOpResult } from "@cairn/protocol";
+import type { OpenedDatabase, SecretStore } from "@cairn/db";
+import type { Logger } from "@cairn/logging";
+import type { Route, SystemProxyResolver } from "@cairn/providers";
+import type { Tool } from "@cairn/tools";
+import { UpForkAuth, UPFORK_ACCOUNT_ID } from "./auth.js";
+import { RemoteConfig } from "./config.js";
+import { UpForkHttp } from "./http.js";
+import { KnowledgeEngine } from "./knowledge.js";
+import { McpHub, UPFORK_SERVER } from "./mcp.js";
+
+export const DEFAULT_UPFORK_URL = "https://upfork.dev";
+
+/** UpFork's origin from the environment, with an override refused unless https or loopback http. */
+export function upforkUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env["CAIRN_UPFORK_URL"];
+  if (!raw) return DEFAULT_UPFORK_URL;
+  try {
+    const u = new URL(raw);
+    const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
+    if (u.protocol === "https:" || (u.protocol === "http:" && loopback)) return u.origin;
+  } catch {
+    // fall through
+  }
+  return DEFAULT_UPFORK_URL;
+}
+
+export interface UpForkServiceOptions {
+  opened: OpenedDatabase;
+  secrets: () => SecretStore;
+  network: () => NetworkSettings;
+  systemProxy: SystemProxyResolver;
+  log: Logger;
+  appVersion: string;
+  interrupt?: () => AbortSignal;
+  /** P14b: told when the sign-in changes, so sessions waiting for a sign-in go on. */
+  onCredentialsChanged?: (accountId: string) => void;
+  /** Read the remote configuration and renew the sign-in in the background (the app; not unit tests). */
+  background?: boolean;
+  baseUrl?: string;
+  redirect?: "loopback" | "scheme";
+  onUpForkRequest?: (method: string, tool?: string) => void;
+  timeouts?: { preflightMs: number; errorMs: number; productsMs: number };
+  /** Tests: the route UpFork's requests take (an unreachable proxy for UpFork alone). */
+  route?: (url: string) => Promise<Route>;
+}
+
+/** Lesson ops that write to a session's log go through the agent (the one writer of the log). */
+export interface KnowledgeRecorder {
+  rate(sessionId: string, input: { lessonNumber: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
+  draftSent(sessionId: string, input: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string }): { events: unknown[] };
+  /** What the session used (for "versions" and "model" when a rating or draft is sent). */
+  context(sessionId: string): { versions: string; model: string; draft?: (draftId: string) => boolean };
+}
+
+export class UpForkService {
+  readonly baseUrl: string;
+  readonly http: UpForkHttp;
+  readonly config: RemoteConfig;
+  readonly auth: UpForkAuth;
+  readonly hub: McpHub;
+  readonly knowledge: KnowledgeEngine;
+
+  constructor(o: UpForkServiceOptions) {
+    this.baseUrl = o.baseUrl ?? upforkUrl();
+    this.http = new UpForkHttp({ network: o.network, systemProxy: o.systemProxy, ...(o.interrupt ? { interrupt: o.interrupt } : {}), ...(o.route ? { route: o.route } : {}) });
+    this.config = new RemoteConfig({ opened: o.opened, http: this.http, baseUrl: this.baseUrl, log: o.log, appVersion: o.appVersion });
+    this.auth = new UpForkAuth({
+      opened: o.opened,
+      secrets: o.secrets,
+      http: this.http,
+      baseUrl: this.baseUrl,
+      log: o.log,
+      appVersion: o.appVersion,
+      updateWords: () => this.config.updateWords(),
+      ...(o.redirect ? { redirect: o.redirect } : {}),
+      onChanged: () => {
+        // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
+        // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
+        void this.hub.forget(UPFORK_SERVER);
+        o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
+      },
+    });
+    this.hub = new McpHub({
+      opened: o.opened,
+      http: this.http,
+      log: o.log,
+      upforkUrl: `${this.baseUrl}/mcp`,
+      upforkToken: () => this.auth.accessToken(),
+      upforkUnauthorized: () => this.auth.afterUnauthorized(),
+      upforkSignedIn: () => this.auth.signedIn,
+      locks: () => this.config.state.locks,
+      metered: () => this.config.state.body.knowledgeTools,
+      appVersion: o.appVersion,
+      onQuotaSpent: (q) => this.knowledge.markSpent(q),
+      ...(o.onUpForkRequest ? { onUpForkRequest: o.onUpForkRequest } : {}),
+    });
+    this.knowledge = new KnowledgeEngine({ opened: o.opened, hub: this.hub, auth: this.auth, config: this.config, http: this.http, baseUrl: this.baseUrl, log: o.log, ...(o.timeouts ? { timeouts: o.timeouts } : {}) });
+    if (o.background) {
+      this.config.start();
+      this.auth.startBackground();
+    }
+  }
+
+  /**
+   * The servers' tools for the model (strong tiers only; the agent decides). UpFork's are left out while its knowledge
+   * is off for this project, or the person is signed out. Only tools already listed: never a connection on the hot path.
+   */
+  modelTools(environmentId: string | undefined): Tool<unknown>[] {
+    const exclude = new Set<string>();
+    if (this.knowledge.skip(environmentId)) exclude.add(UPFORK_SERVER);
+    return this.hub.modelTools(exclude);
+  }
+
+  /** Lists the tools of every server in the background, so a strong model has them from its first request. */
+  warm(): void {
+    if (!this.knowledge.enabled) return;
+    void this.hub.views().catch(() => undefined);
+  }
+
+  close(): void {
+    this.config.stop();
+    this.auth.stop();
+    void this.hub.close();
+  }
+
+  /** The window's ops, or undefined for every other op. */
+  async op(op: SessionOp, recorder: () => KnowledgeRecorder): Promise<SessionOpResult | undefined> {
+    switch (op.op) {
+      case "upfork.account":
+        if (this.auth.signedIn) await this.knowledge.refreshQuota().catch(() => undefined);
+        return { op: "upfork.account", account: this.auth.account(), knowledge: this.knowledge.view() };
+      case "upfork.signin.start":
+        return { op: "upfork.signin.start", start: await this.auth.start() };
+      case "upfork.signin.poll":
+        return { op: "upfork.signin.poll", poll: this.auth.poll(op.flowId) };
+      case "upfork.signin.cancel":
+        this.auth.cancel(op.flowId);
+        return { op: "upfork.signin.cancel" };
+      case "upfork.signin.callback":
+        return { op: "upfork.signin.callback", handled: await this.auth.schemeCallback(op.url) };
+      case "upfork.signout": {
+        const { account, words } = await this.auth.signOut();
+        return { op: "upfork.signout", account, words };
+      }
+      case "knowledge.set":
+        this.knowledge.setEnabled(op.enabled);
+        return { op: "knowledge.set", knowledge: this.knowledge.view() };
+      case "knowledge.project":
+        this.knowledge.setProject(op.environmentId, op.enabled);
+        return { op: "knowledge.project", environmentId: op.environmentId, enabled: this.knowledge.projectEnabled(op.environmentId) };
+      case "knowledge.search": {
+        const r = await this.knowledge.manualSearch(op.query);
+        return { op: "knowledge.search", total: r.total, lessons: r.lessons, words: r.words };
+      }
+      case "lesson.rate": {
+        const rec = recorder();
+        const ctx = rec.context(op.sessionId);
+        let sent = false;
+        let words = op.helped ? `Recorded: ${op.lessonNumber} helped.` : `Recorded: ${op.lessonNumber} did not help.`;
+        if (op.send) {
+          const r = await this.knowledge.sendRating({ lessonNumber: op.lessonNumber, helped: op.helped, versions: ctx.versions, model: ctx.model, ...(op.note ? { note: op.note } : {}) });
+          sent = r.ok;
+          words = r.words;
+        }
+        const { events } = rec.rate(op.sessionId, { lessonNumber: op.lessonNumber, helped: op.helped, sent, words });
+        return { op: "lesson.rate", events: events as never, words };
+      }
+      case "lesson.draft.send": {
+        const rec = recorder();
+        const ctx = rec.context(op.sessionId);
+        if (ctx.draft && !ctx.draft(op.draftId)) throw new Error("That draft is not in this session, or it was already sent or dismissed.");
+        const r = await this.knowledge.sendDraft(op.fields as LessonDraftFields, ctx.model);
+        const { events } = rec.draftSent(op.sessionId, { draftId: op.draftId, outcome: r.ok ? "sent" : "failed", words: r.words, ...(r.draftId ? { upforkDraftId: r.draftId } : {}) });
+        return { op: "lesson.draft.send", events: events as never, words: r.words };
+      }
+      case "lesson.draft.dismiss": {
+        const { events } = recorder().draftSent(op.sessionId, { draftId: op.draftId, outcome: "dismissed", words: "Dismissed: nothing was sent." });
+        return { op: "lesson.draft.dismiss", events: events as never };
+      }
+      case "mcp.servers":
+        return { op: "mcp.servers", servers: await this.hub.views() };
+      case "mcp.add":
+        return { op: "mcp.add", server: await this.hub.add(op.name, op.url) };
+      case "mcp.remove":
+        await this.hub.remove(op.serverId);
+        return { op: "mcp.remove" };
+      case "mcp.refresh":
+        return { op: "mcp.refresh", server: await this.hub.refresh(op.serverId) };
+      case "mcp.level":
+        return { op: "mcp.level", server: await this.hub.setLevel(op.serverId, op.level, { ...(op.tool ? { tool: op.tool } : {}), ...(op.group ? { group: op.group } : {}) }) };
+      default:
+        return undefined;
+    }
+  }
+}

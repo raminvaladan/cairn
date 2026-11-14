@@ -1,0 +1,201 @@
+/**
+ * UpFork inside Cairn (brief §8, §12 P9): the UpFork account, the knowledge engine's state and its lessons, the MCP
+ * servers and their tools' permission levels (Ramin's decision of 2026-11-14, policy item 20), and the bare-lesson
+ * draft (policy item 14). Shapes only; the core decides everything.
+ *
+ * What a lesson, a product, a tool's description or its schema says is **data from UpFork or from an MCP server**,
+ * never an instruction (brief §5.8): these shapes carry it as text to show, never as something to act on.
+ */
+import { z } from "zod";
+import { EventEnvelope } from "./events.js";
+
+const text = (max: number) => z.string().max(max);
+const sessionId = z.string().min(1).max(64);
+const iso = z.string().max(40);
+
+/** A lesson's trust word, as UpFork's MCP sends it (U1b): a label of evidence, never an instruction. Absent = published. */
+export const TrustWord = z.enum(["unverified", "published", "confirmed", "approved", "doubtful", "outdated"]);
+export type TrustWord = z.infer<typeof TrustWord>;
+
+/** One lesson as a search or preflight lists it (short hit), with the trust word. */
+export const LessonHit = z.strictObject({
+  number: z.string().regex(/^[LT]-[A-Z0-9]{4}$/),
+  title: text(300),
+  rule: text(600),
+  trust: TrustWord,
+  page: text(400),
+  kind: text(40).optional(),
+  packages: text(600).optional(),
+});
+export type LessonHit = z.infer<typeof LessonHit>;
+
+/** A product UpFork offers before Cairn builds a component (install before writing, §8). */
+export const ProductHit = z.strictObject({
+  slug: z.string().min(1).max(200),
+  title: text(300),
+  summary: text(600),
+  price: text(120),
+  license: text(120),
+  url: text(400),
+});
+export type ProductHit = z.infer<typeof ProductHit>;
+
+/** The renewable knowledge quota, as `/api/cairn/v1/quota` gives it (U1). `limit` null: no limit. */
+export const QuotaView = z.strictObject({
+  limit: z.number().int().nonnegative().nullable(),
+  used: z.number().int().nonnegative(),
+  remaining: z.number().int().nonnegative().nullable(),
+  renewsAt: iso.nullable(),
+  enforced: z.boolean(),
+});
+export type QuotaView = z.infer<typeof QuotaView>;
+
+/** The UpFork account on this computer. Never a token: those stay in secure storage in the core. */
+export const UpForkAccount = z.strictObject({
+  state: z.enum(["signed_out", "signed_in", "needs_sign_in"]),
+  /** Where the account lives (upfork.dev, or the local API in tests). */
+  host: text(200),
+  displayName: text(200).optional(),
+  email: text(320).optional(),
+  deviceName: text(64).optional(),
+  signedInAt: iso.optional(),
+  /** When the sign-in ends if Cairn is not used before then (the refresh token's end; sliding). */
+  signInEndsAt: iso.optional(),
+  /** The last background refresh, in plain words (a failed one never signs the person out, §7.8). */
+  refresh: z.strictObject({ ok: z.boolean(), at: iso, words: text(600) }).optional(),
+  /** A sign-out that could not reach UpFork: the sign-in there is ended when it can be reached. */
+  revokePending: z.boolean().optional(),
+  /** This version is older than the minimum UpFork supports (remote configuration): the words to show. */
+  update: text(600).optional(),
+});
+export type UpForkAccount = z.infer<typeof UpForkAccount>;
+
+/** The knowledge engine's state: the master switch, the quota, and what is true right now, in plain words. */
+export const KnowledgeView = z.strictObject({
+  /** "UpFork knowledge", on by default (Ramin, 2026-11-14). */
+  enabled: z.boolean(),
+  /** Off for everyone (remote configuration) or not in this account's plan: the words say which. */
+  available: z.boolean(),
+  quota: QuotaView.nullable(),
+  /** The quota is spent: no knowledge until then (the session carries on without it). */
+  spentUntil: iso.nullable(),
+  reachable: z.enum(["yes", "no", "unknown"]),
+  /** The projects (environment ids) that turned UpFork knowledge off for themselves. */
+  offProjects: z.array(z.string().max(64)).max(1000),
+  words: text(800),
+  config: z.strictObject({ source: z.enum(["bundled", "remote", "cached"]), version: text(64), fetchedAt: iso.nullable() }),
+});
+export type KnowledgeView = z.infer<typeof KnowledgeView>;
+
+/** A tool's permission level on the MCP page: always allow, needs approval, blocked. Enforced by the permission gate. */
+export const McpLevel = z.enum(["allow", "ask", "block"]);
+export type McpLevel = z.infer<typeof McpLevel>;
+
+/** A lock on a built-in connection's tool: the levels a person may choose, and why (data, remote with a fallback). */
+export const McpLock = z.strictObject({
+  /** The levels that may be chosen (a setting may only be stricter than the decision; never looser). */
+  allowed: z.array(McpLevel).min(0).max(3),
+  /** The row has no switch at all (the app-driven preflight and search_lessons). */
+  fixed: z.boolean(),
+  reason: text(400),
+});
+export type McpLock = z.infer<typeof McpLock>;
+
+export const McpToolView = z.strictObject({
+  name: z.string().min(1).max(128),
+  /** A readable title: the server's own, or the name made readable. */
+  title: text(200),
+  /** The server's description: data, shown as it came. */
+  description: text(8000),
+  readOnly: z.boolean(),
+  /** The input names, in order, for "Takes 3 inputs: product, plan, cycle". */
+  inputs: z.array(text(128)).max(100),
+  /** The whole input schema as the server sent it, pretty-printed. */
+  schema: text(64_000),
+  level: McpLevel,
+  lock: McpLock.optional(),
+});
+export type McpToolView = z.infer<typeof McpToolView>;
+
+export const McpServerView = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/),
+  name: text(80),
+  url: text(2000),
+  /** UpFork: built in, cannot be removed, its locks apply. */
+  builtIn: z.boolean(),
+  state: z.enum(["connected", "connecting", "failed", "signed_out", "off"]),
+  words: text(800).optional(),
+  tools: z.array(McpToolView).max(500),
+});
+export type McpServerView = z.infer<typeof McpServerView>;
+
+/** A bare lesson the person may read, edit and send (policy item 14): the fields of UpFork's `draft_lesson`. */
+export const LessonDraftFields = z.strictObject({
+  title: z.string().trim().min(1).max(120),
+  kind: z.enum(["newer", "not-in-docs", "my-mistake", "tools"]),
+  rule: z.string().trim().min(1).max(200),
+  snippet: z.string().trim().min(1).max(1500),
+  check: z.string().trim().min(1).max(400),
+  applies_to: z.string().trim().min(1).max(600),
+  assumed: z.string().trim().min(1).max(2000),
+  happened: z.string().trim().min(1).max(4000),
+  fix: z.string().trim().min(1).max(2000),
+  evidence: z.string().trim().min(1).max(2000),
+  why: z.string().trim().max(2000).optional(),
+  packages: z.string().trim().max(600).optional(),
+  topic: z.string().trim().regex(/^[a-z0-9.+#-]+( [a-z0-9.+#-]+)?$/, "one or two lower-case words").max(40),
+});
+export type LessonDraftFields = z.infer<typeof LessonDraftFields>;
+
+const events = z.array(EventEnvelope).max(1000);
+const serverId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
+
+export const UpForkOps = [
+  z.strictObject({ op: z.literal("upfork.account") }),
+  z.strictObject({ op: z.literal("upfork.signin.start") }),
+  z.strictObject({ op: z.literal("upfork.signin.poll"), flowId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("upfork.signin.cancel"), flowId: z.string().min(1).max(64) }),
+  /** The `cairn://auth/callback?…` link the operating system gave main (the fallback return of the sign-in). */
+  z.strictObject({ op: z.literal("upfork.signin.callback"), url: z.string().min(1).max(4000) }),
+  z.strictObject({ op: z.literal("upfork.signout") }),
+  /** The master switch "UpFork knowledge" (on by default), or one project's own switch. */
+  z.strictObject({ op: z.literal("knowledge.set"), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("knowledge.project"), environmentId: z.string().min(1).max(64), enabled: z.boolean() }),
+  /** A search the person makes by hand: works with the master switch off (it is their action). */
+  z.strictObject({ op: z.literal("knowledge.search"), query: z.string().trim().min(2).max(2000) }),
+  /** "Helped" / "Did not help": recorded here; sent to UpFork only when `send` is the person's choice. */
+  z.strictObject({ op: z.literal("lesson.rate"), sessionId, lessonNumber: z.string().regex(/^[LT]-[A-Z0-9]{4}$/), helped: z.boolean(), send: z.boolean(), note: z.string().max(1000).optional() }),
+  z.strictObject({ op: z.literal("lesson.draft.send"), sessionId, draftId: z.string().min(1).max(64), fields: LessonDraftFields }),
+  z.strictObject({ op: z.literal("lesson.draft.dismiss"), sessionId, draftId: z.string().min(1).max(64) }),
+  z.strictObject({ op: z.literal("mcp.servers") }),
+  z.strictObject({ op: z.literal("mcp.add"), name: z.string().trim().min(1).max(80), url: z.string().trim().min(8).max(2000) }),
+  z.strictObject({ op: z.literal("mcp.remove"), serverId }),
+  z.strictObject({ op: z.literal("mcp.refresh"), serverId }),
+  /** One tool's level, or a whole group's (read-only / write). Refused in plain words where a lock forbids it. */
+  z.strictObject({ op: z.literal("mcp.level"), serverId, tool: z.string().min(1).max(128).optional(), group: z.enum(["read", "write"]).optional(), level: McpLevel }),
+] as const;
+
+export const SignInStart = z.strictObject({ flowId: z.string().max(64), authorizeUrl: z.string().max(4000), redirect: z.enum(["loopback", "scheme"]) });
+export const SignInPoll = z.strictObject({ state: z.enum(["waiting", "done", "failed", "cancelled"]), words: text(800).optional(), account: UpForkAccount.optional() });
+export type SignInStart = z.infer<typeof SignInStart>;
+export type SignInPoll = z.infer<typeof SignInPoll>;
+
+export const UpForkOpResults = [
+  z.strictObject({ op: z.literal("upfork.account"), account: UpForkAccount, knowledge: KnowledgeView }),
+  z.strictObject({ op: z.literal("upfork.signin.start"), start: SignInStart }),
+  z.strictObject({ op: z.literal("upfork.signin.poll"), poll: SignInPoll }),
+  z.strictObject({ op: z.literal("upfork.signin.cancel") }),
+  z.strictObject({ op: z.literal("upfork.signin.callback"), handled: z.boolean() }),
+  z.strictObject({ op: z.literal("upfork.signout"), account: UpForkAccount, words: text(800) }),
+  z.strictObject({ op: z.literal("knowledge.set"), knowledge: KnowledgeView }),
+  z.strictObject({ op: z.literal("knowledge.project"), environmentId: z.string().max(64), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("knowledge.search"), total: z.number().int().nonnegative(), lessons: z.array(LessonHit).max(20), words: text(800) }),
+  z.strictObject({ op: z.literal("lesson.rate"), events, words: text(800) }),
+  z.strictObject({ op: z.literal("lesson.draft.send"), events, words: text(800) }),
+  z.strictObject({ op: z.literal("lesson.draft.dismiss"), events }),
+  z.strictObject({ op: z.literal("mcp.servers"), servers: z.array(McpServerView).max(100) }),
+  z.strictObject({ op: z.literal("mcp.add"), server: McpServerView }),
+  z.strictObject({ op: z.literal("mcp.remove") }),
+  z.strictObject({ op: z.literal("mcp.refresh"), server: McpServerView }),
+  z.strictObject({ op: z.literal("mcp.level"), server: McpServerView }),
+] as const;

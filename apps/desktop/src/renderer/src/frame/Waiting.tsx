@@ -5,6 +5,7 @@ import { waitedWords } from "../lib/timeline";
 import { Button } from "../ui/controls";
 import { NoticeParts } from "../ui/notice";
 import { cx } from "../ui/presence";
+import { UpForkSignIn } from "./Mcp";
 
 const TITLE = {
   connection: "Waiting for the connection",
@@ -36,7 +37,15 @@ export function WaitingBanner({ connection }: { connection: NonNullable<Timeline
           </p>
           <p className="mt-0.5 break-words text-foreground/85">{connection.notice.what}</p>
           <NoticeParts notice={connection.notice} />
-          {connection.reason === "sign_in" && <SignInAgain accountId={connection.accountId} provider={connection.provider} />}
+          {connection.reason === "sign_in" &&
+            (connection.accountId === "upfork" || connection.provider === "UpFork" ? (
+              // P9: an UpFork account signs in again in the browser; the task goes on by itself when it is done.
+              <div className="mt-2">
+                <UpForkSignIn label="Sign in to UpFork again" />
+              </div>
+            ) : (
+              <SignInAgain accountId={connection.accountId} provider={connection.provider} />
+            ))}
         </div>
       </div>
     </div>

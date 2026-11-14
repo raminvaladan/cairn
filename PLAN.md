@@ -207,22 +207,26 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P9 — UpFork inside Cairn
 
-- [ ] Sign-in through the system browser, loopback or `cairn://` with PKCE; tokens in secure storage
-- [ ] Sign-out revokes
-- [ ] Sign-in tolerant of slow and interrupted links, honours proxy, retries, plain errors (§7.8)
-- [ ] Works with own keys when upfork.dev is unreachable after first sign-in; background refresh never locks out
-- [ ] MCP client (tool names from `irinlayer/docs/mcp.md`, not assumed)
-- [ ] Knowledge engine: `preflight` at task start, `search_lessons` on error; compact rules for lower tiers; direct tools for strong models
-- [ ] Lessons are data (U5)
-- [ ] Provenance UI: "N lessons applied", which rule touched which change, helped / did not help (principle 3)
-- [ ] Feedback loop: helped confirms; solved error with no lesson becomes a draft the user can send
-- [ ] Install-before-writing: search UpFork products before building a component
-- [ ] Quota display and graceful state when spent
-- [ ] Remote configuration with bundled fallback (§7.1)
-- [ ] Proof: against a local UpFork, a scripted error with a lesson gets it and records it
-- [ ] Proof: with quota spent, and with UpFork unreachable, the session completes
-- [ ] Proof: nothing is sent to UpFork without a user action except the named calls
-- [ ] Proof: sign-in, then upfork.dev blocked: app opens and works with own keys (§7.8)
+- [x] Sign-in through the system browser, loopback or `cairn://` with PKCE; tokens in secure storage
+- [x] Sign-out revokes
+- [x] Sign-in tolerant of slow and interrupted links, honours proxy, retries, plain errors (§7.8)
+- [x] Works with own keys when upfork.dev is unreachable after first sign-in; background refresh never locks out
+- [x] MCP client (tool names from `irinlayer/docs/mcp.md`, not assumed)
+- [x] Knowledge engine: `preflight` at task start, `search_lessons` on error; compact rules for lower tiers; direct tools for strong models
+- [x] Lessons are data (U5)
+- [x] Provenance UI: each lesson applied as a row (why it came, its trust word, its rule), helped / did not help (principle 3)
+- [ ] Provenance: which rule touched which change (not built in P9; see its Known gaps)
+- [x] Feedback loop: helped confirms; solved error with no lesson becomes a draft the user can send
+- [x] Install-before-writing: search UpFork products before building a component
+- [x] Quota display and graceful state when spent
+- [x] Remote configuration with bundled fallback (§7.1)
+- [x] Proof: against a local UpFork, a scripted error with a lesson gets it and records it
+- [x] Proof: with quota spent, and with UpFork unreachable, the session completes
+- [x] Proof: nothing is sent to UpFork without a user action except the named calls
+- [x] Proof: sign-in, then upfork.dev blocked: app opens and works with own keys (§7.8)
+- [x] MCP servers page like Claude's connector page, levels enforced by the gate, UpFork's locks only stricter, one master switch "UpFork knowledge" (on by default) and a per-project switch (Ramin, 2026-11-14, item 20)
+- [x] A solved error no lesson covered becomes a bare-lesson draft the person edits and sends (policy item 14, Cairn's side)
+- [x] Proof against UpFork's own API on a local database (`pnpm test:upfork`)
 
 ## P10 — Browser pane
 

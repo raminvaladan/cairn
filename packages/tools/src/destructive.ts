@@ -271,11 +271,40 @@ function segmentReadOnly(seg: ParsedSegment): boolean {
   return true;
 }
 
+/** P9: destructive rules from UpFork's remote configuration (brief §9.1). They only ever add: none can remove or soften a bundled rule. */
+let serverRules: DestructiveRule[] = [];
+
+/**
+ * Replaces the server's destructive rules (P9, `/api/cairn/v1/config` → `commands.destructive`). A rule matches a parsed
+ * segment whose program equals its `program`; with `argsPattern`, the lower-cased arguments joined by spaces must match
+ * it too. `ask` needs a consequence (else it is dropped); a pattern that does not compile drops the rule. The bundled
+ * rules always come first, so a server rule can only make a command stricter. Returns how many were taken.
+ */
+export function setServerDestructiveRules(rules: readonly { id: string; category: string | null; program: string; argsPattern: string | null; reason: string; consequence: string }[]): number {
+  const next: DestructiveRule[] = [];
+  for (const r of rules) {
+    const category = r.category === "wipe" ? "wipe" : r.category === "ask" ? "ask" : undefined;
+    const program = r.program.trim().toLowerCase();
+    if (!category || !program || (category === "ask" && !r.consequence.trim())) continue;
+    let pattern: RegExp | undefined;
+    if (r.argsPattern) {
+      try {
+        pattern = new RegExp(r.argsPattern);
+      } catch {
+        continue;
+      }
+    }
+    next.push({ id: `server:${r.id}`.slice(0, 80), category, reason: r.reason.slice(0, 300), consequence: r.consequence.slice(0, 1000), match: (s) => s.program === program && (!pattern || pattern.test(s.args.join(" ").toLowerCase())) });
+  }
+  serverRules = next;
+  return next.length;
+}
+
 /** Classify a command: is it read-only, and does any part match the destructive list? */
 export function classifyCommand(command: string): Classification {
   const segments = parseCommand(command);
   for (const seg of segments) {
-    for (const rule of DESTRUCTIVE_RULES) {
+    for (const rule of [...DESTRUCTIVE_RULES, ...serverRules]) {
       if (rule.match(seg)) return { readOnly: false, destructive: { reason: rule.reason, rule: rule.id, category: rule.category, consequence: rule.consequence }, segments };
     }
   }

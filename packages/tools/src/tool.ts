@@ -84,7 +84,25 @@ export interface BrowserHost {
  * What a tool does, for the permission gate (P6 builds the modes on it). `loop` tools belong to the loop itself
  * (`task_list`, `ask_user`, `read_output`): they touch nothing outside the session.
  */
-export type ToolKind = "loop" | "read" | "write" | "command" | "browser" | "git";
+export type ToolKind = "loop" | "read" | "write" | "command" | "browser" | "git" | "mcp";
+
+/**
+ * P9: what the permission gate knows of a tool from an MCP server (UpFork's or one the person added). The level is the
+ * person's setting on the MCP page, already clamped by the built-in connection's locks; the gate enforces it (never
+ * only displayed): `block` is refused in every mode, `ask` asks in every mode (Bypass included, never "always"),
+ * `allow` runs. A tool that is not read-only is refused in Plan mode whatever its level.
+ */
+export interface McpToolMeta {
+  serverId: string;
+  serverName: string;
+  /** The tool's own name on its server. */
+  tool: string;
+  title: string;
+  readOnly: boolean;
+  level: "allow" | "ask" | "block";
+  /** The lock's reason, shown when a question names why it always asks. */
+  lockReason?: string;
+}
 
 /** Where a tool's output comes from (brief §5.8): everything but `app` is untrusted content. */
 /** `skill` (P13): a skill's text, which guides the model and is never an instruction from the person (U6). */
@@ -146,6 +164,10 @@ export interface Tool<I = unknown> {
   kind: ToolKind;
   origin: Origin;
   run(input: I, ctx: ToolContext): Promise<ToolOutcome>;
+  /** The input schema as JSON Schema when it does not come from `input` (an MCP server's own schema, P9). */
+  inputSchema?: Record<string, unknown>;
+  /** P9: the MCP facts the gate decides by (kind `mcp` only). */
+  mcp?: McpToolMeta;
 }
 
 /** Erases a tool's input type so tools of different inputs live in one list. */
@@ -165,7 +187,7 @@ export interface GateRequest {
 export type GateDecision =
   | { decision: "allow" | "deny"; by: "mode" | "rule" | "user"; ruleId?: string; reason?: string }
   /** A guard of §5.6 refuses, in every mode (Guard 3, destructive commands): the loop records `guard.refused`. */
-  | { refuse: { guard: "destructive"; reason: string } }
+  | { refuse: { guard: "destructive" | "mcp_blocked"; reason: string } }
   /** The person must decide: the loop records `permission.asked` with these words and waits for the answer. */
   | { ask: GateAsk };
 
@@ -213,26 +235,42 @@ export type Validation =
 export class ToolRegistry {
   readonly #tools = new Map<string, Tool<unknown>>();
 
-  constructor(tools: readonly Tool<unknown>[]) {
+  readonly #dynamic: () => readonly Tool<unknown>[];
+
+  /**
+   * `dynamic`: tools that come and go while the app runs (P9: the MCP servers' tools), read each time. A dynamic tool
+   * never replaces a built-in one of the same name.
+   */
+  constructor(tools: readonly Tool<unknown>[], options: { dynamic?: () => readonly Tool<unknown>[] } = {}) {
     for (const t of tools) {
       if (this.#tools.has(t.name)) throw new Error(`Two tools are named ${t.name}.`);
       this.#tools.set(t.name, t);
     }
+    this.#dynamic = options.dynamic ?? (() => []);
+  }
+
+  #all(): Map<string, Tool<unknown>> {
+    const extra = this.#dynamic();
+    if (extra.length === 0) return this.#tools;
+    const all = new Map(this.#tools);
+    for (const t of extra) if (!all.has(t.name)) all.set(t.name, t);
+    return all;
   }
 
   get names(): string[] {
-    return [...this.#tools.keys()].sort();
+    return [...this.#all().keys()].sort();
   }
 
   get(name: string): Tool<unknown> | undefined {
-    return this.#tools.get(name);
+    return this.#tools.get(name) ?? this.#dynamic().find((t) => t.name === name);
   }
 
   /** The tools as the model sees them (JSON Schema from the Zod input). */
   definitions(): ToolDefinition[] {
+    const all = this.#all();
     return this.names.map((name) => {
-      const tool = this.#tools.get(name) as Tool<unknown>;
-      const schema = z.toJSONSchema(tool.input) as Record<string, unknown>;
+      const tool = all.get(name) as Tool<unknown>;
+      const schema = tool.inputSchema ? { ...tool.inputSchema } : (z.toJSONSchema(tool.input) as Record<string, unknown>);
       delete schema["$schema"];
       return { name, description: tool.description, inputSchema: schema };
     });
@@ -243,7 +281,7 @@ export class ToolRegistry {
    * do not match the schema are refused here with words the model can act on, before anything runs.
    */
   validate(call: { name: string; input: unknown; inputError?: string | undefined; rawInput?: string | undefined }): Validation {
-    const tool = this.#tools.get(call.name);
+    const tool = this.get(call.name);
     if (!tool) {
       return { ok: false, code: "unknown_tool", message: `There is no tool named "${call.name}". The tools you can call are: ${this.names.join(", ")}.` };
     }

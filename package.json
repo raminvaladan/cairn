@@ -18,7 +18,8 @@
     "test:kill": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/kill-proof.mjs",
     "test:perf": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/perf.mjs",
     "test:backup": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/backup-proof.mjs",
-    "test:resume": "pnpm --filter @cairn/protocol --filter @cairn/logging --filter @cairn/db --filter @cairn/providers --filter @cairn/tools --filter @cairn/core run build && node --disable-warning=ExperimentalWarning packages/core/scripts/resume-proof.mjs"
+    "test:resume": "pnpm --filter @cairn/protocol --filter @cairn/logging --filter @cairn/db --filter @cairn/providers --filter @cairn/tools --filter @cairn/core run build && node --disable-warning=ExperimentalWarning packages/core/scripts/resume-proof.mjs",
+    "test:upfork": "node tests/upfork/run-proof.mjs"
   },
   "devDependencies": {
     "@cairn/core": "workspace:*",
@@ -27,12 +28,14 @@
     "@cairn/protocol": "workspace:*",
     "@cairn/providers": "workspace:*",
     "@eslint/js": "10.0.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "@playwright/test": "1.65.0",
     "@types/node": "22.20.5",
     "eslint": "10.14.0",
     "globals": "17.14.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "zod": "4.6.7"
   }
 }

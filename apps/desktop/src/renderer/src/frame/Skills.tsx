@@ -13,7 +13,7 @@ import { cx } from "../ui/presence";
 import { when } from "./Sidebar";
 
 /** A themed on/off switch (never a native checkbox). */
-function Switch({ on, label, onChange, testId }: { on: boolean; label: string; onChange: (on: boolean) => void; testId?: string }) {
+export function Switch({ on, label, onChange, testId }: { on: boolean; label: string; onChange: (on: boolean) => void; testId?: string }) {
   return (
     <button
       type="button"

@@ -15,6 +15,7 @@ import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { isGitHubPage } from "./github-link.js";
+import { SCHEME, callbackFromArgv, isUpForkPage } from "./upfork-link.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
 import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
@@ -110,7 +111,27 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(onReady);
 }
 
-app.on("second-instance", () => {
+/**
+ * P9: the sign-in's `cairn://auth/callback` link, when the operating system starts a second Cairn with it (Windows) or
+ * hands it to this one (macOS). It goes to the core, which uses it only for a sign-in waiting with that `state`.
+ */
+let schemeLink: ((url: string) => void) | undefined;
+const earlyLinks: string[] = [];
+function onSchemeLink(url: string): void {
+  if (schemeLink) schemeLink(url);
+  else if (earlyLinks.length < 4) earlyLinks.push(url);
+}
+const firstLink = callbackFromArgv(process.argv);
+if (firstLink) onSchemeLink(firstLink);
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  const link = callbackFromArgv([url]);
+  if (link) onSchemeLink(link);
+});
+
+app.on("second-instance", (_event, argv) => {
+  const link = callbackFromArgv(argv);
+  if (link) onSchemeLink(link);
   const win = BrowserWindow.getAllWindows()[0];
   if (win) {
     if (win.isMinimized()) win.restore();
@@ -554,10 +575,22 @@ function registerIpc(core: CoreSupervisor): void {
       void notifyWorkEnded(notifyDeps, id, o);
     },
   });
+  schemeLink = (url) => {
+    void core.sessionOp(dir, { op: "upfork.signin.callback", url }).then(
+      (r) => log.info("cairn:// link", { used: r.op === "upfork.signin.callback" && r.handled }),
+      (error: unknown) => log.warn("cairn:// link not used", { error }),
+    );
+  };
+  for (const url of earlyLinks.splice(0)) schemeLink(url);
   const sessionHandlers = createSessionHandlers(
     {
       op: async (op) => {
         const result = await core.sessionOp(dir, op);
+        // P9: a sign-in that returns by `cairn://` (no loopback port could be opened) needs the scheme to reach Cairn.
+        // Registered for this user only when that happens, and only for the installed app.
+        if (result.op === "upfork.signin.start" && result.start.redirect === "scheme" && app.isPackaged && !app.isDefaultProtocolClient(SCHEME)) {
+          log.info("cairn:// registered for the sign-in", { ok: app.setAsDefaultProtocolClient(SCHEME) });
+        }
         // P11: a removed environment's browser goes with it: the pane closes and its partition is cleared.
         if (op.op === "environment.remove" && result.op === "environment.remove" && panes) {
           const gone = await panes.forget(op.environmentId, dir).catch((error: unknown) => {
@@ -581,7 +614,7 @@ function registerIpc(core: CoreSupervisor): void {
         for (const e of events) batcher.event(e);
       },
       openExternal: async (url) => {
-        if (!isGitHubPage(url)) throw new Error("Cairn opens only pages of the GitHub site from here.");
+        if (!isGitHubPage(url) && !isUpForkPage(url)) throw new Error("Cairn opens only pages of the GitHub and UpFork sites from here.");
         await shell.openExternal(url);
       },
     },
