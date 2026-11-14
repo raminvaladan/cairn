@@ -14,6 +14,7 @@ export * from "./line-diff.js";
 export * from "./browser-tools.js";
 export * from "./git-tools.js";
 export * from "./skill-tool.js";
+export * from "./memory-tool.js";
 
 import { BROWSER_TOOLS } from "./browser-tools.js";
 import { GIT_TOOLS } from "./git-tools.js";

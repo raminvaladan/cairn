@@ -16,10 +16,12 @@ export * from "./browser.js";
 export * from "./environments.js";
 export * from "./git.js";
 export * from "./skills.js";
+export * from "./memory.js";
 export * from "./upfork.js";
 import { GitOpResults, GitOps } from "./git.js";
 import { ArchitectureRecord, SkillOpResults, SkillOps } from "./skills.js";
 import { UpForkOpResults, UpForkOps } from "./upfork.js";
+import { MemoryOpResults, MemoryOps } from "./memory.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
 import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, Sha256 } from "./events.js";
@@ -340,6 +342,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   ...GitOps,
   ...SkillOps,
   ...UpForkOps,
+  ...MemoryOps,
 ]);
 export type SessionOp = z.infer<typeof SessionOp>;
 
@@ -395,6 +398,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   ...GitOpResults,
   ...SkillOpResults,
   ...UpForkOpResults,
+  ...MemoryOpResults,
 ]);
 export type SessionOpResult = z.infer<typeof SessionOpResult>;
 

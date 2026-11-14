@@ -135,13 +135,16 @@ describe("structural no-secret guard (brief §5.8)", () => {
       expect(write, `${table} must refuse a key`).toThrow(SecretInColumnError);
     }
 
-    // The guarded set must be exactly every table except the two documented exceptions (events, secrets) and the
+    // The guarded set must be exactly every table except the documented exceptions (events, secrets, memory) and the
     // migration bookkeeping table. If a later migration adds a table, this fails until its guard test is added.
     const tables = db
       .all<Row>("SELECT name FROM sqlite_master WHERE type='table'")
       .map((r) => String(r["name"]))
       .filter((n) => !n.startsWith("sqlite_"));
-    const exceptions = new Set(["events", "secrets", "_migrations"]);
+    // M1: the memory tables hold ciphertext (AES-256-GCM under the master key), 48-bit HMACs and words written by code
+    // (how a memory was found, counts); the memory service runs the secret scanner before anything is filed or edited
+    // (D-M1-12, proved in packages/core/src/memory/m1-memory.net.test.ts).
+    const exceptions = new Set(["events", "secrets", "_migrations", "memories", "memory_terms", "memory_links", "memory_tombstones", "memory_events"]);
     const domain = new Set(tables.filter((t) => !exceptions.has(t)));
     expect(new Set(Object.keys(writes))).toEqual(domain);
   });

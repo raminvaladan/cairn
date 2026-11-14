@@ -157,6 +157,8 @@ most events. Keep this table and those schemas in step.
 | `lesson.applied` | The knowledge engine puts a lesson in context | `lessonNumber`, `trigger` (`preflight`, `error`), `stepId` |
 | `lesson.rated` | User says helped or did not | `lessonNumber`, `helped` (bool) |
 | `skill.loaded` | A skill enters context (P13) | `skillId`, `version` (SHA-256 prefix), `source`, `how?` (`selected` by code for a lower tier, `loaded` by a strong model) |
+| `memory.recalled` | Memories put in front of the model (M1): the card (once per session), a task's start, the model's `recall` | `kind` (`card`, `task`, `tool`), `items` (`memoryId`, `layer`, `type`, `why`, `chars`; never the words), `stale?`, `off?` (`off`, `project_off`, `unavailable`), `callId?` |
+| `memory.filed` | The filing step at the end of a task (M1) | `filed` (`memoryId`, `layer`, `type`, `how`), `confirmed`, `replaced`, `skippedSecret`, `strengthened?`, `weakened?` |
 | `proof.screenshot` | The app took the card's screenshot itself (P13, D-P13-07) | `screenshotRef`, `url`, `auto: true` |
 | `architecture.required` | A write was turned away in a new, empty project (P13, D-P13-02) | `callId`, `tool`, `folder`, `reason` |
 | `architecture.answered` | The person answered the questionnaire | `answers[]` (`id`, `question`, `answer`, `assumption?`) |
@@ -613,3 +615,31 @@ PermissionEngine ── mcpDecision (the level, before rules and mode); the agen
 | Main | `upfork-link.ts` (UpFork's origin, `cairn://` link from a second instance or `open-url`); the scheme registered only when a sign-in needs it |
 | Renderer | `frame/Mcp.tsx` (the page, `UpForkSignIn`), `frame/Knowledge.tsx` (lesson, state, products and draft rows; the trust words), the "Knowledge off" mark in the header, the waiting banner's UpFork sign-in |
 | Tests | `tests/e2e/upfork-fake.ts` (7312), `tests/e2e/mcp-fake.ts` (7311, the official server SDK), `tests/upfork/local-upfork.mjs` (a local UpFork API: members, consent, lessons, its own tables), `packages/core/src/upfork/p9-upfork.net.test.ts`, `p9-local-api.net.test.ts` (`pnpm test:upfork`), `upfork.test.ts`, `apps/desktop/src/main/upfork-link.test.ts`, `tests/e2e/p9.spec.ts` |
+
+## M1 — the memory service
+
+```
+MemoryService (core/memory/service.ts, one per data directory, made on first use)
+  ├─ MemoryStore (store.ts): memories (body AES-256-GCM, master key), memory_terms / memory_links (48-bit HMACs,
+  │                          index key in secrets), memory_tombstones, memory_events (skips, consolidations)
+  ├─ fileWindow (filing.ts): the events since the last memory.filed → candidates (twelve signals, by code)
+  └─ text.ts: words normalised the same way for filing and search (English and Persian), paths, packages, commands
+Agent ── memory: AgentMemory ── #memoryCard (before a session's first model call: memory.recalled card),
+         #memoryAtStart (a task's start: memory.recalled task), #request (the card into the slow layer, recalled notes
+         rendered from the store), recall/remember tools (strong only), the memory-command guard, #fileMemory (after
+         turn.ended: memory.filed)
+```
+
+| Where | What |
+|---|---|
+| Protocol | `memory.ts`: `MemoryLayer`, `MemoryType`, `MemoryOrigin`, `MemoryState`, `MemoryLink`, `MemoryView`, `MemoryOverview`, `MemoryFilter`, the 7 ops; events `memory.recalled`, `memory.filed`; `permission.answered.words` |
+| Db | migration 6 (`memories`, `memory_terms`, `memory_links`, `memory_tombstones`, `memory_events`) |
+| Tools | `memory-tool.ts` (`recall`, `remember`, kind `loop`, origin `memory`), `ToolServices.memory` (`MemoryHost`), `ToolOutcome.memoryRecalled` |
+| Core | `memory/service.ts`, `store.ts`, `filing.ts`, `text.ts`, `ops.ts`; `session/view.ts` (`memoryCard`, `memoryShown`, `memoryTurns`, notes that carry memory ids); `context/manager.ts` (`buildMessages` renders those notes from the store); `server.ts` (`memory(dir)`, the idle timer, `memoryOp`) |
+| Renderer | `frame/Memory.tsx` (the page, `MemoryRowView`), the "Memory off" mark, the sidebar entry and the palette action; `lib/timeline.ts` `MemoryRow`, `memoryOff` |
+| Tests | `packages/core/src/memory/m1-memory.net.test.ts` (10 proofs), `filing.test.ts` (4), `tests/e2e/m1.spec.ts` |
+
+Clean places left for item 24 (not built): a project map and a symbol index would be new link kinds (`symbol`, `area`)
+in `memory_links` and a `type` of their own, filled by a pass of their own; "what changed since last time" can be read
+from the history layer's task memories (their files) plus git, at a task's start beside `#memoryAtStart`.
+

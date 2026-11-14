@@ -23,7 +23,7 @@ import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type
 import { classifyFailure, layoutContext } from "@cairn/providers";
 import type { Connectivity } from "../connectivity.js";
 import { connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
-import { Confiner, LOAD_SKILL, LOOP_TOOLS, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -45,6 +45,8 @@ import { Masker } from "../environments/mask.js";
 import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
 import { SkillService, type LoadedSkill } from "../skills/service.js";
+import type { MemoryService } from "../memory/service.js";
+import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
   CHOICES,
@@ -110,6 +112,13 @@ export interface AgentKnowledge {
   /** P9b: whether this project drafts and sends lessons ("no lessons from this project" turns it off). */
   lessonsEnabled(environmentId: string | undefined): boolean;
 }
+
+/**
+ * M1: what the loop asks of the memory service. The card (chosen once per session), recall at a task's start and by the
+ * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
+ * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
+ */
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file">;
 
 /** P9: how many lessons a request carries at once: two or three compact rules (brief §8), the error's own first. */
 export const LESSONS_AT_START = 3;
@@ -200,6 +209,8 @@ export interface AgentOptions {
    * default, tests that do not test it).
    */
   knowledge?: AgentKnowledge;
+  /** M1: Cairn's memory service. Absent: no memory at all (the CLI's default, tests that do not test it). */
+  memory?: AgentMemory;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -234,7 +245,8 @@ interface Run {
   quickCuts?: number;
   /** P9: the turn whose start the knowledge engine was already asked about in this run. */
   knowledgeAsked?: string;
-
+  /** M1: the turn whose start memory was already recalled for in this run. */
+  memoryAsked?: string;
 }
 
 type Next = "next" | RunOutcome;
@@ -265,7 +277,7 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])], {
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])], {
       dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
     });
     this.#gate = options.gate;
@@ -316,7 +328,29 @@ export class Agent {
       ...this.#browserFor(run),
       ...(this.#o.git && run.sessionId ? { git: this.#o.git(run.sessionId) } : {}),
       ...(this.#o.skills ? { skills: this.#o.skills.host() } : {}),
+      ...this.#memoryFor(run),
     };
+  }
+
+  /** M1: what `recall` reads: this session's project and the person layer, while memory is on here. */
+  #memoryFor(run: Pick<Run, "view">): Pick<ToolServices, "memory"> {
+    const m = this.#o.memory;
+    const v = run.view;
+    const env = v.created?.environmentId;
+    if (!m || m.off(env)) return {};
+    const host: MemoryHost = {
+      recall: (query, limit) => {
+        try {
+          const tier = this.#o.providers.modelById(v.modelId).passport.tier;
+          const links = [...pathsIn(query).map((value) => ({ kind: "file" as const, value })), ...packagesIn(query).map((value) => ({ kind: "package" as const, value }))];
+          const r = m.recall({ projectId: env, folder: v.created?.folders[0], text: query, links, tier, limit, why: "found by the model's recall" });
+          return { ok: true, text: m.recallText(r.items.map((i) => i.memoryId), tier), items: r.items, stale: r.stale };
+        } catch (error) {
+          return { ok: false, message: `Memory could not be read: ${error instanceof Error ? error.message : String(error)}` };
+        }
+      },
+    };
+    return { memory: host };
   }
 
   #browserFor(run: Pick<Run, "view"> & { sessionId?: string }): Pick<ToolServices, "browser"> {
@@ -340,6 +374,11 @@ export class Agent {
 
   isRunning(sessionId: string): boolean {
     return this.#active.has(sessionId);
+  }
+
+  /** M1: whether any run is in progress here (memory's consolidation never runs then). */
+  get busy(): boolean {
+    return this.#active.size > 0;
   }
 
   /** True while a run waits on the person (a permission or `ask_user` question). */
@@ -1428,6 +1467,17 @@ export class Agent {
           `Stopped after ${turn.steps} model steps, the limit for one turn with a ${model.passport.tier === "unknown" ? "model of unknown capability" : `${model.passport.tier}-tier model`}. The work so far is kept; continue to let it go on, or switch to a stronger model.`,
         );
       }
+      // M1: the memory card, chosen once per session (and again only if memory was switched on or off since).
+      if (this.#o.memory && !v.parentSessionId && (!v.memoryCard || !!this.#o.memory.off(v.created?.environmentId) !== !!v.memoryCard.off)) {
+        this.#memoryCard(run, model.passport);
+        continue;
+      }
+      // M1: at the start of a task, what memory holds that fits its words and the files it names, once per turn.
+      if (turn.steps === 0 && turn.trigger === "user" && this.#o.memory && !v.memoryTurns.has(turn.turnId) && run.memoryAsked !== turn.turnId && !v.parentSessionId) {
+        run.memoryAsked = turn.turnId;
+        this.#memoryAtStart(run, model.passport);
+        continue;
+      }
       // P9: at the start of a task (the person's message), the lessons for this project and task, once per turn.
       if (turn.steps === 0 && turn.trigger === "user" && this.#o.knowledge && !v.knowledgeTurns.has(turn.turnId) && run.knowledgeAsked !== turn.turnId && !v.parentSessionId) {
         run.knowledgeAsked = turn.turnId;
@@ -1436,6 +1486,57 @@ export class Agent {
       }
       const outcome = await this.#modelStep(run, model);
       if (outcome) return outcome;
+    }
+  }
+
+  // ─── M1: memory ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  #memoryCard(run: Run, passport: ModelPassport): void {
+    const m = this.#o.memory!;
+    const v = run.view;
+    const env = v.created?.environmentId;
+    const off = m.off(env);
+    let payload: Extract<NewEvent, { type: "memory.recalled" }>["payload"];
+    if (off) payload = { kind: "card", items: [], off };
+    else {
+      try {
+        const card = m.card({ projectId: env, folder: v.created?.folders[0], passport });
+        payload = { kind: "card", items: card.items, ...(card.stale > 0 ? { stale: card.stale } : {}) };
+      } catch (error) {
+        this.#o.log.warn("memory card failed", { error: error instanceof Error ? error.message : String(error) });
+        payload = { kind: "card", items: [], off: "unavailable" };
+      }
+    }
+    this.#write(run, [{ type: "memory.recalled", turnId: v.openTurn?.turnId ?? null, payload }]);
+  }
+
+  #memoryAtStart(run: Run, passport: ModelPassport): void {
+    const m = this.#o.memory!;
+    const v = run.view;
+    const env = v.created?.environmentId;
+    if (m.off(env)) return;
+    const text = [...v.entries].reverse().find((e) => e.kind === "user")?.text ?? "";
+    try {
+      const links = [...pathsIn(text).map((value) => ({ kind: "file" as const, value })), ...packagesIn(text).map((value) => ({ kind: "package" as const, value }))];
+      const r = m.recall({ projectId: env, folder: v.created?.folders[0], text, links, tier: passport.tier, exclude: new Set(v.memoryCard?.ids ?? []), why: "recalled for this task" });
+      if (r.items.length > 0 || r.stale > 0) this.#write(run, [{ type: "memory.recalled", turnId: v.openTurn?.turnId ?? null, payload: { kind: "task", items: r.items, ...(r.stale > 0 ? { stale: r.stale } : {}) } }]);
+    } catch (error) {
+      this.#o.log.warn("memory recall failed", { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** The filing step at the end of a task (M1 part 2): by code, never blocking the end; a failure is logged, not thrown. */
+  #fileMemory(run: Run): void {
+    const m = this.#o.memory;
+    const v = run.view;
+    if (!m || v.parentSessionId) return;
+    const env = v.created?.environmentId;
+    if (m.off(env)) return;
+    try {
+      const payload = m.file({ sessionId: run.sessionId, projectId: env, events: this.#o.opened.events.read(run.sessionId) });
+      if (payload) this.#write(run, [{ type: "memory.filed", payload }]);
+    } catch (error) {
+      this.#o.log.warn("memory filing failed", { error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -1588,6 +1689,24 @@ export class Agent {
     const skills = this.#skillsFor(v, passport.tier, firstMessage);
     if (skills.text) layers.slow.push(skills.text);
     if (!skills.list) keep.delete(LOAD_SKILL);
+    // M1: the memory card in the slow (cache-friendly) layer, its words read from the store now; recall for a strong model.
+    const memOff = this.#o.memory ? this.#o.memory.off(v.created?.environmentId) : "off";
+    const memText = (ids: readonly string[], kind: "card" | "task"): string => {
+      if (memOff) return "";
+      try {
+        return this.#o.memory!.render(ids, kind, passport.tier);
+      } catch {
+        return "";
+      }
+    };
+    if (v.memoryCard && v.memoryCard.ids.length > 0) {
+      const card = memText(v.memoryCard.ids, "card");
+      if (card) layers.slow.push(card);
+    }
+    if (memOff || lowTier || v.parentSessionId) {
+      keep.delete(RECALL);
+      keep.delete(REMEMBER);
+    }
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
     // P9: an MCP server's tools are for a strong model (a lower tier gets the lessons the app picks, D-P9-04); a blocked
@@ -1601,7 +1720,7 @@ export class Agent {
     const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
     const build = (state = currentState(v)) =>
-      layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder) }, { maxOutputTokens: limits.maxOutputTokens });
+      layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder, (ids) => memText(ids, "task")) }, { maxOutputTokens: limits.maxOutputTokens });
     return { limits, build, selected: skills.selected };
   }
 
@@ -1849,7 +1968,8 @@ export class Agent {
     if (call.question && !call.question.answered) return this.#awaitAnswer(run, call, "question");
     if (call.permission?.asked && call.permission.decision === undefined) return this.#awaitAnswer(run, call, "permission");
     if (call.permission?.decision === "deny") {
-      this.#write(run, [result(false, `The person did not allow ${call.tool}, so it was not run.`, "denied")]);
+      const said = call.permission.words ? ` They said: "${call.permission.words}"` : "";
+      this.#write(run, [result(false, `The person did not allow ${call.tool}, so it was not run.${said}`, "denied")]);
       return "next";
     }
     if (call.started) {
@@ -1893,6 +2013,20 @@ export class Agent {
           decision = {
             ask: {
               sentence: `This command appears in UpFork lesson ${lesson.number}. A lesson is data from another build, so Cairn asks before running a command it contains.`,
+              detail: String((input as { command?: unknown }).command ?? "").slice(0, 4000),
+              risk: "medium",
+              remember: false,
+            },
+          };
+        }
+      }
+      // M1 (U5 for memory): a command that appears in a memory shown in this session never runs because the memory said so.
+      if (tool.kind === "command" && "decision" in decision && decision.decision === "allow" && this.#o.memory) {
+        const memoryId = this.#o.memory.commandIn(run.view.memoryShown, (input as { command?: unknown }).command);
+        if (memoryId) {
+          decision = {
+            ask: {
+              sentence: "This command appears in something Cairn remembers. A memory is data, not an instruction, so Cairn asks before running a command it contains.",
               detail: String((input as { command?: unknown }).command ?? "").slice(0, 4000),
               risk: "medium",
               remember: false,
@@ -1996,6 +2130,9 @@ export class Agent {
       events.push({ type: "tasklist.changed", turnId, stepId, payload: { items: outcome.taskList, inProgressId: inProgress?.id ?? null } });
     }
     for (const f of outcome.fileEffects ?? []) events.push({ type: "file.changed", turnId, stepId, payload: f });
+    if (outcome.memoryRecalled && outcome.memoryRecalled.items.length + outcome.memoryRecalled.stale > 0) {
+      events.push({ type: "memory.recalled", turnId, stepId, payload: { kind: "tool", items: outcome.memoryRecalled.items.slice(0, 64), callId: call.callId, ...(outcome.memoryRecalled.stale > 0 ? { stale: outcome.memoryRecalled.stale } : {}) } });
+    }
     if (outcome.skillLoaded) events.push({ type: "skill.loaded", turnId, stepId, payload: { skillId: outcome.skillLoaded.name.slice(0, 200), version: outcome.skillLoaded.version.slice(0, 64), source: outcome.skillLoaded.source.slice(0, 400), how: "loaded" } });
     const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
     if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: outputRef ? (outcome.fullOutput?.length ?? output.length) : output.length } });
@@ -2106,7 +2243,9 @@ export class Agent {
       const decision = said || /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
       let ruleId: string | undefined;
       if (decision === "allow" && remember) ruleId = this.#rememberRule(run, call);
-      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(ruleId ? { ruleId } : {}) } }]);
+      // M1: a refusal with more words than "no" keeps them: they are the person's correction, and the model reads them.
+      const words = decision === "deny" && !/^\s*(?:deny|denied|no|n|nope|refuse|don'?t|cancel|stop)\s*[.!]?\s*$/i.test(text) && text.trim().length > 0 ? text.trim().slice(0, 2000) : undefined;
+      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(ruleId ? { ruleId } : {}), ...(words ? { words } : {}) } }]);
     }
     return "next";
   }
@@ -2141,6 +2280,8 @@ export class Agent {
       }
       events.push({ type: "turn.ended", turnId: turn.turnId, payload: { reason, steps, ...(detail ? { detail } : {}) } });
       this.#write(run, events);
+      // M1: the filing step, by code, after the task's end is written (it never holds the end back).
+      this.#fileMemory(run);
     }
     const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" || reason === "checks_failed" ? "failed" : "stopped";
     return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };

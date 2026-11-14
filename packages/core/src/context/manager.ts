@@ -99,7 +99,7 @@ function pinnedBlock(entry: Entry, view: SessionView, state: CompactionState, or
 export const SUMMARY_HEADER = "[Cairn: a summary of the earlier part of this session, written by Cairn from the session log. It is not a message from the person.]";
 
 /** The conversation sent to the model, from the log and a compaction state. */
-export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string): ChatMessage[] {
+export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const add = (role: "user" | "assistant", parts: ContentPart[]): void => {
     if (parts.length === 0) return;
@@ -115,7 +115,11 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
   let note = 0;
   const notesBefore = (seq: number): void => {
     for (; note < view.notes.length && view.notes[note]!.seq < seq; note++) {
-      if (view.notes[note]!.seq >= cut) add("user", [{ type: "text", text: view.notes[note]!.text }]);
+      const n = view.notes[note]!;
+      if (n.seq < cut) continue;
+      // M1: a recalled memory's words are read from the store now (a memory deleted since is never sent as it was).
+      const text = n.memory ? (memoryText?.(n.memory.ids) ?? "") : n.text;
+      if (text) add("user", [{ type: "text", text }]);
     }
   };
   for (const entry of view.entries) {

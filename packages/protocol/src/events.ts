@@ -196,6 +196,8 @@ export const EventPayloads = {
     by: z.enum(["user", "rule", "mode", "standing"]),
     ruleId: Ulid.nullable().optional(),
     remember: z.boolean(),
+    /** M1: the person's own words with a refusal ("no, never touch the lockfile"), when they wrote more than "no". */
+    words: z.string().max(2000).optional(),
   }),
   "guard.refused": z.strictObject({
     callId: z.string().min(1).max(64),
@@ -476,6 +478,43 @@ export const EventPayloads = {
     version: z.string().max(64),
     source: z.string().max(400),
     how: z.enum(["selected", "loaded"]).optional(),
+  }),
+  /**
+   * M1: memories put in front of the model, by id, with why each came (the timeline's "N memories were used"). `card`:
+   * the short card in the system prompt (chosen once per session so the cache holds); `task`: recalled at a task's
+   * start from its words and the files it names; `tool`: the model's own `recall`. The memories' words are read from
+   * the encrypted store when a request is built, so a memory deleted or edited later is never sent as it was.
+   */
+  "memory.recalled": z.strictObject({
+    kind: z.enum(["card", "task", "tool"]),
+    items: z
+      .array(
+        z.strictObject({
+          memoryId: z.string().min(1).max(64),
+          layer: z.enum(["person", "project", "history"]),
+          type: z.string().max(40),
+          why: z.string().max(300),
+          chars: z.number().int().nonnegative(),
+        }),
+      )
+      .max(64),
+    /** Memories left out because they name a file that no longer exists (marked stale on the Memory page). */
+    stale: z.number().int().nonnegative().optional(),
+    /** Memory did nothing here: the master switch off, this project's switch off, or secure storage locked. */
+    off: z.enum(["off", "project_off", "unavailable"]).optional(),
+    callId: z.string().max(64).optional(),
+  }),
+  /**
+   * M1: what the filing step did at the end of a task, by code from this log: the memories it filed (by id and kind),
+   * the ones it confirmed or replaced, and how many it skipped because they looked like a secret. Never the words.
+   */
+  "memory.filed": z.strictObject({
+    filed: z.array(z.strictObject({ memoryId: z.string().min(1).max(64), layer: z.enum(["person", "project", "history"]), type: z.string().max(40), how: z.string().max(200) })).max(64),
+    confirmed: z.number().int().nonnegative(),
+    replaced: z.number().int().nonnegative(),
+    skippedSecret: z.number().int().nonnegative(),
+    strengthened: z.number().int().nonnegative().optional(),
+    weakened: z.number().int().nonnegative().optional(),
   }),
   /** P13: the app took the proof card's screenshot itself after the task's last change (D-P13-07). */
   "proof.screenshot": z.strictObject({

@@ -148,7 +148,18 @@ export interface KnowledgeRow extends RowBase {
   draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string; state?: string; number?: string; publish?: boolean };
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow;
+/**
+ * M1: what memory did in the session. `used`: "N memories were used" (the card, a task's start, or the model's
+ * `recall`), opening to which ones and why each came; `filed`: what the filing step kept at the end of a task.
+ */
+export interface MemoryRow extends RowBase {
+  kind: "memory";
+  variant: "used" | "filed";
+  recalled?: EventPayload<"memory.recalled">;
+  filed?: EventPayload<"memory.filed">;
+}
+
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -235,6 +246,8 @@ export class Timeline {
   lessons: { lessonNumber: string; seq: number; trigger: string }[] = [];
   /** P9: the session's "knowledge off" mark (its latest task started with UpFork knowledge switched off). */
   knowledgeOff = false;
+  /** M1: the session's "Memory off" mark: the latest card was chosen with memory off (here or for the project). */
+  memoryOff: "off" | "project_off" | "unavailable" | undefined = undefined;
   checking: CheckRow | undefined;
   /** The seq of the last file change or revert: the Changes tab reads the files again when it moves. */
   fileSeq = -1;
@@ -450,6 +463,13 @@ export class Timeline {
       case "knowledge.checked":
         if (e.payload.trigger === "preflight") this.knowledgeOff = e.payload.outcome === "skipped" && (e.payload.state === "off" || e.payload.state === "project_off");
         if (e.payload.outcome === "skipped" && e.payload.state && e.payload.state !== "signed_out") this.#push({ kind: "knowledge", variant: "state", id: `k:${e.id}`, seq: e.seq, lastSeq: e.seq, at, state: e.payload });
+        return true;
+      case "memory.recalled":
+        if (e.payload.kind === "card") this.memoryOff = e.payload.off;
+        if (e.payload.items.length > 0 || (e.payload.stale ?? 0) > 0) this.#push({ kind: "memory", variant: "used", id: `m:${e.id}`, seq: e.seq, lastSeq: e.seq, at, recalled: e.payload });
+        return true;
+      case "memory.filed":
+        if (e.payload.filed.length > 0 || e.payload.skippedSecret > 0) this.#push({ kind: "memory", variant: "filed", id: `f:${e.id}`, seq: e.seq, lastSeq: e.seq, at, filed: e.payload });
         return true;
       case "knowledge.products":
         if (e.payload.products.length > 0) this.#push({ kind: "knowledge", variant: "products", id: `p:${e.id}`, seq: e.seq, lastSeq: e.seq, at, products: e.payload.products });

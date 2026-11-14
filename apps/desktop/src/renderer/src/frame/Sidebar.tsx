@@ -1,4 +1,4 @@
-import { Boxes, ChevronDown, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { Boxes, Brain, ChevronDown, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -100,6 +100,7 @@ export function Sidebar({
   onEnvironments,
   onSkills,
   onMcp,
+  onMemory,
   activePage,
 }: {
   sessions: SessionSummary[];
@@ -114,12 +115,14 @@ export function Sidebar({
   onSkills: () => void;
   /** P9: the MCP servers page (UpFork and the servers the person adds). */
   onMcp: () => void;
+  /** M1: the Memory page. */
+  onMemory: () => void;
   onPalette: () => void;
   onSettings: () => void;
   /** P8: the overnight board, and an environment's home page. */
   onBoard: () => void;
   onHome: (environmentId: string) => void;
-  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | undefined;
+  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | undefined;
 }) {
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -186,6 +189,16 @@ export function Sidebar({
         >
           <Sparkles aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Skills</span>
+        </button>
+        <button
+          type="button"
+          onClick={onMemory}
+          aria-current={activePage?.kind === "memory" ? "page" : undefined}
+          data-testid="memory-button"
+          className={cx(ROW, activePage?.kind === "memory" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <Brain aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Memory</span>
         </button>
         <button
           type="button"

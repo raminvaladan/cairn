@@ -284,3 +284,12 @@ and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every c
 - The SDK is loaded with `import()` on the first MCP connection, so an idle core never carries it (D-P9-17): the core
   bundle is 680 KB and the SDK an 834 KB chunk.
 - No GPL, AGPL or source-available licence added.
+
+## M1 (2026-11-14): no new dependency
+
+The memory service uses only what is already here: `node:sqlite` (the app's database, migration 6), `node:crypto`
+(AES-256-GCM through `@cairn/db`'s encryptor, HMAC-SHA-256 for the blind index) and `@cairn/logging`'s `redactString`
+(the secret scan). No full-text extension (FTS5 would keep every word in plaintext on disk, D-M1-03), no embedding
+model, no vector store, no network. Nothing is loaded at the core's start: the service is made on a session's first
+request or the page's first op, its index key read from secure storage then.
+

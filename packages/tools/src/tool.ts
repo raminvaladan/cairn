@@ -63,6 +63,21 @@ export interface ToolServices {
   git?: GitHost;
   /** The skills a strong model may load by name (P13). Absent: `load_skill` says there are none. */
   skills?: SkillHost;
+  /** M1: Cairn's memory for this session's project, for `recall`. Absent: memory is off here. */
+  memory?: MemoryHost;
+}
+
+/** What `recall` sees of Cairn's memory (M1): text only, never a permission. */
+export interface MemoryHost {
+  recall(query: string, limit: number): { ok: true; text: string; items: MemoryRecallItem[]; stale: number } | { ok: false; message: string };
+}
+
+export interface MemoryRecallItem {
+  memoryId: string;
+  layer: "person" | "project" | "history";
+  type: string;
+  why: string;
+  chars: number;
 }
 
 /** The installed, enabled skills as `load_skill` sees them: text only, never a permission (U6). */
@@ -106,7 +121,8 @@ export interface McpToolMeta {
 
 /** Where a tool's output comes from (brief §5.8): everything but `app` is untrusted content. */
 /** `skill` (P13): a skill's text, which guides the model and is never an instruction from the person (U6). */
-export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson" | "skill";
+/** `memory` (M1): what Cairn remembers, data the app keeps and never an instruction. */
+export type Origin = "app" | "file" | "command" | "web" | "mcp" | "lesson" | "skill" | "memory";
 
 /** A change a tool made to a file, reported so the loop records `file.changed` and the loop detector sees edits. */
 export interface FileEffect {
@@ -152,6 +168,8 @@ export type ToolOutcome =
       screenshot?: { png: Uint8Array; width: number; height: number };
       /** A skill whose text this call put in front of the model (P13): the loop records `skill.loaded`. */
       skillLoaded?: { name: string; version: string; source: string };
+      /** M1: memories this call (`recall`) put in front of the model: the loop records `memory.recalled`. */
+      memoryRecalled?: { items: MemoryRecallItem[]; stale: number };
     }
   /** The tool needs the person: the loop records the question and waits (or stops, headless). */
   | { kind: "question"; question: string; options: string[] };

@@ -50,7 +50,7 @@ export interface CallState {
   requestedEventId: string;
   started: boolean;
   result?: ResultEntry;
-  permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean };
+  permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean; /** M1: the person's words with a refusal. */ words?: string };
   question?: { question: string; options: string[]; answered: boolean };
 }
 
@@ -136,7 +136,7 @@ export class SessionView {
    * Notes Cairn adds to the conversation for the model, at the point they happened (P7): a rewind tells the model that
    * files went back, so it reads them again instead of trusting what it saw earlier.
    */
-  readonly notes: { seq: number; text: string }[] = [];
+  readonly notes: { seq: number; text: string; memory?: { ids: string[] } }[] = [];
   readonly entries: Entry[] = [];
   readonly calls = new Map<string, CallState>();
   /** Call ids in the order they were requested. */
@@ -183,6 +183,14 @@ export class SessionView {
   lessonsOffNoted = false;
   /** The session's "knowledge off" mark: the latest preflight was skipped because the switch is off (here or for the project). */
   knowledgeOff = false;
+  /**
+   * M1: the memory card chosen for this session (its ids, read from the store at each request; `off` when memory was off
+   * then), every memory id shown to the model here (for the guard that asks before a command a memory contains), and
+   * the turns already recalled for at their start.
+   */
+  memoryCard: { ids: string[]; off?: string | undefined } | undefined;
+  readonly memoryShown: string[] = [];
+  readonly memoryTurns = new Set<string>();
   /** How many events of each type: cheap facts for tests and the meter. */
   readonly counts = new Map<string, number>();
   turns = 0;
@@ -298,6 +306,16 @@ export class SessionView {
           this.task.workersMoved = false;
         }
         return;
+      case "memory.recalled": {
+        const ids = e.payload.items.map((i) => i.memoryId);
+        for (const id of ids) if (!this.memoryShown.includes(id)) this.memoryShown.push(id);
+        if (e.payload.kind === "card") this.memoryCard = { ids, ...(e.payload.off ? { off: e.payload.off } : {}) };
+        if (e.payload.kind === "task") {
+          if (e.turnId) this.memoryTurns.add(e.turnId);
+          if (ids.length > 0) this.notes.push({ seq: e.seq, text: "", memory: { ids } });
+        }
+        return;
+      }
       case "skill.loaded":
         if (e.payload.how !== "loaded") this.skillsSelected.add(e.payload.skillId);
         return;
@@ -405,7 +423,7 @@ Their comment: ${e.payload.text}]`,
       }
       case "permission.answered": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.permission = { ...c.permission, asked: c.permission?.asked ?? false, decision: e.payload.decision };
+        if (c) c.permission = { ...c.permission, asked: c.permission?.asked ?? false, decision: e.payload.decision, ...(e.payload.words ? { words: e.payload.words } : {}) };
         return;
       }
       case "question.asked": {

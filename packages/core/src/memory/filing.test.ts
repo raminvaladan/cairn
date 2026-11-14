@@ -1,0 +1,64 @@
+/** M1: the filing step's signals, by code from events (pure: no database, no model). */
+import { describe, expect, it } from "vitest";
+import type { StoredEvent } from "@cairn/protocol";
+import { fileWindow, personSignals } from "./filing.js";
+import { overlap, pathsIn, terms } from "./text.js";
+
+let seq = 0;
+const ev = (type: string, payload: unknown, turnId: string | null = "T1"): StoredEvent => ({ id: `E${String(++seq).padStart(25, "0")}`, sessionId: "S", seq, type, v: 1, ts: "2026-11-14T10:00:00.000Z", turnId, stepId: null, parentId: null, payload, checksum: "" }) as unknown as StoredEvent;
+
+describe("M1 filing signals", () => {
+  it("reads a correction in English and in Persian only after a model reply, and files it in the person layer unless it names the project", () => {
+    expect(personSignals("No, not like that: use single quotes.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "person", origin: "person" });
+    expect(personSignals("نه، این‌طوری نه. همیشه از تب استفاده کن.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "person" });
+    expect(personSignals("No, src/app.ts must keep the old export.", { afterModel: true, eventId: "e" })[0]).toMatchObject({ type: "correction", layer: "project" });
+    // The first message of a session is a task, not a correction.
+    expect(personSignals("No tests yet; add a parser.", { afterModel: false, eventId: "e" }).map((c) => c.type)).not.toContain("correction");
+  });
+
+  it("finds a decision with its reason, a forbidden thing, a preference and a location", () => {
+    const d = personSignals("We'll use Postgres because the team runs it.", { afterModel: false, eventId: "e" });
+    expect(d[0]).toMatchObject({ type: "decision", layer: "project", detail: "Reason: because the team runs it." });
+    expect(personSignals("Don't touch the lockfile.", { afterModel: false, eventId: "e" })[0]).toMatchObject({ type: "forbidden", layer: "project" });
+    expect(personSignals("I prefer short commit messages.", { afterModel: false, eventId: "e" })[0]).toMatchObject({ type: "preference", layer: "person" });
+    expect(personSignals("The routes are in src/routes/index.ts.", { afterModel: false, eventId: "e" })[0]).toMatchObject({ type: "location", links: [{ kind: "file", value: "src/routes/index.ts" }] });
+    expect(personSignals("همیشه پیام کامیت را کوتاه بنویس.", { afterModel: false, eventId: "e" })[0]).toMatchObject({ type: "preference" });
+  });
+
+  it("a command that failed then a related one that worked; a lesson rated; a refusal with words; a revert and a comment", () => {
+    seq = 0;
+    const events = [
+      ev("session.created", { environmentId: "X", folders: [], title: "t", mode: "manual", modelId: "m" }, null),
+      ev("message.user", { text: "Run the tests.", attachments: [], lang: "en" }),
+      ev("turn.started", { trigger: "user" }),
+      ev("tool.call.requested", { callId: "c1", tool: "run_command", input: { command: "npm test" }, modelId: "m" }),
+      ev("tool.result", { callId: "c1", ok: false, exitCode: 1, output: "npm ERR! Missing script: test\n", durationMs: 1 }),
+      ev("tool.call.requested", { callId: "c2", tool: "run_command", input: { command: "pnpm test" }, modelId: "m" }),
+      ev("tool.result", { callId: "c2", ok: true, exitCode: 0, output: "ok", durationMs: 1 }),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Use pnpm", rule: "If npm says missing script, use pnpm." }),
+      ev("lesson.rated", { lessonNumber: "L-AB12", helped: true }),
+      ev("tool.call.requested", { callId: "c3", tool: "run_command", input: { command: "rm -rf dist" }, modelId: "m" }),
+      ev("permission.answered", { callId: "c3", decision: "deny", by: "user", remember: false, words: "Never delete dist, the deploy reads it." }),
+      ev("file.reverted", { path: "src/a.ts", scope: "file", beforeHash: null, afterHash: null }, null),
+      ev("comment.added", { commentId: "k", path: "src/b.ts", line: 3, side: "new", excerpt: "let x = 1", text: "Use const here.", }, null),
+      ev("turn.ended", { reason: "stop", steps: 3 }),
+    ];
+    const r = fileWindow({ events, afterSeq: -1 });
+    const byType = (t: string) => r.candidates.filter((c) => c.type === t);
+    expect(byType("command")[0]).toMatchObject({ layer: "project", origin: "tool", fact: "`pnpm test` works here; `npm test` failed.", detail: expect.stringContaining("Missing script") });
+    expect(byType("lesson")[0]).toMatchObject({ origin: "mcp", fact: expect.stringContaining("L-AB12 helped here") });
+    expect(byType("forbidden")[0]).toMatchObject({ origin: "person", layer: "project", fact: "Never delete dist, the deploy reads it." });
+    expect(r.candidates.filter((c) => c.type === "correction").map((c) => c.how)).toEqual(["a change you reverted", "a comment you made on a line of a change"]);
+    expect(byType("task")[0]).toMatchObject({ layer: "history", fact: "Task: Run the tests." });
+    expect(r.corrected).toBe(true);
+    // Nothing from a tool's output enters the person layer.
+    expect(r.candidates.filter((c) => c.layer === "person")).toEqual([]);
+  });
+
+  it("normalises words the same way for filing and search", () => {
+    expect(terms("Migrations ran")).toEqual(expect.arrayContaining(["migration"]));
+    expect(terms("كتاب")).toEqual(terms("کتاب"));
+    expect(overlap("Always use npm for installs", "Always use pnpm for installs, not npm")).toBeGreaterThanOrEqual(0.4);
+    expect(pathsIn("see src/x.ts and 1.2.3 and e.g. foo")).toEqual(["src/x.ts"]);
+  });
+});

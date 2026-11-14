@@ -273,6 +273,12 @@ test("screenshots of every new surface, in both themes", async () => {
     await settle(page);
     shots.push(await capture(app, `${theme}-14-rewind-dialog.png`));
     await page.getByTestId("rewind-confirm").click();
+    // M1: the memory row made this transcript taller than the window, and the hover above scrolled it to the first
+    // message, so the newest row is below the fold (the virtualised list mounts what is near the view): go to the end.
+    await expect(page.getByText(/^Rewound \d+ files? to that point\.$/)).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("transcript").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
     await expect(page.locator("[data-row=notice][data-notice=rewind]").last()).toBeVisible({ timeout: 15_000 });
     // Leave the file as it started for the next theme's run.
     writeFileSync(file, ORIGINAL);

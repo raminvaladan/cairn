@@ -3,7 +3,7 @@
  * secure-storage service, settings, JSONL export and the content-addressed backup store. Node only, no Electron, no
  * network. Driver: the runtime's built-in `node:sqlite` (D-P3-01).
  */
-export { CairnDatabase, openDatabase, type OpenOptions, type Row } from "./sqlite.js";
+export { CairnDatabase, openDatabase, type OpenOptions, type Row, type StatementSync } from "./sqlite.js";
 export { migrate, latestVersion, MIGRATIONS, DatabaseTooNewError, type Migration, type MigrateResult } from "./migrate.js";
 export { EventStore, type ReadRange, type IntegrityReport, rowToEvent } from "./event-store.js";
 export {

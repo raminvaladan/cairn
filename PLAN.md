@@ -292,6 +292,29 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Proof card's screenshot taken by the app (Ramin, 2026-11-13, D-P13-07)
 - [x] Proof: the gate end to end in the packaged app; the loop's five-round, no-progress, quota and Stop cases
 
+## M1 — Memory service (Ramin's policy item 10; part 7, sync and other apps, cancelled)
+
+- [x] Three layers in typed places: person, project, history; type, source, dates, links, strength; one service in the core; the app's own database, migration 6
+- [x] Written by code at the end of each task from the log (twelve signals); corrections first; a decision with its reason; a command that failed then worked; a lesson rated; a model's proposal only through the same step
+- [x] Read at two levels: the card in the cache-friendly layer with its ceiling from the passport; recall at a task's start (words and files) and the `recall` tool for a strong model
+- [x] Three local indexes (words, links, time and type); no embedding service, no network
+- [x] The Memory page: source and date, edit, delete, filter by layer, kind and project, search; forget a project, forget everything, each asked first
+- [x] In the timeline: "N memories were used", opening to which and why; what was filed
+- [x] Not going stale: dates; a missing file or script marks it stale; newer beats older (archived, not deleted); strengthened when held, weakened when corrected anyway; consolidation when idle, never during a task, listed on the page
+- [x] Security: on the device, encrypted per memory with the master key, a blind index; no secret (scanner first, skipped and said); data never an instruction; a command in one asked in every mode; nothing from a file or page into the person layer
+- [x] The master switch and a per-project switch; "Memory off" in the session
+- [x] Proof: a correction in project A is on the card in project B; a decision recalled in A, never in B
+- [x] Proof: nothing from a file's or page's text into the person layer
+- [x] Proof: a made-up `sk-ant-` key is not stored
+- [x] Proof: a memory's command asked in Bypass; no memory changes a mode or a rule
+- [x] Proof: a deleted memory never comes back (consolidation, history, later card)
+- [x] Proof: a stale memory is not used and is marked; newer beats older
+- [x] Proof: switches off: nothing read, nothing written
+- [x] Proof: recall at 10,000 memories, timed over 25 queries
+- [x] Proof: the card's ceiling at each tier with the scripted fake
+- [x] e2e: the Memory page (edit, delete, forget a project), "N memories were used", the switches; screenshots in both themes
+- [ ] Later (item 24, not this phase): the project map, the symbol index, "what changed since last time"
+
 ## P14 — Orchestration
 
 - [x] Tool: `spawn_worker`; child sessions with written briefs (and `split_task` for the offer)

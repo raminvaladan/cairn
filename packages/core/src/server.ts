@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
-import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, type OpenedDatabase } from "@cairn/db";
+import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, ulid, type OpenedDatabase } from "@cairn/db";
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
 import { BackgroundProcesses, createDefaultTools, type Tool } from "@cairn/tools";
 import { ProviderService } from "./providers.js";
@@ -24,6 +24,8 @@ import { GitService } from "./git/service.js";
 import { bundledSkillsDir, SkillService } from "./skills/service.js";
 import { ArchitectureService } from "./architecture/service.js";
 import { skillOp } from "./skills/ops.js";
+import { MemoryService } from "./memory/service.js";
+import { memoryOp } from "./memory/ops.js";
 import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
 import { Connectivity, type ConnectivityOptions } from "./connectivity.js";
@@ -234,6 +236,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         skills: skills(dir),
         architecture: { blocked: (environmentId, folder) => architectures(dir).blocked(environmentId, folder) },
         connectivity,
+        // M1: the memory service (the card, recall, the filing step).
+        memory: memory(dir),
         // P9: the knowledge engine and the MCP servers' tools.
         knowledge: {
           preflight: (input, signal) => upfork(dir).knowledge.preflight(input, signal),
@@ -249,6 +253,17 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       agents.set(dir, a);
     }
     return a;
+  }
+  // M1: the memory service of each data directory, made on first use (it loads nothing until a session or the page asks).
+  const memories = new Map<string, MemoryService>();
+  function memory(dir: string): MemoryService {
+    let m = memories.get(dir);
+    if (!m) {
+      m = new MemoryService({ opened: database(dir), secrets: () => secretStore(dir), encryptor: () => encryptor, log: opts.log, ulid, isBusy: () => [...agents.values()].some((a) => a.busy) });
+      if (opts.runtime === "electron") m.startIdle();
+      memories.set(dir, m);
+    }
+    return m;
   }
   // P11: environments, their variables (secure storage) and their sessions' worktrees.
   const envServices = new Map<string, EnvironmentService>();
@@ -384,6 +399,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
               (await gits(msg.dir).op(msg.op)) ??
               (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ??
               (await upforkOp(msg.dir, msg.op)) ??
+              memoryOp(() => memory(msg.dir), msg.op) ??
               runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);
@@ -563,6 +579,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
     backgrounds.clear();
     for (const u of upforks.values()) u.close();
     upforks.clear();
+    for (const m of memories.values()) m.close();
+    memories.clear();
     for (const { db } of databases.values()) db.close();
     databases.clear();
     secretStores.clear();

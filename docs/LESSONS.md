@@ -1298,3 +1298,24 @@ const parsed = checkDraft(fields); // the same limits, by hand
   ```ts
   const word = () => Array.from({ length: 7 }, () => "bcdfghjklmnpqrstvwz"[Math.floor(Math.random() * 19)]).join("");
   ```
+
+## M1.1 — node:sqlite: a JOIN from a covering term index into a TEXT-keyed table cost 26 ms at 10,000 rows; two reads: 4.7 ms
+- kind: design
+- rule: If a word-index search JOINs every hit into a table keyed by a TEXT id, read the covering index alone first, score in JS, then fetch only the top few hundred rows by id.
+- applies_to: other: node:sqlite (Node 22/24 built-in SQLite), WITHOUT ROWID index tables joined to TEXT PRIMARY KEY tables
+- packages: node:sqlite in Node 22.20 (vitest 5.1.0); the app's Electron Node the same driver
+- assumed: SQLite's planner makes `memory_terms t JOIN memories m ON m.id = t.memory_id WHERE t.term IN (…) AND m.state = 'active'` cheap at 10,000 memories.
+- happened: `M1 recall timing: … median 26.24 ms, p95 44.30 ms, max 45.42 ms` over 25 queries (≈1,500–2,000 term hits each, every one a TEXT-key lookup into `memories` plus a JS object per row).
+- why: each hit pays a b-tree search on the 26-character TEXT primary key and a row fetch; the place/state filters run per hit.
+- fix: `SELECT memory_id FROM memory_terms WHERE term = ?` per word (a prepared, cached statement; the primary key `(term, memory_id)` covers it), idf from the row count, a partial score in JS, the best 400 kept, then one `SELECT … FROM memories WHERE id IN (…)` for their place, state, strength and dates.
+- check: `npx vitest run packages/core/src/memory/m1-memory.net.test.ts` prints the timing line; the test fails above a 10 ms median or a 50 ms slowest query.
+- evidence: before median 26.24 / p95 44.30 / max 45.42 ms; after median 4.68 / p95 8.56 / max 10.68 ms; same 10,000 memories and 25 queries, laptop on mains at 17 % CPU.
+- snippet:
+  ```ts
+  // before: one JOIN per hit
+  db.all(`SELECT t.term, m.id, m.strength FROM memory_terms t JOIN memories m ON m.id = t.memory_id WHERE t.term IN (${marks}) AND m.state = 'active'`, ...macs);
+  // after: the covering index alone, then the top candidates by id
+  for (const mac of macs) for (const r of byWord.all(mac)) score(r.memory_id, idf(rows.length));
+  db.all(`SELECT id, state, project_id, strength FROM memories WHERE id IN (${top400.map(() => "?").join(",")})`, ...top400);
+  ```
+

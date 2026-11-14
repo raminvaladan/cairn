@@ -295,5 +295,80 @@ const environmentsP11: Migration = {
   },
 };
 
+/**
+ * Migration 6 (M1): the memory service's tables. A memory's words, its detail and its links live only in `body`,
+ * encrypted with AES-256-GCM under the app's master key (the key secure storage protects). The three local indexes hold
+ * no plaintext: `memory_terms` (by words) and `memory_links` (by file, package, command or memory) are keyed by an HMAC
+ * of each normalised word or link under a key of their own (kept in `secrets`), and time and type are plain columns of
+ * `memories` with their own indexes. `memory_tombstones` keeps the HMAC of every deleted memory's words, so the filing
+ * step never files it again. A project's memories go with their environment (`ON DELETE CASCADE`).
+ */
+const memoryM1: Migration = {
+  version: 6,
+  name: "memory service",
+  up(db) {
+    db.exec(`
+      CREATE TABLE memories (
+        id                 TEXT PRIMARY KEY,
+        layer              TEXT NOT NULL CHECK (layer IN ('person', 'project', 'history')),
+        type               TEXT NOT NULL,
+        origin             TEXT NOT NULL,
+        state              TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'archived', 'stale')),
+        project_id         TEXT REFERENCES environments(id) ON DELETE CASCADE,
+        strength           REAL NOT NULL DEFAULT 1,
+        body               BLOB NOT NULL,
+        algo               TEXT NOT NULL,
+        content_mac        INTEGER NOT NULL,
+        term_count         INTEGER NOT NULL DEFAULT 0,
+        source_session_id  TEXT,
+        source_event_id    TEXT,
+        how                TEXT NOT NULL,
+        created_at         TEXT NOT NULL,
+        confirmed_at       TEXT,
+        used_at            TEXT,
+        state_why          TEXT,
+        superseded_by      TEXT,
+        edited             INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX idx_memories_place ON memories(layer, project_id, state, type);
+      CREATE INDEX idx_memories_time ON memories(state, created_at);
+      CREATE INDEX idx_memories_mac ON memories(content_mac);
+      CREATE INDEX idx_memories_source ON memories(source_session_id);
+
+      CREATE TABLE memory_terms (
+        term       INTEGER NOT NULL,
+        memory_id  TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+        PRIMARY KEY (term, memory_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX idx_memory_terms_memory ON memory_terms(memory_id);
+
+      CREATE TABLE memory_links (
+        link       INTEGER NOT NULL,
+        memory_id  TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL,
+        PRIMARY KEY (link, memory_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX idx_memory_links_memory ON memory_links(memory_id);
+
+      CREATE TABLE memory_tombstones (
+        content_mac      INTEGER NOT NULL,
+        source_event_id  TEXT,
+        project_id       TEXT,
+        deleted_at       TEXT NOT NULL
+      );
+      CREATE INDEX idx_memory_tombstones_event ON memory_tombstones(source_event_id);
+      CREATE INDEX idx_memory_tombstones_mac ON memory_tombstones(content_mac);
+
+      CREATE TABLE memory_events (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind        TEXT NOT NULL,
+        at          TEXT NOT NULL,
+        session_id  TEXT,
+        detail      TEXT NOT NULL
+      );
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1];
