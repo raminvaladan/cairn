@@ -11,11 +11,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { bounded, closeApp, expectNoCairnProcesses, launch, waitForLog } from "./app.js";
+import { bounded, closeApp, expectCleanMachine, expectNoCairnProcesses, launch, waitForLog } from "./app.js";
 import { seededDataDir } from "./live.js";
 import { recordMetric } from "./metrics.js";
 import { INSTALLED_EXE } from "./paths.js";
-import { MiB, cairnProcesses, powershell, type CairnProcess } from "./proc.js";
+import { MiB, cairnProcesses, cursorOverWindow, keepOnTop, powershell, type CairnProcess } from "./proc.js";
 
 const p7: Record<string, unknown> = {};
 test.afterAll(() => recordMetric("p7-budgets", p7));
@@ -36,21 +36,42 @@ function summary(list: CairnProcess[]) {
 
 /** Starts the app directly on `dataDir`, waits until it is usable, idles `idleMs`, then measures CPU over `cpuMs`. */
 async function idleRun(name: string, dataDir: string, idleMs = 60_000, cpuMs = 30_000) {
+  await bounded("nothing left by an earlier test", 30_000, expectCleanMachine);
   const startedAt = Date.now();
   const child = spawn(INSTALLED_EXE, [`--cairn-data-dir=${dataDir}`], { stdio: "ignore" });
   try {
     const usable = await bounded(`${name}: first ping answered`, 40_000, () => waitForLog(dataDir, "main", (l) => l["msg"] === "first ping answered"));
     const data = usable["data"] as { sinceProcessStartMs?: number } | undefined;
+    // S1: the window is raised and kept on top, uncovered, for the whole reading: one defined state. Before, the state
+    // was whatever the desktop gave: a window covered by another or minimised is hidden to Chromium, and its GPU process
+    // drops to about 60 MiB (S1's probe: 59–63 covered or minimised, 98–122 on screen after a launch nobody touched,
+    // 65–79 after one window change), so the same build read 260 or 300 MiB by chance. The raise is itself a window
+    // change, so this reads Cairn after its window was touched once (LESSONS S1.3; the untouched first minute is
+    // reported in PROGRESS S1 for Ramin to decide). Done from outside (SetWindowPos): nothing is attached to the app.
+    let windowState = keepOnTop(child.pid ?? 0, true);
+    for (let i = 0; i < 20 && !windowState.found; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      windowState = keepOnTop(child.pid ?? 0, true);
+    }
+    expect(windowState, "the app's window was not found, or is not on screen").toEqual({ found: true, minimized: false, visible: true });
     await new Promise((r) => setTimeout(r, idleMs - cpuMs));
     const before = cairnProcesses(INSTALLED_EXE);
     const conditionBefore = machine();
-    await new Promise((r) => setTimeout(r, cpuMs));
+    // S1: whether the person's cursor was over the window during the reading (every 5 s). Their clicks and wheel pass
+    // through it (keepOnTop), but a reading taken under the cursor is marked so a next surprise can be read against it.
+    const cursorSamples: boolean[] = [];
+    const cpuUntil = Date.now() + cpuMs;
+    while (Date.now() < cpuUntil) {
+      cursorSamples.push(cursorOverWindow(child.pid ?? 0));
+      await new Promise((r) => setTimeout(r, Math.max(0, Math.min(5000, cpuUntil - Date.now()))));
+    }
     const after = cairnProcesses(INSTALLED_EXE);
     const cpu = after.reduce((n, p) => n + p.cpuSeconds - (before.find((b) => b.pid === p.pid)?.cpuSeconds ?? 0), 0);
     const result = {
       launchToUsableMs: data?.sinceProcessStartMs ?? null,
       wallToUsableMs: Date.now() - startedAt - idleMs,
       idleAfterMs: idleMs,
+      window: { keptOnTop: true, ...keepOnTop(child.pid ?? 0, true), cursorOverItSamples: cursorSamples.filter(Boolean).length, samples: cursorSamples.length },
       ...summary(after),
       idleCpuSecondsOver: { seconds: cpuMs / 1000, cpu: Math.round(cpu * 1000) / 1000, percentOfOneCore: Math.round((cpu / (cpuMs / 1000)) * 1000) / 10 },
       machine: { before: conditionBefore, after: machine() },
@@ -58,6 +79,7 @@ async function idleRun(name: string, dataDir: string, idleMs = 60_000, cpuMs = 3
     console.log(`[p7] ${name}: ${JSON.stringify(result)}`);
     return result;
   } finally {
+    if (child.pid) keepOnTop(child.pid, false);
     try {
       execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     } catch {
@@ -75,12 +97,13 @@ test("idle memory and CPU per process: no session, a 120-event session, a 5,000-
   p7["idle"] = { fresh, small, large };
   // Near-zero CPU when idle (brief §7.6): under 2 % of one core across every process.
   for (const r of [fresh, small, large]) expect(r.idleCpuSecondsOver.percentOfOneCore).toBeLessThan(2);
-  // Idle memory (D-P7-12): the 200 MiB of D-P1-15 is not met. The GPU process varies between identical runs (about 60
-  // to 107 MiB with a session on screen), so the guard is on the rest, which is stable, plus a ceiling on the total.
-  for (const r of [fresh, small, large]) {
+  // Idle memory (D-P7-12): the 200 MiB of D-P1-15 is not met. The GPU process varies between identical runs, so the
+  // guard is on the rest, which is stable, plus a ceiling on the total. S1: every state is judged and each breach is
+  // reported by name (soft), with the window on screen (above); the limits are the brief's and unchanged.
+  for (const [name, r] of [["no session", fresh], ["120 events", small], ["5,000 events", large]] as const) {
     const gpu = r.byRole["gpu-process"]?.privateMiB ?? 0;
-    expect(r.privateMiB - gpu).toBeLessThan(190);
-    expect(r.privateMiB).toBeLessThan(300);
+    expect.soft(r.privateMiB - gpu, `${name}: everything but the GPU process (GPU ${gpu} MiB)`).toBeLessThan(190);
+    expect.soft(r.privateMiB, `${name}: the total (GPU ${gpu} MiB)`).toBeLessThan(300);
   }
 });
 

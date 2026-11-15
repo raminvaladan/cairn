@@ -519,6 +519,18 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   await expect(page.locator("[data-testid=transcript] [role=article]").first()).toHaveAttribute("aria-setsize", String(seeded.rows), { timeout: 30_000 });
   const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
   expect(Number(count)).toBe(seeded.rows);
+  // S1: the budget is for a machine that is not busy with other work (BUILD-RULES: say the load beside a timing number).
+  // Wait up to two minutes for two readings in a row under 50 % before measuring; if it never quiets, measure anyway and
+  // the load stands beside the result. Final round 2, run 1: the laptop was at 93 % (other work, a browser in front)
+  // and one task took 69 ms against 50, while the frames kept their budget (median 16.7, p95 16.9 ms).
+  const quietFrom = Date.now();
+  let quiet = 0;
+  while (quiet < 2 && Date.now() - quietFrom < 120_000) {
+    const load = machineState().cpuLoadPercent;
+    quiet = load !== null && load < 50 ? quiet + 1 : 0;
+    if (quiet < 2) await page.waitForTimeout(3000);
+  }
+  const waitedForQuietMs = Date.now() - quietFrom;
   const before = machineState();
   const FRAMES = 1200;
   const result = await bounded("scroll 5,000 rows", 120_000, () =>
@@ -547,13 +559,27 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
         requestAnimationFrame(tick);
       });
       const tookMs = performance.now() - started;
+      // S1: the last row the view shows, read 100 ms after the last scroll (as before), and then once the view has
+      // caught up, frame by frame for at most 120 frames. Reading only at 100 ms mixed two questions: whether the
+      // list reaches its end (asserted below) and how fast it follows a scroll (the frame budgets). P9b's run read row
+      // 1,668 of 2,003 at 100 ms; the frames it took to catch up are now recorded.
+      const lastMounted = () => Math.max(0, ...[...el.querySelectorAll<HTMLElement>("[role=article]")].map((a) => Number(a.getAttribute("aria-posinset"))));
       await new Promise((r) => setTimeout(r, 100));
+      const rowAt100Ms = lastMounted();
+      let catchUpFrames = 0;
+      const total = Number(el.querySelector("[role=article]")?.getAttribute("aria-setsize") ?? 0);
+      while (lastMounted() < total && catchUpFrames < 120) {
+        await new Promise((r) => requestAnimationFrame(r));
+        catchUpFrames++;
+      }
       po.disconnect();
       const sorted = [...intervals].sort((a, b) => a - b);
       const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
       const median = q(0.5);
-      const lastRow = Math.max(...[...el.querySelectorAll<HTMLElement>("[role=article]")].map((a) => Number(a.getAttribute("aria-posinset"))));
+      const lastRow = lastMounted();
       return {
+        rowAt100Ms,
+        catchUpFrames,
         frames: intervals.length,
         tookMs: Math.round(tookMs),
         medianFrameMs: Math.round(median * 100) / 100,
@@ -572,13 +598,14 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   );
   const after = machineState();
   const workingMarkAnimationsAfter = await markRunning();
-  p2["transcriptScroll"] = { events: 5000, rows: seeded.rows, ...result, markAnimationsAfter: workingMarkAnimationsAfter, machine: { before, after } };
+  p2["transcriptScroll"] = { events: 5000, rows: seeded.rows, ...result, markAnimationsAfter: workingMarkAnimationsAfter, machine: { before, after, waitedForQuietMs } };
   console.log(`[p2] transcript scroll: ${JSON.stringify(p2["transcriptScroll"])}`);
   // The budget of docs/DECISIONS.md D-P2-14 (brief §7.6).
+  const load = `machine CPU ${before.cpuLoadPercent} % before, ${after.cpuLoadPercent} % after, ${waitedForQuietMs} ms waited for a quiet machine`;
   expect(result.reachedRow).toBe(seeded.rows);
   expect(result.maxRowsInPage).toBeLessThanOrEqual(120);
-  expect(result.droppedFrames).toBeLessThanOrEqual(12);
-  expect(result.p95FrameMs).toBeLessThanOrEqual(20);
-  expect(result.longestTaskMs).toBeLessThanOrEqual(50);
+  expect(result.droppedFrames, `dropped frames; ${load}`).toBeLessThanOrEqual(12);
+  expect(result.p95FrameMs, `p95 frame; ${load}`).toBeLessThanOrEqual(20);
+  expect(result.longestTaskMs, `longest task; ${load}`).toBeLessThanOrEqual(50);
   expect(await cspViolations(page)).toBe(0);
 });

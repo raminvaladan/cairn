@@ -211,6 +211,7 @@ export async function launch(
   extraArgs: string[] = [],
   dataDir: string = mkdtempSync(join(tmpdir(), "cairn-e2e-data-")),
 ): Promise<Launched> {
+  await bounded("nothing left by an earlier test", 30_000, expectCleanMachine);
   const launchedAt = Date.now();
   // A reused data directory keeps the previous (dead) process's Chromium singleton and DevTools-port files. Left in
   // place, the new browser can reuse the old port while generating a fresh target id, so the "DevTools listening on"
@@ -267,6 +268,11 @@ export async function launch(
       }
       throw lastError instanceof Error ? lastError : new Error(String(lastError));
     });
+    // S1: a click or a fill that cannot happen fails within a minute with Playwright's own call log (what it waited
+    // for: visible, enabled, stable, receiving events), instead of waiting out the test's whole limit (m2 hung 10
+    // minutes, P10's address bar 5). Generous: an action waits for its element, not for the app's work. Set on the
+    // contexts themselves, which come from a CDP attach rather than from Playwright's page fixture.
+    for (const context of browser.contexts()) context.setDefaultTimeout(60_000);
     const app = new CairnApp(child, inspector, browser);
     const page = await bounded("find the app page", 15_000, async () => {
       let found: Page | undefined;
@@ -277,6 +283,7 @@ export async function launch(
       return found;
     });
     await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
+    await bounded("the person's mouse passes through", 15_000, () => passMouseThrough(app));
     return { app, page, dataDir, launchedAt };
   } catch (error) {
     if (debug) {
@@ -305,6 +312,27 @@ export async function launch(
     killTree(child.pid);
     throw error;
   }
+}
+
+/**
+ * S1: the person at the laptop can keep using it while a test runs. Every window of the app under test, and every
+ * window it opens later, lets the real mouse pass through to whatever is beneath (Electron's setIgnoreMouseEvents:
+ * WS_EX_TRANSPARENT on Windows), so a click or a hover of the person's never lands in the test's page. Playwright's own
+ * input is sent over the DevTools protocol straight to the page, not through Windows, and is not affected. The
+ * windows stay on screen: the tests read their real pixels. CAIRN_E2E_MOUSE=1 leaves the mouse in, to watch and poke
+ * a run by hand.
+ */
+export async function passMouseThrough(app: CairnApp): Promise<void> {
+  if (process.env["CAIRN_E2E_MOUSE"] === "1") return;
+  await app.evaluate((electron) => {
+    type W = { setIgnoreMouseEvents(ignore: boolean): void };
+    const e = electron as unknown as { BrowserWindow: { getAllWindows(): W[] }; app: { on(ev: string, fn: (event: unknown, w: W) => void): void } };
+    const g = globalThis as unknown as { cairnE2eMouseGuard?: boolean };
+    for (const w of e.BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true);
+    if (g.cairnE2eMouseGuard) return;
+    g.cairnE2eMouseGuard = true;
+    e.app.on("browser-window-created", (_event, w) => w.setIgnoreMouseEvents(true));
+  });
 }
 
 function killTree(pid: number | undefined): void {
@@ -377,8 +405,56 @@ export async function windowUrl(app: CairnApp): Promise<string | undefined> {
   return bounded("windowUrl", 15_000, () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.getURL()));
 }
 
+/**
+ * S1: when a test has failed, what state the app's windows were in at that moment, printed before the app is closed:
+ * shown, minimised, focused, whether each page still answers a script and draws a frame, its visibility, and which
+ * process owns the window in front (a process name only, never a window title: it can name the person's own work).
+ */
+export async function diagnose(app: CairnApp): Promise<void> {
+  try {
+    const windows = await Promise.race([
+      app.evaluate(async ({ BrowserWindow }) => {
+        type W = { isVisible(): boolean; isMinimized(): boolean; isFocused(): boolean; getBounds(): Rect };
+        return Promise.all(
+          BrowserWindow.getAllWindows().map(async (w) => {
+            const page = Promise.race([
+              w.webContents.executeJavaScript(
+                `Promise.race([new Promise((r) => requestAnimationFrame(() => r("frame"))), new Promise((r) => setTimeout(() => r("no frame in 2 s"), 2000))]).then((raf) => ({ vis: document.visibilityState, focus: document.hasFocus(), raf }))`,
+              ),
+              new Promise((r) => setTimeout(() => r("the page did not answer a script in 5 s"), 5000)),
+            ]);
+            const x = w as unknown as W;
+            return { url: w.webContents.getURL(), visible: x.isVisible(), minimized: x.isMinimized(), focused: x.isFocused(), bounds: x.getBounds(), page: await page };
+          }),
+        );
+      }),
+      new Promise((r) => setTimeout(() => r("main did not answer in 10 s"), 10_000)),
+    ]);
+    const exe = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const front = execFileSync(
+      exe,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Add-Type -Name Fg -Namespace S1 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'; $p = 0; [void][S1.Fg]::GetWindowThreadProcessId([S1.Fg]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName",
+      ],
+      { encoding: "utf8", timeout: 15_000 },
+    ).trim();
+    console.log(`[diagnose] ${new Date().toISOString()} windows ${JSON.stringify(windows)}; the window in front belongs to: ${front || "(none)"}`);
+  } catch (error) {
+    console.log(`[diagnose] failed: ${String(error).split("\n")[0]}`);
+  }
+}
+
 /** Quits the app; if it has not exited within 15 s, says so and kills its process tree. */
 export async function closeApp(app: CairnApp): Promise<void> {
+  try {
+    const info = test.info();
+    if (info.status !== info.expectedStatus) await diagnose(app);
+  } catch {
+    // not inside a test (a global hook)
+  }
   try {
     await bounded("app.quit", 15_000, () => app.quit());
   } catch (error) {
@@ -397,6 +473,45 @@ export function cairnPids(): number[] {
     { encoding: "utf8" },
   );
   return out.split(/\r?\n/).filter(Boolean).map(Number);
+}
+
+/**
+ * S1, isolation between specs: before a test starts its app, no Cairn process of the build under test may run, and
+ * no process other than this test worker may listen on Cairn's ports 7310–7313 (the tests' own fakes run inside the
+ * worker). A process still exiting from the test before gets 10 s; anything else fails the test at once, naming it,
+ * so one spec can never run against what another left behind.
+ */
+export async function expectCleanMachine(): Promise<void> {
+  const exe = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const path = INSTALLED_EXE.replace(/'/g, "''");
+  const look = () => {
+    const out = execFileSync(
+      exe,
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `$c = @(Get-Process -Name Cairn -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${path}' } | ForEach-Object { $_.Id }); ` +
+          `$p = @(Get-NetTCPConnection -State Listen -LocalPort 7310,7311,7312,7313 -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -ne ${process.pid} } | ForEach-Object { "$($_.LocalPort) (pid $($_.OwningProcess))" }); ` +
+          `"$($c -join ',')|$($p -join ', ')"`,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    const [c = "", p = ""] = out.split("|");
+    return { cairn: c.split(",").filter(Boolean).map(Number), ports: p };
+  };
+  // 10 s by the clock (each look is a PowerShell call of 0.5–1.5 s, longer under load), so the caller's 30 s step
+  // never ends first and the error below always names what was found.
+  const until = Date.now() + 10_000;
+  let seen = look();
+  while ((seen.cairn.length || seen.ports) && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 500));
+    seen = look();
+  }
+  if (seen.cairn.length || seen.ports) {
+    for (const pid of seen.cairn) killTree(pid);
+    throw new Error(`Left by an earlier test: Cairn processes ${seen.cairn.join(", ") || "none"} (killed); Cairn's ports held by another process: ${seen.ports || "none"}`);
+  }
 }
 
 /** After a test: no Cairn process may remain. Waits up to 10 s for them to exit, then kills them and fails. */

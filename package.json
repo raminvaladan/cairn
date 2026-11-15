@@ -15,6 +15,8 @@
     "build": "pnpm -r --if-present run build",
     "package": "pnpm build && pnpm --filter @cairn/desktop run package",
     "test:e2e": "playwright test",
+    "test:e2e:repeat": "node tests/e2e/repeat.mjs",
+    "test:e2e:probe": "playwright test --config tests/e2e/probe.config.ts",
     "test:kill": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/kill-proof.mjs",
     "test:perf": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/perf.mjs",
     "test:backup": "pnpm --filter @cairn/protocol run build && pnpm --filter @cairn/db run build && node --disable-warning=ExperimentalWarning packages/db/scripts/backup-proof.mjs",

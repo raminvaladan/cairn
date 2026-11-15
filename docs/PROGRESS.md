@@ -4080,3 +4080,346 @@ build with the new schema).
 | The aims: 14.6 ms lookups (M2.3) and 34 files left out (M2.4) found and fixed; three runs; the refused files remembered | 11:14 | ~11:25 |
 | The `90497ea` build in a worktree; idle memory before and after (an invalid first "before", M2.5, then its own spec); docs | 10:57 | 12:13 |
 | Final: `pnpm test` (764 / 777), typecheck, lint; whole e2e (61 / 64); the three failures alone | 12:13 | ~13:15 |
+
+## S1 — The test suites trustworthy again (2026-11-15)
+
+No new feature. Since P9 every whole `pnpm test:e2e` had failed one to three tests, a different one each time, each
+passing 5 / 5 alone, and "it passed alone" had been accepted six times. This phase looked for each cause, fixed what
+it found in the app or in the test with the evidence written down, and added guards so a red whole run means something
+again. Times are UTC (IST = UTC + 3:30). Load was made on purpose with busy loops (`node -e "for(;;){}"`-style,
+`artifacts/s1/` scripts): 8 loops hold this laptop's 8 logical CPUs at 100 %.
+
+### What was built
+
+- **`pnpm test:e2e:repeat N`** (`tests/e2e/repeat.mjs`): the whole suite N times (or any Playwright arguments after
+  `--`), waiting for mains (battery status 2) and reading the CPU load before each run, sampling the CPU every 5 s
+  during it, keeping each run's JSON report, output, CPU samples and isolation report under
+  `artifacts/s1/repeat/<time>/`, and printing the table of which test failed in which run. BUILD-RULES "Time" now says
+  a failing whole run is repeated with it and reported with its table, never waved through, and that `pnpm test` and
+  `pnpm test:e2e` never run at the same time (D-S1-01).
+- **Isolation between specs** (D-S1-02): `expectCleanMachine()` at every `launch()` and idle run refuses to start while
+  a Cairn process of the build under test runs or a process other than the test worker listens on 7310–7313, and names
+  it; the isolation reporter checks the same after the last test and whether the person's `%APPDATA%\Cairn` was written.
+- **The person's mouse passes through test windows** (D-S1-03): `setIgnoreMouseEvents(true)` on every window of the
+  app under test, from the test; Playwright's input is unaffected.
+- **Diagnostics**: a failed test prints `[diagnose]`: each window shown / minimised / focused, whether its page answers
+  a script and draws a frame, its visibility, and the process that owns the window in front (a name, never a title).
+  The app logs "window not responding" / "window responding again" (D-S1-08) and a GPU or utility process that dies.
+  Every Playwright action has a 60 s limit, so a stuck click or fill fails with Playwright's own reason within a minute
+  instead of eating the test's 5–15 minutes.
+- **`pnpm test:e2e:probe`** (`tests/e2e/gpu.probe.ts`, `probe.config.ts`): S1's measurements, kept: the GPU process
+  through window states, attached and not, the bisections, the memory-infra dump, the gallery covered. They assert
+  nothing about the product.
+- `tests/e2e/s1.spec.ts`: the two guards proved (below). `tests/e2e/idle-table.mjs`: the idle readings as a table.
+
+### The eight, one by one
+
+**1. `budgets.spec.ts:70`, idle memory at its edge.** *Cause:* the GPU process's level is chosen by the window's state,
+not by the page. Measured on one build with a 120-event session (private MiB, S1 probe): on screen after launch 98–122
+(15 launches, Cairn's window holding the keyboard focus from launch; 79–88 in S1's idle runs, where the person's own
+window was in front); covered by another window or minimised 59–63 within 10 s (the page reads "hidden": native occlusion);
+restored or uncovered 65–79, staying there. Emptying the page (`body { display: none }`) kept it at 110.6 for three
+minutes. Chromium's memory-infra dumps at 113.1 and, after a minimise, 66.4 MiB list the same allocators (shared images
+23.1, compositor resources 14.4, malloc 15–17): the ~47 MiB difference is outside Chromium's accounting (the graphics
+driver's), and only hiding the window gives it back (LESSONS S1.3). The old check took the window as the desktop left
+it (the app started from a background process, often behind the window in front), so the same build read 260 or 300 MiB
+by chance. The core is not the cause (36–43 MiB throughout). *Ruled out by measurement* (one launch each unless said):
+a warm shader cache (109.9 cold, 107 and 104.3 warm), `--disable-gpu-rasterization` (92.3), `--force-gpu-mem-available-mb=64`
+(110.4), `--disable-features=SkiaGraphite` (112.5), `--disable-direct-composition` (107.3, 123.7), occlusion detection
+off (114.5). Lower: `--force-prefers-reduced-motion` (84.4, 84.1), the opening animation switched off from the first
+frame (89.1–97.6, 4 launches), software compositing `--disable-gpu` (GPU 24.6, total 212.6): see Open questions.
+*Fix:* the check measures the window on screen and uncovered (restored if minimised, raised with Win32
+`SetWindowPos(HWND_TOPMOST)` from the test, nothing attached, D-S1-04) and refuses a window it cannot get there; each
+state's breach reported by name; the limits unchanged. It does not take the keyboard focus (that would take it from
+the person), so the focused first minutes are not what it judges: Open question 1. *Numbers:*
+"The idle budget, before and after" below. *Guard:* the check itself, and the probe.
+
+**2. `brand.spec.ts:332` and `:411`, the gallery window (mark not moving; `UnknownVizError` on a capture).** *Not
+reproduced:* passed in baseline run 1, in two rounds at 100 % CPU (8 busy loops), in the targeted run and in all 7 final whole runs (S1 ran the gallery 8 times
+with the final code without one failure). *Ruled out:* CPU
+load (both passed at 100 %); covering (the gallery window covered by an opaque always-on-top window for 15 s with
+Playwright attached: 27–45 marks running, a frame every time, `capturePage` answered: probe "the gallery window
+covered"); the owner's mouse in it (now impossible, item 7). *Added so a next time says why:* `[diagnose]` and the log
+of a GPU process that dies (a GPU restart is the one known cause of a viz capture error that also stalls a window's
+drawing). *Also found in the same file:* `:243` failed in baseline run 1 on a bug of its own, the time window around
+the relaunch counting the first instance's log lines (LESSONS S1.1, fixed: lines from this process's "app ready" on).
+
+**3. `p9.spec.ts:251`, the lesson row "not found within 60 s".** *Cause:* the test waited for the lesson row while the
+session was still running. The transcript is virtualised (only rows within 600 px of the view are in the page) and the
+view stays pinned to the newest row, so a row that came early (the lesson follows the first failed command; four more
+steps, the products row, the draft and the reply follow it) can leave the page before an `expect().toBeVisible()` poll
+sees it, depending on how fast the steps come. *Evidence:* the spec now prints where the row is when the session ends. Final run 1: `{"rowsInPage":13,"rows":16,
+"scrollTop":943,"scrollHeight":1575,"clientHeight":631,"lessonInsideTheEdgePx":-138}`: the row's bottom was 138 px
+beyond the edge the list keeps, and it was still in the page only because the list had not yet recomputed its window
+for the last scroll; the next recompute takes it out. Whether a poll found it was a matter of which came first. *Fix* (D-S1-06): wait for the session's last reply, then `revealInTranscript()` each row
+(walk the transcript from its top until the row is in the page) and judge it; the same assertions. The app is right as
+it is: a person at the end of the transcript sees the newest row. *Guard:* the spec.
+
+**4. `design.spec.ts:500`, the 5,000-event scroll (row 1,668 of 2,003; once a 314 ms task).** *Not reproduced:* two
+rounds at 100 % CPU read row 2,003 of 2,003 with no long task at all (p95 16.7 ms, 0–2 dropped frames), and so did all 7 final whole
+runs (`rowAt100Ms` 2,003, `catchUpFrames` 0 every time). So load alone does not make it. *Changed:* the last row was read a fixed 100 ms after the last scroll; it is now
+also read once the view has caught up (at most 120 frames), and both are printed (`rowAt100Ms`, `catchUpFrames`), with
+the end row asserted as before and the frame and long-task budgets unchanged. If it happens again the line says whether
+the list was slow to follow or never got there. *The "314 ms task" half, found:* in final round 2 the test failed with a
+69 ms task while the laptop was at 93 % CPU from other work (P9b's 314 ms was at 51 %); at 100 % from busy loops it
+saw no long task at all, so it is not plain CPU contention but other work on the machine (a browser drawing shares the
+GPU and the CPU's caches). The test never checked the load before measuring, though BUILD-RULES ask it of every timing
+number; it now waits for a quiet machine first (two readings under 50 %, at most two minutes) and states the load.
+
+**5. `p10.spec.ts:379`, a test timeout in the pane's address bar.** *Not reproduced* (passed in the targeted run and all 7 final whole runs). `go()` is a
+`fill` and an Enter; with no action limit a fill that cannot happen waited out the whole 300 s test. *Changed:* every
+action now fails within 60 s with Playwright's own reason (visible, enabled, editable, receiving events), and
+`[diagnose]` prints the windows' state. The owner's mouse can no longer reach the window (item 7); his keyboard can (Open
+questions).
+
+**6. `session.spec.ts:196`, fixed in M1 by scrolling to the end.** *Cause* (M1's, confirmed by reading): the test's own
+`hover` on the first message scrolled the transcript to the top, the view was then not pinned, and the virtualised list
+did not mount the newest row: the same mechanism as item 3. M1's fix is right (it waits for the toast, then goes to the
+end). Other specs searched for the same pattern (a row judged while it can be far from the view): only `p9.spec.ts:251`
+(item 3); `revealInTranscript()` is in `live.ts` for the next one.
+
+**7. `p13.spec.ts:132` and `m2.spec.ts`: "element is inert" / the window stopped answering.** One happened while the
+owner clicked in the test's window: *fixed* by passing the person's mouse through (D-S1-03), proved in `s1.spec.ts` with
+a real Windows click. The other kind *happened again here*: baseline run 1, `m2.spec.ts:95`, a `page.evaluate` that only
+appends a `<style>` hung 10 minutes after the `02-page` captures (`artifacts/s1/evidence/m2-run1/`: the app's logs show
+nothing after the click, no crash). *Not explained:* no native dialog exists in the renderer to block it (searched), and
+the app did not log then whether its window stopped responding. *Added:* the app now logs that, `[diagnose]` reads each
+page's answer and frame, and the 60 s action limit. `m2.spec.ts` and `p13.spec.ts` then passed in all 7 final whole runs.
+
+**8. `run-command.test.ts` "ends the whole process tree on timeout" (`expected 0 to be greater than 0`).** *Cause:* the
+test's real 4 s timeout raced the start of PowerShell 7, node and the grandchild; when the timeout won, the tree was
+ended before the grandchild existed. *Evidence:* spawn to pid file 1.8–2.3 s during `pnpm package` (8 samples), 2.8–6.5
+s with 8 busy loops (6, median 5.1), 12.0–13.8 s with 16 (6); with 16 loops the cancel and background tests (10 s wait)
+failed the same way (LESSONS S1.2). *Fix* (D-S1-05): the tool's `setTimeout` on a fake clock moved only once the
+grandchild runs; the other two wait up to 40 s for it. *Check:* 8 / 8 in 18 runs under 16–24 busy loops. One run, the
+first after the edit, failed 3 tests and its output was not kept; not seen again in those 18.
+
+**Found on the way, not in the eight.** `recovery.net.test.ts` "cancel stops the request at once and leaves nothing
+running" counted every timer in the process 50 ms after the abort, while the fake server in the same process sleeps
+100 ms between events: "expected 3 to be less than or equal to 2" in one `pnpm test`. Fixed: the count must return to
+its start within a second (a timer runChat leaks lives for seconds and still fails it). And `m1-memory.net.test.ts`'s
+recall timing aim (median 12.2 ms against 10) in that same `pnpm test`, which overlapped an e2e run of mine by mistake:
+load I made, the rule above now forbids it.
+
+### Isolation, proved
+
+- `s1.spec.ts` "a spec cannot start on what an earlier one left": a Cairn started and left running is refused by pid
+  (and killed); a node process listening on 7312 is refused as "7312 (pid N)"; the check passes once both are gone.
+- It caught a real one at once: a `pnpm test` running beside an e2e run holds 7313 (its fake provider), and the e2e
+  launch was refused, naming the Vitest worker. Before, the e2e test could have talked to the unit test's fake.
+- Nothing else carries over: every launch gets a fresh `mkdtemp` data folder unless a test reuses its own on purpose,
+  the app writes only there (`--cairn-data-dir`), and the isolation reporter found the person's `%APPDATA%\Cairn`
+  not written during any of the 7 final runs, and nothing left running or listening after any of them.
+
+### The test window and the person
+
+Built: the mouse passes through (above). Proved: `s1.spec.ts` "the person's mouse passes through": a real Windows click
+(SendInput) at the window's middle reaches a helper window placed beneath it (helper 1 click, page 0), and Playwright's click
+still reaches the page (1): `[s1] real click: helper got 1, the page got 0; Playwright's click: the page got 1`, in the
+targeted run and every final run. The idle budget's window, which attaches nothing, gets the same styles from outside
+(LESSONS S1.8). Not built: the keyboard (D-S1-03, Open questions). Not possible without hiding the window
+from the person: drawing off-screen (a window the person cannot see), or a second desktop.
+
+### Checks (final code; on mains, battery status 2 before every run)
+
+**Final round 3, the record** (`pnpm test:e2e:repeat 3`, the final package installed, `artifacts/s1/repeat/2026-11-15T17-29-39/`):
+
+| Run | Started (UTC) | Minutes | CPU before | Passed | Failed |
+|---|---|---|---|---|---|
+| 1 | 2026-11-15 17:29 | 31.9 | 20 % | 66 / 66 | 0 |
+| 2 | 2026-11-15 18:01 | 31.6 | 8 % | 66 / 66 | 0 |
+| 3 | 2026-11-15 18:33 | 32.2 | 48 % | 66 / 66 | 0 |
+
+Every test passed in every run (66 tests × 3 runs: 64 before this phase and the 2 of `s1.spec.ts`). After each run:
+no Cairn process, no listener on 7310–7313, the person's `%APPDATA%\Cairn` not written. The 5,000-event scroll each
+run: row 2,003 of 2,003 at 100 ms, no long task, p95 16.8–17.0 ms, machine 21–29 % before.
+
+`pnpm test` three times in a row on the final code, nothing else running (the e2e had ended):
+
+| Run | Started (UTC) | CPU before | Result | Seconds |
+|---|---|---|---|---|
+| 1 | 19:05 | 15 % | **764 passed, 13 skipped** (777), 65 files passed, 2 skipped | 507 |
+| 2 | 19:14 | 22 % | **764 passed, 13 skipped** | 447 |
+| 3 | 19:21 | 17 % | **764 passed, 13 skipped** | 402 |
+
+The 13 skipped are the UpFork local-API tests (UpFork's API not running; this phase does not touch UpFork). No unit
+test was added: the changed ones are `run-command.test.ts` (item 8) and `recovery.net.test.ts`.
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm package` | built on the final app code (14:26–14:31 UTC); the app's only changes in S1 are main's two new log lines (a window not responding, a child process gone), both in it |
+| New dependencies | none |
+
+**Baseline** (`8b870fd`'s own package, the code as P9–M2 left it): whole run 1, 10:50–11:26, CPU 13 % before: **62 / 64**:
+`brand.spec.ts:243` (4 s; item 2, the relaunch's log lines) and `m2.spec.ts:95` (600 s; item 7). Run 2 was stopped at
+its start to probe instead (the package went on to be rebuilt).
+
+**Final round 1** (`pnpm test:e2e:repeat 3`, the final package installed, `artifacts/s1/repeat/2026-11-15T15-12-45/`):
+
+| Run | Started (UTC) | Minutes | CPU before | Passed | Failed |
+|---|---|---|---|---|---|
+| 1 | 2026-11-15 15:12 | 30.4 | 29 % | 66 / 66 | 0 |
+| 2 | 2026-11-15 15:43 | 33.2 | 6 % | 66 / 66 | 0 |
+| 3 | 2026-11-15 16:16 | 34.6 | 27 % | 65 / 66 | 1 |
+
+| Test | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| `budgets.spec.ts:85` idle memory and CPU per process | pass | pass | **failed**: 5,000 events 311.6 MiB, 199.5 without the GPU process, idle CPU 30 % of a core |
+
+Run 3's failure was mine: the idle window this phase keeps on top took the person's mouse for 3.5 minutes (renderer
+5.0 s, GPU 4.8 s, main 4.2 s of CPU in 30 s; LESSONS S1.8). Fixed (the mouse passes through it, and the reading records
+the cursor), checked (hit-testing at its middle reaches the window beneath, the window drawn on screen, an idle run
+inside every limit), and the three runs started again: round 2.
+
+**Final round 2** (`artifacts/s1/repeat/2026-11-15T16-55-43/`): run 1, 16:55–17:29, CPU 24 % before: **65 / 66**,
+`design.spec.ts:500` failed on its long-task budget: one task of 69 ms against 50, with the machine at 93 % CPU from
+other work as the measurement began (the person's browser in front, `[diagnose]`); everything else in that run passed,
+and the frames kept their budget (median 16.7 ms, p95 16.9, 3 dropped, row 2,003 of 2,003 at 100 ms). The test now
+waits up to two minutes for a quiet machine (two readings under 50 %) before measuring, as BUILD-RULES ask of every
+timing number, and prints the load and the wait in each budget's message; the budgets are unchanged. Round 2 was
+stopped there and the three runs started again: round 3.
+
+### The idle budget, before and after (`budgets.spec.ts` idle test, unpacked build, private MiB)
+
+Same build (S1's final app code), same hour, nothing else running; machine CPU read before each state. **Before**: the
+check as it was (the window as the desktop left it), 10 runs, 13:19–13:56 (run 4's "no session" with the CPU at 100 %
+for a moment; one `pnpm test` overlapped runs 3–4). **After**: the window raised and kept on top, 10 runs 14:42–15:11:
+runs 1 and 2 found the window minimised by the desktop at launch and refused to measure it (the check now restores it
+first: `keepOnTop`), so 8 readings, plus the three whole runs' readings below.
+
+Before (all limits met but one: run 3, 120 events, 192.6 without the GPU process, the renderer at 67.1):
+
+| Run | No session: total / GPU / without GPU | 120 events | 5,000 events | Machine CPU before |
+|---|---|---|---|---|
+| 1 | 235.8 / 63.8 / 172 | 264.1 / 85.5 / 178.6 | 270 / 85.1 / 184.9 | 11, 21, 37 % |
+| 2 | 235.8 / 64.2 / 171.6 | 262.6 / 85.6 / 177 | 271.4 / 82.8 / 188.6 | 14, 17, 10 % |
+| 3 | 234.6 / 63.3 / 171.3 | 271.9 / 79.3 / **192.6** | 246.6 / 58.1 / 188.5 | 13, 8, 59 % |
+| 4 | 217.2 / 47.8 / 169.4 | 269.2 / 85.9 / 183.3 | 270.6 / 84.3 / 186.3 | 100, 25, 20 % |
+| 5 | 231.6 / 62.7 / 168.9 | 265 / 85.3 / 179.7 | 268.6 / 84.7 / 183.9 | 24, 38, 24 % |
+| 6 | 232.6 / 63.4 / 169.2 | 263.9 / 86.2 / 177.7 | 268.5 / 83.5 / 185 | 20, 10, 10 % |
+| 7 | 234.4 / 63.3 / 171.1 | 266.1 / 84.2 / 181.9 | 271.7 / 83.9 / 187.8 | 14, 14, 8 % |
+| 8 | 235.5 / 62.9 / 172.6 | 265.1 / 85.2 / 179.9 | 272.4 / 84.9 / 187.5 | 16, 13, 16 % |
+| 9 | 232.2 / 63.1 / 169.1 | 264.7 / 86.2 / 178.5 | 272.4 / 84.7 / 187.7 | 19, 23, 21 % |
+| 10 | 230.7 / 63.2 / 167.5 | 266.3 / 84.4 / 181.9 | 272.6 / 84.5 / 188.1 | 17, 1, 11 % |
+
+After (every limit met in the 8):
+
+| Run | No session: total / GPU / without GPU | 120 events | 5,000 events | Machine CPU before |
+|---|---|---|---|---|
+| 3 | 221.2 / 56.5 / 164.7 | 234.1 / 60.5 / 173.6 | 271.2 / 85.6 / 185.6 | 16, 23, 6 % |
+| 4 | 235.6 / 63.5 / 172.1 | 266.9 / 85.1 / 181.8 | 271.4 / 83.8 / 187.6 | 8, 18, 19 % |
+| 5 | 232.4 / 64.2 / 168.2 | 264.7 / 87.3 / 177.4 | 269.7 / 85.5 / 184.2 | 14, 6, 16 % |
+| 6 | 235.5 / 63.8 / 171.7 | 263.9 / 85.3 / 178.6 | 273.1 / 86 / 187.1 | 11, 14, 11 % |
+| 7 | 232 / 63.2 / 168.8 | 262.5 / 84.8 / 177.7 | 272.4 / 85.5 / 186.9 | 18, 14, 15 % |
+| 8 | 234.2 / 63.8 / 170.4 | 265.9 / 84.5 / 181.4 | 268.8 / 85.3 / 183.5 | 10, 11, 10 % |
+| 9 | 240 / 63.3 / 176.7 | 265.5 / 86.4 / 179.1 | 270.5 / 85.6 / 184.9 | 12, 12, 15 % |
+| 10 | 233.7 / 63.6 / 170.1 | 268.2 / 87.6 / 180.6 | 271.9 / 85.4 / 186.5 | 17, 17, 13 % |
+
+What this shows, and what it does not. On this machine today the GPU process sat at 79–88 MiB with a session in
+both sets, raised or not: the person's own window (the Claude app) was in front and had the keyboard, so Cairn's
+window never had it. The 98–122 level appeared only where Cairn's window had the focus from launch (S1's 15 probe
+launches; M2's idle runs on a quiet laptop, 100–115): focus goes with the upper level, but that it causes it is not
+proved. The change makes the check refuse a hidden or minimised window and say which state broke which limit;
+it does not make the focused first minutes hold 300 (Open question 1). (Before's 47.8 and 58.1 are the level of a
+hidden window; that they were hidden then is likely, not proved: the old check did not look.)
+
+After the person's mouse was made to pass through the idle window (final round 1, run 3; LESSONS S1.8), the one check run
+read no session 214.9 / 50.5, 120 events 240.3 / 61.4, 5,000 events 246.0 / 61.1 (total / GPU), every limit met, idle
+CPU 0.3–1 %. The final round 3's three readings (same styles) put the GPU process back at 84.1–86.1 with a session,
+so the layered style does not lower it; that run's 50–61 was the level's own spread:
+
+| Final round 3, run | No session: total / GPU / without GPU | 120 events | 5,000 events | Cursor over the window (of 6 samples) |
+|---|---|---|---|---|
+| 1 | 231.3 / 62.6 / 168.7 | 263.4 / 84.3 / 179.1 | 235.4 / 58.4 / 177 | 6, 6, 0 |
+| 2 | 234.9 / 63.4 / 171.5 | 263.6 / 86 / 177.6 | 269.9 / 85.4 / 184.5 | 6, 6, 6 |
+| 3 | 238.2 / 64.4 / 173.8 | 265.9 / 86.1 / 179.8 | 272.4 / 84.1 / 188.3 | 6, 6, 6 |
+
+Idle CPU 0.3–0.5 % of a core in all nine, with the person's cursor parked over the window in eight: the pass-through
+holds. The core: 36.6–42.9 MiB in every reading.
+
+### Open questions for Ramin
+
+1. **Does the idle promise (300 MiB in all) cover the first minutes after a launch?** Example: you start Cairn with
+   yesterday's session open and leave it in front of you, untouched, keyboard in its window. Measured that way (S1's 15
+   probe launches, M2's idle runs), its GPU process holds 98–122 MiB and Cairn 280–306 MiB in all: over 300 in some
+   launches. Once its window has been covered, minimised or raised once, the graphics driver gives about 20–60 MiB
+   back and Cairn sits at 234–273 (S1's 18 idle runs). The check now judges the window raised and on screen, not the
+   untouched first minutes. If those should hold too, there are three ways, none built: software compositing (GPU
+   process 24.6 MiB, total 212.6, but scrolling and every animation drawn by the CPU, not yet measured for smoothness);
+   Cairn changing its own window once after it starts (the driver then gives the memory back; might be visible as a
+   flicker, not tried); the opening animation off (89–98 MiB in 4 launches: not enough alone). *Recommendation:* the
+   promise for Cairn in use (as now judged), and the first minutes reported, not promised; try the window change in
+   P18 (hardening) as a measured experiment.
+2. **The line "everything but the GPU process under 190 MiB" is at its edge, for a reason that is not a leak.** Example:
+   in one of ten runs the renderer held 67.1 MiB instead of its usual 52–56, read 60 s after start (192.6 against 190);
+   that is garbage the page's JavaScript engine had not yet collected (P7 saw it come back within a minute). Options:
+   keep it as it is (an honest reading of what the computer gives Cairn, which can fail now and then), or read the
+   renderer after a forced collection (the live memory, a smaller and steadier number than the person's). *Recommendation:*
+   keep it; the repeat table will show how often it bites.
+3. **Your keyboard and the tests.** Your mouse can no longer reach a test window. Your keys can, when a test window has
+   just appeared and taken the focus (a window that never takes the focus changes what Cairn does: it would notify you
+   of a finished task as if you had walked away). Options: run the whole e2e on NARSIS, where nobody types (the
+   bench laptop; it needs the repository checked out and installed there, Node 22 first, and the package built); a test-only switch in the app that never
+   activates its windows (the tests then test something a person never gets); or not typing while a run goes.
+   *Recommendation:* NARSIS for the whole runs of record, this laptop for a phase's own tests.
+
+### Lessons used (preflight and searches, 2026-11-15)
+
+- `preflight` (Playwright, Vitest, TypeScript, Electron): L-TPZF (expect() costs ms per call), L-NCZ9, L-VPZW (raise
+  Vitest's timeout for big seeds on a busy machine), L-TGAH, L-4QB0, and five about images and CSS. None was about these
+  failures; L-VPZW's "give it more time" is what this phase avoided where the time was not outside the app.
+- `search_lessons`: "electron GPU process memory" (none fits; near: L-5KH8, a fresh Chrome compiles shaders at first use:
+  it led to the warm-cache measurement, which did not change the level), "playwright electron flaky", "flaky test",
+  "electron", "UnknownVizError" (none), "element is inert" (L-CTFN, focus under an inert parent; not this).
+
+### Lessons recorded
+
+S1.1–S1.8 in `docs/LESSONS.md`.
+
+### Known gaps
+
+- **Not reproduced, so not explained:** the gallery window's two failures (item 2: 10 passing runs, CPU load and covering
+  ruled out) and the 10-minute `page.evaluate` hang (item 7: once in the baseline, then 7 final whole runs without it).
+  Each now leaves evidence when it happens (`[diagnose]`, "window not responding", "child process gone", a 60 s action
+  limit).
+- **The focused first minutes after a launch** are not what the idle budget judges (Open question 1).
+- **The keyboard** can still reach a test window as it appears (Open question 3).
+- **One `run-command.test.ts` run** right after the fix failed 3 tests and its output was lost; not seen in the 18 runs
+  under load after it, nor in the six whole `pnpm test` runs since.
+- **The idle budget's 190 line** stays at its edge through the renderer's garbage timing (Open question 2).
+
+### Handover
+
+- A phase's whole run: `pnpm test:e2e:repeat 3`, and its table in PROGRESS. Never beside `pnpm test` (ports).
+- A failed test now prints `[diagnose]`; read it before running anything alone. `CAIRN_E2E_MOUSE=1` lets your own mouse
+  into a run's windows when poking one by hand.
+- `pnpm test:e2e:probe` (with `CAIRN_E2E_EXE` on an unpacked build) holds S1's measurements; each is switched on by an
+  environment variable named at its top (`CAIRN_PROBE_ATTACHED`, `CAIRN_PROBE_VARIANTS`, `CAIRN_PROBE_BISECT`,
+  `CAIRN_PROBE_DUMP`, `CAIRN_PROBE_GALLERY`, …).
+- A transcript row that came early is judged with `revealInTranscript()` (live.ts) once the session has ended.
+- A timing budget waits for a quiet machine first and states the load (design.spec 500 shows how).
+- `node tests/e2e/idle-table.mjs <log>` turns a run's idle readings into a table.
+
+### Stage times (2026-11-15, UTC, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Brief, BUILD-RULES, P9–M2 Checks and Known gaps, the e2e harness; preflight and six searches; `repeat.mjs` | ~10:35 | 10:50 |
+| Baseline: whole run 1 on `8b870fd`'s package (62 / 64; run 2 stopped to probe); `brand:243` found from its logs | 10:50 | 11:26 |
+| Probes: covered and minimised windows, attached and not; GPU levels through window states; bisection by CSS; raster and compositing switches; memory-infra dumps | 11:30 | ~12:00 |
+| Diagnostics (`[diagnose]`, the app's "not responding" log), the package | ~11:55 | 12:11 |
+| `run-command.test.ts`: start-up timings under load, the fake-clock test, 18 runs under 16–24 busy loops | 12:11 | ~12:40 |
+| Specs under 8 busy loops (brand, design 500, p9 251): the scrim's fixed sleeps; the reporter's race, the check moved into `launch()` | 12:44 | 13:10 |
+| Warm shader cache, reduced motion, the opening animation, DirectComposition | 13:10 | 13:19 |
+| Idle "before" × 10; meanwhile `revealInTranscript`, `keepOnTop`, `s1.spec.ts`, lessons and decisions drafted, one `pnpm test` | 13:19 | 13:56 |
+| `pnpm test` × 3 (run 2 failed two tests while an e2e of mine overlapped: the ports clash found, `recovery.net.test.ts` fixed) | 13:57 | 14:18 |
+| The gallery covered (probe); the GPU-process-gone log; package | 14:19 | 14:31 |
+| Targeted run on the final build: 19 / 20 (the installed-shortcut test cannot pass unpacked) | 14:31 | 14:41 |
+| Idle "after" × 10 (8 readings; the minimised window found) | 14:42 | 15:11 |
+| Final round 1: whole e2e × 3 on the installed package (66, 66, 65 of 66: run 3's idle window took the person's mouse) | 15:12 | 16:50 |
+| The idle window's mouse passed through, the cursor recorded; checked by hit-test, screen capture and one idle run | 16:50 | 16:55 |
+| Final round 2: run 1 65 / 66 (`design:500`'s long task at 93 % machine CPU); the quiet-machine wait; round stopped | 16:55 | 17:29 |
+| Final round 3: whole e2e × 3, 66 / 66 each | 17:29 | 19:05 |
+| Final: `pnpm test` × 3 (764 / 777 each), typecheck, lint; docs; commit and push | 19:05 | ~19:40 |

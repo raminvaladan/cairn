@@ -727,6 +727,17 @@ function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
     if (probeFirstPaint) void logFirstPaint(win, page);
     win.show();
   });
+  // S1: a page whose main thread stops answering is written down, with when it answered again, so a window that
+  // "stopped answering" can be told apart from one that was only covered and not drawing.
+  let unresponsiveSince = 0;
+  win.on("unresponsive", () => {
+    unresponsiveSince = Date.now();
+    log.warn("window not responding", { page });
+  });
+  win.on("responsive", () => {
+    log.info("window responding again", { page, afterMs: unresponsiveSince ? Date.now() - unresponsiveSince : null });
+    unresponsiveSince = 0;
+  });
   // A renderer crash never touches the core: main reloads the page, which asks the core for its state again.
   win.webContents.on("render-process-gone", (_event, details) => {
     log.error("renderer gone", { reason: details.reason, exitCode: details.exitCode });
@@ -783,6 +794,11 @@ async function runSqliteProbe(core: CoreSupervisor): Promise<void> {
 }
 
 app.on("window-all-closed", () => app.quit());
+// S1: a GPU or utility process that dies is written down (Chromium restarts the GPU process; a window can then fail a
+// capture or stop its animations for a moment). A renderer's death is logged by its window above.
+app.on("child-process-gone", (_event, details) => {
+  log.warn("child process gone", { type: details.type, reason: details.reason, exitCode: details.exitCode, name: details.name ?? null });
+});
 // Quitting waits (briefly) for the core to stop its runs, so a command it started never outlives the app (P7).
 let quitting = false;
 app.on("before-quit", (event) => {

@@ -18,6 +18,7 @@ export default defineConfig({
   // Other builds share this laptop; startup can be slow under load.
   timeout: 120_000,
   expect: { timeout: 20_000 },
-  reporter: [["list"]],
+  // S1: the isolation reporter looks at the machine between tests (leftover processes, ports, the person's data).
+  reporter: [["list"], ["./tests/e2e/isolation-reporter.ts"]],
   outputDir: "test-results",
 });

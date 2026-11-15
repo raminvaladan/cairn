@@ -43,4 +43,50 @@ export function cairnProcesses(exe: string): CairnProcess[] {
   return list.map((p) => ({ pid: p.pid, role: roleOf(p.cmd ?? ""), privateBytes: Number(p.priv), workingSetBytes: Number(p.ws), cpuSeconds: Number(p.cpu) }));
 }
 
-export const MiB = (b: number): number => Math.round((b / 1024 / 1024) * 10) / 10;
+/**
+ * S1: puts the app's window on top of every other window (or lets it go), from outside the app, so nothing is attached
+ * to it: Win32 SetWindowPos on the main process's window, with HWND_TOPMOST / HWND_NOTOPMOST, no move, no resize,
+ * shown. Returns the window's state as Windows reports it: whether a window handle was found, iconic (minimised) and
+ * visible.
+ */
+export function keepOnTop(mainPid: number, on: boolean): { found: boolean; minimized: boolean; visible: boolean } {
+  const out = powershell(
+    [
+      "Add-Type -Name Top -Namespace S1 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr after, int x, int y, int cx, int cy, uint flags); [DllImport(\"user32.dll\")] public static extern bool IsIconic(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int cmd); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetWindowLongPtr(System.IntPtr h, int i); [DllImport(\"user32.dll\")] public static extern System.IntPtr SetWindowLongPtr(System.IntPtr h, int i, System.IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetLayeredWindowAttributes(System.IntPtr h, uint key, byte alpha, uint flags);'",
+      `$h = (Get-Process -Id ${mainPid} -ErrorAction SilentlyContinue).MainWindowHandle`,
+      "if (-not $h -or $h -eq [System.IntPtr]::Zero) { 'none' } else {",
+      // A window the desktop minimised (S1 met one: something on the desktop minimised it at launch) is restored first.
+      ...(on ? ["if ([S1.Top]::IsIconic($h)) { [void][S1.Top]::ShowWindow($h, 9); Start-Sleep -Milliseconds 300 }"] : []),
+      // The person's mouse passes through, as in every other e2e window (Electron's setIgnoreMouseEvents sets the same
+      // two styles on Windows): WS_EX_LAYERED | WS_EX_TRANSPARENT, kept fully opaque. S1's final run 3 met the reason:
+      // a window kept on top in the middle of the screen for minutes takes the person's hovers and wheel.
+      ...(on
+        ? [
+            "$s = [S1.Top]::GetWindowLongPtr($h, -20).ToInt64() -bor 0x80020",
+            "[void][S1.Top]::SetWindowLongPtr($h, -20, [System.IntPtr]$s); [void][S1.Top]::SetLayeredWindowAttributes($h, 0, 255, 2)",
+          ]
+        : []),
+      `[void][S1.Top]::SetWindowPos($h, [System.IntPtr](${on ? -1 : -2}), 0, 0, 0, 0, 0x0043);`,
+      "\"$([S1.Top]::IsIconic($h))|$([S1.Top]::IsWindowVisible($h))\" }",
+    ].join("; "),
+  ).trim();
+  if (out === "none" || !out.includes("|")) return { found: false, minimized: false, visible: false };
+  const [iconic, visible] = out.split("|");
+  return { found: true, minimized: iconic === "True", visible: visible === "True" };
+}
+
+/** S1: where the mouse is, and whether it is over the app's window: a reading taken while it was is marked. */
+export function cursorOverWindow(mainPid: number): boolean {
+  const out = powershell(
+    [
+      "Add-Type -Name Cur -Namespace S1 -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; } [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out System.Drawing.Point p); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(System.IntPtr h, out R r); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -ReferencedAssemblies System.Drawing",
+      "[void][S1.Cur]::SetProcessDPIAware()",
+      `$h = (Get-Process -Id ${mainPid} -ErrorAction SilentlyContinue).MainWindowHandle`,
+      "$p = New-Object System.Drawing.Point; [void][S1.Cur]::GetCursorPos([ref]$p); $r = New-Object S1.Cur+R; [void][S1.Cur]::GetWindowRect($h, [ref]$r)",
+      "($p.X -ge $r.l -and $p.X -lt $r.r -and $p.Y -ge $r.t -and $p.Y -lt $r.b)",
+    ].join("; "),
+  ).trim();
+  return out === "True";
+}
+
+export const MiB =(b: number): number => Math.round((b / 1024 / 1024) * 10) / 10;

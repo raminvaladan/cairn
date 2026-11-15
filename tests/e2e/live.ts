@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { openAndMigrate, ulid } from "@cairn/db";
 import type { NewEvent } from "@cairn/protocol";
 import type { FakeProvider, FakeScriptInput } from "@cairn/providers/fake";
@@ -57,7 +57,38 @@ export async function answerFolderDialog(app: CairnApp, folder: string): Promise
   }, folder);
 }
 
-export const ORIGINAL = "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n";
+/**
+ * Brings a transcript row into view, wherever it is (S1). The transcript is virtualised: a row more than 600 px
+ * outside the view is not in the page at all, and while a session runs the view stays pinned to its end, so a row
+ * that came early (a lesson, a notice) can leave the page before an `expect(...).toBeVisible()` poll sees it. This
+ * walks the transcript from its top, one view at a time, until the row is there, and scrolls it into view. Use it
+ * once the session has settled: scrolling away from the end unpins the view.
+ */
+export async function revealInTranscript(page: Page, row: Locator, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    await page.getByTestId("transcript").evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    for (;;) {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      if ((await row.count()) > 0) {
+        await row.first().scrollIntoViewIfNeeded();
+        return;
+      }
+      const atEnd = await page.getByTestId("transcript").evaluate((el) => {
+        const before = el.scrollTop;
+        el.scrollTop = before + el.clientHeight * 0.8;
+        return el.scrollTop === before;
+      });
+      if (atEnd) break;
+    }
+    if (Date.now() > deadline) throw new Error(`no transcript row matches ${row.toString()} after ${timeoutMs} ms, from top to end`);
+    await page.waitForTimeout(500);
+  }
+}
+
+export const ORIGINAL ="export const a = 1;\nexport const b = 2;\nexport const c = 3;\n";
 
 export function makeProject(): string {
   const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-data-project-"));

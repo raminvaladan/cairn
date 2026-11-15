@@ -1435,3 +1435,133 @@ const parsed = checkDraft(fields); // the same limits, by hand
   # right: each build with its own checkout
   Set-Location $old; npx playwright test budgets.spec.ts
   ```
+
+## S1.1 — A relaunch test counted the previous instance's log lines: a ±1 s window around launch took a quit under a second
+- kind: my-mistake
+- rule: If a test that restarts an app on one data folder finds an extra "window created" line, pick this process's lines from its own start line ("app ready"), not a time window around the launch.
+- applies_to: other: e2e tests that relaunch an app on the same log file and filter its lines by time
+- packages: @playwright/test@1.65.0, electron@45.3.1 (Cairn's main log, one JSON line per event)
+- assumed: lines at or after `launchedAt - 1000` belong to the second launch, because the first instance's window was created seconds earlier.
+- happened: `brand.spec.ts` "at first paint…" failed with `expect(received).toHaveLength(expected)`: three windows, the first `{"page":"index.html","choice":"system"}` from the first instance. Its "window created" was at 10:50:55.011; the second process's "app ready" at 10:50:56.141, so `launchedAt - 1000` fell before the first window's line.
+- why: on an idle machine the first instance chose the theme, quit and the second launched within about a second.
+- fix: `readyAt` = the newest "app ready" line's time; every filter takes lines at or after it.
+- check: the spec passes on the same machine; the first launch's line is never counted (two windows, both with the chosen theme).
+- evidence: S1 baseline run 1 on 8b870fd, `artifacts/s1/evidence/brand243-run1-logs/main.log`.
+- snippet:
+  ```ts
+  // before
+  const thisLaunch = (l) => Date.parse(l.ts) >= launchedAt - 1000;
+  // after
+  const readyAt = Math.max(...logLines(dir, "main").filter((l) => l.msg === "app ready").map((l) => Date.parse(l.ts)));
+  const thisLaunch = (l) => Date.parse(l.ts) >= readyAt;
+  ```
+
+## S1.2 — A real 4 s timeout raced the start of PowerShell, node and a grandchild: 2–14 s under load, so the tree died unborn
+- kind: tools
+- rule: If a process-tree timeout test fails with "expected 0 to be greater than 0" for the grandchild's pid under load, fake only the tool's setTimeout and move the clock once the grandchild exists.
+- applies_to: vitest@>=5.0 <6 (real child processes on Windows), other: PowerShell 7 as the command shell
+- packages: vitest@5.1.0, node 22.23.1, pwsh 7
+- assumed: the grandchild writes its pid "within ~0.5 s", so a 4 s timeout always fires after it exists.
+- happened: P9b and M2 each saw `expected 0 to be greater than 0` once (whole `pnpm test`, and during a package build). Measured from spawn to the pid file: 1.8–2.3 s during `pnpm package` (8 samples), 2.8–6.5 s with 8 busy CPU loops (6 samples, median 5.1 s), 12.0–13.8 s with 16 (6 samples). Under 16 loops the cancel and background tests, which waited 10 s for the pid, failed the same way.
+- why: the timeout ended the shell before node had spawned the grandchild; nothing was left to prove dead.
+- fix: `vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })`; wait for the pid in real time (Atomics.wait between event-loop turns, up to 40 s); `vi.advanceTimersByTime(4000)`; the same three assertions. The other two tests wait up to 40 s for the pid (a precondition, ended the moment it exists).
+- check: `npx vitest run packages/tools/src/run-command.test.ts` 8 / 8 in 18 runs under 16–24 busy loops.
+- evidence: PROGRESS S1 item 8.
+- snippet:
+  ```ts
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const pending = run(command, { timeoutMs: 4000 });
+  const childPid = await waitPidRealTime(pidfile, 40_000); // no setTimeout inside
+  vi.advanceTimersByTime(4000);
+  const outcome = await pending; // "stopped after 4000 ms … process tree"
+  ```
+
+## S1.3 — Electron's GPU process holds ~47 MiB after launch that Chromium does not account for, released only by hiding the window
+- kind: not-in-docs
+- rule: If an Electron app's idle GPU-process memory is 60 or 110 MiB by chance, check whether the window was covered or minimised during the reading: that, not your page, picks the level.
+- applies_to: electron@>=45 <46 (Windows 11, D3D11 via ANGLE, GPU compositing on)
+- packages: electron@45.3.1
+- assumed: the GPU process's memory follows what the page draws (P7 and P14 looked for it in CSS masks, the transcript and the build).
+- happened: one build, 120-event session, private MiB: on screen after launch 98–122 (15 launches, each with Cairn's window holding the keyboard focus from launch; with another app's window in front and focused, 79–88 in 18 idle runs); minimised or covered by another window 59–63 within 10 s; restored or uncovered 65–79 and staying there. Setting the page's `body` to `display:none` kept it at 110.6 for 3 minutes. Chromium's memory-infra dumps (DevTools `Tracing.requestMemoryDump`) at 113.1 and, after a minimise, at 66.4 MiB list the same allocators (shared images 23.1, compositor resources 14.4, malloc 15–17 MiB): the ~47 MiB difference is outside them (the graphics driver's own memory). A warm shader cache did not change it (109.9 cold, 107 and 104.3 warm); neither did `--disable-direct-composition` (107.3, 123.7) or `--force-gpu-mem-available-mb=64` (110.4). `--disable-gpu` (software compositing): 24.6, the total 212.6.
+- why: not established beyond this: the memory is the driver's, and Chromium gives it back when every window of the app is hidden.
+- fix: the idle budget raises the window and keeps it on top for its reading (Win32 SetWindowPos HWND_TOPMOST from the test, nothing attached), so it always measures one state; before, the level was chance. That raise is itself a window change: it gives the launch memory back like a minimise does (a 120-event session then read 60.5 MiB in the GPU process), so the check now measures Cairn after its window has been touched once, and the first minute after a launch that nobody touches is reported apart (PROGRESS S1, Open questions).
+- check: `CAIRN_PROBE_VARIANTS=default pnpm test:e2e:probe` prints the GPU level every 2 s as started, minimised, restored, covered and uncovered.
+- evidence: PROGRESS S1 "The idle budget"; `artifacts/s1/evidence/gpu-dump-120-launch.json`, `gpu-dump-120-after-hide.json`.
+- snippet:
+  ```ts
+  // the reading: the window on top, from outside the app
+  keepOnTop(child.pid, true); // SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+  ```
+
+## S1.4 — With Playwright attached over CDP a covered or minimised Electron window keeps drawing; without it the page goes hidden
+- kind: tools
+- rule: If a test of a covered window needs it hidden, prove it with only main's inspector attached; if a Playwright-attached capture misbehaves, do not blame the covering: the attach keeps frames and visibility.
+- applies_to: @playwright/test@>=1.65 <2 (connectOverCDP), electron@>=45 <46 (Windows)
+- packages: @playwright/test@1.65.0, electron@45.3.1
+- assumed: a window another window covers stops producing frames, so rAF waits and captures hang in the attached tests (P11.2 and P14.4 suspected it).
+- happened: attached (S1 probe, 3 variants): covered by an opaque always-on-top window and minimised, `requestAnimationFrame` fired, `document.visibilityState` stayed "visible" and `capturePage` answered in 0.7–1.1 s. Not attached (main's inspector only): covered or minimised, the page read "hidden" at once.
+- why: Playwright's attach keeps its pages visible (P2b.3 found the same on hide()).
+- fix: none needed in the attached harness for covering; the idle budget (not attached) keeps its window on top.
+- check: `CAIRN_PROBE_ATTACHED=default pnpm test:e2e:probe` and `CAIRN_PROBE_VARIANTS=default pnpm test:e2e:probe`.
+- evidence: PROGRESS S1, the probe lines.
+- snippet: n/a (measurement)
+
+## S1.5 — Under load the screen lagged the DOM: a pixel read 400 ms after the scrim opened still showed the frame before it
+- kind: tools
+- rule: If a test that reads real screen pixels sees the frame from before a change the DOM already has, read the screen until two reads agree before judging it.
+- applies_to: other: Windows GDI CopyFromScreen of an Electron window (electron@45) under CPU load
+- packages: electron@45.3.1, Windows PowerShell 5.1 System.Drawing
+- assumed: 500 ms after the palette is visible in the DOM and 400 ms after the window is put on top, the screen shows the scrim.
+- happened: with 8 busy CPU loops, `brand.spec.ts` "the scrim…" failed 2 of 2: `expect(received).not.toBe(expected)` with the caption backdrop `#ffffff`; the top bar beside it was the same white, so the whole window still showed its frame from before the palette.
+- why: under load the window's new frame reaches the screen late; a fixed sleep reads whatever is there.
+- fix: `screenCapture` reads the two pixels every 300 ms until two reads agree (at most 10 s) and returns that settled frame.
+- check: the spec under the same load (PROGRESS S1).
+- evidence: `artifacts/s1/repeat/2026-11-15T12-44-36/`.
+- snippet:
+  ```ts
+  let result = read();
+  for (let i = 0; i < 30; i++) { await sleep(300); const again = read(); if (again === result) break; result = again; }
+  ```
+
+## S1.6 — A Playwright reporter's onTestBegin runs beside the worker: a 1 s check there already saw the test's own app
+- kind: tools
+- rule: If a reporter checks the machine "between tests", know that onTestBegin does not hold the worker: run the check inside the test (or its launch helper) instead.
+- applies_to: @playwright/test@>=1.40 <2
+- packages: @playwright/test@1.65.0
+- assumed: a reporter's onTestBegin sees the machine as the previous test left it.
+- happened: the isolation reporter's PowerShell look (about a second) printed "Cairn pids 11804" at the first test of a run with nothing left over, and five Cairn pids at brand.spec 545's start: that test's own app, launched while the look ran.
+- why: reporters run in the runner process; the worker does not wait for them.
+- fix: `expectCleanMachine()` runs inside `launch()` (and the idle runs) before the app starts; the reporter only looks after the last test.
+- check: `tests/e2e/s1.spec.ts` "a spec cannot start on what an earlier one left": a Cairn left running and a foreign listener on 7312 each refused by name.
+- evidence: `artifacts/s1/repeat/2026-11-15T12-44-36/run-1.log`.
+- snippet: n/a
+
+## S1.7 — Electron's contentTracing wrote a binary Perfetto trace; the browser's DevTools Tracing gives the memory dump as JSON
+- kind: tools
+- rule: If `contentTracing.stopRecording()` writes a file JSON.parse rejects, take the dump over the browser's DevTools protocol with `streamFormat: "json"` and `Tracing.requestMemoryDump`.
+- applies_to: electron@>=45 <46
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: Electron's trace file is Chrome's JSON trace format.
+- happened: `JSON.parse` failed on the first bytes ("Unexpected token '/'" on `\n/2&`): a protobuf trace.
+- why: Chromium's tracing backend is Perfetto; the JSON form is what the DevTools protocol produces when asked.
+- fix: `browser.newBrowserCDPSession()`, `Tracing.start({ traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], excludedCategories: ["*"] }, transferMode: "ReturnAsStream", streamFormat: "json" })`, `Tracing.requestMemoryDump({ levelOfDetail: "detailed" })`, `Tracing.end`, then `IO.read` the stream.
+- check: the dump parses; the GPU process's allocators listed (S1.3).
+- evidence: `tests/e2e/gpu.probe.ts` "memory-infra dump of the GPU process".
+- snippet: n/a
+
+## S1.8 — An idle measurement window kept on top took the person's mouse: 30 % of a core and 311 MiB "at idle"
+- kind: my-mistake
+- rule: If you keep a measured window on top for minutes on a laptop someone uses, make the mouse pass through it (WS_EX_LAYERED | WS_EX_TRANSPARENT, opaque) and record whether the cursor was over it.
+- applies_to: other: Windows desktop apps measured idle while a person uses the machine (Electron 45 here)
+- packages: electron@45.3.1, Win32 SetWindowPos / SetWindowLongPtr from PowerShell 5.1
+- assumed: a window raised with HWND_TOPMOST and left alone reads its idle memory and CPU.
+- happened: in S1's final run 3 the 5,000-event reading was 311.6 MiB (GPU 112.1, the rest 199.5) with 30 % of a core over 30 s: renderer 5.0 s, GPU 4.8 s, main 4.2 s of CPU, against about 1.5 s each in runs 1 and 2. The window sat in the middle of the screen in front of everything for 3.5 minutes while the laptop was in use.
+- why: hovers and the wheel over a window make it draw (and, on a transcript, fetch rows), which is work, not idle.
+- fix: `keepOnTop` sets WS_EX_LAYERED | WS_EX_TRANSPARENT and SetLayeredWindowAttributes(255, LWA_ALPHA) (what Electron's setIgnoreMouseEvents sets); the reading samples `cursorOverWindow` every 5 s.
+- check: during an idle run, `WindowFromPoint` at the window's middle returned the window beneath it while a screen capture showed Cairn fully drawn; that run met every limit with the cursor over the window in 1 of 6 samples (idle CPU 0.3–1 %).
+- evidence: `artifacts/s1/repeat/2026-11-15T15-12-45/` (run 3), PROGRESS S1.
+- snippet:
+  ```powershell
+  $s = [W]::GetWindowLongPtr($h, -20).ToInt64() -bor 0x80020   # WS_EX_LAYERED | WS_EX_TRANSPARENT
+  [W]::SetWindowLongPtr($h, -20, [IntPtr]$s); [W]::SetLayeredWindowAttributes($h, 0, 255, 2)
+  ```

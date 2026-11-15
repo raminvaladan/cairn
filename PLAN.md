@@ -338,6 +338,16 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] e2e: the page and the session's rows, screenshots in both themes
 - [ ] Later: the map and the index for a worker session (P14); outlines for other languages
 
+## S1 — The test suites trustworthy again (no new feature)
+
+- [x] `pnpm test:e2e:repeat N`: the whole suite N times, mains checked and CPU read before each run, CPU sampled during it, a table of which test failed in which run (BUILD-RULES: a failing whole run is repeated and reported with it)
+- [x] Isolation between specs proved: every launch refuses to start on a Cairn left running or a foreign process on 7310–7313 (`expectCleanMachine`, `s1.spec.ts`); after the run the reporter checks the same and that the person's own data folder was not written
+- [x] The person's mouse passes through test windows (Playwright's input does not), proved with a real Windows click (`s1.spec.ts`)
+- [x] A failed test prints each window's state and the process in front (`[diagnose]`); the app logs a window that stops answering and when it answers again
+- [x] The eight failures of P9–M2: each cause found or its search recorded (PROGRESS S1)
+- [x] The idle budget measures a defined state: the window on screen, uncovered; the GPU process's two levels explained with measurements
+- [ ] Keyboard isolation of test windows (would change what the app does when its window is not in front: Ramin's call, PROGRESS S1)
+
 ## P14 — Orchestration
 
 - [x] Tool: `spawn_worker`; child sessions with written briefs (and `split_task` for the offer)

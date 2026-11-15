@@ -102,10 +102,24 @@ says which phase does what.
 ## Time
 
 Aim to finish a phase in about 8 hours. The whole test suite runs **once** per phase, at the end, on the final code.
-While you work, run your own tests and the tests of files you changed. A failure in a test your phase did not write:
-run it alone 5 times. Passes 5 of 5 and your diff doesn't touch its code: record it under Known gaps with both
-results and don't re-run everything. After a late fix: your own tests, the failing test 5 times, the tests covering
-the changed file, plus type check, lint and build. The orchestrator's own run on your final commit is the second
+While you work, run your own tests and the tests of files you changed.
+
+**A whole run that fails is never waved through** (S1, 2026-11-15). "It passed alone" is not an answer: a test that
+fails only in the whole run is failing for a reason, and that reason can be a real regression. Repeat the whole run
+with `pnpm test:e2e:repeat 3` (or `node tests/e2e/repeat.mjs N -- <playwright args>`), which waits for mains power,
+records the CPU load, and prints a table of which test failed in which run; put that table in PROGRESS. Then find the
+cause of each failure in it (the run's `[diagnose]` lines name each window's state and the window in front; the
+failure's `test-results/*/error-context.md`; the data folder's logs) and fix it, in the app or in the test, with the
+evidence written down. A longer timeout or a retry is a fix only when you show the time goes somewhere outside the
+app and say where. A cause you could not find is written under Known gaps with how many runs, under what load, and
+what was ruled out; the failing test is never skipped, deleted or loosened.
+
+**`pnpm test` and `pnpm test:e2e` never run at the same time**: the unit suite's fakes listen on Cairn's ports
+(7311–7313) too, and an e2e test would then talk to the unit test's fake. Every e2e launch now refuses to start while
+another process holds one of those ports, and names it (S1).
+
+After a late fix: your own tests, the failing test 5 times, the tests covering the changed file, plus type check, lint
+and build. The orchestrator's own run on your final commit is the second
 whole run.
 
 ## Finish of a phase

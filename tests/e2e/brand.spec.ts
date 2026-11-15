@@ -129,7 +129,7 @@ async function screenCapture(app: CairnApp, file: string): Promise<{ file: strin
   const out = join(process.cwd(), OUT, file);
   const px = (n: number) => Math.round(n * box.scale);
   // A DPI-aware process, so the coordinates are physical pixels.
-  const result = powershell(
+  const read = () => powershell(
     [
       "Add-Type -AssemblyName System.Drawing",
       "Add-Type -Name Dpi -Namespace Native -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
@@ -143,7 +143,17 @@ async function screenCapture(app: CairnApp, file: string): Promise<{ file: strin
       `$a = $bmp.GetPixel(${px(box.width - 160)}, ${px(6)}); $c = $bmp.GetPixel(${px(box.width - 115)}, ${px(6)})`,
       "Write-Output ('#{0:x2}{1:x2}{2:x2}|#{3:x2}{4:x2}{5:x2}' -f $a.R, $a.G, $a.B, $c.R, $c.G, $c.B)",
     ].join("; "),
-  );
+  ).trim();
+  // The screen is read until two reads 300 ms apart agree (at most 10 s), and that settled frame is judged. A single
+  // read after a fixed 400 ms was wrong under load: in S1's run with 8 busy CPU loops the screen still showed the frame
+  // from before the palette opened (both pixels #ffffff) though the DOM had the open palette.
+  let result = read();
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    const again = read();
+    if (again === result) break;
+    result = again;
+  }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.setAlwaysOnTop(false)));
   const [topBar, caption] = result.split("|");
   return { file: out, topBar: topBar ?? "", caption: caption ?? "" };
@@ -251,11 +261,16 @@ test("at first paint the window and caption buttons already have the chosen them
   await closeApp(current.app);
   current = undefined;
   current = await launch(["--cairn-probe-first-paint", "--cairn-gallery"], dataDir);
-  const created = logLines(dataDir, "main").filter((l) => l["msg"] === "window created" && Date.parse(String(l["ts"])) >= current!.launchedAt - 1000);
-  await expect.poll(() => logLines(dataDir, "main").filter((l) => l["msg"] === "first paint" && Date.parse(String(l["ts"])) >= current!.launchedAt - 1000).length, { timeout: 20_000 }).toBe(2);
-  const painted = logLines(dataDir, "main").filter((l) => l["msg"] === "first paint" && Date.parse(String(l["ts"])) >= current!.launchedAt - 1000).map((l) => l["data"] as Record<string, unknown>);
+  // Only this process's lines: everything from its own "app ready" on (the log file is shared by both launches). A
+  // time window around launchedAt was wrong: when the first instance quit and the second started within a second of
+  // the first window's creation, that window was counted too (S1, baseline run 1: three windows, one "system").
+  const readyAt = Math.max(...logLines(dataDir, "main").filter((l) => l["msg"] === "app ready").map((l) => Date.parse(String(l["ts"]))));
+  const thisLaunch = (l: Record<string, unknown>) => Date.parse(String(l["ts"])) >= readyAt;
+  const created = logLines(dataDir, "main").filter((l) => l["msg"] === "window created" && thisLaunch(l));
+  await expect.poll(() => logLines(dataDir, "main").filter((l) => l["msg"] === "first paint" && thisLaunch(l)).length, { timeout: 20_000 }).toBe(2);
+  const painted = logLines(dataDir, "main").filter((l) => l["msg"] === "first paint" && thisLaunch(l)).map((l) => l["data"] as Record<string, unknown>);
   const windows = logLines(dataDir, "main")
-    .filter((l) => l["msg"] === "window created" && Date.parse(String(l["ts"])) >= current!.launchedAt - 1000)
+    .filter((l) => l["msg"] === "window created" && thisLaunch(l))
     .map((l) => l["data"] as Record<string, unknown>);
   const page = current.page;
   await realMedia(page);

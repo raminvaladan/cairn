@@ -165,7 +165,12 @@ describe.each(FORMATS)("recovery: %s", (format) => {
     // The server saw the client go away (the socket was destroyed, not left to finish).
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.requests.at(-1)?.clientAborted).toBe(true);
-    expect(process.getActiveResourcesInfo().filter((r) => r === "Timeout").length).toBeLessThanOrEqual(timersBefore);
+    // S1: the count must come back to where it was within a second. The fake server runs in this process and sleeps
+    // 100 ms (setTimeout) between events, so for up to 100 ms after the client left it still holds a timer of its
+    // own; counting at a fixed 50 ms counted it whenever its sleep had begun just before the abort ("expected 3 to be
+    // less than or equal to 2" in S1's second `pnpm test`, under load). A timer left by runChat (its stall watchdog,
+    // a back-off) lives for seconds and still fails this.
+    await expect.poll(() => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length, { timeout: 1000, interval: 25 }).toBeLessThanOrEqual(timersBefore);
     measured.push(`${format}: cancel → failed(cancelled) in ${stopMs.toFixed(1)} ms; server saw the client leave; no timer left`);
   });
 

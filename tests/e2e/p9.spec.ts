@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
-import { addFakeAccount, answerFolderDialog, calls, say, script } from "./live.js";
+import { addFakeAccount, answerFolderDialog, calls, revealInTranscript, say, script } from "./live.js";
 import { FAKE_ERROR, FAKE_LESSON, UpForkFake } from "./upfork-fake.js";
 import { McpFake } from "./mcp-fake.js";
 
@@ -267,14 +267,29 @@ test("a session: the error's lesson with its trust word, Helped sent on the pers
   ]);
   await newSession(app, page, folder, "Build a testimonials component and make the gizmo check pass.");
   const lesson = page.locator(`[data-testid="lesson-row"][data-lesson="${FAKE_LESSON.number}"]`);
-  await expect(lesson).toBeVisible({ timeout: 60_000 });
+  const draft = page.getByTestId("draft-row");
+  // S1: the session first runs to its end (the view pinned to the newest row), then each earlier row is brought into
+  // view before it is judged. Waiting for the lesson row while the session was still running was wrong: the
+  // transcript keeps only the rows near the view in the page, so a row that came early could leave it before the
+  // poll saw it (the supervisor's whole run on 8b870fd: "not found" for 60 s; 5 / 5 alone).
+  await expect(page.getByText("the gizmo check passes now").first()).toBeVisible({ timeout: 60_000 });
+  const atEnd = await page.getByTestId("transcript").evaluate((el, number) => {
+    const row = el.querySelector(`[data-testid="lesson-row"][data-lesson="${number}"]`)?.closest<HTMLElement>("[role=article]");
+    // The list keeps rows within 600 px above the view: how far inside that edge the lesson row's bottom is.
+    const marginPx = row ? Math.round(row.offsetTop + row.offsetHeight - (el.scrollTop - 600)) : null;
+    return { rowsInPage: el.querySelectorAll("[role=article]").length, rows: Number(el.querySelector("[role=article]")?.getAttribute("aria-setsize") ?? 0), scrollTop: Math.round(el.scrollTop), scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, lessonInsideTheEdgePx: marginPx };
+  }, FAKE_LESSON.number);
+  console.log(`[p9] when the session ended: lesson row in the page ${await lesson.count()}, ${JSON.stringify(atEnd)}`);
+  await revealInTranscript(page, lesson);
+  await expect(lesson).toBeVisible();
   await expect(lesson).toHaveAttribute("data-trust", "unverified");
   await expect(lesson).toHaveAttribute("data-trigger", "error");
   await expect(lesson.getByTestId("lesson-rule")).toHaveText(FAKE_LESSON.rule);
+  await revealInTranscript(page, page.getByTestId("products-row"));
   await expect(page.getByTestId("products-row")).toContainText("Fake testimonials wall");
-  const draft = page.getByTestId("draft-row");
-  await expect(draft).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("the gizmo check passes now").first()).toBeVisible({ timeout: 60_000 });
+  await revealInTranscript(page, draft);
+  await expect(draft).toBeVisible();
+  await revealInTranscript(page, lesson);
   // Nothing sent so far but the named calls.
   expect(new Set(upfork.calls().map((c) => c.tool))).toEqual(new Set(["preflight", "search_lessons", "search_products"]));
   expect(upfork.ratings).toEqual([]);
@@ -288,6 +303,7 @@ test("a session: the error's lesson with its trust word, Helped sent on the pers
   await expect(lesson.getByTestId("lesson-rated")).toHaveText("You said it helped · sent to UpFork");
   await expect.poll(() => upfork.ratings.map((r) => r.tool)).toEqual(["confirm_lesson"]);
   // The draft: read, edited, sent.
+  await revealInTranscript(page, draft);
   await draft.getByTestId("draft-open").click();
   await expect(page.getByTestId("draft-dialog")).toBeVisible();
   await expect(page.getByTestId("draft-field-happened")).toHaveValue("Error: ZQ-1234 the gizmo is not primed");

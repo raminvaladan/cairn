@@ -7,7 +7,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BackgroundProcesses, childEnvironment, makeRunCommandTool } from "./run-command.js";
 import type { ToolOutcome } from "./tool.js";
 import { makeServices, toolCtx } from "./__test__/test-helpers.js";
@@ -59,6 +59,18 @@ async function waitPid(file: string, deadlineMs: number): Promise<number> {
     await sleep(50);
   }
 }
+/** waitPid without setTimeout, for a test whose setTimeout is faked: polls between event-loop turns, 20 ms apart. */
+async function waitPidRealTime(file: string, deadlineMs: number): Promise<number> {
+  const until = Date.now() + deadlineMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    const pid = readPid(file);
+    if (pid > 0) return pid;
+    if (Date.now() > until) return 0;
+    Atomics.wait(pause, 0, 0, 20);
+    await new Promise((r) => setImmediate(r));
+  }
+}
 /** A fresh pidfile path and the command that runs the sleeper, writing its grandchild pid there. */
 function sleeperCmd(): { pidfile: string; command: string } {
   const pidfile = join(root, `pid-${pidSeq++}.txt`);
@@ -73,29 +85,46 @@ function run(command: string, opts: { timeoutMs?: number; background?: boolean }
 
 describe("run_command — process tree, timeout, cancel", () => {
   it("ends the whole process tree on timeout (the grandchild is dead)", async () => {
-    const { pidfile, command } = sleeperCmd();
-    // The grandchild writes its pid within ~0.5 s; the 4 s timeout then ends the whole tree.
-    const outcome = (await run(command, { timeoutMs: 4000 })) as { ok: boolean; output: string };
-    expect(outcome.ok).toBe(false);
-    expect(outcome.output).toContain("process tree");
-    const childPid = readPid(pidfile);
-    expect(childPid).toBeGreaterThan(0);
-    await sleep(300); // let the OS reap
-    expect(isAlive(childPid), `grandchild ${childPid} should be dead`).toBe(false);
-  }, 15000);
+    // S1: the tool's timer runs on a fake clock that moves only once the grandchild exists. Before, a real 4 s timeout
+    // raced the start of PowerShell, node and the grandchild, which took 1.8–2.3 s during a package build and
+    // 2.8–6.5 s with 8 busy CPU loops (12–14 s with 16): when the timeout won, the tree was ended before the
+    // grandchild was born and the test failed with "expected 0 to be greater than 0" (P9b, M2). The proof is the same:
+    // a running grandchild, the timeout, the whole tree ended. Only setTimeout is faked: the child's exit is real I/O.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { pidfile, command } = sleeperCmd();
+      const pending = run(command, { timeoutMs: 4000 }) as Promise<{ ok: boolean; output: string }>;
+      const childPid = await waitPidRealTime(pidfile, 40_000);
+      expect(childPid, "the grandchild never started (40 s)").toBeGreaterThan(0);
+      expect(isAlive(childPid)).toBe(true);
+      vi.advanceTimersByTime(4000);
+      const outcome = await pending;
+      expect(outcome.ok).toBe(false);
+      expect(outcome.output).toContain("stopped after 4000 ms");
+      expect(outcome.output).toContain("process tree");
+      vi.useRealTimers();
+      await sleep(300); // let the OS reap
+      expect(isAlive(childPid), `grandchild ${childPid} should be dead`).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60000);
 
   it("ends the whole process tree on cancel (the grandchild is dead)", async () => {
     const { pidfile, command } = sleeperCmd();
     const ctl = new AbortController();
     const p = run(command, { timeoutMs: 30000 }, ctl);
-    const childPid = await waitPid(pidfile, 10000); // wait until the grandchild has started
-    expect(childPid).toBeGreaterThan(0);
+    // Up to 40 s for the grandchild to start: it is a precondition, not what is proven, and starting PowerShell, node
+    // and the grandchild took 12–14 s with 16 busy CPU loops (S1; at 10 s this failed with "expected 0 to be greater
+    // than 0"). The wait ends the moment the pid is there.
+    const childPid = await waitPid(pidfile, 40_000);
+    expect(childPid, "the grandchild never started (40 s)").toBeGreaterThan(0);
     ctl.abort();
     const outcome = (await p) as { output: string };
     expect(outcome.output).toContain("cancelled");
     await sleep(300);
     expect(isAlive(childPid), `grandchild ${childPid} should be dead`).toBe(false);
-  }, 15000);
+  }, 60000);
 
   it("runs an ordinary command and reports its exit code and output", async () => {
     const out = (await run("node -e \"process.stdout.write('hello-from-child'); process.exit(3)\"", {})) as { ok: boolean; exitCode?: number; output: string };
@@ -109,13 +138,13 @@ describe("run_command — process tree, timeout, cancel", () => {
     const out = (await run(command, { background: true })) as { output: string };
     expect(out.output).toMatch(/background/i);
     expect(background.size).toBeGreaterThan(0);
-    const childPid = await waitPid(pidfile, 10000);
-    expect(childPid).toBeGreaterThan(0);
+    const childPid = await waitPid(pidfile, 40_000); // a precondition: see the cancel test above (S1)
+    expect(childPid, "the grandchild never started (40 s)").toBeGreaterThan(0);
     expect(isAlive(childPid)).toBe(true);
     background.killAll();
     await sleep(300);
     expect(isAlive(childPid)).toBe(false);
-  }, 15000);
+  }, 60000);
 
   it("caps output shown to the model but keeps the whole output", async () => {
     const out = (await run(`node -e "process.stdout.write('A'.repeat(200000))"`, {})) as { output: string; fullOutput?: string };
