@@ -1,4 +1,4 @@
-import { Boxes, Brain, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { Boxes, Brain, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -18,9 +18,10 @@ import { GitHubSettingsRow } from "./Git";
 import { SkillsPage } from "./Skills";
 import { McpPage } from "./Mcp";
 import { MemoryPage } from "./Memory";
+import { ProjectKnowledgePage } from "./Project";
 
 /** A page shown in the centre instead of a session (P8). */
-type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" };
+type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -182,7 +183,7 @@ export function Frame() {
   const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
-  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -265,6 +266,7 @@ export function Frame() {
       ...(session?.environmentId ? [{ id: "home", group: "Actions", label: `Show the home of ${session.environmentName}`, icon: <House aria-hidden className="size-4" />, run: () => setPage({ kind: "home", environmentId: session.environmentId! }) }] : []),
       { id: "skills", group: "Actions", label: "Open skills", icon: <Sparkles aria-hidden className="size-4" />, run: () => setPage({ kind: "skills" }) },
       { id: "memory", group: "Actions", label: "Open memory", icon: <Brain aria-hidden className="size-4" />, run: () => setPage({ kind: "memory" }) },
+      { id: "knowing", group: "Actions", label: "Open project knowledge", icon: <MapIcon aria-hidden className="size-4" />, run: () => setPage({ kind: "knowing" }) },
       { id: "mcp", group: "Actions", label: "Open MCP servers and UpFork", icon: <Plug aria-hidden className="size-4" />, run: () => setPage({ kind: "mcp" }) },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
       {
@@ -305,6 +307,10 @@ export function Frame() {
       }}
       onMemory={() => {
         setPage({ kind: "memory" });
+        setSidebarDrawer(false);
+      }}
+      onKnowing={() => {
+        setPage({ kind: "knowing" });
         setSidebarDrawer(false);
       }}
       onBoard={() => {
@@ -430,6 +436,8 @@ export function Frame() {
             <McpPage />
           ) : page?.kind === "memory" ? (
             <MemoryPage onOpenSession={openSession} />
+          ) : page?.kind === "knowing" ? (
+            <ProjectKnowledgePage />
           ) : page?.kind === "environments" ? (
             <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
           ) : page?.kind === "environment" ? (

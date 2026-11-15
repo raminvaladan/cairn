@@ -516,6 +516,39 @@ export const EventPayloads = {
     strengthened: z.number().int().nonnegative().optional(),
     weakened: z.number().int().nonnegative().optional(),
   }),
+  /**
+   * M2 (policy item 24): what Cairn knew about the project at a task's start, made by code: the map as this tier reads
+   * it (inside its data block), the counts, and "what changed since last time" at a session's start. Written once per
+   * session and again only when the project's structure changed, so the request's prefix stays the same. A lasting
+   * note's words are not here (they are read from the encrypted store when a request is built): only their ids.
+   */
+  "project.known": z.strictObject({
+    map: z.string().max(24_000),
+    tier: z.enum(["frontier", "strong", "fast", "unknown"]),
+    chars: z.number().int().nonnegative(),
+    ceiling: z.number().int().nonnegative(),
+    files: z.number().int().nonnegative(),
+    symbols: z.number().int().nonnegative(),
+    /** Whether the map was made again for this task (the structure changed) or reused as stored. */
+    rebuilt: z.boolean(),
+    /** The symbol index was still being built for the first time when the task started (its tools wait for it). */
+    building: z.boolean().optional(),
+    notes: z.array(z.string().min(1).max(64)).max(64),
+    /** "What changed since last time" (the session's first task only; absent when nothing changed or there is no last time). */
+    changed: z
+      .strictObject({
+        text: z.string().max(4_000),
+        commits: z.number().int().nonnegative(),
+        authors: z.array(z.string().max(200)).max(20),
+        uncommitted: z.number().int().nonnegative(),
+        touched: z.number().int().nonnegative(),
+        git: z.boolean(),
+        since: z.string().max(40),
+      })
+      .optional(),
+    /** Knowing did nothing here: the master switch, this project's switch, or secure storage locked. */
+    off: z.enum(["off", "project_off", "unavailable"]).optional(),
+  }),
   /** P13: the app took the proof card's screenshot itself after the task's last change (D-P13-07). */
   "proof.screenshot": z.strictObject({
     screenshotRef: Sha256,

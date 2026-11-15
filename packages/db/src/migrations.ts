@@ -370,5 +370,70 @@ const memoryM1: Migration = {
   },
 };
 
+/**
+ * Migration 7 (M2, knowing the project): the project index beside M1's store, under M1's keys (D-M2-02). Every word
+ * that came from the project (a path, a symbol's name and signature, a summary, the map) is in an AES-256-GCM `body`
+ * under the master key; lookups go by a 48-bit HMAC under M1's index key (`name_mac`, `path_mac`), so no name is on disk
+ * in plaintext. `know_uses` holds HMACs and line numbers only. Sizes, times, counts and a file's fingerprint HMAC are
+ * plain columns. A lasting project note is an M1 memory of a note type; `proposed` marks one the model proposed that
+ * the person has not approved yet (never used until approved). Everything goes with its environment.
+ */
+const knowingM2: Migration = {
+  version: 7,
+  name: "project index",
+  up(db) {
+    db.exec(`
+      ALTER TABLE memories ADD COLUMN proposed INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE know_projects (
+        project_id       TEXT PRIMARY KEY REFERENCES environments(id) ON DELETE CASCADE,
+        structure_mac    INTEGER,
+        map              BLOB,
+        map_at           TEXT,
+        files            INTEGER NOT NULL DEFAULT 0,
+        symbols          INTEGER NOT NULL DEFAULT 0,
+        indexed_at       TEXT,
+        index_ms         INTEGER,
+        index_how        TEXT,
+        snapshot         BLOB,
+        snapshot_at      TEXT
+      );
+
+      CREATE TABLE know_files (
+        project_id   TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        path_mac     INTEGER NOT NULL,
+        body         BLOB NOT NULL,
+        size         INTEGER NOT NULL,
+        mtime_ms     INTEGER NOT NULL,
+        fp_mac       INTEGER NOT NULL,
+        lang         TEXT NOT NULL,
+        symbols      INTEGER NOT NULL DEFAULT 0,
+        summary      BLOB,
+        summary_fp   INTEGER,
+        PRIMARY KEY (project_id, path_mac)
+      ) WITHOUT ROWID;
+
+      CREATE TABLE know_defs (
+        project_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        name_mac    INTEGER NOT NULL,
+        path_mac    INTEGER NOT NULL,
+        line        INTEGER NOT NULL,
+        body        BLOB NOT NULL
+      );
+      CREATE INDEX idx_know_defs_name ON know_defs(project_id, name_mac);
+      CREATE INDEX idx_know_defs_path ON know_defs(project_id, path_mac);
+
+      CREATE TABLE know_uses (
+        project_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        name_mac    INTEGER NOT NULL,
+        path_mac    INTEGER NOT NULL,
+        lines       TEXT NOT NULL
+      );
+      CREATE INDEX idx_know_uses_name ON know_uses(project_id, name_mac);
+      CREATE INDEX idx_know_uses_path ON know_uses(project_id, path_mac);
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2];

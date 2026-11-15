@@ -25,7 +25,7 @@ const FIELD =
   "w-full min-w-0 rounded-lg border border-input bg-background px-2.5 py-1.5 text-[13px] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15";
 
 export const LAYER_WORD: Record<MemoryLayer, string> = { person: "You", project: "This project", history: "History" };
-const TYPE_WORD: Record<MemoryType, string> = { correction: "Correction", preference: "Preference", decision: "Decision", forbidden: "Not to do", command: "Command", location: "Where things are", lesson: "Lesson", task: "Past task", note: "Note" };
+const TYPE_WORD: Record<MemoryType, string> = { correction: "Correction", preference: "Preference", decision: "Decision", forbidden: "Not to do", command: "Command", location: "Where things are", lesson: "Lesson", task: "Past task", note: "Note", note_decision: "Project note: decision", note_forbidden: "Project note: never", note_reason: "Project note: why" };
 const ORIGIN_WORD: Record<MemoryView["origin"], string> = { person: "your own words or actions", tool: "a command's result", file: "a file", web: "a web page", mcp: "UpFork", model: "the model's proposal", app: "Cairn" };
 const KIND_WORD = { card: "on the memory card", task: "recalled for this task", tool: "found by the model's recall" } as const;
 
@@ -120,6 +120,7 @@ function MemoryItem({ m, onEdit, onDelete, onOpenSession }: { m: MemoryView; onE
           {m.state === "archived" && <Badge tone="warning">Archived</Badge>}
           {m.state === "stale" && <Badge tone="warning">Stale</Badge>}
           {m.edited && <Badge>Edited by you</Badge>}
+          {m.proposed && <Badge tone="warning">Proposed: waiting for you</Badge>}
           <span>
             {m.how} · from {ORIGIN_WORD[m.origin]} · {when(m.createdAt)}
             {m.usedAt ? ` · last used ${when(m.usedAt)}` : " · not used yet"}

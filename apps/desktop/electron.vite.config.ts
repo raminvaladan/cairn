@@ -45,6 +45,9 @@ export default defineConfig({
         input: {
           index: resolve(here, "src/main/index.ts"),
           core: resolve(here, "../../packages/core/src/entry.ts"),
+          // M2: the project indexer's worker thread (it alone loads the TypeScript compiler), started by the core when it
+          // indexes and ended after its last job (D-M2-03).
+          indexer: resolve(here, "../../packages/core/src/knowing/worker.ts"),
         },
       },
     },

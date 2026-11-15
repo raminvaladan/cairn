@@ -17,6 +17,7 @@ import { z } from "zod";
 import { createLogger } from "@cairn/logging";
 import { SecretStore, createAesGcmEncryptor, openAndMigrate, ulid, type OpenedDatabase } from "@cairn/db";
 import { MemoryService } from "../memory/service.js";
+import { KnowingService } from "../knowing/service.js";
 import { Catalog } from "@cairn/providers";
 import { testPassport, type FakeProvider, type FakeScriptInput } from "@cairn/providers/fake";
 
@@ -128,12 +129,14 @@ export interface Kit {
   upfork: UpForkService | undefined;
   /** M1: the memory service over the kit's database and secret store (given to the agent with `memory`). */
   memory: MemoryService;
+  /** M2: knowing the project over the kit's database and the memory service's keys (given to the agent with `knowing`). */
+  knowing: KnowingService;
   /** Another agent over the same database: what a restarted core is. */
   restart(): Agent;
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const encryptor = createAesGcmEncryptor(randomBytes(32));
@@ -171,7 +174,9 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   const knowledgeExtras = upfork ? { knowledge: { preflight: upfork.knowledge.preflight.bind(upfork.knowledge), searchError: upfork.knowledge.searchError.bind(upfork.knowledge), products: upfork.knowledge.products.bind(upfork.knowledge), modelTools: (env: string | undefined) => upfork.modelTools(env), upforkOpen: (env: string | undefined) => upfork.knowledge.skip(env) === undefined, lessonsEnabled: (env: string | undefined) => upfork.knowledge.lessonsEnabled(env) } } : {};
   const memory = new MemoryService({ opened, secrets: () => secrets, encryptor: () => encryptor, log, ulid, isBusy: () => agentRef?.busy ?? false });
   const memoryExtras = o.memory ? { memory } : {};
-  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...knowledgeExtras, ...memoryExtras, ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}), ...(o.connectivity ? { connectivity: o.connectivity } : {}) }));
+  const knowing = new KnowingService({ opened, memory: () => memory, encryptor: () => encryptor, log, ...(typeof o.knowing === "object" && o.knowing.workerPath ? { workerPath: o.knowing.workerPath } : {}) });
+  const knowingExtras = o.knowing ? { knowing } : {};
+  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...knowledgeExtras, ...memoryExtras, ...knowingExtras, ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}), ...(o.connectivity ? { connectivity: o.connectivity } : {}) }));
   return {
     dir,
     opened,
@@ -186,10 +191,12 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
     architecture,
     upfork,
     memory,
+    knowing,
     logLines,
     restart: make,
     close: () => {
       upfork?.close();
+      knowing.close();
       opened.db.close();
       if (!o.dir) rmSync(dir, { recursive: true, force: true });
     },

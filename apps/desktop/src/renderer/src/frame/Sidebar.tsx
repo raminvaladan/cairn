@@ -1,4 +1,4 @@
-import { Boxes, Brain, ChevronDown, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { Boxes, Brain, ChevronDown, Map as MapIcon, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -101,6 +101,7 @@ export function Sidebar({
   onSkills,
   onMcp,
   onMemory,
+  onKnowing,
   activePage,
 }: {
   sessions: SessionSummary[];
@@ -117,12 +118,13 @@ export function Sidebar({
   onMcp: () => void;
   /** M1: the Memory page. */
   onMemory: () => void;
+  onKnowing: () => void;
   onPalette: () => void;
   onSettings: () => void;
   /** P8: the overnight board, and an environment's home page. */
   onBoard: () => void;
   onHome: (environmentId: string) => void;
-  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | undefined;
+  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" } | undefined;
 }) {
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
@@ -199,6 +201,16 @@ export function Sidebar({
         >
           <Brain aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Memory</span>
+        </button>
+        <button
+          type="button"
+          onClick={onKnowing}
+          aria-current={activePage?.kind === "knowing" ? "page" : undefined}
+          data-testid="knowing-button"
+          className={cx(ROW, activePage?.kind === "knowing" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <MapIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Project knowledge</span>
         </button>
         <button
           type="button"

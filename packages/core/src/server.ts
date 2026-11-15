@@ -7,7 +7,8 @@
  * refused with plain words.
  */
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, ulid, type OpenedDatabase } from "@cairn/db";
@@ -26,6 +27,8 @@ import { ArchitectureService } from "./architecture/service.js";
 import { skillOp } from "./skills/ops.js";
 import { MemoryService } from "./memory/service.js";
 import { memoryOp } from "./memory/ops.js";
+import { KnowingService } from "./knowing/service.js";
+import { knowingOp } from "./knowing/ops.js";
 import { GitHubService } from "./git/github.js";
 import { CORE_VERSION } from "./version.js";
 import { Connectivity, type ConnectivityOptions } from "./connectivity.js";
@@ -238,6 +241,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         connectivity,
         // M1: the memory service (the card, recall, the filing step).
         memory: memory(dir),
+        // M2: knowing the project (the map, the symbol index, the notes, what changed).
+        knowing: knowing(dir),
         // P9: the knowledge engine and the MCP servers' tools.
         knowledge: {
           preflight: (input, signal) => upfork(dir).knowledge.preflight(input, signal),
@@ -264,6 +269,18 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       memories.set(dir, m);
     }
     return m;
+  }
+  // M2: knowing the project, per data directory, made on first use. Nothing runs at the core's start or while idle: the
+  // index is built when a task starts, in a worker thread beside the core's bundle (`indexer.js`) when it is there.
+  const knowings = new Map<string, KnowingService>();
+  const workerPath = join(dirname(fileURLToPath(import.meta.url)), "indexer.js");
+  function knowing(dir: string): KnowingService {
+    let k = knowings.get(dir);
+    if (!k) {
+      k = new KnowingService({ opened: database(dir), memory: () => memory(dir), encryptor: () => encryptor, log: opts.log, workerPath });
+      knowings.set(dir, k);
+    }
+    return k;
   }
   // P11: environments, their variables (secure storage) and their sessions' worktrees.
   const envServices = new Map<string, EnvironmentService>();
@@ -400,6 +417,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
               (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ??
               (await upforkOp(msg.dir, msg.op)) ??
               memoryOp(() => memory(msg.dir), msg.op) ??
+              (await knowingOp(() => knowing(msg.dir), () => memory(msg.dir), () => database(msg.dir), msg.op)) ??
               runSessionOp(database(msg.dir), agent(msg.dir), msg.op);
           } catch (error) {
             const words = error instanceof Error ? error.message : String(error);

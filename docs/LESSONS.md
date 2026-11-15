@@ -1338,3 +1338,100 @@ const parsed = checkDraft(fields); // the same limits, by hand
   const layer = GENERAL.test(fact) ? personOrProject(fact) : "project";
   add({ layer, type: "correction", fact, strength: layer === "person" ? 3 : 2 });
   ```
+
+## M2.1 — An agent's file-writing tool wrote `\u2028` in a regex as a raw line separator: "Unterminated regular expression literal"
+- kind: tools
+- rule: If TS1161 "Unterminated regular expression literal" points at a regex you wrote with \u2028 or \u202e escapes, the tool wrote raw characters: build the class from code points.
+- applies_to: other: AI coding agents' file-write and edit tools; typescript@>=5 (any JS parser: U+2028 ends a line)
+- packages: typescript@6.0.3 (the compiler that reported it)
+- assumed: a source file written through the agent's Write tool keeps `\u2028\u2029\u202a-\u202e` as six-character escapes, as typed.
+- happened: `tsc` on `packages/core/src/knowing/map.ts`: `error TS1161: Unterminated regular expression literal.` then `TS1127: Invalid character` on the next line. The file held a raw U+2028 (and U+200E, U+202A–U+202E, U+2066–U+2069, U+FFFD) where `\u…` had been written; `\u0000-\u001f\u007f` stayed as escapes. Lint also flagged the raw BOM (`no-irregular-whitespace`) where `/^\ufeff/` had been written.
+- why: the tool decodes `\uXXXX` above U+007F in the text it writes; U+2028 is a line terminator for JavaScript, so the regex literal ends mid-class.
+- fix: one shared class built at run time from code points (`UNSAFE_CHARS` in `packages/tools/src/facts.ts`: `` `\\u${c.toString(16).padStart(4, "0")}` `` joined into `new RegExp(...)`), and `t.charCodeAt(0) === 0xfeff` instead of `/^\ufeff/`; a scan of every new file for those code points.
+- check: `node scan.mjs packages/core/src/knowing/*.ts packages/tools/src/facts.ts` → every file "clean"; `pnpm typecheck` and `pnpm lint` 0; `knowing.test.ts` "quotes a planted name and strips the characters that could disguise it" passes (U+202E removed from a planted name).
+- evidence: before: line 104 of map.ts as JSON `"  const clean = s.replace(/[\\u0000-\\u001f\\u007f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, \"\ufffd\");"`; after: `s.replace(UNSAFE_CHARS, REPLACEMENT_CHAR)`.
+- snippet:
+  ```ts
+  // before (written as escapes, saved as raw characters)
+  const clean = s.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "\ufffd");
+  // after: plain ASCII source
+  const hex = (c: number) => `\\u${c.toString(16).padStart(4, "0")}`;
+  export const UNSAFE_CHARS = new RegExp(`[${[[0x00, 0x1f], [0x7f, 0x7f], [0x200e, 0x200f], [0x2028, 0x2029], [0x202a, 0x202e], [0x2066, 0x2069]].map(([a, b]) => (a === b ? hex(a) : `${hex(a)}-${hex(b)}`)).join("")}]`, "g");
+  export const REPLACEMENT_CHAR = String.fromCharCode(0xfffd);
+  ```
+
+## M2.2 — Node 22's JSON.parse message often has no position ("Unexpected token '}', ... is not valid JSON"): find it yourself
+- kind: not-in-docs
+- rule: If you report where JSON is invalid from JSON.parse's message, don't rely on "at position N": V8 often omits it; scan for the first character that cannot continue the JSON.
+- applies_to: other: Node.js 22 (V8 12.4) `JSON.parse` error messages
+- packages: node@22.23.1
+- assumed: a SyntaxError from `JSON.parse` says "at position N" (older V8 did: "Unexpected token } in JSON at position 21").
+- happened: `JSON.parse('{\n  "a": 1,\n  "b": \n}')` threw `Unexpected token '}', ..."  "b": \n}" is not valid JSON` with no position, so the fact sheet's "(line 4, column 1)" test failed.
+- why: V8 reworded its JSON errors (a short excerpt of the text instead of an offset) for unexpected tokens; "Unexpected end of JSON input" also has none.
+- fix: keep the position when the message has one; otherwise `jsonErrorAt(text)`, a 60-line recursive scanner over objects, arrays, strings, numbers and literals that returns the index of the first character that cannot continue the value.
+- check: `npx vitest run packages/core/src/knowing/knowing.test.ts -t "JSON"` → the fact sheet says `Not valid JSON (line 4, column 1)`; passes.
+- evidence: the message as thrown above; after the fix the same input reads "line 4, column 1".
+- snippet:
+  ```ts
+  const at = /position (\d+)/.exec(msg)?.[1];
+  const pos = at !== undefined ? Number(at) : jsonErrorAt(text); // -1 when the text is valid
+  ```
+
+## M2.3 — node:sqlite: `WHERE a = ? AND b = ? ORDER BY c` walked the (a, c) index of the whole table: 14.6 ms; by (a, b): 0.1 ms
+- kind: not-in-docs
+- rule: If a lookup by two equality columns slows as the table grows and it has ORDER BY on another indexed column, drop the ORDER BY (sort in code) or say INDEXED BY the equality index.
+- applies_to: other: SQLite 3.x query planner through node:sqlite (Node 22)
+- packages: node@22.23.1 (node:sqlite)
+- assumed: with an index on (project_id, name_mac), `SELECT … FROM know_defs WHERE project_id = ? AND name_mac = ? ORDER BY path_mac, line LIMIT ?` reads the few rows for that name.
+- happened: a definition lookup's median was 14.6 ms at 2,000 files (22,000 definitions) against 0.4 ms at 300 files: with one project every row matches `project_id`, and the planner chose the (project_id, path_mac) index to return rows already ordered, scanning the whole project.
+- why: the planner weighs avoiding a sort against the equality index; without ANALYZE statistics it guessed the ordered index was cheaper.
+- fix: no ORDER BY in SQL; `INDEXED BY idx_know_defs_name` (and `idx_know_uses_name` for uses), the few rows sorted in JavaScript.
+- check: `npx vitest run packages/core/src/knowing/m2-aims.net.test.ts` (writes `artifacts/m2/aims.txt`) → "definition lookup median 0.10 ms, slowest 0.30 ms over 25" at 2,000 files.
+- evidence: before 14.50 and 14.65 ms median (two runs); after 0.08–0.14 ms median over 5 runs, slowest ≤ 0.76 ms.
+- snippet:
+  ```ts
+  // before
+  db.all("SELECT path_mac, body FROM know_defs WHERE project_id = ? AND name_mac = ? ORDER BY path_mac, line LIMIT ?", p, mac, 20);
+  // after
+  db.all("SELECT path_mac, body FROM know_defs INDEXED BY idx_know_defs_name WHERE project_id = ? AND name_mac = ? LIMIT ?", p, mac, 20)
+    /* then */ .sort(byPathThenLine);
+  ```
+
+## M2.4 — A log redactor flags ordinary source: skipping files it flags left 34 of 332 files (the agent's own core) unindexed
+- kind: my-mistake
+- rule: If you exclude whole files a log-redaction scanner flags, measure it on real code first; exclude by a credentials check, and redact each stored snippet instead.
+- applies_to: other: secret scanning of source files before indexing (any code index or RAG over a repository)
+- packages: none (Cairn's own `@cairn/logging` `redactString` and `@cairn/tools` `credentialContent`)
+- assumed: a source file the logs' secret scanner would change holds a secret, so leaving it out of the index costs little.
+- happened: on this repository the measurements found `MemoryService`, `parseSource` and `Agent` missing: 34 of 332 TypeScript and JavaScript files were flagged, `packages/core/src/session/agent.ts`, `packages/db/src/ulid.ts` and `packages/core/src/context/tokens.ts` among them (long hex and base64 runs in ordinary code); only 15 of the 34 matched the credentials check (test files holding made-up keys).
+- why: a log redactor is tuned to hide anything key-shaped in free text and accepts false positives; whole files of code contain such runs.
+- fix: a file is left out only when the credentials check (private key blocks, cloud and API key shapes, key-shaped assignments) flags it; every name, signature and comment kept from other files passes the log redactor and is withheld when flagged.
+- check: `npx vitest run packages/core/src/knowing/` → the repository's 25 lookups all found (the aims test asserts no missing name); "an ignored file, a file with a made-up key and a .env file are not indexed" still passes.
+- evidence: a one-off scan of `git ls-files` (332 files): 34 flagged by the redactor, 15 by the credentials check; after: 313 TypeScript and JavaScript files indexed (5,700 definitions).
+- snippet:
+  ```ts
+  // before
+  if (credentialContent(text).secret || redactString(text) !== text) return { secret: true };
+  // after
+  if (credentialContent(text).secret) return { secret: true };
+  return { parsed: scrub(parseSource(rel, text)) }; // each name, signature, comment through redactString
+  ```
+
+## M2.5 — A before/after memory comparison seeded the old build's sessions with the new schema: it opened none, and read 50 MiB lighter
+- kind: my-mistake
+- rule: If an older build reads far less memory with "a session open" than the new one, check it opened the session: seed its data with its own checkout's code, never the new schema.
+- applies_to: other: A/B budget measurements of two builds of an app whose tests seed its database (Playwright e2e with a seeding helper)
+- packages: @playwright/test@1.65.0; Cairn's `tests/e2e/live.ts` `seedSession` over `@cairn/db` (migration 7 vs 6)
+- assumed: pointing the main checkout's `budgets.spec.ts` at the older build (`CAIRN_E2E_EXE` = 90497ea's unpacked exe) measures that build with the same 120- and 5,000-event sessions.
+- happened: three alternating pairs: the old build read 231–239 MiB with "a session open" (GPU 63–64, renderer 43.6–48.0, the same as with no session), the new one 289–296 (GPU 101–115, renderer 52–57), every time. The old build's renderer never grew: the seeded database was at schema 7, which the old build (schema 6) does not open, so no session was on screen; the spec still passed (it measures, it does not look).
+- why: the seeding helper imports the database package from the checkout the spec runs in; the data directory it writes carries that checkout's newest migration.
+- fix: run the older build with its own worktree's spec and seeding code (`git worktree add <dir> 90497ea`, its own `pnpm install`, `CAIRN_E2E_EXE` to its unpacked exe).
+- check: from the old worktree, run 1: a 120-event session 286.6 MiB with the GPU process at 107.6, the new build's level.
+- evidence: before the fix "before" 120 events 233.3 / 238.9 / 231.4 MiB; with its own seed 286.6 (and the runs below in PROGRESS M2).
+- snippet:
+  ```powershell
+  # wrong: the new checkout seeds for the old exe
+  $env:CAIRN_E2E_EXE = "$old\apps\desktop\release\win-unpacked\Cairn.exe"; Set-Location $new; npx playwright test budgets.spec.ts
+  # right: each build with its own checkout
+  Set-Location $old; npx playwright test budgets.spec.ts
+  ```

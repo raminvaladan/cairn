@@ -69,7 +69,7 @@ export interface MemoryServiceOptions {
   isBusy?: () => boolean;
 }
 
-const TYPE_WORD: Record<MemoryType, string> = { correction: "correction", preference: "preference", decision: "decision", forbidden: "not to do", command: "command", location: "where", lesson: "lesson", task: "past task", note: "note" };
+const TYPE_WORD: Record<MemoryType, string> = { correction: "correction", preference: "preference", decision: "decision", forbidden: "not to do", command: "command", location: "where", lesson: "lesson", task: "past task", note: "note", note_decision: "project note: decision", note_forbidden: "project note: never", note_reason: "project note: why" };
 
 function sourceWord(m: MemoryRecord): string {
   if (m.layer === "history") return "a past task";
@@ -346,6 +346,11 @@ export class MemoryService {
     if (layer !== "person" && !projectId) return "skipped";
     const place = layer === "person" ? null : projectId!;
     if (store.tombstoned(store.contentMac(c.fact), c.sourceEventId, startedAt)) return "skipped";
+    // M2: a proposed lasting note replaces nothing and is filed once (the same words already there: confirmed).
+    if (c.proposed) {
+      if (store.projectNotes(place!, true).some((n) => n.contentMac === store.contentMac(c.fact))) return "confirmed";
+      return { ...store.insert({ layer, type: c.type, origin: c.origin, projectId: place, strength: c.strength, fact: c.fact, detail: c.detail, links: c.links, sourceSessionId: sessionId, sourceEventId: c.sourceEventId, how: c.how, proposed: true }), replaced: false };
+    }
     const similar = store.getMany(store.search({ text: c.fact, projectId: place, layers: [layer], limit: 8 }).map((h) => h.id)).filter((m) => m.state === "active" && (layer === "person" ? m.projectId === null : m.projectId === place));
     let replaces: MemoryRecord[] = [];
     for (const m of similar) {
@@ -478,6 +483,7 @@ export class MemoryService {
       usedAt: m.usedAt,
       ...(m.stateWhy ? { stateWhy: m.stateWhy.slice(0, 400) } : {}),
       edited: m.edited,
+      ...(m.proposed ? { proposed: true } : {}),
     };
   }
 

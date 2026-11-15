@@ -23,7 +23,7 @@ import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type
 import { classifyFailure, layoutContext } from "@cairn/providers";
 import type { Connectivity } from "../connectivity.js";
 import { connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
-import { Confiner, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -46,6 +46,7 @@ import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
 import { SkillService, type LoadedSkill } from "../skills/service.js";
 import type { MemoryService } from "../memory/service.js";
+import type { KnowingService } from "../knowing/service.js";
 import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
@@ -119,6 +120,12 @@ export interface AgentKnowledge {
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
 export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file">;
+
+/**
+ * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
+ * start, the index for the file tools, the approved notes' words at request time, and the files a task wrote. Data only.
+ */
+export type AgentKnowing = Pick<KnowingService, "off" | "atTaskStart" | "host" | "renderNotes" | "markDirty" | "taskEnded">;
 
 /** P9: how many lessons a request carries at once: two or three compact rules (brief §8), the error's own first. */
 export const LESSONS_AT_START = 3;
@@ -211,6 +218,8 @@ export interface AgentOptions {
   knowledge?: AgentKnowledge;
   /** M1: Cairn's memory service. Absent: no memory at all (the CLI's default, tests that do not test it). */
   memory?: AgentMemory;
+  /** M2: Cairn's knowledge of the project. Absent: none (the CLI's default, tests that do not test it). */
+  knowing?: AgentKnowing;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -247,6 +256,8 @@ interface Run {
   knowledgeAsked?: string;
   /** M1: the turn whose start memory was already recalled for in this run. */
   memoryAsked?: string;
+  /** M2: the turn whose start the project's map was already made for in this run. */
+  knowAsked?: string;
 }
 
 type Next = "next" | RunOutcome;
@@ -329,7 +340,32 @@ export class Agent {
       ...(this.#o.git && run.sessionId ? { git: this.#o.git(run.sessionId) } : {}),
       ...(this.#o.skills ? { skills: this.#o.skills.host() } : {}),
       ...this.#memoryFor(run),
+      ...this.#knowFor(run),
     };
+  }
+
+  /** M2: the index for the file tools, while Cairn knows this project (a lower tier reads big files outline first). */
+  #knowFor(run: Pick<Run, "view">): Pick<ToolServices, "know"> {
+    const k = this.#o.knowing;
+    const v = run.view;
+    const env = v.created?.environmentId;
+    const folder = v.created?.folders[0];
+    if (!k || !env || !folder || k.off(env) || v.parentSessionId) return {};
+    let tier: ModelPassport["tier"] = "unknown";
+    try {
+      tier = this.#o.providers.modelById(v.modelId).passport.tier;
+    } catch {
+      // an unknown model reads as the lowest tier
+    }
+    const key = `${env}|${tier}`;
+    let host = this.#knowHosts.get(run.view)?.get(key);
+    if (!host) {
+      host = k.host(env, folder, tier);
+      const m = this.#knowHosts.get(run.view) ?? new Map<string, KnowHost>();
+      m.set(key, host);
+      this.#knowHosts.set(run.view, m);
+    }
+    return { know: host };
   }
 
   /** M1: what `recall` reads: this session's project and the person layer, while memory is on here. */
@@ -1403,6 +1439,11 @@ export class Agent {
     for (const e of stored) {
       run.view.apply(e);
       this.#emit(run, e);
+      if (e.type === "file.changed" && this.#o.knowing) {
+        const folder = run.view.created?.folders[0];
+        const rel = folder ? relTo(folder, e.payload.path) : undefined;
+        if (rel) this.#o.knowing.markDirty(run.view.created?.environmentId, rel);
+      }
     }
     return stored;
   }
@@ -1478,6 +1519,13 @@ export class Agent {
         this.#memoryAtStart(run, model.passport);
         continue;
       }
+      // M2: at the start of a task, the project's map (made again only when its structure changed) and, at the session's
+      // first task, what changed since last time; the symbol index is brought up to date in the background.
+      if (turn.steps === 0 && turn.trigger === "user" && this.#o.knowing && !v.knownTurns.has(turn.turnId) && run.knowAsked !== turn.turnId && !v.parentSessionId && v.created?.environmentId && v.created.folders[0]) {
+        run.knowAsked = turn.turnId;
+        await this.#knowAtStart(run, model.passport);
+        continue;
+      }
       // P9: at the start of a task (the person's message), the lessons for this project and task, once per turn.
       if (turn.steps === 0 && turn.trigger === "user" && this.#o.knowledge && !v.knowledgeTurns.has(turn.turnId) && run.knowledgeAsked !== turn.turnId && !v.parentSessionId) {
         run.knowledgeAsked = turn.turnId;
@@ -1523,6 +1571,44 @@ export class Agent {
     } catch (error) {
       this.#o.log.warn("memory recall failed", { error: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  // ─── M2: knowing the project ─────────────────────────────────────────────────────────────────────────────────
+
+  async #knowAtStart(run: Run, passport: ModelPassport): Promise<void> {
+    const k = this.#o.knowing!;
+    const v = run.view;
+    const env = v.created!.environmentId!;
+    const folder = v.created!.folders[0]!;
+    const first = !v.known && !v.knownOff;
+    const last = this.#knownStructure.get(run.sessionId);
+    try {
+      const r = await k.atTaskStart({ projectId: env, sessionId: run.sessionId, folder, passport, first: first || !last, lastStructure: last?.mac, lastTier: last?.tier });
+      if (!r) return;
+      const { structureMac, ...payload } = r;
+      if (structureMac !== undefined) this.#knownStructure.set(run.sessionId, { mac: structureMac, tier: passport.tier });
+      // "What changed" once per session; the switch's "off" once.
+      if (!first && payload.changed) delete payload.changed;
+      if (payload.off && !first) return;
+      this.#write(run, [{ type: "project.known", turnId: v.openTurn?.turnId ?? null, payload }]);
+    } catch (error) {
+      this.#o.log.warn("knowing the project failed", { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** At a task's end: the files it wrote, for "what changed" next time (never blocking the end). */
+  #knowEnded(run: Run, turnId: string): void {
+    const k = this.#o.knowing;
+    const v = run.view;
+    const env = v.created?.environmentId;
+    const folder = v.created?.folders[0];
+    if (!k || !env || !folder || v.parentSessionId || k.off(env)) return;
+    const rels = this.#o.opened.events
+      .read(run.sessionId)
+      .filter((e) => e.type === "file.changed" && e.turnId === turnId)
+      .map((e) => (e.type === "file.changed" ? relTo(folder, e.payload.path) : undefined))
+      .filter((r): r is string => !!r);
+    if (rels.length > 0) void k.taskEnded(env, folder, rels).catch((error: unknown) => this.#o.log.warn("knowing: task end failed", { error: error instanceof Error ? error.message : String(error) }));
   }
 
   /** The filing step at the end of a task (M1 part 2): by code, never blocking the end; a failure is logged, not thrown. */
@@ -1659,6 +1745,10 @@ export class Agent {
   }
 
   #originOf = (tool: string): Origin => this.#tools.get(tool)?.origin ?? "app";
+  /** M2: one index host per session view and tier (it remembers which big files a lower tier has read whole). */
+  readonly #knowHosts = new WeakMap<SessionView, Map<string, KnowHost>>();
+  /** M2: the structure of the map last written in each session (a new `project.known` only when it changed). */
+  readonly #knownStructure = new Map<string, { mac: number; tier: string }>();
 
   /** The context limits for a model: the budget from its passport unless overridden (D-P5-05). */
   contextLimits(passport: ModelPassport): ContextLimits & { maxOutputTokens: number } {
@@ -1707,6 +1797,20 @@ export class Agent {
       keep.delete(RECALL);
       keep.delete(REMEMBER);
     }
+    // M2: the project's map, its approved notes (read from the store now) and what changed, in the slow layer.
+    const knowOn = !!this.#o.knowing && !!v.known && !this.#o.knowing.off(v.created?.environmentId) && !v.parentSessionId;
+    if (knowOn && v.known) {
+      if (v.known.map) layers.slow.push(v.known.map);
+      let notes: string;
+      try {
+        notes = memOff ? "" : this.#o.knowing!.renderNotes(v.known.notes, passport.tier);
+      } catch {
+        notes = "";
+      }
+      if (notes) layers.slow.push(notes);
+      if (v.knownChanged) layers.slow.push(v.knownChanged);
+    }
+    if (!knowOn) for (const t of KNOW_TOOL_NAMES) keep.delete(t);
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
     // P9: an MCP server's tools are for a strong model (a lower tier gets the lessons the app picks, D-P9-04); a blocked
@@ -2282,6 +2386,7 @@ export class Agent {
       this.#write(run, events);
       // M1: the filing step, by code, after the task's end is written (it never holds the end back).
       this.#fileMemory(run);
+      this.#knowEnded(run, turn.turnId);
     }
     const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" || reason === "checks_failed" ? "failed" : "stopped";
     return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };
@@ -2607,4 +2712,11 @@ function projectVersions(folder: string | undefined): string {
   } catch {
     return "unknown";
   }
+}
+
+/** A path from a `file.changed` event (absolute, or already relative) as a path from the project folder, with `/`. */
+function relTo(folder: string, path: string): string | undefined {
+  const r = isAbsolute(path) ? relative(folder, path) : path;
+  if (!r || r.startsWith("..") || isAbsolute(r)) return undefined;
+  return r.replace(/\\/g, "/");
 }

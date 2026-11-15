@@ -11,7 +11,8 @@
     "@cairn/protocol": "workspace:*",
     "@cairn/providers": "workspace:*",
     "@cairn/tools": "workspace:*",
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "typescript": "6.0.3"
   },
   "exports": {
     ".": {

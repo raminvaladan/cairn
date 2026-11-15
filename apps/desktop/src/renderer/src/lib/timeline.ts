@@ -159,7 +159,17 @@ export interface MemoryRow extends RowBase {
   filed?: EventPayload<"memory.filed">;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow;
+/**
+ * M2: what Cairn knew of the project at a task's start. `map`: "Cairn knew the project: N files, M symbols", opening to
+ * the map as the model read it; `changed`: "What changed since last time"; `off`: knowing was switched off here.
+ */
+export interface KnownRow extends RowBase {
+  kind: "known";
+  variant: "map" | "changed" | "off";
+  known: EventPayload<"project.known">;
+}
+
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -467,6 +477,13 @@ export class Timeline {
       case "memory.recalled":
         if (e.payload.kind === "card") this.memoryOff = e.payload.off;
         if (e.payload.items.length > 0 || (e.payload.stale ?? 0) > 0) this.#push({ kind: "memory", variant: "used", id: `m:${e.id}`, seq: e.seq, lastSeq: e.seq, at, recalled: e.payload });
+        return true;
+      case "project.known":
+        if (e.payload.off) this.#push({ kind: "known", variant: "off", id: `ko:${e.id}`, seq: e.seq, lastSeq: e.seq, at, known: e.payload });
+        else {
+          this.#push({ kind: "known", variant: "map", id: `km:${e.id}`, seq: e.seq, lastSeq: e.seq, at, known: e.payload });
+          if (e.payload.changed) this.#push({ kind: "known", variant: "changed", id: `kc:${e.id}`, seq: e.seq, lastSeq: e.seq, at, known: e.payload });
+        }
         return true;
       case "memory.filed":
         if (e.payload.filed.length > 0 || e.payload.skippedSecret > 0) this.#push({ kind: "memory", variant: "filed", id: `f:${e.id}`, seq: e.seq, lastSeq: e.seq, at, filed: e.payload });

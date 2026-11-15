@@ -10,6 +10,7 @@ import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { KnowledgeRowView } from "./Knowledge";
 import { MemoryRowView } from "./Memory";
+import { KnownRowView } from "./Project";
 import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
@@ -69,6 +70,8 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
       return <KnowledgeRowView row={row} sessionId={a.sessionId} />;
     case "memory":
       return <MemoryRowView row={row} />;
+    case "known":
+      return <KnownRowView row={row} />;
     case "result":
       return (
         <div className={cx(COLUMN, "py-1")} data-row="result">

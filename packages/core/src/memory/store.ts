@@ -40,6 +40,8 @@ export interface MemoryRecord {
   stateWhy: string | null;
   supersededBy: string | null;
   edited: boolean;
+  /** M2: a lasting note the model proposed, not used until the person approves it. */
+  proposed: boolean;
 }
 
 export interface NewMemory {
@@ -54,7 +56,12 @@ export interface NewMemory {
   sourceSessionId: string | null;
   sourceEventId: string | null;
   how: string;
+  /** M2: a lasting note the model proposed (waits for the person). */
+  proposed?: boolean;
 }
+
+/** M2: lasting project notes (policy item 24, part 3). Never on the card, in recall or in consolidation. */
+export const NOTE_TYPES: readonly MemoryType[] = ["note_decision", "note_forbidden", "note_reason"];
 
 export interface SearchQuery {
   text: string;
@@ -77,7 +84,7 @@ export interface SearchHit {
   links: number;
 }
 
-const BODY_COLUMNS = "id, layer, type, origin, state, project_id, strength, body, content_mac, source_session_id, source_event_id, how, created_at, confirmed_at, used_at, state_why, superseded_by, edited";
+const BODY_COLUMNS = "id, layer, type, origin, state, project_id, strength, body, content_mac, source_session_id, source_event_id, how, created_at, confirmed_at, used_at, state_why, superseded_by, edited, proposed";
 
 export class MemoryStore {
   readonly #db: CairnDatabase;
@@ -131,8 +138,8 @@ export class MemoryStore {
     this.#count = undefined;
     this.#db.transaction(() => {
       this.#db.run(
-        `INSERT INTO memories (id, layer, type, origin, state, project_id, strength, body, algo, content_mac, source_session_id, source_event_id, how, created_at)
-         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO memories (id, layer, type, origin, state, project_id, strength, body, algo, content_mac, source_session_id, source_event_id, how, created_at, proposed)
+         VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         m.layer,
         m.type,
@@ -146,6 +153,7 @@ export class MemoryStore {
         m.sourceEventId,
         m.how.slice(0, 400),
         now,
+        m.proposed ? 1 : 0,
       );
       const n = this.#index(id, m.fact, m.detail, m.links);
       this.#db.run("UPDATE memories SET term_count = ? WHERE id = ?", n, id);
@@ -176,6 +184,7 @@ export class MemoryStore {
       stateWhy: (r["state_why"] as string | null) ?? null,
       supersededBy: (r["superseded_by"] as string | null) ?? null,
       edited: Number(r["edited"]) === 1,
+      proposed: Number(r["proposed"] ?? 0) === 1,
     };
   }
 
@@ -302,6 +311,8 @@ export class MemoryStore {
       if (!q.anyProject && project !== null && project !== q.projectId) continue;
       if (q.layers && q.layers.length > 0 && !q.layers.includes(m["layer"] as MemoryLayer)) continue;
       if (q.types && q.types.length > 0 && !q.types.includes(m["type"] as MemoryType)) continue;
+      // M2: a lasting note is given with the map in every session of its project, so recall never brings it.
+      if (NOTE_TYPES.includes(m["type"] as MemoryType) && !q.types?.includes(m["type"] as MemoryType)) continue;
       const h = cand.get(id)!;
       const days = Math.max(0, (now - Date.parse(m["at"] as string)) / 86_400_000);
       const score = h.w / Math.sqrt(1 + Number(m["term_count"]) / 12) + 3 * h.links + 0.25 * Number(m["strength"]) + 1 / (1 + days / 30);
@@ -409,14 +420,26 @@ export class MemoryStore {
 
   /** Active memories whose last change is after `since` (the consolidation's work list), oldest first. */
   changedSince(since: string, limit: number): MemoryRecord[] {
-    return this.#db.all(`SELECT ${BODY_COLUMNS} FROM memories WHERE state = 'active' AND COALESCE(confirmed_at, created_at) > ? ORDER BY created_at LIMIT ?`, since, limit).map((r) => this.#row(r));
+    return this.#db.all(`SELECT ${BODY_COLUMNS} FROM memories WHERE state = 'active' AND type NOT IN ('note_decision', 'note_forbidden', 'note_reason') AND COALESCE(confirmed_at, created_at) > ? ORDER BY created_at LIMIT ?`, since, limit).map((r) => this.#row(r));
+  }
+
+  /** M2: a project's lasting notes (approved, and the model's proposals when asked), newest first. */
+  projectNotes(projectId: string, withProposed: boolean): MemoryRecord[] {
+    return this.#db
+      .all(`SELECT ${BODY_COLUMNS} FROM memories WHERE project_id = ? AND state = 'active' AND type IN ('note_decision', 'note_forbidden', 'note_reason') ${withProposed ? "" : "AND proposed = 0"} ORDER BY proposed DESC, created_at DESC LIMIT 200`, projectId)
+      .map((r) => this.#row(r));
+  }
+
+  /** M2: a proposed note approved (or set back to proposed), with how it came to be. */
+  setProposed(id: string, proposed: boolean, how: string): void {
+    this.#db.run("UPDATE memories SET proposed = ?, how = ?, confirmed_at = ? WHERE id = ?", proposed ? 1 : 0, how.slice(0, 400), this.#now(), id);
   }
 
   /** Archive the memories never used nor confirmed for `days` with little strength (never the history layer). */
   archiveUnused(days: number): number {
     const before = new Date(Date.parse(this.#now()) - days * 86_400_000).toISOString();
     return this.#db.run(
-      "UPDATE memories SET state = 'archived', state_why = ? WHERE state = 'active' AND layer != 'history' AND strength < 2 AND COALESCE(used_at, confirmed_at, created_at) < ?",
+      "UPDATE memories SET state = 'archived', state_why = ? WHERE state = 'active' AND layer != 'history' AND type NOT IN ('note_decision', 'note_forbidden', 'note_reason') AND strength < 2 AND COALESCE(used_at, confirmed_at, created_at) < ?",
       `Not used for ${days} days`,
       before,
     );

@@ -41,6 +41,8 @@ export interface Candidate {
   how: string;
   sourceEventId: string;
   strength: number;
+  /** M2: a lasting project note the model proposed: kept as proposed, used only once the person approves it. */
+  proposed?: boolean;
 }
 
 export interface FilingInput {
@@ -266,9 +268,16 @@ export function fileWindow(input: FilingInput): FilingResult {
           if (typeof command === "string" && e.payload.code !== "denied" && e.payload.code !== "cancelled") commandResults.push({ seq: e.seq, command, ok: e.payload.ok && (e.payload.exitCode ?? 0) === 0, output: e.payload.output, eventId: e.id });
         }
         if (call?.tool === "remember" && e.payload.ok) {
-          const input = call.input as { fact?: unknown; kind?: unknown; why?: unknown } | undefined;
+          const input = call.input as { fact?: unknown; kind?: unknown; why?: unknown; note?: unknown } | undefined;
           if (typeof input?.fact !== "string") break;
           const fact = cut(input.fact, 240);
+          // M2 (item 24, part 3): a lasting project note the model proposes is always the project's and always waits for
+          // the person's approval, whoever's words it carries: a file's or a page's text never becomes a note by itself.
+          if (input.note === true) {
+            const type: MemoryType = input.kind === "decision" ? "note_decision" : input.kind === "forbidden" ? "note_forbidden" : "note_reason";
+            candidates.push({ layer: "project", type, origin: "model", fact, ...(typeof input.why === "string" ? { detail: cut(input.why, 400) } : {}), links: linksOf(fact), how: "the model proposed it as a lasting project note; it waits for you to approve it", sourceEventId: e.id, strength: 3, proposed: true });
+            break;
+          }
           const kind = (["preference", "decision", "forbidden", "command", "location", "note"] as const).find((k) => k === input.kind) ?? "note";
           // The person layer only when the person's own words carry it: most of its words are in what they typed here.
           const words = terms(fact);

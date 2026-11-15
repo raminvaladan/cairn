@@ -35,11 +35,14 @@ export const rememberTool = defineTool({
   name: REMEMBER,
   description:
     "Propose something for Cairn to remember about this person or this project, as one short fact (\"Tests here need " +
-    "the database running first.\"). Cairn decides at the end of the task whether to keep it. Never a password, key or token.",
+    "the database running first.\"). Cairn decides at the end of the task whether to keep it. Never a password, key or token. " +
+    "Set note to true to propose a lasting project note (a decision, a thing never to do, or a reason) that every session " +
+    "of this project should know: the person approves or drops it first.",
   input: z.strictObject({
     fact: z.string().trim().min(4).max(240),
-    kind: z.enum(["preference", "decision", "forbidden", "command", "location", "note"]),
+    kind: z.enum(["preference", "decision", "forbidden", "command", "location", "note", "reason"]),
     why: z.string().trim().max(400).optional(),
+    note: z.boolean().optional().describe("A lasting project note, shown to the person to approve before it counts."),
   }),
   kind: "loop",
   origin: "memory",

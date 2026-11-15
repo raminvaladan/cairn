@@ -15,12 +15,15 @@ export * from "./browser-tools.js";
 export * from "./git-tools.js";
 export * from "./skill-tool.js";
 export * from "./memory-tool.js";
+export * from "./know-tools.js";
+export * from "./facts.js";
 
 import { BROWSER_TOOLS } from "./browser-tools.js";
 import { GIT_TOOLS } from "./git-tools.js";
 import { fetchUrlTool } from "./fetch-url.js";
 import { FILE_TOOLS, FILE_TOOL_NAMES } from "./fs-tools.js";
 import { grepTool } from "./grep.js";
+import { KNOW_TOOLS } from "./know-tools.js";
 import { BackgroundProcesses, makeRunCommandTool } from "./run-command.js";
 import type { Tool } from "./tool.js";
 
@@ -34,7 +37,7 @@ export interface ToolSetOptions {
  * `grep`, `run_command` and `fetch_url`, and the browser pane's tools (P10). The loop registers these with the permission engine and the guards.
  */
 export function createDefaultTools(options: ToolSetOptions): Tool<unknown>[] {
-  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool, ...BROWSER_TOOLS, ...GIT_TOOLS];
+  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool, ...BROWSER_TOOLS, ...GIT_TOOLS, ...KNOW_TOOLS];
 }
 
 /** The file tools only (for the confinement structural test and for callers that want nothing else). */
@@ -48,7 +51,8 @@ export { FILE_TOOLS, FILE_TOOL_NAMES };
  */
 export function relevantToolNames(allNames: readonly string[], context: { tier: "frontier" | "strong" | "fast" | "unknown"; firstMessage: string }): string[] {
   if (context.tier === "frontier" || context.tier === "strong") return [...allNames].sort();
-  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output"]);
+  // M2: find_definition for a lower tier too (the agent removes it when Cairn does not know the project here).
+  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition"]);
   const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
   if (mentionsWeb) core.add("fetch_url");
   // The pane's tools (P10) only when the task is about a page the model should look at.

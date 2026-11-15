@@ -65,6 +65,27 @@ export interface ToolServices {
   skills?: SkillHost;
   /** M1: Cairn's memory for this session's project, for `recall`. Absent: memory is off here. */
   memory?: MemoryHost;
+  /**
+   * M2: Cairn's index of this project (definitions, uses, outlines, a symbol's lines). Absent: knowing the project is
+   * off here, and `read_file` behaves as before (no outline first, no fact sheet).
+   */
+  know?: KnowHost;
+}
+
+/** What the file tools and the index tools see of Cairn's project index (M2): text and line numbers, never a permission. */
+export interface KnowHost {
+  /** A lower tier: a file at least this many lines long is shown outline first on its first whole read. */
+  outlineFirstLines?: number;
+  /** How many of its first lines come with that outline. */
+  headLines?: number;
+  definition(name: string): Promise<{ ok: boolean; text: string }>;
+  uses(name: string): Promise<{ ok: boolean; text: string }>;
+  /** The outline of a file, by its real path (inside the project). */
+  outline(realPath: string): Promise<{ ok: boolean; text: string }>;
+  /** A named symbol's line range in a file, by its real path. */
+  symbol(realPath: string, name: string): Promise<{ ok: true; startLine: number; endLine: number; label: string; others?: number } | { ok: false; message: string }>;
+  /** True the first time this file is read whole in this session. */
+  firstRead(realPath: string): boolean;
 }
 
 /** What `recall` sees of Cairn's memory (M1): text only, never a permission. */

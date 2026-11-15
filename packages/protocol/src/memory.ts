@@ -21,8 +21,11 @@ export type MemoryLayer = z.infer<typeof MemoryLayer>;
  * refused permission with words, a line comment); `preference`: how they want things done; `decision`: a choice with
  * its reason; `forbidden`: something not to do or touch; `command`: a command that works here; `location`: where a thing
  * is; `lesson`: an UpFork lesson rated here; `task`: one past task (the history layer); `note`: a model's proposal.
+ * M2: `note_decision`, `note_forbidden`, `note_reason` are lasting project notes (policy item 24, part 3): what the
+ * person wants every session of the project to know. Never on the card or in recall: an approved one is given with the
+ * project map in every session of its project; one the model proposed is used only after the person approves it.
  */
-export const MemoryType = z.enum(["correction", "preference", "decision", "forbidden", "command", "location", "lesson", "task", "note"]);
+export const MemoryType = z.enum(["correction", "preference", "decision", "forbidden", "command", "location", "lesson", "task", "note", "note_decision", "note_forbidden", "note_reason"]);
 export type MemoryType = z.infer<typeof MemoryType>;
 
 /**
@@ -68,6 +71,8 @@ export const MemoryView = z.strictObject({
   /** Why it is archived or stale, in plain words (newer memory said the opposite, merged, unused, a file is gone). */
   stateWhy: text(400).optional(),
   edited: z.boolean(),
+  /** M2: a lasting note the model proposed, waiting for the person to approve or drop it (not used until then). */
+  proposed: z.boolean().optional(),
 });
 export type MemoryView = z.infer<typeof MemoryView>;
 

@@ -13,13 +13,14 @@ import { closeSync, fstatSync, mkdirSync, readdirSync, readFileSync, readSync, r
 import { dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { Confiner, underRoot } from "./confine.js";
+import { DATA_EXT, csvFacts, jsonFacts, xlsxFacts } from "./facts.js";
 import { lineCounts } from "./line-diff.js";
 import { defineTool, type FileEffect, type ToolContext, type ToolOutcome } from "./tool.js";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 /** The names of the file tools: the confinement test enumerates these so a new one cannot forget the guard. */
-export const FILE_TOOL_NAMES = ["read_file", "list_dir", "glob", "write_file", "edit_file"] as const;
+export const FILE_TOOL_NAMES = ["read_file", "list_dir", "glob", "write_file", "edit_file", "file_outline"] as const;
 
 /** Largest file `read_file` returns whole, and the most `edit_file`/`write_file` rewrite: a guard, not a promise. */
 const MAX_FILE_BYTES = 2_000_000;
@@ -51,16 +52,18 @@ export const readFileTool = defineTool({
   name: "read_file",
   description:
     "Read a text file in the project. Give its path (absolute, or relative to the project folder). " +
-    "Optionally give a 1-based start line and a count of lines to read only part of a large file. " +
+    "Optionally give a 1-based start line and a count of lines to read only part of a large file, or the name of one " +
+    "function, class or method (Class.method) to read only its lines (TypeScript and JavaScript). " +
     "Returns the text with line numbers. A file that is not text is reported as binary, not shown.",
   input: z.strictObject({
     path: z.string().min(1).max(4096),
     startLine: z.number().int().positive().optional().describe("1-based first line to read."),
     lineCount: z.number().int().positive().max(5000).optional().describe("How many lines to read from startLine."),
+    symbol: z.string().trim().min(1).max(200).optional().describe("Read only this definition's lines: a function, class, type, or Class.method."),
   }),
   kind: "read",
   origin: "file",
-  run(input, ctx) {
+  async run(input, ctx) {
     const c = confiner(ctx);
     const opened = c.open(input.path, "r");
     if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason));
@@ -81,14 +84,74 @@ export const readFileTool = defineTool({
         if (n <= 0) break;
         read += n;
       }
+      const name = underRoot(opened.real, c.roots);
+      const know = ctx.services.know;
+      const ranged = input.startLine !== undefined || input.lineCount !== undefined;
+      // M2 part 7: an Excel workbook gets its fact sheet instead of "binary".
+      if (know && !ranged && /\.xlsx$/i.test(opened.real)) return { kind: "result", ok: true, output: xlsxFacts(name, buffer.subarray(0, read)) };
       const text = decodeUtf8(buffer.subarray(0, read));
       if (text === null) {
-        return Promise.resolve({ kind: "result", ok: true, output: `[${underRoot(opened.real, c.roots)} is a binary file (${stats.size} bytes), not valid UTF-8 text, so its contents are not shown.]` });
+        return { kind: "result", ok: true, output: `[${name} is a binary file (${stats.size} bytes), not valid UTF-8 text, so its contents are not shown.]` };
       }
-      return Promise.resolve({ kind: "result", ok: true, output: numberLines(text, input.startLine, input.lineCount, underRoot(opened.real, c.roots)) });
+      // M2 part 5: one definition's lines, from Cairn's index.
+      if (input.symbol !== undefined) {
+        if (!know) return { kind: "result", ok: false, output: "Reading by symbol needs Cairn's project index, which is off here. Read part of the file with startLine and lineCount." };
+        const r = await know.symbol(opened.real, input.symbol);
+        if (!r.ok) return { kind: "result", ok: false, output: r.message };
+        const total = lineTotal(text);
+        const body = numberLines(text, r.startLine, r.endLine - r.startLine + 1, name);
+        return { kind: "result", ok: true, output: `${body}\n[That is ${r.label}, lines ${r.startLine}–${r.endLine}. The other ${total - (r.endLine - r.startLine + 1)} lines of ${name} are not shown${r.others ? `; ${r.others} more definition${r.others === 1 ? "" : "s"} with that name` : ""}.]` };
+      }
+      // M2 part 7: a CSV or JSON file's fact sheet before its contents; a long one is not sent whole on its first read.
+      if (know && !ranged && DATA_EXT.test(opened.real)) {
+        const sheet = /\.json$/i.test(opened.real) ? jsonFacts(name, text) : csvFacts(name, text);
+        const total = lineTotal(text);
+        if (total <= 200 && text.length <= 20_000) return { kind: "result", ok: true, output: `${sheet}\n${numberLines(text, undefined, undefined, name)}` };
+        return { kind: "result", ok: true, output: `${sheet}\n${numberLines(text, 1, 20, name)}\n[Lines 21–${total} of ${name} (${total - 20} lines) are not shown. Read a part with startLine and lineCount.]` };
+      }
+      // M2 part 5: a lower tier's first whole read of a big file is its outline and its first lines, and says what is left out.
+      const total = lineTotal(text);
+      if (know?.outlineFirstLines && !ranged && total >= know.outlineFirstLines && know.firstRead(opened.real)) {
+        const head = know.headLines ?? 60;
+        const outline = await know.outline(opened.real);
+        return {
+          kind: "result",
+          ok: true,
+          output: `${outline.text}\n${numberLines(text, 1, head, name)}\n[Lines ${head + 1}–${total} of ${name} (${total - head} lines) are not shown in this first read. Read one part with symbol (a name from the outline) or with startLine and lineCount. Reading the whole file again shows all of it.]`,
+        };
+      }
+      return { kind: "result", ok: true, output: numberLines(text, input.startLine, input.lineCount, name) };
     } finally {
       closeSync(opened.fd);
     }
+  },
+});
+
+function lineTotal(text: string): number {
+  const lines = text.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
+// ─── file_outline (M2) ────────────────────────────────────────────────────────────────────────────────────────
+
+export const fileOutlineTool = defineTool({
+  name: "file_outline",
+  description:
+    "List a TypeScript or JavaScript file's definitions (functions, classes, methods, types, exported names) with their line " +
+    "ranges, from Cairn's index, without reading the whole file. Then read one with read_file's symbol. Other languages have no outline.",
+  input: z.strictObject({ path: z.string().min(1).max(4096) }),
+  kind: "read",
+  origin: "file",
+  async run(input, ctx) {
+    const c = confiner(ctx);
+    const s = c.stat(input.path);
+    if (!s.ok) return refuseConfinement(s.reason);
+    if (s.stats.isDirectory()) return { kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is a folder. Use list_dir.` };
+    const know = ctx.services.know;
+    if (!know) return { kind: "result", ok: false, output: "Cairn's project index is off here, so there is no outline. Read the file with read_file." };
+    const r = await know.outline(s.real);
+    return { kind: "result", ok: r.ok, output: r.text };
   },
 });
 
@@ -410,4 +473,4 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 /** The file tools, in the order the registry sorts them anyway. */
-export const FILE_TOOLS = [readFileTool, listDirTool, globTool, writeFileTool, editFileTool];
+export const FILE_TOOLS = [readFileTool, listDirTool, globTool, writeFileTool, editFileTool, fileOutlineTool];

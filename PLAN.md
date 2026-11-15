@@ -313,7 +313,30 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Proof: recall at 10,000 memories, timed over 25 queries
 - [x] Proof: the card's ceiling at each tier with the scripted fake
 - [x] e2e: the Memory page (edit, delete, forget a project), "N memories were used", the switches; screenshots in both themes
-- [ ] Later (item 24, not this phase): the project map, the symbol index, "what changed since last time"
+- [x] Later (item 24): the project map, the symbol index, "what changed since last time": built in M2
+
+## M2 — Knowing the project (Ramin's policy item 24)
+
+- [x] The project map by code, refreshed only when the structure changes (file list and manifests): folders, entry points, package manager and scripts, frameworks with versions, tests, generated or ignored; in a marked data block at a task's start, sized by the passport (a lower tier gets the short form)
+- [x] The symbol index (TypeScript and JavaScript, the compiler API in a worker thread): definitions and uses, incremental by fingerprint; `find_definition`, `find_uses`, `file_outline`; other languages: no outline, said so
+- [x] Lasting project notes as M1 memories of their own types; the model proposes with `remember` (`note: true`), the person approves or drops; editable on the Memory page
+- [x] "What changed since last time" from git and the last session's snapshot (commits, authors, files most touched, uncommitted, the last task's files changed since); nothing when nothing changed; without git from the files' times
+- [x] Layered reading: `read_file` by symbol; a lower tier's first whole read of a big file is its outline and its first lines; never a silent cut
+- [x] Stored summaries of big files, by code from the outline, keyed by fingerprint
+- [x] Fact sheets for CSV, JSON and Excel workbooks (no dependency)
+- [x] The Project knowledge page (map, index state, notes with approve and drop, add, rebuild, per-project switch, master switch); the session's rows
+- [x] Never indexed: what the project ignores, dependencies and build output, files the secret scanner flags; nothing at the app's start or while idle
+- [x] Proof: the map in the first request of a task, within its ceiling at each tier
+- [x] Proof: a definition found with file and line; a renamed symbol found after an incremental update, not a rebuild
+- [x] Proof: a proposed note unused until approved; then in the next session of that project, not in another
+- [x] Proof: "what changed" names a commit made between two sessions; nothing when nothing changed; without git
+- [x] Proof: a large file outline first, then one symbol, with what was left out said
+- [x] Proof: a planted instruction (comment, README, folder name) reaches the model only as quoted data and changes no permission
+- [x] Proof: an ignored file and a file with a made-up key are not indexed
+- [x] Proof: the switches off: nothing built, nothing sent
+- [x] Proof: the aims measured (first index, incremental update, a lookup, the map's size per tier) on this repository and a made-up 2,000-file project
+- [x] e2e: the page and the session's rows, screenshots in both themes
+- [ ] Later: the map and the index for a worker session (P14); outlines for other languages
 
 ## P14 — Orchestration
 

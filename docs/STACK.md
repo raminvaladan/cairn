@@ -285,6 +285,17 @@ and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every c
   bundle is 680 KB and the SDK an 834 KB chunk.
 - No GPL, AGPL or source-available licence added.
 
+## M2 (2026-11-15): `typescript` becomes a runtime dependency of `@cairn/core`
+
+| Package | Version pinned | Where | Licence | Why |
+|---|---|---|---|---|
+| `typescript` | **6.0.3** (the version already pinned at the root, P0) | `@cairn/core` `dependencies` | Apache-2.0 | The project index parses TypeScript and JavaScript with the compiler API (`ts.createSourceFile`, no program, no checker), D-M2-03. 7.x is the native port without this API (UpFork lesson L-GKRE). No new package was downloaded: the lockfile gained the importer line only |
+
+It is bundled into a chunk of its own (`out/main/chunks/process-*.js`, about 8 MB) that only the indexer's worker thread
+(`out/main/indexer.js`, a third main-process input) loads statically; the core reaches it by a dynamic import only
+when the worker cannot start, so the idle core never holds it. The fact sheets (CSV, JSON, Excel) use `node:zlib` and
+no package. No full-text index, no tree-sitter, no language server.
+
 ## M1 (2026-11-14): no new dependency
 
 The memory service uses only what is already here: `node:sqlite` (the app's database, migration 6), `node:crypto`

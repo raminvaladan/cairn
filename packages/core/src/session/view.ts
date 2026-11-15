@@ -191,6 +191,14 @@ export class SessionView {
   memoryCard: { ids: string[]; off?: string | undefined } | undefined;
   readonly memoryShown: string[] = [];
   readonly memoryTurns = new Set<string>();
+  /**
+   * M2: what Cairn knew of the project as the latest `project.known` says (the map in the request's slow layer), the
+   * session's "what changed" note (its first task only), whether knowing was off then, and the turns it ran for.
+   */
+  known: EventPayload<"project.known"> | undefined;
+  knownChanged: string | undefined;
+  knownOff: string | undefined;
+  readonly knownTurns = new Set<string>();
   /** How many events of each type: cheap facts for tests and the meter. */
   readonly counts = new Map<string, number>();
   turns = 0;
@@ -318,6 +326,15 @@ export class SessionView {
       }
       case "skill.loaded":
         if (e.payload.how !== "loaded") this.skillsSelected.add(e.payload.skillId);
+        return;
+      case "project.known":
+        if (e.turnId) this.knownTurns.add(e.turnId);
+        if (e.payload.off) this.knownOff = e.payload.off;
+        else {
+          this.known = e.payload;
+          this.knownOff = undefined;
+          if (e.payload.changed && !this.knownChanged) this.knownChanged = e.payload.changed.text;
+        }
         return;
       case "knowledge.checked": {
         if (e.payload.trigger === "draft") this.lessonsOffNoted = true;
