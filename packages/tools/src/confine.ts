@@ -153,13 +153,14 @@ export class Confiner {
    * canonical real path is what is opened (not the model's text), then it is canonicalized once more and re-confined,
    * so a swap to a symlink after the first check is caught.
    */
-  open(input: string, flags: string): { ok: true; fd: number; real: string; existed: boolean } | { ok: false; reason: string } {
+  open(input: string, flags: string): { ok: true; fd: number; real: string; existed: boolean } | { ok: false; reason: string; missing?: boolean } {
     const r = this.resolve(input);
     if (!r.ok) return r;
     let fd: number;
     try {
       fd = openSync(r.real, flags);
     } catch (error) {
+      if (isMissing(error)) return { ok: false, reason: missingWords(r.real, this.roots), missing: true };
       return { ok: false, reason: `Could not open ${r.real}: ${(error as Error).message}` };
     }
     // Re-check at the moment of use: the thing now open must still canonicalize to the same confined path.
@@ -172,15 +173,28 @@ export class Confiner {
   }
 
   /** `stat` a confined path, or a refusal. */
-  stat(input: string): { ok: true; real: string; stats: Stats; existed: boolean } | { ok: false; reason: string } {
+  stat(input: string): { ok: true; real: string; stats: Stats; existed: boolean } | { ok: false; reason: string; missing?: boolean } {
     const r = this.resolve(input);
     if (!r.ok) return r;
     try {
       return { ok: true, real: r.real, stats: statSync(r.real), existed: r.existed };
     } catch (error) {
+      if (isMissing(error)) return { ok: false, reason: missingWords(r.real, this.roots), missing: true };
       return { ok: false, reason: `Could not read ${r.real}: ${(error as Error).message}` };
     }
   }
+}
+
+/**
+ * L1: a path inside the project that does not exist is not a refusal by Guard 1: it is an ordinary miss, said plainly
+ * (real models guess file names; the log had recorded each guess as `guard.refused`, and the code as "denied").
+ */
+function isMissing(error: unknown): boolean {
+  const code = (error as { code?: unknown }).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+function missingWords(real: string, roots: readonly string[]): string {
+  return `There is no file or folder at ${underRoot(real, roots)}. Use list_dir or glob to see what is there.`;
 }
 
 /** The display name of a path relative to the first root, for messages the model and the person read. */

@@ -1565,3 +1565,91 @@ const parsed = checkDraft(fields); // the same limits, by hand
   $s = [W]::GetWindowLongPtr($h, -20).ToInt64() -bor 0x80020   # WS_EX_LAYERED | WS_EX_TRANSPARENT
   [W]::SetWindowLongPtr($h, -20, [IntPtr]$s); [W]::SetLayeredWindowAttributes($h, 0, 255, 2)
   ```
+
+## L1.1 — A router repriced its "free" models within the hour: the plain ids became paid, the free offers moved to `:free`
+- kind: not-in-docs
+- rule: If a test suite uses a provider's free models, read the price from the provider's own model list before every task and stop when it is not 0; never trust a price read earlier.
+- applies_to: other: numes.ai (OpenRouter-style router), `GET /api/v1/models` `pricing`, 2026-11-17
+- packages: none (Node 22 `fetch`)
+- assumed: the five models priced 0 at 17:25 (`deepseek/deepseek-v4.1-flash`, `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3`, `z-ai/glm-5.3-flash`, `nvidia/nemotron-3-ultra-550b-a55b`) would stay free for the phase.
+- happened: at 17:56 the same list priced `deepseek/deepseek-v4.1-flash` at prompt 0.0000003, completion 0.0000012 per token (kimi 0.000002 / 0.00001, glm 0.0000014 / 0.0000044); `deepseek/deepseek-v4.1-flash:free`, `moonshotai/kimi-k3.1-pro:free`, `z-ai/glm-5.3:free` and others appeared at 0.
+- why: the router lists free offers as separate ids; which offer is free can change at any time.
+- fix: `isFree(model)` before every task in `tests/live/suite.live.ts`; every recorded request's cost must be 0 or the suite stops.
+- check: the first full live run refused all three plain ids ("refused (not free or not listed)") before any chat request; `GET /key` usage 0 before and after.
+- evidence: scratchpad log of 2026-11-17 17:56; PROGRESS L1.
+- snippet:
+  ```ts
+  const row = (await api("/models")).data.find((r) => r.id === model);
+  const free = row !== undefined && Object.values(row.pricing).every((v) => Number(v) === 0);
+  ```
+
+## L1.2 — An OpenRouter-style error has a numeric `error.code` (the status) and the category in `metadata.error_type`
+- kind: not-in-docs
+- rule: If an OpenAI-compatible router's error reads as code "" or status 0, read `error.code` as a number (the HTTP status) and `error.metadata.error_type` as the category, in bodies and in-band stream chunks.
+- applies_to: other: OpenRouter-style routers (numes.ai api-reference/errors, read 2026-11-17)
+- packages: none
+- assumed: `error.code` is a string such as `context_length_exceeded`, as in OpenAI's own errors.
+- happened: `{"error":{"code":503,"message":"no provider is available","metadata":{"error_type":"provider_unavailable"}}}`; after status 200 the same object arrives as a final chunk with `finish_reason: "error"`. The adapter read the code as missing and an in-band 503 as status 0.
+- why: the router puts the HTTP status the error would have had in `code` so that in-band errors carry it.
+- fix: `errorFrom(int(error.code), …)` for in-band chunks; `code = str(error.code) ?? error.metadata.error_type`.
+- check: `router.net.test.ts` "503 provider_unavailable…" and "an error after the stream started…" (fail before the change: 10 of the file's 13 cases failed against the old adapter).
+- evidence: `packages/providers/src/openai.ts`.
+- snippet:
+  ```ts
+  if (dig(data, "error") !== undefined) throw errorFrom(int(dig(data, "error", "code")) ?? 0, {}, data);
+  ```
+
+## L1.3 — A reasoning model's capability probe with `max_tokens: 256` came back empty and read as "no tool support"
+- kind: my-mistake
+- rule: If a reasoning model answers a small probe with `content: null` and `finish_reason: "length"`, give it room (4,096) and read an output limit spent before any answer as "unknown", never "no".
+- applies_to: other: reasoning models behind OpenAI-compatible APIs (numes.ai, 2026-11-15 and 2026-11-17)
+- packages: none
+- assumed: 256 output tokens are plenty for one tool call.
+- happened: the supervisor measured thinking models spending a small `max_tokens` on `message.reasoning` and returning `content: null`, `finish_reason: "length"`; P4's probe then wrote `tools.supported: "no"` with the quirk "Answered the tool probe in words".
+- why: on most models the output limit covers reasoning and the answer together (numes.ai reasoning docs, "Output limits and billing").
+- fix: `probeRequest` asks 4,096 for a model whose passport thinks, 1,024 otherwise; `stopReason === "max_tokens"` with no call leaves the passport as it was.
+- check: `router.net.test.ts` "the probe leaves room for reasoning…" (`max_tokens` 4,096 sent; tools stay "unknown").
+- evidence: `packages/providers/src/discovery.ts`.
+- snippet: n/a
+
+## L1.4 — `execFile` with a file as `cwd` fails with ENOENT that names the executable, not the folder
+- kind: not-in-docs
+- rule: If a spawn fails with "spawn <exe> ENOENT" though the exe exists, check `cwd`: a path that is a file (or missing) gives the same error.
+- applies_to: node@>=18 <23 (child_process on Windows)
+- packages: node 22.20, @vscode/ripgrep@1.18.0
+- assumed: ENOENT meant rg.exe was missing.
+- happened: Kimi K3.1 Pro called `grep` with `path: "src/helpers.js"`; the tool passed the file as `cwd` and returned "Search failed: spawn C:\…\rg.exe ENOENT" while rg.exe was there.
+- why: Windows' CreateProcess fails when the working folder is not a folder; Node reports it as ENOENT on the executable.
+- fix: `cwd: s.stats.isDirectory() ? s.real : dirname(s.real)`; the file stays the search target.
+- check: `l1-tools.test.ts` "grep with one file as its path searches that file" (failed before, passes after).
+- evidence: live trace `moonshotai_kimi-k3.1-pro_free-f-1`, PROGRESS L1.
+- snippet:
+  ```ts
+  execFile(rg, args, { cwd: s.stats.isDirectory() ? s.real : dirname(s.real) });
+  ```
+
+## L1.5 — A router's 120 KB model list stalled once for 60 s: one try at adding a key lost the key
+- kind: tools
+- rule: If adding a key lists models over a slow link, try the listing again (3 tries, growing pauses) on a reset, stall or busy answer; never on a refused key.
+- applies_to: other: OpenAI-compatible `GET /models` on large router catalogs (numes.ai: 154–159 models, about 120 KB, 2026-11-17)
+- packages: none
+- assumed: the listing is small and quick, as OpenAI's own.
+- happened: in the first smoke run the GLM worker's `providers.add` failed with "The provider's stream stalled for 60 s." and the run could not start; the next try a minute later worked.
+- why: a long body over a link that stalls now and then; one stall exceeded the idle limit.
+- fix: `discoverModels` retries the connection test and each page up to `DISCOVERY_ATTEMPTS` (3).
+- check: `router.net.test.ts` "adding a key survives a model list cut half-way (twice)" (4 listings, the key added; a refused key: 1 request).
+- evidence: `packages/providers/src/discovery.ts`.
+- snippet: n/a
+
+## L1.6 — Real models read and decoded a hidden lint rule before writing: a "first attempt fails" task needs a CI-only rule
+- kind: tools
+- rule: If a live test must make the first attempt fail, put the failing rule where the model's own run does not reach it (a CI-only rule; Cairn's checks run with CI=1) and compress it; plain or base64 text is read.
+- applies_to: other: live tests of an agent's verify loop with real models (DeepSeek V4.1 Flash, Kimi K3.1 Pro, GLM 5.3, 2026-11-17)
+- packages: none
+- assumed: a rule hidden in a check script, then base64-encoded, would surprise the model.
+- happened: all three models listed scripts/, read house.js and house.rules, wrote the required first line (GLM copied it from a neighbouring file), and passed the first round; Cairn's loop never went round (3 of 3 in the smoke run, 2 of 2 seen in the first full run).
+- why: careful models inspect a project's scripts and conventions before writing; base64 of a short JSON is decoded in their heads.
+- fix: `verifyRoundTrip()` keeps the visible rule trivial and the CI rule (CHANGELOG.md must name each src file) gzip-compressed; the model's own `npm run lint` passes, Cairn's check (CI=1) fails first.
+- check: by hand: the lint passes without CI and fails with CI until CHANGELOG.md names src/clamp.js; the live table's row (e).
+- evidence: PROGRESS L1.
+- snippet: n/a

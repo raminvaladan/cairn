@@ -4423,3 +4423,238 @@ S1.1–S1.8 in `docs/LESSONS.md`.
 | Final round 2: run 1 65 / 66 (`design:500`'s long task at 93 % machine CPU); the quiet-machine wait; round stopped | 16:55 | 17:29 |
 | Final round 3: whole e2e × 3, 66 / 66 each | 17:29 | 19:05 |
 | Final: `pnpm test` × 3 (764 / 777 each), typecheck, lint; docs; commit and push | 19:05 | ~19:40 |
+
+## L1 — Cairn driven by real models for the first time (2026-11-17)
+
+Started from `53145c0` (S1), tree clean, on `main`. The first phase in which a real model drove Cairn: numes.ai, an
+OpenRouter-style router with an OpenAI Chat Completions endpoint, through Cairn's existing OpenAI-compatible adapter as
+a `custom` account with its own base address (no special case for one provider). FREE MODELS ONLY: the provider's own
+price list was read before every task. The key lived in the shell's environment only (read from
+`C:\Ramin\Cairn\modals_api.txt`, outside the repository), masked in every line written, and is in no file of the tree.
+Every model reply in the default suites still comes from the scripted fake (7313); nothing in them needs the network or
+a key.
+
+### Built
+
+- **The adapter on a router** (`packages/providers/src/openai.ts`, D-L1-01): thinking from `delta.reasoning` /
+  `reasoning_content` (one representation, never doubled); `reasoning_details` rebuilt by the docs' merge rule and kept
+  only when it carries state (signature, id, format, encrypted, summary), sent back unchanged on its own assistant
+  message; plain reasoning never sent back; `usage.cost` → `Usage.reportedCost`, which wins over the passport's prices
+  (`cost.ts`); the router's error envelope (numeric `error.code` = the status, `metadata.error_type`) in a body and in an
+  in-band stream chunk; 402 quota, 408 timeout, 403 `input_blocked` not about the network; `stop` with calls gathered is a
+  tool step. Anthropic never gets another format's reasoning state.
+- **Passports from the provider's list** (`openai.ts` `listedModel`, `catalog.ts`, D-L1-02): context, output limit,
+  prices (per token → per million), tools, reasoning, vision; tier stays `unknown`, tools `unknown` until probed. The
+  probe leaves room for reasoning (4,096 / 1,024, was 256) and an output limit spent before any answer is "unknown", not
+  "no tools" (`discovery.ts`). Adding a key tries the connection test and each page of the list 3 times (D-L1-04).
+- **The router's failures by P14b's rule** (`errors.ts` `classifyFailure`, `connectivity.ts`, `session/agent.ts`,
+  `notices.ts` `busyNotice`, D-L1-03): a new class `unavailable` (502/503 `*_unavailable`, a non-quota 429, 529) → the
+  session waits for the provider (`connection.waiting` reason `provider_busy`, "Waiting for the provider", four parts),
+  pauses 5 s × 1.6 up to 60 s and never under Retry-After, and sends the same request again by itself, with no time
+  limit; 402 stops at once in four parts; a hang is a timeout (P14b's closed path, unchanged); a 500 stops after the
+  bounded retries. The window: the banner, the header, the composer's line, the card's pause ("for the provider").
+- **What real models showed the app got wrong**, each with a fake test that fails without the fix (`l1-tools.test.ts`):
+  `grep` with one file as its `path` (Kimi; the file was used as the spawn's `cwd`, ENOENT named rg.exe, LESSONS L1.4);
+  a path that is not there recorded as a Guard-1 refusal (`guard.refused`, code `denied`) — now an ordinary miss with
+  plain words (all three models guessed names); `read_file` on a folder (11 times in the first 63 sessions) now gives
+  the folder's entries; an empty `path` (Kimi, twice) is the project root for `list_dir`, `glob`, `grep`; adding a key lost
+  on one stalled 120 KB model list (`router.net.test.ts`); the probe's 256 tokens; a free model's cost shown as "Cost
+  unknown" (`l1-cost.test.ts`: now "Free this session ($0.00)", D-L1-06).
+- **The fake speaks the router** (`fake/script.ts`, `render.ts`, `server.ts`): `dialect: "router"` (reasoning and
+  `reasoning_details`, `usage.cost` per turn, the router's error envelope, a rich model list), the errors
+  `provider_unavailable`, `insufficient_credits`, `provider_overloaded`, an in-band `stream_error`, `modelsFailFirst`.
+- **`pnpm test:live`** (`tests/live/`, D-L1-07): seven tasks on made-up projects through the real loop, real tools and
+  the real permission engine (Bypass), each judged after the session by a check that ran; free check before every task;
+  the cost guard; results to `artifacts/l1/live/<time>/` (`results.json`, `table.md`); `tests/live/merge.mjs` makes the
+  table of record. Skipped with one line without `NUMES_API_KEY`. `makeKit` takes a live account (`LiveAccount`).
+- **e2e** `tests/e2e/l1.spec.ts`: the fake as the router: eight 503s, then reasoning and a write; "Waiting for the
+  provider" with its four parts, resumed by itself, the card's two waits, the thinking shown, "Free this session ($0.00)".
+  Screenshots `artifacts/l1/{light,dark}-01-waiting-for-the-provider.png`, `…-02-thinking-and-free-cost.png` (the fake's
+  account only; no key in any).
+
+### Checks (final code; on mains, battery status 2 before every run)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (19:06, and again after the last change, a test-only helper, `tests/live/merge.mjs`, 20:38) |
+| `pnpm lint` | 0 problems (the same two times) |
+| `pnpm test` | **791 passed, 13 skipped (804)**, 69 files passed, 2 skipped, 417 s (19:07–19:14; S1: 764 + 13). New: `router.net.test.ts` 14, `l1-router.net.test.ts` 6, `l1-tools.test.ts` 5, `l1-cost.test.ts` 2; `tools-behavior.test.ts` "refuses a folder" changed to the new behaviour (D-L1-05) |
+| `pnpm package` | ok, 5 min 23 s (19:14–19:19); installer 116,141,839 B, portable 105,725,774 B |
+| `pnpm test:e2e` (whole suite, final package) | **67 passed** (66 + `l1.spec.ts`), 33.2 min (19:19–19:53), isolation clean after the run; `budgets.spec.ts` passed inside it (idle: no session 236.8 MiB, 120 events 279.9, 5,000 events 249.7; CPU 4–26 % before and after the readings, the live suite running beside it) |
+| `l1.spec.ts` alone, earlier (18:51) | 1/1, 32.9 s |
+| `pnpm test:live` without a key | skipped with its one line, 0 requests |
+| `pnpm test:live`, final code | the table below; every request 0 USD; `GET /key` usage 0 → 0 |
+| `sk-num` in the tree and the staged diff | none (below) |
+
+### The live table (`pnpm test:live`, final code, `2026-11-17T15-36-09` + Kimi's top-up `2026-11-17T16-22-26`)
+
+| Task | deepseek/deepseek-v4.1-flash:free | moonshotai/kimi-k3.1-pro:free | z-ai/glm-5.3:free |
+|---|---|---|---|
+| a where defined | 3/3 · 22 s · 5 steps · 17k tok | 4/4 · 35 s · 3 steps · 9k tok | 3/3 · 27 s · 3 steps · 9k tok |
+| b fix a failing test | 3/3 · 26 s · 6 steps · 26k tok | 4/4 · 103 s · 9 steps · 47k tok | 3/3 · 92 s · 6 steps · 20k tok |
+| c add a function + test | 3/3 · 45 s · 5 steps · 20k tok | 4/4 · 143 s · 10 steps · 45k tok | 3/3 · 85 s · 5 steps · 17k tok |
+| d run a command, read it | 2/2 (+1 not run) · 21 s · 5 steps · 18k tok | 4/4 · 123 s · 7 steps · 24k tok | 3/3 · 27 s · 3 steps · 9k tok |
+| e verify loop goes round | 0/3 · 90 s · 12 steps · 65k tok | 3/3 (+1 not run) · 247 s · 15 steps · 83k tok | 3/3 · 100 s · 9 steps · 35k tok |
+| f 600-line file | 3/3 · 42 s · 7 steps · 42k tok | 3/3 · 158 s · 9 steps · 76k tok | 3/3 · 63 s · 5 steps · 31k tok |
+| g second session (M1+M2) | 2/3 · 177 s · 11 steps · 48k tok | 3/3 · 387 s · 19 steps · 89k tok | 3/3 · 131 s · 10 steps · 35k tok |
+| **all** | 16/20 | 25/25 | 21/21 |
+
+Cells: runs passed / runs, then medians of wall time, model steps (model calls) and tokens (in + out). "Not run": the harness could not start the session (below).
+
+Each task: (a) find where `invoiceTotal` is defined, write the path to ANSWER.txt (code compares); (b) fix `discount` so
+3 tests pass, the test file unchanged; (c) add `slugify` + a test (the model's tests and 3 hidden tests pass); (d) run
+`node tools/stamp.js` and write the code it prints (a hash code computed by the harness); (e) add `clamp` + a test where a
+CI-only lint rule (Cairn's checks run with `CI=1`, the rule stored gzip-compressed) fails the first check, so Cairn's
+verify loop must go round (a pass needs `fed_back` then `passed`); (f) fix `formatDuration` inside a 602-line file (the
+other 600 lines byte-identical); (g) two sessions in one project: fix `mean`, then add `median` + a test (3 hidden tests),
+and the second session must show M2's map (`project.known`) and M1's memories (`memory.recalled`).
+
+**The router's own failures during the runs of record, and what the app did** (from the 66 sessions' event logs, 522
+model requests: DeepSeek 153, Kimi 244, GLM 125): 42 answers "no model server available for this request" (503
+`provider_unavailable`), 3 rate limits (429, with long Retry-After), 16 connections cut, 1 ECONNRESET, 5 streams stalled
+60 s, 1 "did not start answering within 120 s", 1 provider error. The runner's quick retries absorbed most; **23 times a
+session waited for the provider** (D-L1-03) — DeepSeek 10 (f run 3: 3 waits, 252 s; g run 3: 7 waits, 192 s), GLM 10
+(b run 3: 3 × 429 then 7 × 503, 447 s in all), Kimi 3 (d run 2: 237 s) — each said "Waiting for the provider" with its
+four parts, sent the same request again by itself, and every one of those runs passed its check. Before L1 each of these
+four runs would have stopped with "the provider had a problem".
+
+**Not run (2):** DeepSeek (d) run 2 could not start: adding the key met three connection cuts in a row (the 3 tries of
+D-L1-04 span 6 s; the flap was longer). Kimi (e) run 2: the router's list no longer showed `moonshotai/kimi-k3.1-pro:free`
+when the key was added; the suite's price check then refused Kimi's remaining runs ("no longer free, or the list did not
+answer"), which is the guard doing its job; the offer was listed again later and Kimi was topped up with two more rounds
+on the same code (`2026-11-17T16-22-26`, 14/14). Both are counted as "not run", not as the model's failures.
+
+**Failures (4, all DeepSeek):** (e) 3 of 3 "did not go round": DeepSeek read `scripts/house.js`, decompressed the
+CI rule with `node -e` (or PowerShell), added the changelog line, and ran `$env:CI="1"; npm run lint` itself, so the
+first check already passed; the task itself was done right every time. That is the model's diligence, not a fault, and it
+means task (e) cannot prove Cairn's loop with DeepSeek; Kimi (3/3) and GLM (3/3) proved it live (`fed_back` → `passed`).
+(g) run 1: in the second session DeepSeek asked the person a question and the headless run stopped: M1 had filed session
+1's "Do not change the tests" as a lasting project rule (type `forbidden`, D-M1-15), put it on session 2's card, and the
+model, asked to add a test, asked whether that rule allowed it. The app's memory turned one task's instruction into a
+standing rule; Open question 4.
+
+Results: `artifacts/l1/live/2026-11-17T15-36-09/` (all three models) and `…/2026-11-17T16-22-26/` (Kimi's top-up),
+the table `artifacts/l1/live/table-of-record.md`. Earlier runs, kept for the record: `…/2026-11-17T14-45-43/` (the
+first full run, before the folder and empty-path fixes and with the base64 rule in (e): DeepSeek 18/21, GLM 21/21,
+Kimi 21/21, its (e) 3/9 not counted: the loop did not go round) and `…/2026-11-17T14-55-43/` ((e) with the compressed
+rule: GLM 3/3, Kimi 3/3, DeepSeek 0/3 as above).
+
+### What was the app's fault, and fixed
+
+| Seen in the live traces | Fix | Test that fails without it |
+|---|---|---|
+| The provider repriced the plain ids within the hour; the suite's own price check refused all three before any request | `isFree` before every task; the `:free` ids (D-L1-08, LESSONS L1.1) | — (the suite itself; `GET /key` usage 0 → 0) |
+| GLM's run could not start: "The provider's stream stalled for 60 s." while adding the key (the 120 KB model list) | 3 tries for the test and each page (D-L1-04) | `router.net.test.ts` "adding a key survives a model list cut half-way (twice)" |
+| Kimi `grep` with `path: "src/helpers.js"` → "spawn …rg.exe ENOENT" | the file's folder as `cwd` (LESSONS L1.4) | `l1-tools.test.ts` "grep with one file as its path…" |
+| Every guessed file name (`test/helpers.test.js`) logged as `guard.refused`, code `denied` | an ordinary miss, plain words (D-L1-05) | `l1-tools.test.ts` "a file that is not there is an ordinary miss…" |
+| `read_file` on `src`, `test` (11 times, all three models) | the folder's entries | `l1-tools.test.ts` "read_file on a folder gives its entries" |
+| Kimi `list_dir {"path": ""}` refused by the schema (2 times) | empty = the project root | `l1-tools.test.ts` "an empty path is the project root…" |
+| The adapter knew neither `reasoning` nor `usage.cost` nor the router's numeric error code (found in the docs and the first captures, before the first live task) | D-L1-01 | `router.net.test.ts` (10 of its first 13 cases fail against the old adapter) |
+| The probe's 256 tokens on a reasoning model (the supervisor's measurement) | 4,096; "length" is unknown | `router.net.test.ts` "the probe leaves room for reasoning…" |
+| A 503 "no provider is available" stopped the task after the bounded retries (D-P14b-02's `busy`) | waits for the provider (D-L1-03) | `l1-router.net.test.ts` 503 ×2 then an answer; 429 Retry-After; in-band 503 |
+| A free model with no passport price showed "Cost unknown" | "Free this session ($0.00)" | `l1-cost.test.ts` |
+
+### What is the models' limit, not the app's (reported, not papered over)
+
+Measured on seven small tasks only (each a few files, a few steps): nothing here says how these models do on long or
+hard work. Cairn keeps `tier: "unknown"` for listed models (D-L1-02); what the numbers say:
+
+| Model (`:free`) | Tasks right | Pace (medians across tasks) | What it did | Tier by what was measured |
+|---|---|---|---|---|
+| GLM 5.3 | 21/21 | 27–131 s, 3–10 steps, 9k–35k tokens: the fewest steps and tokens | almost no visible reasoning (1,319 characters in 21 sessions); does not run the project's lint itself, so Cairn's check catches the CI rule and it fixes it in one round (3/3); reads a folder with `read_file` (now answered with the listing) | strong (for this size of work) |
+| DeepSeek V4.1 Flash | 16/20 counted; every task's goal reached in 19 of 20 | 21–177 s, 5–12 steps | the most thorough: reads scripts and conventions first, decodes what it finds, runs tests and lint (even as CI) before it stops; one schema slip in 20 sessions (`task_list` with `status` for `state`; the earlier run also an `edit_file` `new_text`), each corrected on the next step; asks rather than guesses when a remembered rule conflicts | strong |
+| Kimi K3.1 Pro | 25/25 | 35–387 s, 3–19 steps, 9k–89k tokens: 2–5 × slower and 2–3 × the tokens of the others | heavy visible reasoning (112,446 characters in 25 sessions), keeps a task list on every step; guesses file names (4 misses, now plain words); its free offer vanished from the list once mid-run | strong, slow (a "slow" quirk) |
+
+None of the three produced an edit format the tool refused, a tool call with invalid JSON, a loop the detector stopped, or
+a context the manager had to compact; no request came near a context limit (the largest session sent about 95k tokens in
+all, over its steps). Parallel tool calls: all three returned two calls in one message in the first capture.
+
+### Departures
+
+- The free models are the `:free` ids, not the plain ids the task named: the plain ids became paid during the phase
+  (D-L1-08). `z-ai/glm-5.3-flash` and `nvidia/nemotron-3-ultra-550b-a55b` were paid at the phase's start (their `:free`
+  ids appeared later and were not used: three models were asked for).
+- D-P14b-02 changed for a rate limit and a 5xx "unavailable": they wait now instead of stopping (D-L1-03).
+- Task (e) was rebuilt during the phase: a plain, then base64, lint rule was read by the models before writing, so
+  Cairn's loop never went round (LESSONS L1.6); the runs of record use the CI-only, compressed rule.
+- No `search_lessons` hit applied (below); P4's open list "What stays unproved until a real key is used" is answered for
+  the OpenAI-compatible items it names as far as this router goes: the final usage chunk is sent without asking
+  (`stream_options` accepted and ignored), errors use the router's envelope, not OpenAI's.
+
+### Known gaps
+
+- numes.ai answers an unknown or withdrawn model with the same 503 `provider_unavailable` as a busy one, so such a
+  session waits (visibly, with Stop) instead of stopping; checking the account's model list on the first wait would tell
+  them apart (not built).
+- A key whose currency is not USD (`billing_currency`; satoshis for BTC keys) is read as dollars.
+- The card's pause line keeps the Wi-Fi icon for a wait for the provider (the banner has an hourglass).
+- The router's `provider` field (which upstream served) was absent from every streamed chunk captured, so the app cannot
+  name the upstream that saw the prompt.
+- Plain reasoning is never sent back. DeepSeek's and Kimi's own APIs ask for `reasoning_content` within a tool loop; no
+  400 or degradation was seen through this router in 522 requests, but a provider that needs it would answer worse.
+- The live suite runs models in parallel (one session per model at a time); timings include the router's queueing.
+
+### Open questions for Ramin
+
+1. **Mark a router's free models in the picker?** A free offer sends the work (rules, files, command output) to an
+   upstream provider the person does not see by name (THREAT-MODEL LIVE1). Example: "DeepSeek V4.1 Flash (free) — a
+   third party you cannot see serves it; it may keep your prompts." Recommendation: yes, a plain line under the name.
+2. **Which tier do these models get in the catalog?** By what was measured here (small tasks only): see "the models'
+   limit" above. Recommendation: `strong` for GLM 5.3 and DeepSeek V4.1 Flash, `strong` with a "slow" quirk for Kimi
+   K3.1 Pro, until a harder suite says otherwise; Cairn keeps `unknown` for listed models until you decide.
+3. **A 503 that may mean "model withdrawn"** (Known gaps): stop after N minutes, or check the list? Recommendation:
+   check the list on the first wait; wait only when the model is still listed.
+4. **One task's instruction became a standing project rule.** Session 1: "Fix the code… Do not change the tests." M1
+   filed "Do not change the tests" as a project memory (`forbidden`, by D-M1-15's rule that a task's correction is the
+   project's), and in session 2 ("Add `median`… Add a test for it") DeepSeek saw it on the card and stopped to ask.
+   Recommendation: an instruction inside the task's own request ("do not change the tests" said with the task) is the
+   task's, filed in the history layer only; a correction said after the model did something stays the project's.
+
+### Lessons used (preflight and searches, 2026-11-17)
+
+`preflight` (the task sentence; vitest, typescript, @playwright/test, @types/node, zod, eslint) returned 10 lessons, none
+about HTTP, routers or model APIs; used L-VPZW (Vitest's 20 s timeout, already in the config; held). `search_lessons`
+"OpenAI-compatible chat completions tool calling streaming" and "reasoning field content null finish_reason length":
+total 0 each (near: L-PTR0, L-H2Y8, L-11H5, L-225G, L-ERRA, unrelated). Not searched before debugging: the rg.exe ENOENT
+(diagnosed from the trace's `path` first; searched afterwards, below).
+
+### Lessons recorded
+
+L1.1 (a router repriced its free models within the hour), L1.2 (numeric `error.code` and `metadata.error_type`), L1.3
+(the probe's 256 tokens on a reasoning model), L1.4 (`execFile` with a file as `cwd` → ENOENT naming the exe), L1.5 (a
+120 KB model list stalled once: retry adding a key), L1.6 (models read and decode a hidden lint rule: use a CI-only,
+compressed rule).
+
+### The phase's spend (`GET /key`)
+
+`GET /key` (the key's own record; its label, which echoes part of the key, was never written): usage **0** at the
+start (17:2x), 0 before and after each of the five live runs, and **0** at the end (20:37): `usage 0, daily 0, weekly 0,
+monthly 0`, currency USD, no limit set. Every one of the 522 + earlier requests recorded `usage.cost` 0.
+
+### Handover
+
+- A router account is an ordinary `custom` OpenAI-format account: base `https://api.numes.ai/api/v1`. Passports come
+  from its list; the probe still decides tools.
+- `pnpm test:live` with `NUMES_API_KEY` in the environment; `CAIRN_LIVE_MODELS`, `CAIRN_LIVE_RUNS`, `CAIRN_LIVE_TASKS`
+  (letters a–g), `CAIRN_LIVE_OUT`, `CAIRN_LIVE_TRACES`. It refuses a model that is not priced 0 at that moment. Traces
+  (each session's events) go outside the repository; they hold the made-up projects' text and the models' words.
+- The fake's `dialect: "router"` reproduces the router's shapes for any new test.
+
+### Stage times (2026-11-17, local time, from command timestamps; "~" where none was printed)
+
+| Stage | Start | End |
+|---|---|---|
+| Start: status, BUILD-RULES, brief §4–§5, PROGRESS P4/P5/P6/P14b/S1 handovers, the provider and loop code | ~17:20 | ~17:35 |
+| Preflight and two searches; the key into the shell's environment; `GET /key`, `GET /models`; the docs read; three captures (parallel calls, reasoning, cost) | ~17:35 | ~17:45 |
+| The adapter, the error classes and the wait, the fake's router dialect, the window's words; `router.net.test.ts`, `l1-router.net.test.ts` | ~17:45 | ~17:52 |
+| `tests/live/`; smoke run 1 (refused: the repricing, 17:56), smoke run 2 (20/21) | 17:53 | 18:11 |
+| First whole `pnpm test` (786 + 13) | 18:03 | 18:11 |
+| Fixes from the traces: `grep` on a file, a missing path, discovery retries, the cost words | 18:11 | 18:16 |
+| First full live run; (e) rebuilt and run | 18:15 | 19:00 |
+| `l1.spec.ts`, package, the spec 1/1; DECISIONS, LESSONS, THREAT-MODEL, STACK, PLAN | 18:20 | 19:01 |
+| Gate 1 stopped (a typed helper; two more fixes from the traces: a folder read, an empty path) | 19:01 | 19:05 |
+| Gate: typecheck, lint, `pnpm test` (791 + 13), package | 19:06 | 19:19 |
+| Final live run (all three models) | 19:06 | 19:52 |
+| Whole e2e 67/67 | 19:19 | 19:53 |
+| Kimi's top-up (14/14) | 19:52 | 20:36 |
+| Table of record, PROGRESS, the `sk-num` check, commit and push | 20:36 | ~20:50 |

@@ -42,7 +42,9 @@ function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
-function refuseConfinement(reason: string): ToolOutcome {
+/** A refusal by Guard 1; or, for a path that is simply not there (L1), an ordinary failed result. */
+function refuseConfinement(reason: string, missing?: boolean): ToolOutcome {
+  if (missing) return { kind: "result", ok: false, output: reason };
   return { kind: "result", ok: false, output: reason, refusedGuard: "confinement" };
 }
 
@@ -66,10 +68,16 @@ export const readFileTool = defineTool({
   async run(input, ctx) {
     const c = confiner(ctx);
     const opened = c.open(input.path, "r");
-    if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason));
+    if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason, opened.missing));
     try {
       const stats = fstatSync(opened.fd);
-      if (stats.isDirectory()) return Promise.resolve({ kind: "result", ok: false, output: `${underRoot(opened.real, c.roots)} is a folder. Use list_dir to see what is in it.` });
+      if (stats.isDirectory()) {
+        // L1: real models read a folder with read_file (11 times in 63 live sessions, each a wasted step): its entries
+        // are what they wanted, so they are given, as list_dir gives them.
+        const listed = await listDirTool.run({ path: opened.real }, ctx);
+        if (listed.kind !== "result" || !listed.ok) return { kind: "result", ok: false, output: `${underRoot(opened.real, c.roots)} is a folder. Use list_dir to see what is in it.` };
+        return { ...listed, output: `${underRoot(opened.real, c.roots) || "."} is a folder, not a file; what is in it (as list_dir gives it):\n${listed.output}` };
+      }
       if (stats.size > MAX_FILE_BYTES) {
         return Promise.resolve({
           kind: "result",
@@ -146,7 +154,7 @@ export const fileOutlineTool = defineTool({
   async run(input, ctx) {
     const c = confiner(ctx);
     const s = c.stat(input.path);
-    if (!s.ok) return refuseConfinement(s.reason);
+    if (!s.ok) return refuseConfinement(s.reason, s.missing);
     if (s.stats.isDirectory()) return { kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is a folder. Use list_dir.` };
     const know = ctx.services.know;
     if (!know) return { kind: "result", ok: false, output: "Cairn's project index is off here, so there is no outline. Read the file with read_file." };
@@ -173,14 +181,15 @@ function numberLines(text: string, startLine: number | undefined, lineCount: num
 export const listDirTool = defineTool({
   name: "list_dir",
   description: "List the entries of a folder in the project. Give its path. Returns each entry marked as a folder, file or link, with file sizes.",
-  input: z.strictObject({ path: z.string().min(1).max(4096).optional().describe("The folder; the project root if left out.") }),
+  input: z.strictObject({ path: z.string().max(4096).optional().describe("The folder; the project root if left out or empty.") }),
   kind: "read",
   origin: "file",
   run(input, ctx) {
     const c = confiner(ctx);
-    const target = input.path ?? c.base;
+    // L1: an empty path is the project root (Kimi K3.1 Pro sent `"path": ""` twice in 63 live sessions; it was refused).
+    const target = input.path?.trim() ? input.path : c.base;
     const s = c.stat(target);
-    if (!s.ok) return Promise.resolve(refuseConfinement(s.reason));
+    if (!s.ok) return Promise.resolve(refuseConfinement(s.reason, s.missing));
     if (!s.stats.isDirectory()) return Promise.resolve({ kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is a file, not a folder. Use read_file.` });
     let entries;
     try {
@@ -216,15 +225,15 @@ export const globTool = defineTool({
     "Matches are relative to the project folder (or the given path). Returns the matching paths, most recently changed first.",
   input: z.strictObject({
     pattern: z.string().min(1).max(1024),
-    path: z.string().min(1).max(4096).optional().describe("The folder to search under; the project root if left out."),
+    path: z.string().max(4096).optional().describe("The folder to search under; the project root if left out or empty."),
   }),
   kind: "read",
   origin: "file",
   run(input, ctx) {
     const c = confiner(ctx);
-    const base = input.path ?? c.base;
+    const base = input.path?.trim() ? input.path : c.base;
     const s = c.stat(base);
-    if (!s.ok) return Promise.resolve(refuseConfinement(s.reason));
+    if (!s.ok) return Promise.resolve(refuseConfinement(s.reason, s.missing));
     if (!s.stats.isDirectory()) return Promise.resolve({ kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is not a folder.` });
     const re = globToRegExp(input.pattern);
     const hits: { path: string; mtime: number }[] = [];
@@ -364,7 +373,7 @@ export const writeFileTool = defineTool({
     let before: Uint8Array | null = null;
     if (resolved.existed) {
       const opened = c.open(input.path, "r");
-      if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason));
+      if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason, opened.missing));
       try {
         const st = fstatSync(opened.fd);
         if (st.isDirectory()) return Promise.resolve({ kind: "result", ok: false, output: `${underRoot(resolved.real, c.roots)} is a folder.` });
@@ -405,7 +414,7 @@ export const editFileTool = defineTool({
   run(input, ctx) {
     const c = confiner(ctx);
     const opened = c.open(input.path, "r");
-    if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason));
+    if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason, opened.missing));
     let before: Uint8Array;
     try {
       const st = fstatSync(opened.fd);

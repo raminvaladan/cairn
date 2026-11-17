@@ -485,3 +485,12 @@ moved to another phase is struck through here and added there, with a line in `d
 - [ ] Golden tasks run with `cairn run`
 - [ ] Each mechanism on and off, per tier: automatic lessons, verify loop, task-list re-injection, tool filtering, orchestration
 - [ ] Report: what helped, what did not, what it cost; no rounding toward the hoped answer
+
+## L1 — Cairn driven by real models for the first time
+
+- [x] The OpenAI-compatible adapter on an OpenRouter-style router (numes.ai): streaming, parallel tool calls, reasoning shown as thinking and never sent back as words (signed state sent back unchanged), `usage.cost` into the cost accounting (a free call reads free), the model list into passports (context, output limit, prices, tools, reasoning), the probe with room for reasoning
+- [x] The router's failures by P14b's rule: 503 `provider_unavailable`, 429 and overload wait for the provider and resend the same request; 402 stops in four parts; a hang is a timeout (closed path); each proved on the fake first (`router.net.test.ts`, `l1-router.net.test.ts`)
+- [x] `pnpm test:live`: real tasks through the real loop on made-up projects, judged by checks that ran; free models only, the price read before every task, the spend read before and after (0)
+- [x] What real models showed the app got wrong, fixed with a fake test each: `grep` on one file, a missing path recorded as a Guard-1 refusal, adding a key lost on one stalled model list, the probe's 256 tokens, a free model's cost shown as unknown
+- [x] e2e: the fake as the router (503 then success, reasoning, a free cost), screenshots light and dark in `artifacts/l1/`
+- [ ] Later: mark a router's free models in the picker (third party sees the prompts; Ramin's call, PROGRESS L1); a model the router no longer offers answers 503 too, which waits (a check against the account's list is a gap); a key in another currency than USD

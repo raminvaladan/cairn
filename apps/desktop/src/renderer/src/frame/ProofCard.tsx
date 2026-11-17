@@ -139,7 +139,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
 
 /** P14b: the waits of a task, as the proof card and an orchestrated result say them. */
 export function pausesWords(p: Pauses): string {
-  const reasons = p.byReason.map((r) => `${r.count === 1 ? "once" : `${r.count} times`} for ${r.reason === "connection" ? "the connection" : r.reason === "provider_refused" ? "a different network" : "a sign-in"}`);
+  const reasons = p.byReason.map((r) => `${r.count === 1 ? "once" : `${r.count} times`} for ${r.reason === "connection" ? "the connection" : r.reason === "provider_refused" ? "a different network" : r.reason === "provider_busy" ? "the provider" : "a sign-in"}`);
   return `Waited ${reasons.join(", ")}, ${waitedWords(p.totalMs)} in all; the work went on by itself each time.`;
 }
 

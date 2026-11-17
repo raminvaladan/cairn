@@ -36,16 +36,48 @@ export interface DiscoverOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * L1: how many times adding a key tries the connection test and each page of the model list when the path fails
+ * (a reset, a stall, a timeout) or the provider is busy, before it says so. A router's list is large (about 120 KB
+ * for 159 models on 2026-11-17) and stalled once for 60 s in L1's first live run, so one try lost the whole key.
+ */
+export const DISCOVERY_ATTEMPTS = 3;
+
+const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+  });
+
+const passing = (kind: string | undefined): boolean => kind === "network" || kind === "timeout" || kind === "provider" || kind === "rate_limited";
+
 /** Validates the key with the connection test, then lists every model (following pages) and builds passports. */
-export async function discoverModels(opts: DiscoverOptions): Promise<Discovery> {
-  const report = await testConnection({ adapter: opts.adapter, endpoint: opts.endpoint, route: opts.route, timeouts: opts.timeouts, ...(opts.signal ? { signal: opts.signal } : {}) });
+export async function discoverModels(opts: DiscoverOptions & { retryPauseMs?: number }): Promise<Discovery> {
+  const wait = opts.retryPauseMs ?? 2_000;
+  let report = await testConnection({ adapter: opts.adapter, endpoint: opts.endpoint, route: opts.route, timeouts: opts.timeouts, ...(opts.signal ? { signal: opts.signal } : {}) });
+  for (let n = 1; !report.ok && passing(report.failure?.kind) && n < DISCOVERY_ATTEMPTS && !opts.signal?.aborted; n++) {
+    await pause(wait * n, opts.signal);
+    report = await testConnection({ adapter: opts.adapter, endpoint: opts.endpoint, route: opts.route, timeouts: opts.timeouts, ...(opts.signal ? { signal: opts.signal } : {}) });
+  }
   if (!report.ok) return { report, models: [], recommendation: RECOMMEND_ALL };
   const listed: ListedModel[] = [];
   let cursor: string | undefined;
+  const page1 = async (at: string | undefined): Promise<string> => {
+    for (let n = 1; ; n++) {
+      try {
+        const res = await send(opts.adapter.modelsRequest(opts.endpoint, at), { route: opts.route, timeouts: opts.timeouts, signal: opts.signal });
+        const text = await res.text();
+        if (res.status < 200 || res.status >= 300) throw opts.adapter.mapError(res.status, res.headers, text);
+        return text;
+      } catch (error) {
+        if (!(error instanceof ProviderError) || !passing(error.kind) || n >= DISCOVERY_ATTEMPTS || opts.signal?.aborted) throw error;
+        await pause(wait * n, opts.signal);
+      }
+    }
+  };
   for (let page = 0; page < 20; page++) {
-    const res = await send(opts.adapter.modelsRequest(opts.endpoint, cursor), { route: opts.route, timeouts: opts.timeouts, signal: opts.signal });
-    const text = await res.text();
-    if (res.status < 200 || res.status >= 300) throw opts.adapter.mapError(res.status, res.headers, text);
+    const text = await page1(cursor);
     const parsed = opts.adapter.parseModels(JSON.parse(text) as unknown);
     listed.push(...parsed.models);
     cursor = parsed.next;
@@ -76,7 +108,9 @@ export function probeRequest(passport: ModelPassport): ChatRequest {
       },
     ],
     messages: [{ role: "user", content: [{ type: "text", text: `Call ${PROBE_TOOL} with the word "cairn".` }] }],
-    maxOutputTokens: Math.min(256, passport.maxOutputTokens),
+    // L1: a reasoning model spends its output limit on reasoning first; with 256 tokens it came back with no content
+    // and `finish_reason: "length"`, which read as "no tool support". Room for reasoning, then the call.
+    maxOutputTokens: Math.min(passport.thinking === "none" ? 1_024 : 4_096, passport.maxOutputTokens),
     toolChoice: "auto",
   };
 }
@@ -120,6 +154,9 @@ export async function probeCapabilities(opts: {
     quirks: quirk ? [...opts.passport.quirks, quirk] : opts.passport.quirks,
     source: "probed",
   });
+  if ((!call || call.type !== "tool_call") && result.result.stopReason === "max_tokens")
+    // The output limit ran out before the answer (reasoning ate it): that says nothing about tools. Left as it was.
+    return { passport: opts.passport, finding: "the probe's output limit ran out before an answer came back; tool support is still unknown" };
   if (!call || call.type !== "tool_call") return { passport: probed("no", "Answered the tool probe in words, not with a tool call."), finding: "no tool call came back" };
   if (call.name !== PROBE_TOOL || call.inputError || typeof call.input["word"] !== "string")
     return { passport: probed("no", "Its tool call in the probe was malformed."), finding: `a malformed tool call came back (${call.inputError ?? "wrong name or arguments"})` };

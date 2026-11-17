@@ -67,6 +67,8 @@ export interface ConnectivityOptions {
   clock?: Clock;
   /** The waits' backoff: the first and the longest pause between checks. */
   backoff?: { firstMs: number; maxMs: number; refusedMaxMs: number };
+  /** L1: the pauses before a request the provider turned away for want of capacity is sent again (D-L1-03). */
+  busyBackoff?: { firstMs: number; maxMs: number };
   /** Told whenever the status changes (main shows it beside "Core running"). */
   onStatus?: (status: ConnectionStatus) => void;
   /**
@@ -80,6 +82,8 @@ export interface ConnectivityOptions {
 export type WaitEnd = "path_open" | "network_changed" | "signed_in" | "woke" | "stopped";
 
 export const DEFAULT_BACKOFF = { firstMs: 2_000, maxMs: 30_000, refusedMaxMs: 300_000 };
+/** L1: 5 s, 8 s, 13 s, 20 s, 33 s, 52 s, then a minute, for as long as it takes (D-L1-03). */
+export const DEFAULT_BUSY_BACKOFF = { firstMs: 5_000, maxMs: 60_000 };
 
 export class Connectivity {
   readonly #o: ConnectivityOptions;
@@ -97,6 +101,15 @@ export class Connectivity {
   #wake = new AbortController();
   #waiting = 0;
   #lastStatus = "";
+
+  /**
+   * L1: the pause before the `round`-th try of a request the provider turned away for want of capacity: growing by
+   * 1.6 each round up to the longest, and never shorter than what the provider asked for (Retry-After).
+   */
+  busyPauseMs(round: number, retryAfterMs?: number): number {
+    const b = this.#o.busyBackoff ?? DEFAULT_BUSY_BACKOFF;
+    return Math.max(retryAfterMs ?? 0, Math.min(b.maxMs, Math.round(b.firstMs * 1.6 ** Math.max(0, round - 1))));
+  }
 
   constructor(o: ConnectivityOptions) {
     this.#o = o;
@@ -222,9 +235,28 @@ export class Connectivity {
    * limit). `provider_refused`: until the network changes, or a slow check finds the provider no longer refusing.
    * `sign_in`: until the account's key or sign-in changes. Every wait ends at once when `signal` aborts (Stop).
    */
-  async waitUntil(target: ProbeTarget, reason: "connection" | "provider_refused" | "sign_in", signal: AbortSignal, onCheck?: (r: ProbeResult) => void): Promise<{ how: WaitEnd; checks: number }> {
+  async waitUntil(
+    target: ProbeTarget,
+    reason: "connection" | "provider_refused" | "sign_in" | "provider_busy",
+    signal: AbortSignal,
+    onCheck?: (r: ProbeResult) => void,
+    pauseMs?: number,
+  ): Promise<{ how: WaitEnd; checks: number }> {
     this.#waiting++;
     this.#publish();
+    if (reason === "provider_busy") {
+      // L1: the provider answers but has nothing to serve the request with now. Only the request itself can tell when
+      // it has again (a keyless check would say "answers" at once), so this wait is one pause, after which the caller
+      // sends the same request again; a network signal ends the pause early. The caller grows the pause.
+      try {
+        if (signal.aborted) return { how: "stopped", checks: 0 };
+        await this.#nap(Math.max(0, pauseMs ?? this.#backoff.firstMs), signal);
+        return signal.aborted ? { how: "stopped", checks: 0 } : { how: "path_open", checks: 0 };
+      } finally {
+        this.#waiting--;
+        this.#publish();
+      }
+    }
     const startGen = this.#generation;
     const startCred = this.#credentialGen.get(target.accountId) ?? 0;
     let pause = this.#backoff.firstMs;

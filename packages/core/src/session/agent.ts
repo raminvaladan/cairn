@@ -16,13 +16,13 @@
  * A call that never started (no `tool.started`) never ran, so it runs normally on resume.
  */
 import type { Logger } from "@cairn/logging";
-import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, Notice, ContextItemView, EventPayload, FileChange, FileDiff, Mode, ModelPassport, NewEvent, OrchestraSetting, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { BrowserReply, BrowserRequest, CheckKind, ContentPart, Notice, ContextItemView, EventPayload, FileChange, FileDiff, Mode, ModelPassport, NewEvent, OrchestraSetting, ProviderFailure, RunOutcome, SessionAction, StoredEvent, ToolCallPart, WaitReason } from "@cairn/protocol";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type OpenedDatabase } from "@cairn/db";
 import { classifyFailure, layoutContext } from "@cairn/providers";
 import type { Connectivity } from "../connectivity.js";
-import { connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
+import { busyNotice, connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
 import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
@@ -252,6 +252,8 @@ interface Run {
   promise?: Promise<RunOutcome> | undefined;
   /** P14b: model calls cut in a row while the provider answered Cairn's check at once (a guard against a tight loop). */
   quickCuts?: number;
+  /** L1: answers in a row that said the provider has nothing to serve the request with now (sets the next pause). */
+  busyRounds?: number;
   /** P9: the turn whose start the knowledge engine was already asked about in this run. */
   knowledgeAsked?: string;
   /** M1: the turn whose start memory was already recalled for in this run. */
@@ -1917,6 +1919,7 @@ export class Agent {
         case "done": {
           flush(true);
           run.quickCuts = 0;
+          run.busyRounds = 0;
           conn?.report({ accountId: model.providerAccountId, label }, { ok: true });
           // Call ids must be unique in the session (results are matched by them); a model that repeats one gets a
           // suffixed id, stored in the message itself so the conversation sent back stays consistent.
@@ -1944,6 +1947,12 @@ export class Agent {
             return this.#close(run, "cancelled", "Cancelled by the person.");
           }
           const cls = classifyFailure(ev.failure);
+          if (conn && cls === "unavailable") {
+            // L1: the provider has nothing to serve the request with now (a router's 503 "no provider is available", a
+            // rate limit, overload). Waiting fixes it: the half reply is discarded and the same request goes again.
+            this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "connection" } }]);
+            return this.#waitForPath(run, model, ev.failure, "provider_busy", turnId);
+          }
           if (conn && (cls === "path_closed" || cls === "refused_here" || cls === "sign_in")) {
             // P14b: waiting fixes it. A half-received reply is discarded (never kept as if whole), and does not count as a step.
             this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "connection" } }]);
@@ -2000,11 +2009,18 @@ export class Agent {
    * P14b: the session waits, with the task kept where it was, until the work can go on; then the same request is sent
    * again (the loop rebuilds it from the log, which ends where it ended). No time limit; Stop ends it at once.
    */
-  async #waitForPath(run: Run, model: ReturnType<ProviderService["modelById"]>, failure: ProviderFailure, reason: "connection" | "provider_refused" | "sign_in", turnId: string | null, locked = false): Promise<RunOutcome | undefined> {
+  async #waitForPath(run: Run, model: ReturnType<ProviderService["modelById"]>, failure: ProviderFailure, reason: WaitReason, turnId: string | null, locked = false): Promise<RunOutcome | undefined> {
     const conn = this.#o.connectivity!;
     const target = await this.#o.providers.probeTarget(model.providerAccountId);
     let notice: Notice;
-    if (reason === "connection") {
+    let pauseMs: number | undefined;
+    if (reason === "provider_busy") {
+      // The pause grows with each answer of the same kind in a row (5 s, 8 s, 13 s … up to a minute), and is never
+      // shorter than what the provider asked for (Retry-After). Reset by the next answer that arrives whole.
+      const rounds = (run.busyRounds = (run.busyRounds ?? 0) + 1);
+      pauseMs = conn.busyPauseMs(rounds, failure.retryAfterMs);
+      notice = busyNotice(target.label, failure, pauseMs, rounds);
+    } else if (reason === "connection") {
       const first = await conn.check(target, run.abort.signal);
       if (run.abort.signal.aborted) return this.#close(run, "cancelled", "Cancelled by the person.");
       if (first.state === "answers") {
@@ -2036,7 +2052,7 @@ export class Agent {
     this.#write(run, [{ type: "connection.waiting", turnId, payload: { reason, accountId: model.providerAccountId, provider: target.label, failure, notice } }]);
     this.#o.log.info("session waiting", { sessionId: run.sessionId, reason, code: failure.code ?? failure.kind });
     const since = conn.now();
-    const end = await conn.waitUntil(target, reason, run.abort.signal);
+    const end = await conn.waitUntil(target, reason, run.abort.signal, undefined, pauseMs);
     const waitedMs = Math.max(0, conn.now() - since);
     this.#write(run, [{ type: "connection.resumed", turnId, payload: { reason, waitedMs, checks: end.checks, how: end.how } }]);
     this.#o.log.info("session wait over", { sessionId: run.sessionId, reason, how: end.how, waitedMs, checks: end.checks });

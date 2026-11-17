@@ -1074,3 +1074,84 @@ reads 35.5–41.6 MiB (was 38.3–42.3); the 5,000-event session 180.0–188.0 M
 **D-S1-09. A timing budget is measured on a quiet machine, and says so.** `design.spec.ts`'s 5,000-event scroll waits up to two minutes for two readings of the machine's CPU under 50 % before it measures, and every budget's failure message carries the load before and after and the wait. If the machine never quiets, it measures anyway. The budgets (D-P2-14) are unchanged. BUILD-RULES already asked for the load beside a timing number; the test now acts on it (final round 2: a 69 ms task at 93 % machine CPU from other work).
 
 **D-S1-08. The app writes down a window that stops answering.** Main logs "window not responding" on Electron's `unresponsive` and "window responding again" with how long on `responsive`. A person's report of a frozen window, and a test's, can then be told apart from a window that was only covered. Nothing else in the app changed in S1.
+
+## L1 — Cairn driven by real models for the first time (2026-11-17)
+
+The provider read: numes.ai, an OpenRouter-style router with an OpenAI Chat Completions endpoint. Its documentation was
+read on 2026-11-17 (`numes.ai/docs`: quickstart, faq, features/streaming, features/tool-calling, features/reasoning,
+routing/provider-routing, routing/fallbacks, privacy/provider-data-policies, api-reference/errors,
+account/usage-accounting) and checked against what three of its free models actually sent the same day.
+
+**D-L1-01. The OpenAI-compatible adapter reads a router's fields; no special case for one provider.** Thinking is read
+from `delta.reasoning` (or `reasoning_content` when that is absent) and from `message.reasoning` whole; each fragment also
+arrives as a `reasoning_details` entry with the same text, and only one of the two is read, so it is never doubled. The
+`reasoning_details` fragments are rebuilt by the docs' merge rule and kept on the thinking part (`details`) only when they
+carry state beyond plain text (a signature, an id, a provider format, encrypted data, a summary); kept state goes back
+unchanged on the same assistant message, as `reasoning_details`. Plain reasoning text is never sent back: not as the
+model's words, not as `reasoning`; the context manager already sends thinking only when it carries a provider's state.
+`usage.cost` (what the provider charged) becomes `Usage.reportedCost` and wins over the passport's prices, so a free call
+is a cost of 0, not "unpriced". A router's error envelope (a numeric `error.code` that is the HTTP status, the category in
+`error.metadata.error_type`) is read in a response and in a stream (an in-band error chunk after status 200 carries the
+status it would have had). 402 is quota; 408 `timeout` a timeout; a 403 `input_blocked`, `verified_email_required` or
+`cors_forbidden` is about the request or the account, not about this network. A finish of `stop` with calls gathered is
+a tool step ("some endpoints report stop instead of tool_calls"). Anthropic never receives another format's reasoning
+state (a thinking part with no Anthropic signature is not sent).
+
+**D-L1-02. The passport of a model the catalog does not know comes from the provider's own list.** An OpenRouter-style
+`GET /models` row gives the context window, the maximum output, prices (dollars per token, stored per million), tools
+(`supported_parameters`), reasoning and vision; those fill the conservative passport, which keeps `tier: "unknown"` (a
+list says nothing about how well a model works) and tools "unknown" until the probe sees a well-formed call. The loop
+sends no reasoning control (no effort, no budget): a model's default is used, which the router's docs advise, and an effort
+a model does not list (GLM 5.3 lists no `medium`) would be a 400. The capability probe leaves room for reasoning (4,096
+output tokens for a reasoning model, 1,024 otherwise, was 256) and reads an output limit spent before any answer as "tools
+still unknown", not "no tools".
+
+**D-L1-03. "Nothing to serve this request with now" waits, by P14b's rule.** A new failure class, `unavailable`: a 502
+or 503 (the router's `provider_unavailable` "no provider is available", `service_unavailable`, `routing_unavailable` and
+the other `*_unavailable`), a 429 that is not about quota (a rate limit, `provider_overloaded`), Anthropic's 529. The path
+is closed in Ramin's sense: waiting fixes it. After the runner's quick bounded retries the session waits, visibly
+(`connection.waiting` with the new reason `provider_busy`, "Waiting for the provider", its four parts) and sends the same
+request again by itself, with no time limit; the pauses grow 5 s, 8 s, 13 s … up to a minute, never shorter than the
+provider's Retry-After, and start again from 5 s after an answer that arrives whole. The half reply is discarded, never
+kept as words. A keyless check cannot tell when a router has a model server again (it answers at once), so each round
+sends the request itself; the router does not charge a request it turned away. A 402 `insufficient_credits` (or
+`funding_held`) is a negative answer: it stops at once, in four parts, and is never retried. A hang (the supervisor's
+90 s, L1's "did not start answering within 120 s") is a timeout and stays P14b's closed path (a check, then the same
+request; three quick cuts in a row stop it). A 500 stays `busy`: it stops after the bounded retries. This departs from
+D-P14b-02, where a rate limit and every 5xx stopped after the retries: on a router of free models they are the ordinary
+case (4 of the supervisor's 9 calls on 2026-11-15), and waiting is what fixes them. Without the connectivity service (the
+CLI's old path) they stop as before.
+
+**D-L1-04. Adding a key tries the connection test and each page of the model list up to three times** when the path fails
+(reset, stall, timeout) or the provider is busy, 2 s and 4 s apart; a refused key is not tried again. A router's list is
+large (about 120 KB for 154–159 models on 2026-11-17) and stalled once for 60 s in L1's first live run, and one failed try
+lost the whole key.
+
+**D-L1-05. A path that is not there is an ordinary miss, not a refusal by Guard 1.** `read_file`, `list_dir`, `glob`,
+`grep`, `edit_file` and `run_command`'s folder answer "There is no file or folder at <path>. Use list_dir or glob to see
+what is there." with code `failed`; before L1 every guess of a file name was recorded as `guard.refused` with code
+`denied`, a false security event. A path outside the project is refused by Guard 1 exactly as before. `grep` accepts one
+file as its `path` (models give one; the file had been used as the search's working folder, and the spawn failed with
+ENOENT naming rg.exe). `read_file` on a folder gives the folder's entries, said to be a folder (11 such reads in L1's
+first 63 live sessions, each a wasted step after "is a folder. Use list_dir"), and an empty `path` is the project root for
+`list_dir`, `glob` and `grep` (Kimi sent `"path": ""` twice and was refused by the schema).
+
+**D-L1-06. The status line says "Free this session ($0.00)"** when every request of the session had a price (the
+passport's or the provider's own `usage.cost`) and they sum to zero; "Cost unknown" only when requests had no price at
+all; "(some requests unpriced)" beside a sum that left some out.
+
+**D-L1-07. The live suite is separate, judged by checks, and spends nothing.** `pnpm test:live` (`tests/live/`, files
+ending `.live.ts`, its own Vitest config) is never part of `pnpm test` or `pnpm test:e2e`; with no `NUMES_API_KEY` in the
+environment it is skipped with one line. The key is read from the environment only and masked in every line the suite
+writes. Each task runs on a made-up project (never this repository's code, never the owner's folders) through the real
+loop, real tools and the real permission engine in Bypass, and is judged after the session by a check that ran (the tests,
+a hidden test, a value computed by code), never by the model's words. Before every task the provider's own list must show
+the model with every price 0 (a name with "uncensored" or "abliterated" is never used); every recorded request must cost
+0 or the suite stops at once; `GET /key`'s usage is read at the start and the end. Results go to `artifacts/l1/live/`;
+each session's event log goes to a temporary folder outside the repository.
+
+**D-L1-08. The free models are the `:free` ids.** At the start of L1 the five free models of the brief were priced 0 as
+listed; within the hour the provider repriced the plain ids (`deepseek/deepseek-v4.1-flash`, `moonshotai/kimi-k3.1-pro`,
+`z-ai/glm-5.3`, `z-ai/glm-5.3-flash`, `nvidia/nemotron-3-ultra-550b-a55b`) and the free offers moved to `<id>:free`. The
+suite's price check refused all three before any request was sent; the runs of record use
+`deepseek/deepseek-v4.1-flash:free`, `moonshotai/kimi-k3.1-pro:free` and `z-ai/glm-5.3:free`.

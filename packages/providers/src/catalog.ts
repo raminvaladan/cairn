@@ -62,6 +62,10 @@ export class Catalog {
  * probed, no parallel tools, no vision or thinking, no price (cost shown as unknown), restart on a drop.
  */
 export function conservativePassport(provider: string, format: ApiFormat, listed: ListedModel): ModelPassport {
+  // L1: an OpenRouter-style listing says limits, prices and capabilities. Those are used as the provider stated them;
+  // the tier stays `unknown` (a listing says nothing about how well a model works) and tools stay "unknown" until the
+  // probe sees a well-formed call, even when the listing says tools are supported.
+  const fromListing = listed.prices !== undefined || listed.tools !== undefined || listed.reasoning !== undefined;
   return {
     modelKey: listed.id,
     displayName: listed.displayName ?? listed.id,
@@ -69,15 +73,18 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
     provider,
     contextWindow: listed.contextWindow ?? 16_000,
     maxOutputTokens: listed.maxOutputTokens ?? 4_096,
-    tools: { supported: "unknown", parallel: false, forced: false },
-    vision: false,
-    thinking: "none",
+    tools: listed.tools?.supported === false ? { supported: "no", parallel: false, forced: false } : { supported: "unknown", parallel: listed.tools?.parallel ?? false, forced: listed.tools?.forced ?? false },
+    vision: listed.vision ?? false,
+    thinking: listed.reasoning ? "effort" : "none",
     builtInSearch: false,
     promptCache: format === "anthropic" ? "explicit" : "automatic",
-    prices: null,
+    prices: listed.prices ? { currency: "USD", ...listed.prices } : null,
     tier: "unknown",
     roles: ["worker"],
-    quirks: ["Not in Cairn's catalog: limits are conservative until probed."],
+    quirks: [
+      fromListing ? "Not in Cairn's catalog: limits, prices and capabilities as the provider's model list states them; tools unproved until probed." : "Not in Cairn's catalog: limits are conservative until probed.",
+      ...(listed.reasoning?.mandatory ? ["Always reasons before answering: its output limit covers the reasoning too."] : []),
+    ],
     resume: "restart",
     // OpenAI-compatible servers that are not OpenAI mostly read `max_tokens` (the older name); OpenAI reads both.
     ...(format === "openai" ? { wire: { maxTokensField: "max_tokens" as const, streamUsage: true } } : {}),

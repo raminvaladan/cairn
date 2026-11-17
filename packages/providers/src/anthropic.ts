@@ -43,7 +43,9 @@ function block(part: ContentPart): Record<string, unknown> | undefined {
     case "image":
       return { type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } };
     case "thinking":
-      // Thinking blocks travel back unchanged, signature and all (a modified block is a 400).
+      // Thinking blocks travel back unchanged, signature and all (a modified block is a 400). Reasoning state from
+      // another format (L1: an OpenAI-compatible router's `details`, no Anthropic signature) is that provider's: not sent.
+      if (!part.redacted && part.signature === undefined) return undefined;
       return part.redacted ? { type: "redacted_thinking", data: part.data ?? "" } : { type: "thinking", thinking: part.text, signature: part.signature ?? "" };
     case "tool_call":
       return { type: "tool_use", id: part.id, name: part.name, input: part.input };

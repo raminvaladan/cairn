@@ -7,6 +7,10 @@
  * docs/STACK.md lists each). Where the docs name a field but show no literal example (the error body, the final usage
  * chunk, a streamed refusal), the shape is built from the documented field names and marked so in the fixtures.
  * Nothing about a model is here: limits, prices and wire quirks come from the passport.
+ *
+ * L1 (2026-11-17): OpenRouter-style routers' fields, from numes.ai's docs read that day (features/streaming,
+ * features/reasoning, api-reference/errors, quickstart) and what its free models sent: `reasoning` / `reasoning_details`,
+ * `usage.cost`, the error envelope with a numeric `code` and `metadata.error_type`, and the richer model list (D-L1-01).
  */
 import type { ChatMessage, ContentPart, StopReason } from "@cairn/protocol";
 import { dig, int, joinUrl, str, tryJson, type Adapter, type AdapterEvent, type Endpoint, type ListedModel } from "./adapter.js";
@@ -46,8 +50,18 @@ function wireMessages(m: ChatMessage): Record<string, unknown>[] {
     const calls = m.content.flatMap((p) =>
       p.type === "tool_call" ? [{ id: p.id, type: "function", function: { name: p.name, arguments: p.rawInput ?? JSON.stringify(p.input) } }] : [],
     );
-    // "content … Required unless tool_calls … is specified." Thinking does not travel back in this format.
-    return [{ role: "assistant", content: text === "" && calls.length > 0 ? null : text, ...(calls.length > 0 ? { tool_calls: calls } : {}) }];
+    // "content … Required unless tool_calls … is specified." Plain reasoning never travels back (it is not the
+    // conversation, and would be read as the model's words); structured reasoning state does, unchanged, on the message
+    // it belongs to (numes.ai docs, features/reasoning "Preserve reasoning across turns", read 2026-11-17).
+    const details = m.content.flatMap((p) => (p.type === "thinking" && p.details ? p.details : []));
+    return [
+      {
+        role: "assistant",
+        content: text === "" && calls.length > 0 ? null : text,
+        ...(details.length > 0 ? { reasoning_details: details } : {}),
+        ...(calls.length > 0 ? { tool_calls: calls } : {}),
+      },
+    ];
   }
   const out: Record<string, unknown>[] = [];
   const rest: ContentPart[] = [];
@@ -107,14 +121,24 @@ export const openaiAdapter: Adapter = {
     let started = false;
     let refused = false;
     const tools = new Set<number>();
+    const fragments: Record<string, unknown>[] = [];
+    const closing = function* (): Generator<AdapterEvent> {
+      const details = keptDetails(fragments);
+      if (details) yield { type: "thinking.details", details };
+      // "Some endpoints report stop instead of tool_calls, so check for accumulated calls too" (numes.ai streaming).
+      const reason: StopReason = stop?.reason === "end" && tools.size > 0 ? "tool_use" : (stop?.reason ?? "other");
+      yield { type: "stop", reason, raw: stop?.raw ?? "" };
+    };
     for await (const sse of parseSse(chunks)) {
       if (sse.data === "[DONE]") {
-        yield { type: "stop", reason: stop?.reason ?? "other", raw: stop?.raw ?? "" };
+        yield* closing();
         return;
       }
       const data = tryJson(sse.data);
       if (data === undefined) continue;
-      if (dig(data, "error") !== undefined) throw errorFrom(0, {}, data);
+      // An error after the stream started: a final chunk with a top-level `error` whose `code` is the HTTP status it
+      // would have had, and `finish_reason: "error"` (numes.ai streaming, "Errors after streaming starts").
+      if (dig(data, "error") !== undefined) throw errorFrom(int(dig(data, "error", "code")) ?? 0, {}, data);
       if (!started) {
         started = true;
         yield { type: "start", model: str(dig(data, "model")) };
@@ -124,6 +148,12 @@ export const openaiAdapter: Adapter = {
       const choice = dig(data, "choices", 0);
       if (!choice) continue;
       const delta = dig(choice, "delta");
+      // Visible reasoning: `reasoning` (OpenRouter-style), or `reasoning_content` (DeepSeek-style) when that is absent.
+      // Each fragment also comes as a `reasoning_details` entry with the same text: read one for display, never both.
+      const reasoning = str(dig(delta, "reasoning")) || str(dig(delta, "reasoning_content"));
+      if (reasoning) yield { type: "thinking", delta: reasoning };
+      const rd = dig(delta, "reasoning_details");
+      if (Array.isArray(rd)) for (const f of rd) if (f && typeof f === "object") fragments.push(f as Record<string, unknown>);
       const content = str(dig(delta, "content"));
       if (content) yield { type: "text", delta: content };
       const refusal = str(dig(delta, "refusal"));
@@ -147,12 +177,17 @@ export const openaiAdapter: Adapter = {
       if (finish) stop = { reason: refused ? "refusal" : (FINISH[finish] ?? "other"), raw: finish };
     }
     // Some compatible servers end without `[DONE]`: a clean end after a finish reason is complete; before one it is not.
-    if (stop) yield { type: "stop", reason: stop.reason, raw: stop.raw };
+    if (stop) yield* closing();
   },
 
   parseResponse(json) {
     const events: AdapterEvent[] = [{ type: "start", model: str(dig(json, "model")) }];
     const msg = dig(json, "choices", 0, "message");
+    const reasoning = str(dig(msg, "reasoning")) || str(dig(msg, "reasoning_content"));
+    if (reasoning) events.push({ type: "thinking", delta: reasoning });
+    const rd = dig(msg, "reasoning_details");
+    const details = Array.isArray(rd) ? keptDetails(rd.filter((f): f is Record<string, unknown> => !!f && typeof f === "object")) : undefined;
+    if (details) events.push({ type: "thinking.details", details });
     const content = str(dig(msg, "content"));
     if (content) events.push({ type: "text", delta: content });
     const refusal = str(dig(msg, "refusal"));
@@ -167,7 +202,8 @@ export const openaiAdapter: Adapter = {
     const usage = dig(json, "usage");
     if (usage && typeof usage === "object") events.push(usageEvent(usage));
     const raw = str(dig(json, "choices", 0, "finish_reason")) ?? "";
-    events.push({ type: "stop", reason: refusal ? "refusal" : (FINISH[raw] ?? "other"), raw });
+    const reason: StopReason = refusal ? "refusal" : (FINISH[raw] ?? "other");
+    events.push({ type: "stop", reason: reason === "end" && Array.isArray(calls) && calls.length > 0 ? "tool_use" : reason, raw });
     return events;
   },
 
@@ -183,7 +219,7 @@ export const openaiAdapter: Adapter = {
 
   parseModels(json) {
     const data = dig(json, "data");
-    const models: ListedModel[] = Array.isArray(data) ? data.flatMap((m: unknown) => (str(dig(m, "id")) ? [{ id: str(dig(m, "id")) as string }] : [])) : [];
+    const models: ListedModel[] = Array.isArray(data) ? data.flatMap((m: unknown) => (str(dig(m, "id")) ? [listedModel(m)] : [])) : [];
     return { models };
   },
 
@@ -202,12 +238,92 @@ function usageEvent(u: unknown): AdapterEvent {
     cachedInputTokens: int(dig(u, "prompt_tokens_details", "cached_tokens")) ?? 0,
     cacheWriteTokens: int(dig(u, "prompt_tokens_details", "cache_write_tokens")) ?? 0,
     ...(int(dig(u, "completion_tokens_details", "reasoning_tokens")) !== undefined ? { reasoningTokens: int(dig(u, "completion_tokens_details", "reasoning_tokens")) as number } : {}),
+    // "usage.cost is what you were charged", in the key's currency (numes.ai quickstart and usage accounting, read
+    // 2026-11-17; OpenRouter sends the same field). Only a USD key is handled (Known gaps, L1).
+    ...(reportedCost(u) !== undefined ? { reportedCost: reportedCost(u) as number } : {}),
   };
 }
 
+function reportedCost(u: unknown): number | undefined {
+  const c = dig(u, "cost");
+  return typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : undefined;
+}
+
+/**
+ * Rebuilds streamed `reasoning_details` fragments into whole details (the merge rule of numes.ai's reasoning docs,
+ * "From a stream", read 2026-11-17), and keeps them only when they carry state beyond plain text: a signature, an id,
+ * a provider format, encrypted data or a summary. Plain unsigned text is the visible reasoning again: not sent back.
+ */
+export function keptDetails(fragments: readonly Record<string, unknown>[]): Record<string, unknown>[] | undefined {
+  const merged: Record<string, unknown>[] = [];
+  const latestText = (unsignedOnly: boolean): Record<string, unknown> | undefined => {
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const d = merged[i] as Record<string, unknown>;
+      if (d["type"] === "reasoning.text" && !(unsignedOnly && "signature" in d)) return d;
+    }
+    return undefined;
+  };
+  for (const f of fragments) {
+    const hasText = typeof f["text"] === "string" && f["text"] !== "";
+    const signed = "signature" in f;
+    if (f["type"] !== "reasoning.text" || (hasText && signed)) merged.push({ ...f });
+    else if (hasText) {
+      const last = merged.at(-1);
+      if (last && last["type"] === "reasoning.text" && !("signature" in last)) last["text"] = `${typeof last["text"] === "string" ? last["text"] : ""}${f["text"] as string}`;
+      else merged.push({ ...f });
+    } else {
+      const target = latestText(signed);
+      if (!target) {
+        if (signed) merged.push({ ...f });
+        continue;
+      }
+      for (const k of ["signature", "id", "format", "index"]) if (k in f && !(k in target)) target[k] = f[k];
+    }
+  }
+  const stateful = (d: Record<string, unknown>): boolean =>
+    d["type"] !== "reasoning.text" || typeof d["signature"] === "string" || typeof d["id"] === "string" || (typeof d["format"] === "string" && d["format"] !== "unknown");
+  return merged.some(stateful) ? merged.slice(0, 256) : undefined;
+}
+
+/** One row of `GET /models`: OpenAI lists ids; OpenRouter-style routers add limits, prices and capabilities. */
+function listedModel(m: unknown): ListedModel {
+  const out: ListedModel = { id: str(dig(m, "id")) as string };
+  const name = str(dig(m, "name"));
+  if (name) out.displayName = name.slice(0, 200);
+  const ctx = int(dig(m, "context_length")) ?? int(dig(m, "top_provider", "context_length"));
+  if (ctx) out.contextWindow = ctx;
+  const maxOut = int(dig(m, "top_provider", "max_completion_tokens")) ?? int(dig(m, "maximum_output_length"));
+  if (maxOut) out.maxOutputTokens = maxOut;
+  // Prices are strings of dollars per token ("0.00000033"); a missing or unparsable one leaves the price unknown.
+  const perMTok = (k: string): number | undefined => {
+    const v = dig(m, "pricing", k);
+    const n = typeof v === "string" && v.trim() !== "" ? Number(v) : typeof v === "number" ? v : NaN;
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e12) / 1e6 : undefined;
+  };
+  const input = perMTok("prompt");
+  const output = perMTok("completion");
+  if (input !== undefined && output !== undefined) out.prices = { inputPerMTok: input, outputPerMTok: output, cachedInputPerMTok: perMTok("input_cache_read") ?? input };
+  const params = dig(m, "supported_parameters");
+  if (Array.isArray(params)) {
+    const has = (p: string): boolean => params.includes(p);
+    out.tools = { supported: has("tools"), parallel: has("parallel_tool_calls"), forced: has("tool_choice") };
+    const r = dig(m, "reasoning");
+    if (has("reasoning") || (r !== null && typeof r === "object")) {
+      const efforts = dig(r, "supported_efforts");
+      out.reasoning = { mandatory: dig(r, "mandatory") === true, efforts: Array.isArray(efforts) ? efforts.filter((e): e is string => typeof e === "string").slice(0, 12) : [] };
+    }
+  }
+  const inputs = dig(m, "architecture", "input_modalities");
+  if (Array.isArray(inputs)) out.vision = inputs.includes("image");
+  return out;
+}
+
 function errorFrom(status: number, hdrs: Record<string, string>, json: unknown): ProviderError {
-  const type = str(dig(json, "error", "type")) ?? "";
-  const code = str(dig(json, "error", "code")) ?? "";
+  // OpenAI sends `error.type` and a string `error.code`; OpenRouter-style routers send a numeric `error.code` (the
+  // status) and the stable category in `error.metadata.error_type` (numes.ai api-reference/errors, read 2026-11-17).
+  const category = str(dig(json, "error", "metadata", "error_type"));
+  const type = str(dig(json, "error", "type")) ?? category ?? "";
+  const code = str(dig(json, "error", "code")) ?? category ?? "";
   const text = str(dig(json, "error", "message")) ?? "";
   const requestId = hdrs["x-request-id"];
   const retryAfterMs = parseRetryAfter(hdrs["retry-after"]);
@@ -216,6 +332,14 @@ function errorFrom(status: number, hdrs: Record<string, string>, json: unknown):
   const words = (kind: keyof typeof PLAIN): string => (said && kind !== "auth" ? `${PLAIN[kind]} The provider said: "${said}"` : PLAIN[kind]);
 
   if (status === 401) return new ProviderError("auth", PLAIN.auth, extra);
+  // 402: the request's cost does not fit the credit or a spending limit (`insufficient_credits`), or funding is held
+  // (`funding_held`): waiting brings no credit back.
+  if (status === 402) return new ProviderError("quota", words("quota"), extra);
+  // 408 `timeout` is the router's own time limit for the request; `cancelled` means the delivery to Cairn failed.
+  if (status === 408) return new ProviderError("timeout", code === "cancelled" ? PLAIN.network : PLAIN.timeout, extra);
+  // These 403s are about the request or the account, not about where it comes from: no new network fixes them.
+  if (status === 403 && (code === "input_blocked" || code === "verified_email_required" || code === "cors_forbidden"))
+    return new ProviderError("refused", `${PLAIN.refused}${said ? ` The provider said: "${said}"` : ""}`, extra);
   if (status === 403)
     return new ProviderError("refused", `${PLAIN.refused} Some providers do not serve every country or region; Cairn does not hide where you are.${said ? ` The provider said: "${said}"` : ""}`, extra);
   if (status === 404) return new ProviderError("not_found", words("not_found"), extra);
@@ -230,7 +354,14 @@ function errorFrom(status: number, hdrs: Record<string, string>, json: unknown):
     return new ProviderError("context_too_long", PLAIN.context_too_long, extra);
   if (status === 400 || status === 422) return new ProviderError("bad_request", words("bad_request"), extra);
   if (status >= 500 || status === 0)
-    return new ProviderError("provider", code === "server_is_overloaded" ? "The provider is overloaded right now. Trying again shortly usually works." : PLAIN.provider, {
+    return new ProviderError(
+      "provider",
+      code === "server_is_overloaded" || code === "provider_overloaded"
+        ? "The provider is overloaded right now. Trying again shortly usually works."
+        : code === "provider_unavailable"
+          ? "The provider has no model server available for this request right now. Trying again shortly usually works."
+          : PLAIN.provider,
+      {
       ...extra,
       ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
     });

@@ -194,6 +194,8 @@ export interface Usage {
   requests: number;
   /** Some cost was estimated (a price assumed), so it is shown with "≈". */
   estimated: boolean;
+  /** L1: requests with no price at all (neither the passport's nor the provider's own `usage.cost`): cost unknown. */
+  unpriced?: number;
 }
 
 export interface TurnStat {
@@ -233,7 +235,7 @@ export class Timeline {
   modelId = "";
   createdAt = 0;
   tasks: TaskView[] = [];
-  usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false };
+  usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false, unpriced: 0 };
   openTurn: { turnId: string; startedAt: number; steps: number; cost: number; tokensOut: number } | undefined;
   lastTurnEnd: { reason: string; detail?: string } | undefined;
   turns: TurnStat[] = [];
@@ -620,6 +622,7 @@ export class Timeline {
           tokensCached: u.tokensCached + e.payload.tokensCached,
           requests: u.requests + 1,
           estimated: u.estimated || e.payload.estimated,
+          unpriced: (u.unpriced ?? 0) + (e.payload.currency === "USD" ? 0 : 1),
         };
         if (this.openTurn) {
           this.openTurn.cost += e.payload.cost;
@@ -852,6 +855,18 @@ export function formatDuration(ms: number): string {
 }
 
 /** Cost as the meter shows it: cents below a dollar, never a fake zero for "unknown". */
+/**
+ * L1: the session's cost for the status line. Known when every request had a price (the passport's, or what the
+ * provider said it charged); a session of free requests reads "Free", never "Cost unknown".
+ */
+export function sessionCostWords(u: Usage | undefined, modelHasPrices: boolean): string | undefined {
+  if (!u || u.requests === 0) return undefined;
+  const unpriced = u.unpriced ?? (modelHasPrices ? 0 : u.requests);
+  if (unpriced > 0 && u.cost === 0) return "Cost unknown: this model has no price";
+  if (u.cost === 0 && !u.estimated) return "Free this session ($0.00)";
+  return `${formatCost(u.cost, u.estimated)} this session${unpriced > 0 ? " (some requests unpriced)" : ""}`;
+}
+
 export function formatCost(usd: number, estimated: boolean): string {
   const approx = estimated ? "≈ " : "";
   if (usd === 0) return `${approx}$0.00`;

@@ -19,6 +19,29 @@ export interface RenderContext {
   requestNumber: number;
   inputChars: number;
   cachedChars: number;
+  /** L1: the OpenAI format as an OpenRouter-style router speaks it (see the script's `dialect`). */
+  dialect?: "openai" | "router";
+  /** L1, router dialect: the reply's `usage.cost`. */
+  cost?: number;
+}
+
+/** L1: a router's error envelope (numes.ai api-reference/errors, read 2026-11-17): `error.code` is the HTTP status. */
+const ROUTER_ERRORS: Record<Extract<FakeReply, { kind: "error" }>["error"], [number, string, string]> = {
+  provider_unavailable: [503, "provider_unavailable", "no provider is available"],
+  insufficient_credits: [402, "insufficient_credits", "insufficient credits"],
+  provider_overloaded: [429, "provider_overloaded", "model concurrency is full"],
+  rate_limited: [429, "rate_limited", "rate limit reached"],
+  auth: [401, "invalid_credentials", "invalid credentials"],
+  context_too_long: [400, "invalid_request", "request exceeds the model's context length"],
+  server: [500, "server", "internal server error"],
+  overloaded: [503, "service_unavailable", "service temporarily unavailable"],
+  quota: [402, "insufficient_credits", "insufficient credits"],
+  region: [403, "forbidden", "forbidden"],
+};
+
+function routerError(kind: Extract<FakeReply, { kind: "error" }>["error"]): { status: number; envelope: Record<string, unknown> } {
+  const [status, type, message] = ROUTER_ERRORS[kind];
+  return { status, envelope: { error: { code: status, message, metadata: { error_type: type } } } };
 }
 
 const SSE = { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" };
@@ -45,7 +68,9 @@ export function renderAuthError(format: ApiFormat): WireResponse {
       };
 }
 
-export function renderModels(format: ApiFormat, models: { id: string; displayName?: string | undefined }[]): WireResponse {
+export function renderModels(format: ApiFormat, models: { id: string; displayName?: string | undefined; listing?: Record<string, unknown> | undefined }[], dialect: "openai" | "router" = "openai"): WireResponse {
+  if (format === "openai" && dialect === "router")
+    return { status: 200, headers: JSON_H, body: JSON.stringify({ data: models.map((m) => ({ id: m.id, name: m.displayName ?? m.id, ...m.listing })) }) };
   if (format === "anthropic") {
     const data = models.map((m) => ({
       type: "model",
@@ -65,7 +90,7 @@ export function renderModels(format: ApiFormat, models: { id: string; displayNam
   };
 }
 
-const ERRORS: Record<Extract<FakeReply, { kind: "error" }>["error"], { anthropic: [number, string, string, Record<string, unknown>?]; openai: [number, string, string | null, string] }> = {
+const ERRORS: Record<"auth" | "rate_limited" | "quota" | "context_too_long" | "overloaded" | "server" | "region", { anthropic: [number, string, string, Record<string, unknown>?]; openai: [number, string, string | null, string] }> = {
   auth: { anthropic: [401, "authentication_error", "invalid x-api-key"], openai: [401, "invalid_request_error", "invalid_api_key", "Incorrect API key provided."] },
   rate_limited: { anthropic: [429, "rate_limit_error", "Number of request tokens has exceeded your per-minute rate limit"], openai: [429, "rate_limit_error", null, "Rate limit reached for requests"] },
   quota: {
@@ -82,22 +107,35 @@ export function renderReply(format: ApiFormat, reply: Exclude<FakeReply, { kind:
   if (reply.kind === "error") {
     const retry = reply.retryAfterSeconds !== undefined ? { "retry-after": String(reply.retryAfterSeconds) } : {};
     if (format === "anthropic") {
-      const [status, type, message, details] = ERRORS[reply.error].anthropic;
+      const [status, type, message, details] = ERRORS[(reply.error in ERRORS ? reply.error : "server") as keyof typeof ERRORS].anthropic;
       const id = `req_fake_${ctx.requestNumber}`;
       return { status, headers: { ...JSON_H, "request-id": id, ...retry }, body: JSON.stringify({ type: "error", error: { type, message, ...(details ? { details } : {}) }, request_id: id }) };
     }
-    const [status, type, code, message] = ERRORS[reply.error].openai;
+    if (ctx.dialect === "router" || !(reply.error in ERRORS)) {
+      const { status, envelope } = routerError(reply.error);
+      return { status, headers: { ...JSON_H, "x-request-id": `req_fake_${ctx.requestNumber}`, ...retry }, body: JSON.stringify(envelope) };
+    }
+    const [status, type, code, message] = ERRORS[reply.error as keyof typeof ERRORS].openai;
     return { status, headers: { ...JSON_H, "x-request-id": `req_fake_${ctx.requestNumber}`, ...retry }, body: JSON.stringify({ error: { message, type, param: null, code } }) };
+  }
+  if (reply.kind === "stream_error") {
+    const { envelope } = routerError(reply.error);
+    const id = `gen-fake-${ctx.requestNumber}`;
+    const chunk = (extra: Record<string, unknown>): string => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 1_794_000_000, model: "fake-model", ...extra })}`;
+    const events = [chunk({ choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] })];
+    for (const p of pieces(reply.text, chunkChars)) events.push(chunk({ choices: [{ index: 0, delta: { content: p }, finish_reason: null }] }));
+    events.push(chunk({ ...envelope, choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }] }), "data: [DONE]");
+    return { status: 200, headers: { ...SSE, "x-request-id": `req_fake_${ctx.requestNumber}` }, events };
   }
   return format === "anthropic" ? anthropic(reply, stream, chunkChars, ctx) : openai(reply, stream, chunkChars, ctx);
 }
 
-function outputChars(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>): number {
+function outputChars(reply: Exclude<FakeReply, { kind: "fixture" | "error" | "stream_error" }>): number {
   switch (reply.kind) {
     case "text":
       return reply.text.length + (reply.thinking?.length ?? 0);
     case "tool_calls":
-      return (reply.text?.length ?? 0) + reply.calls.reduce((n, c) => n + c.name.length + c.arguments.length, 0);
+      return (reply.text?.length ?? 0) + (reply.thinking?.length ?? 0) + reply.calls.reduce((n, c) => n + c.name.length + c.arguments.length, 0);
     case "refusal":
       return reply.text.length;
     case "empty":
@@ -105,7 +143,7 @@ function outputChars(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>): 
   }
 }
 
-function anthropic(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, stream: boolean, size: number, ctx: RenderContext): WireResponse {
+function anthropic(reply: Exclude<FakeReply, { kind: "fixture" | "error" | "stream_error" }>, stream: boolean, size: number, ctx: RenderContext): WireResponse {
   const id = `msg_fake_${ctx.requestNumber}`;
   const requestId = `req_fake_${ctx.requestNumber}`;
   const cached = tokens(ctx.cachedChars);
@@ -160,7 +198,7 @@ function anthropic(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, str
   return { status: 200, headers: { ...SSE, "request-id": requestId }, events };
 }
 
-function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, stream: boolean, size: number, ctx: RenderContext): WireResponse {
+function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" | "stream_error" }>, stream: boolean, size: number, ctx: RenderContext): WireResponse {
   const id = `chatcmpl-fake${ctx.requestNumber}`;
   const usage = {
     prompt_tokens: tokens(ctx.inputChars),
@@ -168,7 +206,12 @@ function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, stream
     total_tokens: tokens(ctx.inputChars) + tokens(outputChars(reply)),
     prompt_tokens_details: { cached_tokens: tokens(ctx.cachedChars), audio_tokens: 0 },
     completion_tokens_details: { reasoning_tokens: 0, audio_tokens: 0, accepted_prediction_tokens: 0, rejected_prediction_tokens: 0 },
+    ...(ctx.dialect === "router" ? { cost: ctx.cost ?? 0, cost_details: { upstream_inference_cost: ctx.cost ?? 0 } } : {}),
   };
+  // L1, router dialect: visible reasoning as `reasoning` beside `reasoning_details` entries carrying the same text.
+  const router = ctx.dialect === "router";
+  const thinking = router && (reply.kind === "text" || reply.kind === "tool_calls") ? (reply.thinking ?? "") : "";
+  const details = router && (reply.kind === "text" || reply.kind === "tool_calls") ? (reply.reasoningDetails ?? []) : [];
   const finish = reply.kind === "tool_calls" ? "tool_calls" : "stop";
   const text = reply.kind === "text" || reply.kind === "tool_calls" ? (reply.text ?? "") : "";
   const calls = reply.kind === "tool_calls" ? reply.calls.map((c, i) => ({ id: c.id ?? `call_fake_${ctx.requestNumber}_${i}`, name: c.name, arguments: c.arguments })) : [];
@@ -190,6 +233,8 @@ function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, stream
               role: "assistant",
               content: calls.length > 0 && text === "" ? null : text,
               refusal: reply.kind === "refusal" ? reply.text : null,
+              ...(thinking ? { reasoning: thinking } : {}),
+              ...(details.length > 0 ? { reasoning_details: details } : thinking ? { reasoning_details: [{ type: "reasoning.text", text: thinking }] } : {}),
               ...(calls.length > 0 ? { tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })) } : {}),
             },
             logprobs: null,
@@ -203,6 +248,9 @@ function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" }>, stream
   const chunk = (delta: Record<string, unknown>, finishReason: string | null = null): string =>
     `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 1_694_268_190, model: "fake-model", choices: [{ index: 0, delta, logprobs: null, finish_reason: finishReason }], usage: null })}`;
   const events = [chunk({ role: "assistant", content: "" })];
+  for (const p of pieces(thinking, size)) events.push(chunk({ reasoning: p, reasoning_details: [{ type: "reasoning.text", text: p }] }));
+  // Signature-only and other stateful entries come after the text they belong to (numes.ai reasoning, "From a stream").
+  for (const d of details) events.push(chunk({ reasoning_details: [d] }));
   for (const p of pieces(text, size)) events.push(chunk({ content: p }));
   if (reply.kind === "refusal") for (const p of pieces(reply.text, size)) events.push(chunk({ refusal: p }));
   calls.forEach((c, index) => {

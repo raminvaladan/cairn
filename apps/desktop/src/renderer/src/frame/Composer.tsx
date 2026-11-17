@@ -9,7 +9,7 @@ import type { CheckKind, CheckSpec, Mode, OrchestraSetting } from "@cairn/protoc
 import { forecast } from "../lib/forecast";
 import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
-import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, type Timeline } from "../lib/timeline";
+import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type Timeline } from "../lib/timeline";
 import { Button, ContextMeter, IconButton } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
@@ -386,7 +386,7 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   const speed = live ?? t?.lastSpeed;
   const usage = t?.usage;
   const prices = p.chosen?.prices ?? null;
-  const cost = usage && usage.requests > 0 ? (prices || usage.cost > 0 ? `${formatCost(usage.cost, usage.estimated)} this session` : "Cost unknown: this model has no price") : undefined;
+  const cost = sessionCostWords(usage, prices !== null);
   const parts: string[] = [];
   let tone = "text-muted-foreground";
   let action: { label: string; run: () => void } | undefined;
@@ -398,7 +398,7 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   } else if (p.running && t?.connection) {
     // P14b: waiting, not stopped; the banner above says why and what to do.
     tone = "text-warning";
-    parts.push(t.connection.reason === "sign_in" ? "Paused until you sign in again; nothing is lost." : t.connection.reason === "provider_refused" ? "Paused until the network changes; nothing is lost." : "Paused until the connection is back; nothing is lost.");
+    parts.push(t.connection.reason === "sign_in" ? "Paused until you sign in again; nothing is lost." : t.connection.reason === "provider_refused" ? "Paused until the network changes; nothing is lost." : t.connection.reason === "provider_busy" ? "Paused until the provider can serve the request; nothing is lost." : "Paused until the connection is back; nothing is lost.");
     if (cost) parts.push(cost);
   } else if (p.running) {
     if (t?.checking) parts.push(`Running the checks: ${CHECK_NAMES[t.checking.check].toLowerCase()}, round ${t.checking.round}…`);

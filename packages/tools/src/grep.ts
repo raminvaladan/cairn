@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { z } from "zod";
 import { Confiner, underRoot } from "./confine.js";
 import { defineTool, type ToolOutcome } from "./tool.js";
@@ -70,7 +70,7 @@ export const grepTool = defineTool({
     "and a glob like \"*.ts\" to limit which files. Returns matching lines with their file and line number. Respects .gitignore.",
   input: z.strictObject({
     pattern: z.string().min(1).max(1024),
-    path: z.string().min(1).max(4096).optional().describe("The folder to search under; the project root if left out."),
+    path: z.string().max(4096).optional().describe("The folder to search under, or one file to search; the project root if left out or empty."),
     glob: z.string().min(1).max(256).optional().describe("Only files matching this glob, e.g. \"*.ts\" or \"src/**\"."),
     ignoreCase: z.boolean().optional(),
   }),
@@ -82,9 +82,9 @@ export const grepTool = defineTool({
       return Promise.resolve({ kind: "result", ok: false, output: "Search is unavailable: ripgrep was not found (the bundled binary is missing and no 'rg' is on PATH). Reinstall Cairn, or set CAIRN_RG_PATH to a ripgrep binary." });
     }
     const c = new Confiner(ctx.services.roots);
-    const base = input.path ?? c.base;
+    const base = input.path?.trim() ? input.path : c.base;
     const s = c.stat(base);
-    if (!s.ok) return Promise.resolve({ kind: "result", ok: false, output: s.reason, refusedGuard: "confinement" });
+    if (!s.ok) return Promise.resolve(s.missing ? { kind: "result", ok: false, output: s.reason } : { kind: "result", ok: false, output: s.reason, refusedGuard: "confinement" });
 
     const args = ["--line-number", "--with-filename", "--no-heading", "--color", "never", `--max-columns=${MAX_COLUMNS}`, "--max-columns-preview"];
     if (input.ignoreCase) args.push("--ignore-case");
@@ -92,7 +92,9 @@ export const grepTool = defineTool({
     args.push("--regexp", input.pattern, "--", s.real);
 
     return new Promise<ToolOutcome>((resolve) => {
-      execFile(rg, args, { cwd: s.real, timeout: RG_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: ctx.signal }, (error, stdout, stderr) => {
+      // L1: a model often gives one file as the path; it is searched, from its folder (a file as `cwd` made the spawn
+      // fail with ENOENT, which named rg.exe as missing).
+      execFile(rg, args, { cwd: s.stats.isDirectory() ? s.real : dirname(s.real), timeout: RG_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal: ctx.signal }, (error, stdout, stderr) => {
         const err = error as (Error & { code?: number | string; killed?: boolean }) | null;
         // ripgrep exits 1 when there are simply no matches: that is a success with an empty result, not an error.
         if (err && err.code === 1 && stderr.trim() === "") {

@@ -39,11 +39,11 @@ describe("read_file", () => {
     expect(out.output).toContain("binary file");
   });
 
-  it("refuses a folder", async () => {
+  it("a folder gives its entries, said to be a folder (L1, D-L1-05; it was refused before)", async () => {
     mkdirSync(join(root, "d"));
     const out = (await readFileTool.run({ path: join(root, "d") }, ctx)) as { ok: boolean; output: string };
-    expect(out.ok).toBe(false);
-    expect(out.output).toContain("folder");
+    expect(out.ok).toBe(true);
+    expect(out.output).toContain("d is a folder, not a file");
   });
 });
 

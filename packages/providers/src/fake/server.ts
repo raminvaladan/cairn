@@ -45,6 +45,7 @@ export class FakeProvider {
   private baseDir: string;
   private turn = 0;
   private chats = 0;
+  private listings = 0;
   /** The previous chat body per format: what a provider's prompt cache would hold. */
   private readonly previous = new Map<string, string>();
   private readonly sockets = new Set<Socket>();
@@ -70,6 +71,7 @@ export class FakeProvider {
     if (baseDir) this.baseDir = baseDir;
     this.turn = 0;
     this.chats = 0;
+    this.listings = 0;
     this.previous.clear();
     this.requests.length = 0;
   }
@@ -177,8 +179,17 @@ export class FakeProvider {
     if (req.method === "GET" && path.endsWith("/models")) {
       if (this.script.modelsDelayMs) await new Promise((r) => setTimeout(r, this.script.modelsDelayMs));
       if (res.destroyed) return;
-      if (this.script.modelsError) return writeWhole(res, renderReply(format, { kind: "error", error: this.script.modelsError }, false, 8, { requestNumber: 0, inputChars: 0, cachedChars: 0 }));
-      return writeWhole(res, renderModels(format, this.script.models));
+      const failing = this.script.modelsFailFirst === undefined || ++this.listings <= this.script.modelsFailFirst;
+      // L1: a listing cut half-way (a reset mid-body), for the first N listings when no error is named.
+      if (this.script.modelsFailFirst !== undefined && failing && !this.script.modelsError) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"data":[{"id":');
+        res.flushHeaders();
+        setTimeout(() => res.destroy(), 20);
+        return;
+      }
+      if (this.script.modelsError && failing) return writeWhole(res, renderReply(format, { kind: "error", error: this.script.modelsError }, false, 8, { requestNumber: 0, inputChars: 0, cachedChars: 0, dialect: this.script.dialect }));
+      return writeWhole(res, renderModels(format, this.script.models, this.script.dialect));
     }
     if (req.method !== "POST") return writeWhole(res, { status: 405, headers: {}, body: "" });
 
@@ -192,7 +203,7 @@ export class FakeProvider {
     const stream = (parsed as { stream?: unknown }).stream === true;
     const prev = this.previous.get(format) ?? "";
     this.previous.set(format, body);
-    const ctx = { requestNumber: ++this.chats, inputChars: body.length, cachedChars: sharedPrefix(prev, body) };
+    const ctx = { requestNumber: ++this.chats, inputChars: body.length, cachedChars: sharedPrefix(prev, body), dialect: this.script.dialect, ...(turn.cost !== undefined ? { cost: turn.cost } : {}) };
     const wire =
       turn.reply.kind === "fixture"
         ? loadFixture(isAbsolute(turn.reply.file) ? turn.reply.file : join(this.baseDir, turn.reply.file))

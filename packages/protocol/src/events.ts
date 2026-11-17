@@ -82,6 +82,7 @@ export const WaitReason = z.enum([
   "connection", // the path is closed: no internet, DNS, reset, timeout, sleep
   "provider_refused", // the provider answers but refuses this network (403 and the like)
   "sign_in", // the key or the sign-in ended; waits for the person to sign in again
+  "provider_busy", // L1: the provider answers but has no capacity now (503 no provider available, 429, overloaded)
 ]);
 export type WaitReason = z.infer<typeof WaitReason>;
 

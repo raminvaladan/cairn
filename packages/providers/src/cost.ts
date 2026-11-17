@@ -17,6 +17,8 @@ export interface Cost {
 const PER = 1_000_000;
 
 export function costOf(usage: Usage, prices: ModelPrices | null): Cost | undefined {
+  // L1: the provider's own figure for what it charged wins over the passport's prices (a free call reads as free).
+  if (usage.reportedCost !== undefined) return { amount: Math.round(usage.reportedCost * PER) / PER, currency: "USD", estimated: false };
   if (!prices) return undefined;
   const cached = Math.min(usage.cachedInputTokens, usage.inputTokens);
   const written = Math.min(usage.cacheWriteTokens, usage.inputTokens - cached);

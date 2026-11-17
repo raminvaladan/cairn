@@ -71,11 +71,32 @@ export function parseRetryAfter(value: string | undefined, now = Date.now()): nu
  *    lacks access; the provider's words say which when they can). Retrying from the same network fixes nothing, so the
  *    session waits for the network to change.
  *  - `sign_in`: the key was not accepted (401): the session waits for the person to enter it again.
- *  - `busy`: the provider's own fault or a rate limit, after the runner's bounded retries: it stops, and says so.
+ *  - `unavailable` (L1, D-L1-03): the provider answered that it has nothing to serve the request with now (503/502
+ *    unavailable, a 429 rate limit or overload, 529): the session waits for the provider and sends the same request again.
+ *  - `busy`: the provider's own fault (a 500), after the runner's bounded retries: it stops, and says so.
  *  - `negative`: a negative answer (quota, a malformed request, an unknown model, too long, a content refusal): it stops
  *    at once and says what is needed, because waiting fixes nothing.
  */
-export type FailureClass = "path_closed" | "refused_here" | "sign_in" | "busy" | "negative" | "cancelled";
+export type FailureClass = "path_closed" | "unavailable" | "refused_here" | "sign_in" | "busy" | "negative" | "cancelled";
+
+/**
+ * L1 (D-L1-03): the provider answered, but has nothing to serve this request with right now, and says waiting helps: a
+ * router's `503 provider_unavailable` ("no provider is available"), a service turning requests away with Retry-After,
+ * model or worker concurrency full (`429 provider_overloaded`), a rate limit (429 that is not about quota), Anthropic's
+ * 529. A closed path by Ramin's rule: the session waits, visibly and with no time limit, and sends the same request
+ * again. A 500 (a fault on the provider's side) stays `busy`: it stops after the runner's bounded retries.
+ */
+const UNAVAILABLE_CODES = new Set([
+  "provider_unavailable",
+  "service_unavailable",
+  "routing_unavailable",
+  "catalogue_unavailable",
+  "authentication_unavailable",
+  "rate_limit_unavailable",
+  "provider_overloaded",
+  "overloaded_error",
+  "server_is_overloaded",
+]);
 
 export function classifyFailure(f: Pick<ProviderFailure, "kind" | "status" | "code">): FailureClass {
   switch (f.kind) {
@@ -85,9 +106,13 @@ export function classifyFailure(f: Pick<ProviderFailure, "kind" | "status" | "co
     case "auth":
       return "sign_in";
     case "refused":
+      // A 403 about the request or the account (blocked input, an unverified e-mail) is not about this network.
+      if (f.code === "input_blocked" || f.code === "verified_email_required" || f.code === "cors_forbidden") return "negative";
       return f.status === 403 || f.status === 451 ? "refused_here" : "negative";
-    case "provider":
     case "rate_limited":
+      return "unavailable";
+    case "provider":
+      if (f.status === 502 || f.status === 503 || f.status === 529 || (f.code !== undefined && UNAVAILABLE_CODES.has(f.code))) return "unavailable";
       return "busy";
     case "cancelled":
       return "cancelled";

@@ -73,7 +73,8 @@ function assistantParts(entry: AssistantEntry, dropped: boolean): ContentPart[] 
       if (!dropped && p.text) parts.push(p);
     } else if (p.type === "thinking") {
       // Thinking travels back only with the provider's signature (or its redacted data); otherwise it is refused.
-      if (!dropped && (p.signature !== undefined || p.data !== undefined)) parts.push(p);
+      // L1: or with its structured reasoning state (`details`); plain reasoning text is never sent back.
+      if (!dropped && (p.signature !== undefined || p.data !== undefined || p.details !== undefined)) parts.push(p);
     } else if (p.type === "tool_call") {
       parts.push(p);
     }

@@ -22,10 +22,12 @@ export type AdapterEvent =
   | { type: "thinking"; delta: string }
   | { type: "thinking.signature"; signature: string }
   | { type: "thinking.redacted"; data: string }
+  /** L1: structured reasoning state to send back unchanged (OpenRouter-style `reasoning_details`), whole, once. */
+  | { type: "thinking.details"; details: Record<string, unknown>[] }
   | { type: "tool.start"; index: number; id: string; name: string }
   | { type: "tool.delta"; index: number; delta: string }
   /** Counts as the provider reports them; later reports replace earlier fields (both formats send cumulative counts). */
-  | { type: "usage"; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number }
+  | { type: "usage"; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; reasoningTokens?: number; reportedCost?: number }
   | { type: "stop"; reason: StopReason; raw: string };
 
 /** A model the provider says this key can use. Only what the listing reports; the rest comes from the catalog. */
@@ -34,6 +36,12 @@ export interface ListedModel {
   displayName?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
+  /** L1: what an OpenRouter-style listing also says (prices per token there, per million here). */
+  prices?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok: number };
+  tools?: { supported: boolean; parallel: boolean; forced: boolean };
+  vision?: boolean;
+  /** The model reasons (an effort is accepted); `mandatory` when it cannot be turned off. */
+  reasoning?: { mandatory: boolean; efforts: string[] };
 }
 
 export interface Adapter {

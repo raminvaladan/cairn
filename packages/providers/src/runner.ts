@@ -150,6 +150,13 @@ export class Assembler {
       case "thinking.redacted":
         this.parts.push({ type: "thinking", text: "", redacted: true, data: event.data });
         return [];
+      case "thinking.details": {
+        // Attached to the reasoning it belongs to (the last thinking part), to travel back with that message.
+        const last = [...this.parts].reverse().find((p) => p.type === "thinking");
+        if (last?.type === "thinking") last.details = event.details;
+        else this.parts.unshift({ type: "thinking", text: "", details: event.details });
+        return [];
+      }
       case "tool.start":
         this.sawContent = true;
         this.tools.set(event.index, { id: event.id, name: event.name, json: "", at: this.parts.length });
@@ -236,6 +243,7 @@ function finalUsage(a: Assembler, request: ChatRequest): Usage {
     cachedInputTokens: u.cachedInputTokens ?? 0,
     cacheWriteTokens: u.cacheWriteTokens ?? 0,
     ...(u.reasoningTokens !== undefined ? { reasoningTokens: u.reasoningTokens } : {}),
+    ...(u.reportedCost !== undefined ? { reportedCost: u.reportedCost } : {}),
     estimated: false,
   };
 }

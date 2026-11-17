@@ -304,3 +304,17 @@ The memory service uses only what is already here: `node:sqlite` (the app's data
 model, no vector store, no network. Nothing is loaded at the core's start: the service is made on a session's first
 request or the page's first op, its index key read from secure storage then.
 
+
+## L1 (2026-11-17): no new dependency
+
+The live suite uses Vitest 5.1.0 (already pinned) with its own config (`tests/live/vitest.config.ts`) and Node 22's
+`fetch`; the made-up projects use `node --test`, so nothing is installed. The provider read is numes.ai's OpenAI-shaped
+API; its documentation was read on 2026-11-17 and the code that depends on it says so:
+
+| Page | What depends on it |
+|---|---|
+| `numes.ai/docs/quickstart` | the base address `https://api.numes.ai/api/v1`, `usage.cost` |
+| `numes.ai/docs/features/streaming` | `delta.reasoning`, `reasoning_details`, the final usage chunk, in-band errors, the 15 s keep-alive comment, the 10-minute request limit |
+| `numes.ai/docs/features/reasoning` | reading one representation, the merge rule of streamed details, sending state back, the output limit covering reasoning |
+| `numes.ai/docs/api-reference/errors` | the envelope (`error.code` the status, `metadata.error_type`), 402, 408, 429, 503 and which to retry |
+| `numes.ai/docs/features/tool-calling`, `routing/provider-routing`, `routing/fallbacks`, `privacy/provider-data-policies`, `account/usage-accounting` | parallel calls by index, `stop` with calls, routing and what the upstream sees |

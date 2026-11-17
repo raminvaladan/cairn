@@ -76,6 +76,27 @@ export function signInNotice(provider: string, f: ProviderFailure | undefined, l
   };
 }
 
+/**
+ * L1: the provider answered that it has nothing to serve the request with right now (a router with no model server
+ * free, a rate limit, overload). Waiting fixes it: the session waits and sends the same request again by itself.
+ */
+export function busyNotice(provider: string, f: ProviderFailure, pauseMs: number, round: number): Notice {
+  const s = Math.max(1, Math.round(pauseMs / 1000));
+  const what =
+    f.kind === "rate_limited"
+      ? `${provider} asked Cairn to slow down (rate limit${f.status ? `, ${f.status}` : ""}).`
+      : f.code === "provider_overloaded" || f.code === "overloaded_error" || f.status === 529
+        ? `${provider} is overloaded right now${f.status ? ` (${f.status})` : ""}.`
+        : `${provider} has no model server available for this request right now${f.status ? ` (${f.status}${f.code ? ` ${f.code}` : ""})` : ""}.`;
+  return {
+    what: round > 1 ? `${what} That is ${round} times in a row.` : what,
+    why: "The provider said so; the connection itself works.",
+    guess: false,
+    doing: `Cairn is waiting ${s} s and then sends the same request again by itself, as long as it takes; nothing is lost.`,
+    can: "Nothing, if you can wait. Or press Stop, or switch to another model and continue.",
+  };
+}
+
 /** A negative answer or a busy provider: the turn stops, and says what is needed. */
 export function stopNotice(provider: string, f: ProviderFailure, cls: "negative" | "busy", attempts?: number): Notice {
   const stopped = "Cairn has stopped this task here; the work so far is kept.";

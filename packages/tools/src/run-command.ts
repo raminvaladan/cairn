@@ -108,7 +108,7 @@ export function makeRunCommandTool(deps: RunCommandDeps) {
       const c = new Confiner(ctx.services.roots);
       const base = input.cwd ?? ctx.services.cwd;
       const s = c.stat(base);
-      if (!s.ok) return Promise.resolve({ kind: "result", ok: false, output: s.reason, refusedGuard: "confinement" });
+      if (!s.ok) return Promise.resolve(s.missing ? { kind: "result", ok: false, output: s.reason } : { kind: "result", ok: false, output: s.reason, refusedGuard: "confinement" });
       if (!s.stats.isDirectory()) return Promise.resolve({ kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is not a folder, so a command cannot run there.` });
 
       const shell = ctx.services.shell;

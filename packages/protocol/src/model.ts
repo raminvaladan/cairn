@@ -26,6 +26,11 @@ export const ThinkingPart = z.strictObject({
   signature: z.string().optional(),
   redacted: z.boolean().optional(),
   data: z.string().optional(),
+  /**
+   * L1: OpenRouter-style `reasoning_details` (signed, summarised or encrypted reasoning state) exactly as the provider
+   * sent them, kept only when they carry state beyond plain text, and sent back unchanged on the same assistant message.
+   */
+  details: z.array(z.record(z.string(), z.unknown())).max(256).optional(),
 });
 /**
  * A tool call. `input` is the parsed arguments. When the model sent arguments that are not valid JSON, `input` is
@@ -106,6 +111,11 @@ export const Usage = z.strictObject({
   cachedInputTokens: z.number().int().nonnegative(),
   cacheWriteTokens: z.number().int().nonnegative(),
   reasoningTokens: z.number().int().nonnegative().optional(),
+  /**
+   * L1: what the provider says it charged for this request (`usage.cost`, in the key's currency, USD here), when it
+   * reports one. It replaces the figure computed from the passport's prices: 0 then means free, read from the provider.
+   */
+  reportedCost: z.number().nonnegative().optional(),
   /** True when the provider did not report usage and Cairn counted it from characters (brief §4.4). */
   estimated: z.boolean(),
 });

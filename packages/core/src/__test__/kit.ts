@@ -136,7 +136,21 @@ export interface Kit {
   close(): void;
 }
 
-export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
+/**
+ * L1: a real OpenAI-compatible account instead of the fake (the live suite, `pnpm test:live`): its own base address and
+ * key (from the environment, never a file), the models to enable, and the network settings. The passports are the
+ * ones Cairn builds from the provider's own model list, as for a person who adds the key.
+ */
+export interface LiveAccount {
+  baseUrl: string;
+  apiKey: string;
+  label: string;
+  modelKeys: string[];
+  timeouts: { connectMs: number; firstByteMs: number; idleMs: number; totalMs: number };
+  maxAttempts: number;
+}
+
+export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount; limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const encryptor = createAesGcmEncryptor(randomBytes(32));
@@ -144,15 +158,21 @@ export async function makeKit(fake: FakeProvider, o: { limits?: Partial<AgentLim
   const logLines: string[] = [];
   const log = createLogger({ name: "core", src: "core", echo: (line) => logLines.push(line) });
   const providers = new ProviderService({ opened, secrets: () => secrets, catalog: Catalog.bundled(), systemProxy: async () => ({ kind: "direct" }), log, ...(o.connectivity ? { onCredentialsChanged: (id: string) => o.connectivity!.credentialsChanged(id) } : {}) });
-  const models = o.models ?? ["fake-model"];
-  fake.load({ acceptKeys: [KEY], models: models.map((id) => ({ id })) });
-  const added = await providers.add({ provider: "custom", format: "openai", label: "Fake", baseUrl: fake.baseUrl, apiKey: KEY });
-  if (!added.ok) throw new Error(`could not add the fake account: ${added.report.summary}`);
+  const live = o.live;
+  if (!live && !fake) throw new Error("makeKit needs the fake or a live account");
+  const models = live ? live.modelKeys : (o.models ?? ["fake-model"]);
+  if (live) providers.setNetwork({ proxy: { mode: "system" }, timeouts: live.timeouts, maxAttempts: live.maxAttempts });
+  if (fake && !live) fake.load({ acceptKeys: [KEY], models: models.map((id) => ({ id })) });
+  const added = live
+    ? await providers.add({ provider: "custom", format: "openai", label: live.label, baseUrl: live.baseUrl, apiKey: live.apiKey })
+    : await providers.add({ provider: "custom", format: "openai", label: "Fake", baseUrl: fake!.baseUrl, apiKey: KEY });
+  if (!added.ok) throw new Error(`could not add the account: ${added.report.summary}`);
   const accountId = added.account.id;
-  for (const m of models) opened.repos.providers.updatePassport(accountId, m, testPassport("openai", { modelKey: m, displayName: m, contextWindow: 200_000, maxOutputTokens: 4_096, tier: "strong", ...o.passport }));
+  if (!live) for (const m of models) opened.repos.providers.updatePassport(accountId, m, testPassport("openai", { modelKey: m, displayName: m, contextWindow: 200_000, maxOutputTokens: 4_096, tier: "strong", ...o.passport }));
+  else if (o.passport) for (const m of models) opened.repos.providers.updatePassport(accountId, m, { ...providers.modelFor(accountId, m).passport, ...o.passport });
   providers.setModels(accountId, models);
   // Fast, bounded network settings for tests: short waits, few attempts.
-  providers.setNetwork({ proxy: { mode: "none" }, timeouts: { connectMs: 2_000, firstByteMs: 10_000, idleMs: 5_000, totalMs: 30_000 }, maxAttempts: 2 });
+  if (!live) providers.setNetwork({ proxy: { mode: "none" }, timeouts: { connectMs: 2_000, firstByteMs: 10_000, idleMs: 5_000, totalMs: 30_000 }, maxAttempts: 2 });
   const files = new Map<string, string>();
   // The real tools (file + command tools) with the real permission engine (no injected gate) and the P3 backup store,
   // for integration proofs; or the in-memory test tools with an allow-all gate, for the loop proofs.

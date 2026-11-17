@@ -1,4 +1,4 @@
-import { KeyRound, WifiOff, Globe } from "lucide-react";
+import { KeyRound, WifiOff, Globe, Hourglass } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Timeline } from "../lib/timeline";
 import { waitedWords } from "../lib/timeline";
@@ -11,6 +11,7 @@ const TITLE = {
   connection: "Waiting for the connection",
   provider_refused: "Waiting for a different network",
   sign_in: "Waiting for you to sign in again",
+  provider_busy: "Waiting for the provider",
 } as const;
 
 /**
@@ -25,7 +26,7 @@ export function WaitingBanner({ connection }: { connection: NonNullable<Timeline
     const t = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(t);
   }, []);
-  const Icon = connection.reason === "sign_in" ? KeyRound : connection.reason === "provider_refused" ? Globe : WifiOff;
+  const Icon = connection.reason === "sign_in" ? KeyRound : connection.reason === "provider_refused" ? Globe : connection.reason === "provider_busy" ? Hourglass : WifiOff;
   return (
     <div className="rounded-xl border border-warning/30 bg-warning-soft px-3 py-2.5" data-testid="connection-waiting" data-reason={connection.reason} role="status" aria-live="polite">
       <div className="flex min-w-0 items-start gap-2.5">

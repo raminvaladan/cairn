@@ -67,7 +67,7 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
 }
 
 /** What the header says a session is doing; the motions are the mark's eight (D-P2b-10), mapped to real events (D-P7-07). */
-type HeaderState = "thinking" | "working" | "waiting" | "connection" | "provider_refused" | "sign_in" | "done" | "notdone" | "failed" | "stopped" | "interrupted";
+type HeaderState = "thinking" | "working" | "waiting" | "connection" | "provider_refused" | "sign_in" | "provider_busy" | "done" | "notdone" | "failed" | "stopped" | "interrupted";
 
 const STATUS: Record<HeaderState, { motion: MarkMotion | undefined; tone: "neutral" | "info" | "warning" | "success" | "danger"; text: string }> = {
   thinking: { motion: "thinking", tone: "info", text: "Thinking" },
@@ -77,6 +77,8 @@ const STATUS: Record<HeaderState, { motion: MarkMotion | undefined; tone: "neutr
   connection: { motion: "waiting", tone: "warning", text: "Waiting for the connection" },
   provider_refused: { motion: "waiting", tone: "warning", text: "Waiting for a different network" },
   sign_in: { motion: "waiting", tone: "warning", text: "Waiting for you to sign in again" },
+  // L1: the provider has no model server free now; waiting, not stopped.
+  provider_busy: { motion: "waiting", tone: "warning", text: "Waiting for the provider" },
   done: { motion: "done", tone: "success", text: "Done" },
   // P13: the checks still fail when the work stopped (no progress): the work is not done, nothing "went wrong".
   notdone: { motion: "failed", tone: "danger", text: "Not done" },
