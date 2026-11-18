@@ -14,6 +14,8 @@ export interface PickModel extends ModelView {
   accountLabel: string;
   /** `${accountId}/${modelKey}`: the picker's and favourites' id. */
   ref: string;
+  /** The account's base address (B1: to tell a router's free offer from a model on the person's own machine). */
+  accountBaseUrl?: string;
 }
 
 export const AUTO = "auto";
@@ -25,7 +27,7 @@ export function mineModels(accounts: readonly AccountView[]): PickModel[] {
   const out: PickModel[] = [];
   for (const a of accounts) {
     if (!a.hasKey) continue;
-    for (const m of a.models) if (m.enabled) out.push({ ...m, accountId: a.id, accountLabel: a.label, ref: `${a.id}/${m.modelKey}` });
+    for (const m of a.models) if (m.enabled) out.push({ ...m, accountId: a.id, accountLabel: a.label, ref: `${a.id}/${m.modelKey}`, accountBaseUrl: a.baseUrl });
   }
   return out;
 }
@@ -57,4 +59,27 @@ export function priceWords(m: Pick<ModelView, "prices">): string {
 
 export function contextWords(tokens: number): string {
   return tokens >= 1_000_000 ? `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M` : `${Math.round(tokens / 1000)}k`;
+}
+
+/** B1: the words under a free model a router serves (L1's open question 1; THREAT-MODEL LIVE1). */
+export const ROUTED_FREE_NOTE = "Free through a router: a third party you cannot see serves it and may keep your prompts.";
+
+const LOCAL_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|[\w-]+\.local)$/i;
+
+/**
+ * B1: whether a model is a router's free offer: free (its price 0 in and out, or a `:free` id), named the way a router
+ * names an upstream's model (`vendor/model`), and served from an address that is not the person's own machine or
+ * network. Such an offer is passed to an upstream provider the person does not see by name (L1: the router's streamed
+ * chunks never named it), and free offers commonly keep prompts. A true fact shown, no decision taken.
+ */
+export function isRoutedFree(m: { modelKey: string; prices: { inputPerMTok: number; outputPerMTok: number } | null; accountBaseUrl?: string | undefined }): boolean {
+  const free = /:free$/i.test(m.modelKey) || (m.prices !== null && m.prices.inputPerMTok === 0 && m.prices.outputPerMTok === 0);
+  if (!free || !m.modelKey.includes("/")) return false;
+  let host: string;
+  try {
+    host = new URL(m.accountBaseUrl ?? "").hostname;
+  } catch {
+    return false;
+  }
+  return host !== "" && !LOCAL_HOST.test(host);
 }

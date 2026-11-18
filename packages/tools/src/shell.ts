@@ -64,15 +64,21 @@ export function detectShell(env: NodeJS.ProcessEnv = process.env, platform: Node
   return { kind: "posix", path: sh, name: `POSIX shell (${sh})`, commandArgs: (command) => ["-c", command] };
 }
 
+/** B1: what follows the person's command in PowerShell, so its exit code tells the truth (see powershellInfo). */
+export const EXIT_CODE = "$__cairnOk = $?; $__cairnCode = $LASTEXITCODE; if ($__cairnCode) { exit $__cairnCode } elseif (-not $__cairnOk) { exit 1 } else { exit 0 }";
+
 function powershellInfo(kind: "pwsh" | "powershell", path: string, name: string): ShellInfo {
   return {
     kind,
     path,
     name,
     // -NoProfile: the person's profile script never runs (it could change behaviour or be slow); -NonInteractive and
-    // -Command run the one command, parsed as a script. `; exit $LASTEXITCODE` makes PowerShell's own exit code equal
-    // the last native command's (git, node, pnpm…), which it otherwise reports as 0/1 — so the model sees the real code.
-    commandArgs: (command) => ["-NoProfile", "-NonInteractive", "-Command", `${command}; exit $LASTEXITCODE`],
+    // -Command run the one command, parsed as a script. The exit code is the last native command's (git, node, pnpm…),
+    // which PowerShell otherwise reports as 0/1, so the model sees the real code. B1: when no native command set one
+    // and the command failed in PowerShell itself (a script the execution policy refuses, as `npm` is on a Windows
+    // PowerShell 5.1 with the default policy; a cmdlet's error), the code is 1. Before, `exit $LASTEXITCODE` with
+    // nothing in it was `exit 0`, and a check that never ran was reported as passed (found on NARSIS).
+    commandArgs: (command) => ["-NoProfile", "-NonInteractive", "-Command", `${command}; ${EXIT_CODE}`],
   };
 }
 

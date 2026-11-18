@@ -13,7 +13,7 @@ import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { cardCeiling, RECALL_LIMITS } from "./service.js";
-import { GENERAL_RULES, NEW_REQUESTS, TASK_CORRECTIONS } from "../__test__/memory-samples.js";
+import { GENERAL_RULES, NEW_REQUESTS, STANDING_IN_REQUEST, TASK_CORRECTIONS, TASK_INSTRUCTIONS } from "../__test__/memory-samples.js";
 
 const fake = new FakeProvider({ script: {} });
 let kit: Kit;
@@ -253,6 +253,53 @@ describe("M1: the memory service", () => {
     const card = of(read(s2.sessionId), "memory.recalled").find((e) => e.payload.kind === "card")!;
     expect(card.payload.items.every((i) => i.layer === "person")).toBe(true);
     expect(card.payload.items).toHaveLength(GENERAL_RULES.length);
+  }, 120_000);
+
+  it("B1, L1's two-session case: a task's own \"Do not change the tests.\" is not on the next session's card, stays in the task's record in history, and `recall` finds it there", async () => {
+    await setup();
+    const SAID = "Do not change the tests.";
+    // The files the tasks name exist (a memory naming a file that is gone is stale and never used: M1).
+    mkdirSync(join(A, "src"));
+    mkdirSync(join(A, "test"));
+    writeFileSync(join(A, "src", "stats.js"), "export const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;\n");
+    writeFileSync(join(A, "test", "stats.test.js"), "// tests\n");
+    load(say("Fixed."));
+    const s1 = await start(A, `Fix the code so the tests in test/stats.test.js pass. ${SAID}`);
+    // Filed: the task's record (history) carries the instruction; nothing in the project or person layer.
+    expect(all().filter((m) => m.layer !== "history")).toEqual([]);
+    const record = all().filter((m) => m.layer === "history" && m.type === "task");
+    expect(record).toHaveLength(1);
+    expect(record[0]!.detail).toContain(`Said for that task only: "${SAID}"`);
+    expect(record[0]!.sourceSessionId).toBe(s1.sessionId);
+    // Session 2 in the same project (L1: "Add median… Add a test for it"): the card does not carry the instruction.
+    load(say("Added."));
+    const s2 = await start(A, "Add a median function to src/stats.js. Add a test for it.");
+    const card = of(read(s2.sessionId), "memory.recalled").find((e) => e.payload.kind === "card")!;
+    expect(card.payload.items.filter((i) => i.layer === "history")).toEqual([]);
+    expect(card.payload.items.map((i) => i.memoryId)).not.toContain(record[0]!.id);
+    // Wherever the instruction reaches session 2's request at all (a past task recalled at the task's start by its
+    // words), it is inside that past task's line, said to be for that task only; never as a rule on the card.
+    const body = sent();
+    expect(body).not.toContain(`- ${SAID}`);
+    for (const at of [...body.matchAll(/Do not change the tests/g)].map((m) => m.index!)) expect(body.slice(Math.max(0, at - 400), at)).toContain("Said for that task only");
+    // `recall` (a strong model's tool) finds the task record by the instruction's words.
+    load(calls({ name: "recall", args: { query: "change the tests" }, id: "call_recall" }), say("That was for the earlier task only."));
+    const s3 = await start(A, "May I change the tests this time?");
+    const out = of(read(s3.sessionId), "tool.result").find((e) => e.payload.callId === "call_recall")!.payload.output;
+    expect(out).toContain(SAID);
+    expect(out).toContain("a past task");
+  }, 60_000);
+
+  it(`B1 through the loop: ${TASK_INSTRUCTIONS.length} task instructions file nothing outside history; ${STANDING_IN_REQUEST.length} standing ones are project rules`, async () => {
+    await setup();
+    load(...[...TASK_INSTRUCTIONS, ...STANDING_IN_REQUEST].map(() => say("Ok.")));
+    for (const { text } of TASK_INSTRUCTIONS) await start(A, text);
+    expect(all().filter((m) => m.layer !== "history")).toEqual([]);
+    const details = all().filter((m) => m.type === "task").map((m) => m.detail ?? "");
+    for (const { said } of TASK_INSTRUCTIONS) expect(details.some((d) => d.includes(`"${said}"`)), said).toBe(true);
+    for (const { text } of STANDING_IN_REQUEST) await start(B, text);
+    const envB = all().find((m) => m.type === "forbidden")?.projectId;
+    for (const { said } of STANDING_IN_REQUEST) expect(all().filter((m) => m.fact === said).map((m) => `${m.layer}/${m.type}/${m.projectId === envB}`), said).toEqual(["project/forbidden/true"]);
   }, 120_000);
 
   it(`ordinary new requests that open with "Actually," or "Instead," (${NEW_REQUESTS.length} sentences) file no correction`, async () => {

@@ -95,6 +95,29 @@ export async function discoverModels(opts: DiscoverOptions & { retryPauseMs?: nu
 }
 
 /** The probe's one tool and the request that asks for it. */
+/**
+ * B1 (L1's open question 3): the ids the provider lists now, read once (every page, no retries, no connection test).
+ * Undefined when the list could not be read: the caller then knows nothing and must not conclude a model is gone.
+ */
+export async function listedModelIds(opts: Omit<DiscoverOptions, "catalog" | "provider">): Promise<Set<string> | undefined> {
+  const ids = new Set<string>();
+  let cursor: string | undefined;
+  try {
+    for (let page = 0; page < 20; page++) {
+      const res = await send(opts.adapter.modelsRequest(opts.endpoint, cursor), { route: opts.route, timeouts: opts.timeouts, signal: opts.signal });
+      const text = await res.text();
+      if (res.status < 200 || res.status >= 300) return undefined;
+      const parsed = opts.adapter.parseModels(JSON.parse(text) as unknown);
+      for (const m of parsed.models) ids.add(m.id);
+      cursor = parsed.next;
+      if (!cursor) break;
+    }
+  } catch {
+    return undefined;
+  }
+  return ids.size > 0 ? ids : undefined;
+}
+
 export const PROBE_TOOL = "cairn_probe";
 export function probeRequest(passport: ModelPassport): ChatRequest {
   return {

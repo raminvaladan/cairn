@@ -21,7 +21,8 @@ const runs = Number(own[0] ?? process.env["CAIRN_E2E_REPEAT"] ?? 3);
 if (!Number.isInteger(runs) || runs < 1) throw new Error(`usage: pnpm test:e2e:repeat [N] [-- playwright args]; got ${own[0]}`);
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-const outDir = join(ROOT, "artifacts", "s1", "repeat", stamp);
+// B1: the NARSIS runner names the folder, so it can bring exactly this run's results back.
+const outDir = process.env["CAIRN_REPEAT_DIR"] ? join(ROOT, process.env["CAIRN_REPEAT_DIR"]) : join(ROOT, "artifacts", "s1", "repeat", stamp);
 mkdirSync(outDir, { recursive: true });
 
 const PS = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");

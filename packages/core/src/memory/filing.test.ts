@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { StoredEvent } from "@cairn/protocol";
 import { fileWindow, personSignals } from "./filing.js";
 import { overlap, pathsIn, terms } from "./text.js";
-import { GENERAL_RULES, NEW_REQUESTS, SOFT_CORRECTIONS, TASK_CORRECTIONS } from "../__test__/memory-samples.js";
+import { GENERAL_RULES, NEW_REQUESTS, SOFT_CORRECTIONS, STANDING_IN_REQUEST, TASK_CORRECTIONS, TASK_INSTRUCTIONS } from "../__test__/memory-samples.js";
 
 let seq = 0;
 const ev = (type: string, payload: unknown, turnId: string | null = "T1"): StoredEvent => ({ id: `E${String(++seq).padStart(25, "0")}`, sessionId: "S", seq, type, v: 1, ts: "2026-11-14T10:00:00.000Z", turnId, stepId: null, parentId: null, payload, checksum: "" }) as unknown as StoredEvent;
@@ -74,5 +74,73 @@ describe("M1 filing signals", () => {
     expect(terms("كتاب")).toEqual(terms("کتاب"));
     expect(overlap("Always use npm for installs", "Always use pnpm for installs, not npm")).toBeGreaterThanOrEqual(0.4);
     expect(pathsIn("see src/x.ts and 1.2.3 and e.g. foo")).toEqual(["src/x.ts"]);
+    // B1: a name with more than one dot is whole (before, "test/stats.test.js" was read as "test/stats.test", so the
+    // task's record named a file that does not exist and went stale at once: found by the B1 loop proof).
+    expect(pathsIn("the tests in test/stats.test.js pass, and vite.config.mts.")).toEqual(["test/stats.test.js", "vite.config.mts"]);
+  });
+});
+
+describe("B1: a task's own instruction is not a standing rule", () => {
+  const task = (text: string, more: StoredEvent[] = []) => {
+    seq = 0;
+    return fileWindow({
+      events: [
+        ev("session.created", { environmentId: "X", folders: [], title: "t", mode: "manual", modelId: "m" }, null),
+        ev("turn.started", { trigger: "user" }),
+        ev("message.user", { text, attachments: [], lang: "en" }),
+        ev("message.model.completed", { text: "Done." }),
+        ev("turn.ended", { reason: "stop", steps: 1 }),
+        ...more,
+      ],
+      afterSeq: -1,
+    });
+  };
+
+  it(`said inside the task's request (${TASK_INSTRUCTIONS.length} sentences, English and Persian): kept with the task's record in history, never the project or the person`, () => {
+    for (const { text, said } of TASK_INSTRUCTIONS) {
+      const r = task(text);
+      expect(r.candidates.filter((c) => c.layer !== "history"), text).toEqual([]);
+      const record = r.candidates.filter((c) => c.layer === "history");
+      expect(record, text).toEqual([expect.objectContaining({ type: "task", detail: expect.stringContaining(`Said for that task only: "${said}"`) })]);
+    }
+  });
+
+  it(`worded as a general rule or naming the whole project (${STANDING_IN_REQUEST.length} sentences): a standing project rule, as before`, () => {
+    for (const { text, said } of STANDING_IN_REQUEST) {
+      const r = task(text);
+      expect(r.candidates.filter((c) => c.type === "forbidden"), text).toEqual([expect.objectContaining({ layer: "project", fact: said, origin: "person" })]);
+      expect(r.candidates.find((c) => c.type === "task")!.detail, text).not.toContain("Said for that task only");
+    }
+  });
+
+  it("a correction typed after a model reply keeps M1's rule; the next task's own request is again that task's", () => {
+    seq = 0;
+    const r = fileWindow({
+      events: [
+        ev("session.created", { environmentId: "X", folders: [], title: "t", mode: "manual", modelId: "m" }, null),
+        ev("turn.started", { trigger: "user" }, "T1"),
+        ev("message.user", { text: "Build the parser.", attachments: [], lang: "en" }, "T1"),
+        ev("message.model.completed", { text: "Built." }, "T1"),
+        ev("turn.ended", { reason: "stop", steps: 1 }, "T1"),
+        ev("turn.started", { trigger: "user" }, "T2"),
+        ev("message.user", { text: "Don't change the tests.", attachments: [], lang: "en" }, "T2"),
+        ev("message.model.completed", { text: "Ok." }, "T2"),
+        ev("turn.ended", { reason: "stop", steps: 1 }, "T2"),
+        ev("turn.started", { trigger: "user" }, "T3"),
+        ev("message.user", { text: "Add a median function. Do not edit the fixtures.", attachments: [], lang: "en" }, "T3"),
+        ev("turn.ended", { reason: "stop", steps: 1 }, "T3"),
+      ],
+      afterSeq: -1,
+    });
+    // "Don't change the tests." after the model's reply is a correction of the work: the project's (D-M1-15, unchanged).
+    expect(r.candidates.filter((c) => c.layer !== "history").map((c) => `${c.layer}/${c.type}/${c.fact}`)).toEqual(["project/correction/Don't change the tests."]);
+    expect(r.candidates.filter((c) => c.type === "task").map((c) => c.detail?.startsWith("Said for that task only") ?? false)).toEqual([false, false, true]);
+  });
+
+  it("personSignals without `opening` is M1's rule unchanged", () => {
+    expect(personSignals("Do not change the tests.", { afterModel: false, eventId: "e" })[0]).toMatchObject({ type: "forbidden", layer: "project" });
+    const taskOnly: string[] = [];
+    expect(personSignals("Do not change the tests.", { afterModel: false, eventId: "e", opening: true, taskOnly })).toEqual([]);
+    expect(taskOnly).toEqual(["Do not change the tests."]);
   });
 });

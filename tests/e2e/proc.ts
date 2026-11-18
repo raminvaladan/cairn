@@ -49,7 +49,7 @@ export function cairnProcesses(exe: string): CairnProcess[] {
  * shown. Returns the window's state as Windows reports it: whether a window handle was found, iconic (minimised) and
  * visible.
  */
-export function keepOnTop(mainPid: number, on: boolean): { found: boolean; minimized: boolean; visible: boolean } {
+export function keepOnTop(mainPid: number, on: boolean, passThrough = true): { found: boolean; minimized: boolean; visible: boolean } {
   const out = powershell(
     [
       "Add-Type -Name Top -Namespace S1 -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr after, int x, int y, int cx, int cy, uint flags); [DllImport(\"user32.dll\")] public static extern bool IsIconic(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int cmd); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetWindowLongPtr(System.IntPtr h, int i); [DllImport(\"user32.dll\")] public static extern System.IntPtr SetWindowLongPtr(System.IntPtr h, int i, System.IntPtr v); [DllImport(\"user32.dll\")] public static extern bool SetLayeredWindowAttributes(System.IntPtr h, uint key, byte alpha, uint flags);'",
@@ -60,7 +60,7 @@ export function keepOnTop(mainPid: number, on: boolean): { found: boolean; minim
       // The person's mouse passes through, as in every other e2e window (Electron's setIgnoreMouseEvents sets the same
       // two styles on Windows): WS_EX_LAYERED | WS_EX_TRANSPARENT, kept fully opaque. S1's final run 3 met the reason:
       // a window kept on top in the middle of the screen for minutes takes the person's hovers and wheel.
-      ...(on
+      ...(on && passThrough
         ? [
             "$s = [S1.Top]::GetWindowLongPtr($h, -20).ToInt64() -bor 0x80020",
             "[void][S1.Top]::SetWindowLongPtr($h, -20, [System.IntPtr]$s); [void][S1.Top]::SetLayeredWindowAttributes($h, 0, 255, 2)",
@@ -90,3 +90,45 @@ export function cursorOverWindow(mainPid: number): boolean {
 }
 
 export const MiB =(b: number): number => Math.round((b / 1024 / 1024) * 10) / 10;
+
+export interface WindowFacts {
+  found: boolean;
+  minimized: boolean;
+  visible: boolean;
+  /** The app's window is the foreground window (it has the keyboard). */
+  foreground: boolean;
+  cursorOver: boolean;
+  rect: { left: number; top: number; right: number; bottom: number };
+  cursor: { x: number; y: number };
+}
+
+const FACTS_TYPE =
+  "Add-Type -Name Facts -Namespace B1 -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; } [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; } [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out P p); [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y); [DllImport(\"user32.dll\")] public static extern bool GetWindowRect(System.IntPtr h, out R r); [DllImport(\"user32.dll\")] public static extern System.IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern bool IsIconic(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'";
+
+/**
+ * B1: the app's window as Windows reports it, read only (nothing is changed): shown, minimised, whether it is the
+ * foreground window, its rectangle, and where the cursor is. Physical pixels (the reading process is DPI-aware).
+ */
+export function windowFacts(mainPid: number): WindowFacts {
+  const out = powershell(
+    [
+      FACTS_TYPE,
+      "[void][B1.Facts]::SetProcessDPIAware()",
+      `$h = (Get-Process -Id ${mainPid} -ErrorAction SilentlyContinue).MainWindowHandle`,
+      "if (-not $h -or $h -eq [System.IntPtr]::Zero) { 'none' } else {",
+      "$r = New-Object B1.Facts+R; [void][B1.Facts]::GetWindowRect($h, [ref]$r); $p = New-Object B1.Facts+P; [void][B1.Facts]::GetCursorPos([ref]$p)",
+      "'{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}' -f [B1.Facts]::IsIconic($h), [B1.Facts]::IsWindowVisible($h), ([B1.Facts]::GetForegroundWindow() -eq $h), $r.l, $r.t, $r.r, $r.b, $p.x, $p.y }",
+    ].join("; "),
+  ).trim();
+  if (out === "none" || !out.includes("|")) return { found: false, minimized: false, visible: false, foreground: false, cursorOver: false, rect: { left: 0, top: 0, right: 0, bottom: 0 }, cursor: { x: 0, y: 0 } };
+  const [iconic, visible, fg, l, t, r, b, x, y] = out.split("|");
+  const rect = { left: Number(l), top: Number(t), right: Number(r), bottom: Number(b) };
+  const cursor = { x: Number(x), y: Number(y) };
+  const cursorOver = cursor.x >= rect.left && cursor.x < rect.right && cursor.y >= rect.top && cursor.y < rect.bottom;
+  return { found: true, minimized: iconic === "True", visible: visible === "True", foreground: fg === "True", cursorOver, rect, cursor };
+}
+
+/** B1: moves the mouse cursor to a point (physical pixels). Only the budget experiments and their check do this. */
+export function parkCursor(x: number, y: number): void {
+  powershell([FACTS_TYPE, "[void][B1.Facts]::SetProcessDPIAware()", `[void][B1.Facts]::SetCursorPos(${Math.round(x)}, ${Math.round(y)})`].join("; "));
+}

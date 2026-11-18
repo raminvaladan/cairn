@@ -254,6 +254,8 @@ interface Run {
   quickCuts?: number;
   /** L1: answers in a row that said the provider has nothing to serve the request with now (sets the next pause). */
   busyRounds?: number;
+  /** B1: the provider's model list was read once in this run, on the first wait for a 503 "unavailable". */
+  listChecked?: boolean;
   /** P9: the turn whose start the knowledge engine was already asked about in this run. */
   knowledgeAsked?: string;
   /** M1: the turn whose start memory was already recalled for in this run. */
@@ -2018,6 +2020,25 @@ export class Agent {
       // The pause grows with each answer of the same kind in a row (5 s, 8 s, 13 s … up to a minute), and is never
       // shorter than what the provider asked for (Retry-After). Reset by the next answer that arrives whole.
       const rounds = (run.busyRounds = (run.busyRounds ?? 0) + 1);
+      // B1 (L1's open question 3): a router answers a withdrawn model with the same 503 as a busy one. On the first
+      // wait of a run for a 503 "unavailable", the provider's model list is read once: the session waits only while
+      // the model is still listed; gone from the list, it stops in four parts. A list that cannot be read decides
+      // nothing (the wait goes on, as before).
+      if (rounds === 1 && failure.status === 503 && /unavailable/i.test(failure.code ?? "") && !run.listChecked) {
+        run.listChecked = true;
+        const listed = await this.#o.providers.stillListed(model.providerAccountId, model.modelKey, run.abort.signal);
+        if (run.abort.signal.aborted) return this.#close(run, "cancelled", "Cancelled by the person.");
+        if (listed === false) {
+          const stop: Notice = {
+            what: `${target.label} no longer offers ${model.passport.displayName} (${model.modelKey}).`,
+            why: `It answered 503 ${failure.code ?? "unavailable"}, and its model list, read just now, no longer has this model: it was withdrawn, so waiting would not bring it back.`,
+            doing: "Cairn has stopped this task here; the work so far is kept.",
+            can: "Switch to another model and continue, or check the provider's model list later.",
+          };
+          this.#write(run, [{ type: "error", turnId, payload: { where: "provider", code: "model_withdrawn", message: noticeText(stop), retryable: false, notice: stop } }]);
+          return this.#close(run, "error", stopWords(stop), failure);
+        }
+      }
       pauseMs = conn.busyPauseMs(rounds, failure.retryAfterMs);
       notice = busyNotice(target.label, failure, pauseMs, rounds);
     } else if (reason === "connection") {

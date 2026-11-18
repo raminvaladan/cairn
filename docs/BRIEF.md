@@ -417,6 +417,10 @@ Requirements, each with a test, not aspirations.
    Tested with throttling and with a connection dropped mid-stream.
 4. **Small download:** a budget for the installer and for memory at idle is set in P1 from a measurement of the bare
    shell and tracked every phase after. Updates are differential. A portable build is offered beside the installer.
+   *(Build note, B1, Ramin 2026-11-17: the idle memory limits, 300 MiB in all and 190 MiB without the GPU process, are
+   promised for Cairn in use, its window touched at least once after the launch; the first minute after a launch nobody
+   touched is measured and reported, not promised. The 190 line is judged after a forced collection in the renderer.
+   D-B1-01, D-B1-02.)*
 5. **Power cuts:** after the process is killed at any point, reopening shows the session up to the last event, with no
    corrupted database and no half-written project file left unmarked.
 6. **Modest hardware:** the reference machine is this laptop. Budgets (set and measured in P2 and P7, enforced in the

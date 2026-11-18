@@ -128,3 +128,42 @@ describe("L1 the router's failures through the loop", () => {
     void calls;
   }, 60_000);
 });
+
+describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)", () => {
+  const busy: Turn = { reply: { kind: "error", error: "provider_unavailable" } };
+  const listings = () => fake.requests.filter((r) => r.method === "GET" && r.path.endsWith("/models")).length;
+
+  it("the model no longer in the provider's list: the first wait reads the list once and stops in four parts, saying it was withdrawn", async () => {
+    const k = await setup();
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "another-model" }], turns: [busy, busy, busy, busy, say("never sent")] });
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome.status).toBe("failed");
+    expect(of(events, "connection.waiting")).toEqual([]);
+    const err = of(events, "error").at(-1)!.payload;
+    expect(err).toMatchObject({ where: "provider", code: "model_withdrawn", retryable: false });
+    expect(err.notice).toMatchObject({ what: "Fake no longer offers fake-model (fake-model).", why: expect.stringContaining("no longer has this model: it was withdrawn"), doing: expect.stringContaining("stopped this task"), can: expect.stringContaining("Switch to another model") });
+    expect(listings()).toBe(1);
+    // The runner's bounded retries only (2 attempts in the kit): no wait, no request sent again after the list.
+    expect(chats()).toBe(2);
+  }, 60_000);
+
+  it("the model still listed: the session waits as before, and the list is read once in the run, not at every round", async () => {
+    const k = await setup();
+    load(busy, busy, busy, busy, busy, busy, say("Hello."));
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome.status).toBe("done");
+    expect(of(events, "connection.waiting").length).toBe(3);
+    expect(listings()).toBe(1);
+  }, 60_000);
+
+  it("a list that cannot be read decides nothing: the session waits, as before", async () => {
+    const k = await setup();
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "fake-model" }], modelsError: "server", turns: [busy, busy, say("Hello.")] });
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome.status).toBe("done");
+    expect(of(events, "connection.waiting").length).toBe(1);
+  }, 60_000);
+});

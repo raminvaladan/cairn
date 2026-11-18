@@ -118,6 +118,20 @@ what was ruled out; the failing test is never skipped, deleted or loosened.
 (7311–7313) too, and an e2e test would then talk to the unit test's fake. Every e2e launch now refuses to start while
 another process holds one of those ports, and names it (S1).
 
+**Whole runs on NARSIS** (B1, Ramin's decision after S1). The whole e2e runs of record run on NARSIS, Ramin's second
+laptop, where nobody types or moves the mouse; a phase's own specs, its unit tests and anything it iterates on run here.
+One command from this laptop: `pnpm test:e2e:narsis [N]` (default 2 runs; `tests/e2e/narsis.mjs`) ships the current
+**commit** (a git bundle, so commit first; uncommitted changes are not sent and it says so), installs, packages, runs
+`repeat.mjs N` there inside marzb's desktop session, brings the logs and the table back to `artifacts/b1/narsis/<time>/`,
+prints the timing specs' numbers, checks nothing was left there, and exits non-zero on any failure. `pnpm test:narsis`
+is its twin for `pnpm test`. NARSIS must stay logged in (marzb), unlocked, plugged in, lid open, on the home Wi-Fi; if
+it does not answer, it is asleep or off: say so, do not debug the link. Nothing there is touched outside
+`C:\Ramin\Cairn` (TEMP, TMP and every cache point inside it); the suite's own per-user install and its uninstall are the
+only other traces, and the script checks they are gone. Timing specs tuned on this laptop are judged on this laptop:
+the specs listed in `tests/e2e/narsis-of-record.json` are of record here only (with NARSIS's numbers and the reason in
+PROGRESS B1); the script still runs them there and prints their numbers, and a failure of one of those there is shown as
+such and does not fail the NARSIS run. Their limits never move for NARSIS.
+
 After a late fix: your own tests, the failing test 5 times, the tests covering the changed file, plus type check, lint
 and build. The orchestrator's own run on your final commit is the second
 whole run.

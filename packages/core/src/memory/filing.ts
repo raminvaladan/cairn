@@ -16,7 +16,10 @@
  *  5. **a preference** — "always", "never", "from now on", "I prefer", "by default" («همیشه», «هرگز», «از این به بعد»);
  *  6. **a decision with its reason** — "let's use / we'll go with / I decided … because / since / so that" («چون»), and
  *     `architecture.decided` (the P13 gate's confirmed choice);
- *  7. **a forbidden thing** — "don't / never touch, edit, delete, run, install …" («دست نزن», «پاک نکن»);
+ *  7. **a forbidden thing** — "don't / never touch, edit, delete, run, install …" («دست نزن», «پاک نکن»). Said inside the
+ *     task's own request (the message that opens a task, before any model reply in it), it is that task's instruction
+ *     (B1, D-B1-07): kept with the task's record in the history layer only, unless it is worded as a general rule or
+ *     names the project as a whole ("in this project", "this repo", «در این پروژه»);
  *  8. **where a thing is** — "X is in / lives in / is under <path>";
  *  9. **a command that failed, then a related one that worked** (`run_command` results, same program or same words);
  * 10. **a lesson rated** — `lesson.rated` (helped / did not help) with that lesson's rule from `lesson.applied`;
@@ -81,6 +84,8 @@ const DECISION = /\b(?:let'?s (?:use|go with|keep|stick with|switch to|pick)|we(
 const REASON = /\b(?:because|since|so that|as it|given that|due to|the reason is)\b|(?:چون|زیرا|به خاطر|به‌خاطر|به این دلیل)/i;
 const FORBIDDEN = /\b(?:don'?t|do not|never|must not|mustn'?t|please don'?t)\s+(?:ever\s+)?(?:touch|edit|change|modify|delete|remove|rename|commit|push|run|use|install|upgrade|downgrade|add|format|reformat)\b|(?:دست نزن|تغییر نده|پاک نکن|حذف نکن|اجرا نکن|نصب نکن|کامیت نکن)/i;
 const LOCATION = /\b(?:is|are|lives?|live|lies|sits?|kept|stored|goes)\s+(?:in|under|at|inside)\s+[`'"]?[\w./\\@-]*[/\\.][\w./\\@-]*/i;
+/** B1: words that make an instruction about the whole project rather than one task ("in this project", "this repo"). */
+const PROJECT_WHOLE = /\b(?:(?:in|for|across|throughout|anywhere in|everywhere in) (?:this|the whole|the entire) (?:project|repo|repository|codebase)|this (?:project|repo|repository|codebase)(?:'s)?|project-wide|repo-wide)\b|(?:در این پروژه|در کل پروژه|توی این پروژه|این پروژه|این ریپو|کل پروژه)/i;
 const PROJECT_WORDS = /\b(?:this (?:project|repo|repository|codebase|app|folder)|in here|here we|for this one)\b|(?:این پروژه|اینجا|این ریپو)/i;
 
 /** The sentences of a message (a long message is a task, so only its first few sentences are read for signals). */
@@ -122,8 +127,20 @@ function linksOf(text: string): MemoryLink[] {
   ].slice(0, 16);
 }
 
-/** The signals in one piece of text the person typed. At most three memories from one message. */
-export function personSignals(text: string, o: { afterModel: boolean; eventId: string; how?: string }): Candidate[] {
+/**
+ * B1 (D-B1-07): whether a thing said not to do, inside the task's own request, is a standing rule: worded as a general
+ * rule (M1's GENERAL words) or naming the project as a whole. Otherwise it belongs to that task only.
+ */
+export function standsBeyondTheTask(sentence: string): boolean {
+  return GENERAL.test(sentence) || PROJECT_WHOLE.test(sentence);
+}
+
+/**
+ * The signals in one piece of text the person typed. At most three memories from one message. `opening`: the message
+ * opens a task (no model reply yet in that task); an instruction in it that is the task's own goes to `taskOnly`, to be
+ * kept with the task's record in the history layer, never filed in the project or person layer.
+ */
+export function personSignals(text: string, o: { afterModel: boolean; eventId: string; how?: string; opening?: boolean; taskOnly?: string[] }): Candidate[] {
   const out: Candidate[] = [];
   const whole = text.trim();
   if (!whole) return out;
@@ -140,7 +157,10 @@ export function personSignals(text: string, o: { afterModel: boolean; eventId: s
   }
   for (const s of sentences(whole)) {
     if (out.length >= 3) break;
-    if (FORBIDDEN.test(s)) add({ layer: "project", type: "forbidden", fact: cut(s, 240), how: "something you said not to do", strength: 3 });
+    if (FORBIDDEN.test(s)) {
+      if (o.opening && !standsBeyondTheTask(s)) o.taskOnly?.push(cut(s, 240));
+      else add({ layer: "project", type: "forbidden", fact: cut(s, 240), how: "something you said not to do", strength: 3 });
+    }
     else if (DECISION.test(s) && (REASON.test(s) || /decided|decision|تصمیم/i.test(s))) {
       const at = s.search(REASON);
       add({ layer: "project", type: "decision", fact: cut(s, 240), ...(at > 0 ? { detail: `Reason: ${cut(s.slice(at), 400)}` } : {}), how: "a decision you stated, with its reason", strength: 3 });
@@ -189,7 +209,7 @@ export function fileWindow(input: FilingInput): FilingResult {
 
   let modelSpoke = events.some((e) => e.seq <= afterSeq && e.type === "message.model.completed");
   const commandResults: { seq: number; command: string; ok: boolean; output: string; eventId: string }[] = [];
-  const turns = new Map<string, { text: string; eventId: string; files: Set<string>; ended?: string }>();
+  const turns = new Map<string, { text: string; eventId: string; files: Set<string>; ended?: string; taskOnly: string[] }>();
   let turnOf: string | null = null;
 
   for (const e of window) {
@@ -203,11 +223,16 @@ export function fileWindow(input: FilingInput): FilingResult {
       case "message.user": {
         const typed = e.payload.source === undefined || e.payload.source === "queue";
         if (!typed) break;
-        const found = personSignals(e.payload.text, { afterModel: modelSpoke, eventId: e.id });
+        const t = e.turnId ?? turnOf;
+        // B1: the message that opens a task: the first the person typed in its turn (every send, and a queued message
+        // when it is sent, opens a turn of its own). A correction typed after a model reply keeps M1's rule: it is
+        // checked first in personSignals and returns before any instruction is read.
+        const opening = t ? !turns.has(t) : !modelSpoke;
+        const taskOnly: string[] = [];
+        const found = personSignals(e.payload.text, { afterModel: modelSpoke, eventId: e.id, opening, taskOnly });
         if (found.some((c) => c.type === "correction")) correction(e.seq, e.payload.text.slice(0, 2000));
         candidates.push(...found);
-        const t = e.turnId ?? turnOf;
-        if (t && !turns.has(t)) turns.set(t, { text: e.payload.text, eventId: e.id, files: new Set() });
+        if (t && !turns.has(t)) turns.set(t, { text: e.payload.text, eventId: e.id, files: new Set(), taskOnly });
         break;
       }
       case "question.answered":
@@ -316,7 +341,9 @@ export function fileWindow(input: FilingInput): FilingResult {
   for (const t of turns.values()) {
     const files = [...t.files];
     const ended = t.ended === "stop" ? "finished" : t.ended ? `ended (${t.ended.replace(/_/g, " ")})` : "not finished";
-    candidates.push({ layer: "history", type: "task", origin: "person", fact: `Task: ${firstSentence(t.text, 200)}`, detail: `${files.length > 0 ? `Files changed: ${files.join(", ")}. ` : "No files changed. "}It ${ended}.`, links: [...new Set([...files, ...pathsIn(t.text)])].slice(0, 16).map((value) => ({ kind: "file" as const, value })), how: "a task you sent", sourceEventId: t.eventId, strength: 1 });
+    // B1: what the person said not to do with this task, kept with its record only (the history layer, never the card).
+    const said = t.taskOnly.length > 0 ? `Said for that task only: ${t.taskOnly.map((x) => `"${x}"`).join(" ")} ` : "";
+    candidates.push({ layer: "history", type: "task", origin: "person", fact: `Task: ${firstSentence(t.text, 200)}`, detail: `${said}${files.length > 0 ? `Files changed: ${files.join(", ")}. ` : "No files changed. "}It ${ended}.`, links: [...new Set([...files, ...pathsIn(t.text)])].slice(0, 16).map((value) => ({ kind: "file" as const, value })), how: "a task you sent", sourceEventId: t.eventId, strength: 1 });
   }
   return { candidates, corrected, correctedAtSeq, correctionText: said.join(" | ") };
 }

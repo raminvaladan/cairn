@@ -26,6 +26,7 @@ import {
   adapterFor,
   costOf,
   discoverModels,
+  listedModelIds,
   probeCapabilities,
   resolveRoute,
   runChat,
@@ -161,6 +162,24 @@ export class ProviderService {
     this.o.log.info("provider key entered again", { accountId });
     this.o.onCredentialsChanged?.(accountId);
     return report;
+  }
+
+  /**
+   * B1 (L1's open question 3): whether the provider still lists a model, read once from its model list. `undefined`
+   * when the list cannot be read (the key, the network, an empty list): nothing is concluded from that.
+   */
+  async stillListed(accountId: string, modelKey: string, signal?: AbortSignal): Promise<boolean | undefined> {
+    try {
+      const { account, endpoint } = this.endpoint(accountId);
+      const settings = this.network();
+      const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
+      const ids = await listedModelIds({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
+      const listed = ids === undefined ? undefined : ids.has(modelKey);
+      this.o.log.info("model list checked", { accountId, listed: listed ?? "unknown" });
+      return listed;
+    } catch {
+      return undefined;
+    }
   }
 
   /** P14b: the name an account is shown and spoken of by (its label). */

@@ -29,7 +29,10 @@ const BACKGROUND_GRACE_MS = 400;
  * The OS variables a child is allowed to inherit so ordinary commands work. Deliberately short: it does not include
  * the app's own variables. `commandEnv` (decided and recorded) is layered on top.
  */
-const INHERITED_ENV = ["PATH", "Path", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec", "TEMP", "TMP", "TMPDIR", "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SHELL", "TERM"];
+// B1: PSExecutionPolicyPreference is the person's own process-scope PowerShell execution policy, when they set one;
+// dropping it made Windows PowerShell refuse npm.ps1 in Cairn's commands where the person's own shell runs it. Cairn
+// never sets it itself.
+export const INHERITED_ENV = ["PSExecutionPolicyPreference", "PATH", "Path", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec", "TEMP", "TMP", "TMPDIR", "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SHELL", "TERM"];
 
 export function childEnvironment(services: ToolContext["services"], source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};

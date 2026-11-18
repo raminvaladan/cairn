@@ -7,7 +7,7 @@ import { ArrowUp, Bot, Check, Eye, FolderGit2, FolderOpen, Globe, GraduationCap,
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, Mode, OrchestraSetting } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
-import { AUTO, TIER_NAMES, autoChoice, contextWords, priceWords, type PickModel } from "../lib/models";
+import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, autoChoice, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
 import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type Timeline } from "../lib/timeline";
 import { Button, ContextMeter, IconButton } from "../ui/controls";
@@ -41,6 +41,10 @@ export function modelOptions(models: readonly PickModel[]): PickerOption[] {
         testId: `model-option-${m.modelKey}`,
         hint: [TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context`, priceWords(m), m.accountLabel].join(" · "),
         keywords: `${m.modelKey} ${marks.join(" ")} ${m.tier}`,
+        // B1: a router's free offer says, under its name, who may see the prompts (one plain line, no choice taken).
+        ...(isRoutedFree(m)
+          ? { below: <p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid={`model-note-${m.modelKey}`}>{ROUTED_FREE_NOTE}</p> }
+          : {}),
         trailing: (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
             {marks.map((mark) => {

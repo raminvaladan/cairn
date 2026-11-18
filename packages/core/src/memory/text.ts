@@ -69,7 +69,7 @@ export const hasNegation = (text: string): boolean => NEGATION.test(text);
 /** File paths a text names: relative or absolute, with an extension or a trailing slash. */
 export function pathsIn(text: string): string[] {
   const out = new Set<string>();
-  const re = /(?:^|[\s`'"([])((?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w@.-]+[\\/])*[\w@-]+\.[A-Za-z][\w]{0,7})(?=$|[\s`'"),.:;!?\]])/g;
+  const re = /(?:^|[\s`'"([])((?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w@.-]+[\\/])*[\w@-]+(?:\.[\w@-]+)*\.[A-Za-z][\w]{0,7})(?=$|[\s`'"),.:;!?\]])/g;
   for (const m of text.matchAll(re)) {
     const p = m[1]!;
     if (/^\d+(?:\.\d+)+$/.test(p) || /^(?:e\.g|i\.e|etc)\.?$/i.test(p) || /^https?:/i.test(p)) continue;
