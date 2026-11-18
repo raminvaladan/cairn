@@ -85,6 +85,7 @@ export function proofCard(
   let lastChange = -1;
   let shot: { seq: number; ref: string; auto?: boolean } | undefined;
   // SP1: how the test check ran (affected rounds, the whole suite at the end).
+  let machineWarning: string | undefined;
   const scope = { affectedRuns: 0, affectedFiles: 0, wholeRuns: 0, last: undefined as "affected" | "whole" | "final" | undefined, any: false };
   for (const e of task) {
     switch (e.type) {
@@ -108,6 +109,7 @@ export function proofCard(
         break;
       case "check.started":
         started.set(e.payload.checkId, { kind: e.payload.kind, command: e.payload.command });
+        if (e.payload.machine?.warning) machineWarning = e.payload.machine.warning;
         if (e.payload.kind === "test" && e.payload.scope) {
           scope.any = true;
           scope.last = e.payload.scope;
@@ -161,6 +163,7 @@ export function proofCard(
     verdict,
     fileStats,
     rounds,
+    ...(machineWarning ? { machineWarning } : {}),
     ...(scope.any && scope.affectedRuns > 0 ? { testScope: { affectedRuns: scope.affectedRuns, affectedFiles: scope.affectedFiles, wholeRuns: scope.wholeRuns, wholeAtEnd: scope.last === "final" } } : {}),
     ...(ceiling !== undefined ? { ceiling } : {}),
     ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref, ...(shot.auto ? { screenshotAuto: true } : {}) } : {}),

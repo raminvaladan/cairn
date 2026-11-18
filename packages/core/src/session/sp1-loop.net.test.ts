@@ -4,7 +4,8 @@
  * and the person's row, by code.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { StoredEvent } from "@cairn/protocol";
+import type { EventPayload, StoredEvent } from "@cairn/protocol";
+import { MachineGuard } from "../checks/machine.js";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { KEY, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
@@ -65,6 +66,39 @@ describe("SP1 item 21.3: the model gets the first failure, not the whole log", (
     expect(feedback).not.toContain("adds a negative");
     expect(feedback.length).toBeLessThan(whole.length + 600);
     console.log(`SP1 21.3 sample (node --test, 2 of 3 failing): whole output ${whole.length} chars, excerpt ${failed.payload.excerpt!.length} chars, end-of-log tail before SP1 ${failed.payload.tail!.length} chars`);
+  }, 120_000);
+});
+
+describe("SP1 item 21.4: the machine guard on the rows and the card", () => {
+  const stub = (battery: number, cpu: number) => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(cpu) });
+  const task = async (machine: MachineGuard) => {
+    kit.close();
+    kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true, machine });
+    confirm();
+    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    const events: StoredEvent[] = [];
+    const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    const env = kit.opened.repos.sessions.get(run.sessionId)!.environmentId!;
+    const started = events.find((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started")!;
+    const card = events.filter((e) => e.type === "proof.card").at(-1)!.payload as EventPayload<"proof.card">;
+    return { run, started, card, recorded: kit.timing.runs(env, "npm run test").length };
+  };
+
+  it("on battery: the check still runs and passes, the row and the card say the timings cannot be trusted, and the time is not remembered", async () => {
+    const t = await task(stub(1, 30));
+    expect(t.run.outcome.status).toBe("done");
+    expect(t.card.verdict).toBe("done");
+    expect(t.started.payload.machine).toMatchObject({ onBattery: true, cpuPercent: 30, warning: "Measured not on mains power (battery status 1): timings not trustworthy." });
+    expect(t.card.machineWarning).toBe("Measured not on mains power (battery status 1): timings not trustworthy.");
+    expect(t.recorded).toBe(0);
+  }, 120_000);
+
+  it("on mains and quiet: no warning, and the time is remembered", async () => {
+    const t = await task(stub(2, 10));
+    expect(t.started.payload.machine).toMatchObject({ onBattery: false, cpuPercent: 10 });
+    expect(t.started.payload.machine!.warning).toBeUndefined();
+    expect(t.card.machineWarning).toBeUndefined();
+    expect(t.recorded).toBe(1);
   }, 120_000);
 });
 

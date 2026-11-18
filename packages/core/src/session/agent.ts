@@ -49,6 +49,7 @@ import { SkillService, type LoadedSkill } from "../skills/service.js";
 import type { MemoryService } from "../memory/service.js";
 import type { KnowingService } from "../knowing/service.js";
 import type { TimingService } from "../timing/service.js";
+import { machineWarning, type MachineGuard } from "../checks/machine.js";
 import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
@@ -224,6 +225,8 @@ export interface AgentOptions {
   knowing?: AgentKnowing;
   /** SP1: how long commands took in each project (item 21.1). Absent: nothing is measured or said (tests, the CLI). */
   timing?: TimingService;
+  /** SP1: reads mains power, CPU load and free memory before a round of checks (item 21.4). Absent: not read. */
+  machine?: Pick<MachineGuard, "read">;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -879,6 +882,17 @@ export class Agent {
     const turnId = run.view.openTurn?.turnId ?? null;
     const cwd = run.view.created?.folders[0] ?? process.cwd();
     const out: CheckOutcome[] = [];
+    // SP1 (item 21.4): the machine before this round; a warning goes on the rows and the card. No check is skipped for it.
+    let machine: EventPayload<"check.started">["machine"];
+    try {
+      const m = this.#o.machine ? await this.#o.machine.read() : undefined;
+      if (m) {
+        const warning = machineWarning(m);
+        machine = { onBattery: m.onBattery, cpuPercent: m.cpuPercent, freeMemMiB: m.freeMemMiB, totalMemMiB: m.totalMemMiB, ...(warning ? { warning } : {}) };
+      }
+    } catch (error) {
+      this.#o.log.warn("the machine's state could not be read", { reason: error instanceof Error ? error.message : String(error) });
+    }
     for (const c of checks) {
       if (run.abort.signal.aborted) return "cancelled";
       const checkId = this.#ulid();
@@ -901,7 +915,7 @@ export class Agent {
           : c.kind === "test" && scope !== "final"
             ? { bailWhy: plan.why.slice(0, 300) }
             : {};
-      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields } }]);
+      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields, ...(machine ? { machine } : {}) } }]);
       const vars = this.#servicesFor(run).commandEnv;
       const masker = new Masker(vars);
       const env = checkEnvironment();
@@ -923,7 +937,8 @@ export class Agent {
       const ok = !r.stopped && r.exitCode === 0;
       // SP1: a check that ended is a measurement of this project; a stopped one says nothing about how long it takes.
       // An affected run is not a measurement of the check itself.
-      if (!r.stopped && !useAffected) {
+      // Nor is a run on battery or on a busy machine: its time would mislead the next expectation.
+      if (!r.stopped && !useAffected && !machine?.warning) {
         try {
           timing?.record({ command: c.command, ms: r.durationMs, exitCode: r.exitCode, kind: "check" });
         } catch (error) {
