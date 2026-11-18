@@ -84,6 +84,8 @@ export function proofCard(
   let ceiling: number | undefined;
   let lastChange = -1;
   let shot: { seq: number; ref: string; auto?: boolean } | undefined;
+  // SP1: how the test check ran (affected rounds, the whole suite at the end).
+  const scope = { affectedRuns: 0, affectedFiles: 0, wholeRuns: 0, last: undefined as "affected" | "whole" | "final" | undefined, any: false };
   for (const e of task) {
     switch (e.type) {
       case "tool.result":
@@ -106,6 +108,14 @@ export function proofCard(
         break;
       case "check.started":
         started.set(e.payload.checkId, { kind: e.payload.kind, command: e.payload.command });
+        if (e.payload.kind === "test" && e.payload.scope) {
+          scope.any = true;
+          scope.last = e.payload.scope;
+          if (e.payload.scope === "affected") {
+            scope.affectedRuns++;
+            scope.affectedFiles = Math.max(scope.affectedFiles, e.payload.affectedFiles ?? 0);
+          } else scope.wholeRuns++;
+        }
         break;
       case "check.result": {
         const s = started.get(e.payload.checkId);
@@ -151,6 +161,7 @@ export function proofCard(
     verdict,
     fileStats,
     rounds,
+    ...(scope.any && scope.affectedRuns > 0 ? { testScope: { affectedRuns: scope.affectedRuns, affectedFiles: scope.affectedFiles, wholeRuns: scope.wholeRuns, wholeAtEnd: scope.last === "final" } } : {}),
     ...(ceiling !== undefined ? { ceiling } : {}),
     ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref, ...(shot.auto ? { screenshotAuto: true } : {}) } : {}),
     fromSeq: o.fromSeq,

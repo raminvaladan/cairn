@@ -126,3 +126,33 @@ export function failureExcerpt(kind: CheckKind, output: string): string | undefi
   }
   return undefined;
 }
+
+export type AffectedPlan = { command: string; files: number; runner: Runner } | { why: string; runner: Runner };
+
+/** The most changed files an affected run is given; beyond it the whole check runs. */
+export const AFFECTED_MAX_FILES = 50;
+
+/**
+ * SP1 (item 21.2 and item 16): the command that runs only the tests a change can affect, by the runner's own filter
+ * (Vitest 5.1.0 `vitest related <files>`: the tests whose import graph reaches those files), or why Cairn cannot tell
+ * and runs the whole check. Any doubt means the whole check. Only for a test script that is plain `vitest` or
+ * `vitest run` with flags, so nothing the script passes is lost; it gets `--run --passWithNoTests --bail=1`.
+ */
+export function affectedPlan(kind: CheckKind, folder: string, command: string, changed: readonly string[]): AffectedPlan {
+  if (kind !== "test") return { why: "not a test run", runner: "unknown" };
+  const r = runnerOf(folder, command);
+  if (changed.length === 0) return { why: "no file changed in this task", runner: r.runner };
+  if (changed.length > AFFECTED_MAX_FILES) return { why: `more than ${AFFECTED_MAX_FILES} files changed`, runner: r.runner };
+  if (r.runner !== "vitest") return { why: r.runner === "unknown" ? "Cairn does not know this test runner, so it cannot tell which tests a change affects" : `Cairn cannot tell which ${r.runner} tests a change affects`, runner: r.runner };
+  if (!r.single || !r.text) return { why: "the test script runs more than one command", runner: r.runner };
+  const words = r.text.trim().split(/\s+/);
+  while (words[0] === "npx" || (words[0]?.startsWith("--") ?? false)) words.shift();
+  const rest = words.slice(words[1] === "run" ? 2 : 1);
+  if (words[0] !== "vitest" || (words[1] !== undefined && words[1] !== "run" && !words[1].startsWith("-")) || rest.some((w) => !w.startsWith("-"))) {
+    return { why: "the test script gives Vitest more than flags, so Cairn cannot carry it over to a related run", runner: r.runner };
+  }
+  if (changed.some((f) => /["%^&|<>]/.test(f))) return { why: "a changed file's name has a character Cairn will not put in a command", runner: r.runner };
+  const files = changed.map((f) => `"${f.split("\\").join("/")}"`).join(" ");
+  const flags = rest.filter((w) => !/^--(bail|run)\b/.test(w));
+  return { command: ["npx --no-install vitest related", files, "--run --passWithNoTests --bail=1", ...flags].join(" "), files: changed.length, runner: r.runner };
+}

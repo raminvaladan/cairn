@@ -39,7 +39,7 @@ import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js"
 import { mergePauses, pausesOf, proofCard } from "./proof.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
-import { bailPlan, failureExcerpt, type BailPlan } from "../checks/fast.js";
+import { affectedPlan, bailPlan, failureExcerpt, type AffectedPlan, type BailPlan } from "../checks/fast.js";
 import { confirmedChecks } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
@@ -717,7 +717,13 @@ export class Agent {
       const checks = (v.task.done ?? []) as { kind: CheckKind; command: string }[];
       if (checks.length > 0) {
         const round = v.task.rounds + 1;
-        const results = await this.#runChecks(run, checks, round);
+        const changed = this.#changedFiles(run);
+        let results = await this.#runChecks(run, checks, round, { changed });
+        // SP1 (item 21.2): the affected tests passed; the whole suite runs once now, before "done".
+        if (results !== "cancelled" && results.every((r) => r.ok) && results.some((r) => r.affected)) {
+          const finals = await this.#runChecks(run, checks.filter((c) => results !== "cancelled" && results.some((r) => r.affected && r.kind === c.kind)), round, "final");
+          results = finals === "cancelled" ? "cancelled" : results.map((r) => (r.affected ? (finals.find((f) => f.kind === r.kind) ?? r) : r));
+        }
         if (results === "cancelled") {
           this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "stopped", failed: [] } }]);
           this.#writeCard(run, { stopped: "stopped", stuck: `Stopped by you while the checks of round ${round} ran. Next step: continue to run them again.` });
@@ -869,7 +875,7 @@ export class Agent {
   }
 
   /** Runs each check in order and records it; "cancelled" when the person stopped the run (the rest are not run). */
-  async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number): Promise<CheckOutcome[] | "cancelled"> {
+  async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number, scope?: { changed: readonly string[] } | "final"): Promise<CheckOutcome[] | "cancelled"> {
     const turnId = run.view.openTurn?.turnId ?? null;
     const cwd = run.view.created?.folders[0] ?? process.cwd();
     const out: CheckOutcome[] = [];
@@ -880,22 +886,34 @@ export class Agent {
       const timing = this.#o.timing && run.view.created?.environmentId ? this.#o.timing.host(run.view.created.environmentId) : undefined;
       const expected = this.#safeExpected(timing, c.command);
       // SP1 (item 21.3): a verify round stops a test run at its first failure where the runner has a known flag.
-      const plan: BailPlan = bailPlan(c.kind, cwd, c.command);
-      const ranCommand = "command" in plan ? plan.command : c.command;
-      const bailFields = "command" in plan ? { ran: plan.command.slice(0, 4200), bail: plan.flag } : c.kind === "test" ? { bailWhy: plan.why.slice(0, 300) } : {};
-      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields } }]);
+      // The whole suite at the end runs without it, so the card's counts are whole.
+      const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
+      // SP1 (item 21.2): a round runs only the tests the task's changes can reach, where the runner can tell.
+      const affected: AffectedPlan | undefined = scope && scope !== "final" ? affectedPlan(c.kind, cwd, c.command, scope.changed) : undefined;
+      const useAffected = affected && "command" in affected ? affected : undefined;
+      const ranCommand = useAffected ? useAffected.command : "command" in plan ? plan.command : c.command;
+      const scopeFields =
+        c.kind !== "test" ? {} : scope === "final" ? { scope: "final" as const } : useAffected ? { scope: "affected" as const, affectedFiles: useAffected.files } : { scope: "whole" as const, ...(affected && "why" in affected ? { scopeWhy: affected.why.slice(0, 300) } : {}) };
+      const bailFields = useAffected
+        ? { ran: useAffected.command.slice(0, 4200), bail: "--bail=1" }
+        : "command" in plan
+          ? { ran: plan.command.slice(0, 4200), bail: plan.flag }
+          : c.kind === "test" && scope !== "final"
+            ? { bailWhy: plan.why.slice(0, 300) }
+            : {};
+      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields } }]);
       const vars = this.#servicesFor(run).commandEnv;
       const masker = new Masker(vars);
       const env = checkEnvironment();
       for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
       let r = await runCheck({ command: ranCommand, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
-      let bail = "command" in plan ? plan.flag : undefined;
+      let bail = useAffected ? "--bail=1" : "command" in plan ? plan.flag : undefined;
       let bailRerun = false;
       // SP1: Vitest 5.1.0 with --bail=1 can exit 1 reporting no failure at all when several files fail at once
       // (LESSONS SP1.2). A failed run with the flag whose output shows no failure Cairn can find is run again whole.
       if (bail && !r.stopped && r.exitCode !== 0 && !failureExcerpt(c.kind, stripAnsi(r.output).replace(/\r\n/g, "\n"))) {
         this.#o.log.info("a check stopped at its first failure but reported none; running it again without the flag", { kind: c.kind, flag: bail });
-        r = await runCheck({ command: c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+        r = await runCheck({ command: useAffected ? useAffected.command.replace(" --bail=1", "") : c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
         bail = undefined;
         bailRerun = true;
       }
@@ -904,7 +922,8 @@ export class Agent {
       const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
       const ok = !r.stopped && r.exitCode === 0;
       // SP1: a check that ended is a measurement of this project; a stopped one says nothing about how long it takes.
-      if (!r.stopped) {
+      // An affected run is not a measurement of the check itself.
+      if (!r.stopped && !useAffected) {
         try {
           timing?.record({ command: c.command, ms: r.durationMs, exitCode: r.exitCode, kind: "check" });
         } catch (error) {
@@ -922,7 +941,7 @@ export class Agent {
         },
       ]);
       if (r.stopped === "cancelled") return "cancelled";
-      out.push({ kind: c.kind, command: c.command, ok, exitCode: r.exitCode, tail, counts, checkId, excerpt, bail: !ok ? bail : undefined });
+      out.push({ kind: c.kind, command: c.command, ok, exitCode: r.exitCode, tail, counts, checkId, excerpt, bail: !ok ? bail : undefined, ...(useAffected ? { affected: true } : {}) });
     }
     return out;
   }
@@ -2380,6 +2399,15 @@ export class Agent {
     return run.view.output(callId);
   }
 
+  /** SP1: the files this task changed, relative to its folder (what an affected run is given). */
+  #changedFiles(run: Run): string[] {
+    const v = run.view;
+    if (!v.task) return [];
+    const out = new Set<string>();
+    for (const e of this.#o.opened.events.read(run.sessionId, { fromSeq: v.task.fromSeq })) if (e.type === "file.changed" && e.turnId !== null) out.add(e.payload.path);
+    return [...out];
+  }
+
   #checkOutputRef(run: Run, checkId: string): string | undefined {
     for (const e of this.#o.opened.events.read(run.sessionId)) if (e.type === "check.result" && e.payload.checkId === checkId) return e.payload.outputRef;
     return undefined;
@@ -2516,6 +2544,8 @@ interface CheckOutcome {
   checkId?: string;
   excerpt?: string | undefined;
   bail?: string | undefined;
+  /** SP1: it ran only the tests the change can reach; the whole suite still has to run once before done. */
+  affected?: boolean;
   counts: { passed: number; failed: number; skipped: number; unit?: string; countsFound: boolean };
 }
 

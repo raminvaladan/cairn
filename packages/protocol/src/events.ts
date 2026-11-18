@@ -268,6 +268,14 @@ export const EventPayloads = {
     bail: z.string().max(64).optional(),
     /** Why no such flag was added, in plain words (an unknown runner, a chained script, ...). */
     bailWhy: z.string().max(300).optional(),
+    /**
+     * SP1 (item 21.2): `affected` runs only the tests the task's changed files can reach (the runner's own filter),
+     * `whole` the whole check; `final` is the whole check once at the end, after the affected runs passed.
+     */
+    scope: z.enum(["affected", "whole", "final"]).optional(),
+    affectedFiles: z.number().int().nonnegative().optional(),
+    /** Why a test check ran whole in a round, in plain words (Cairn could not tell what a change affects, ...). */
+    scopeWhy: z.string().max(300).optional(),
   }),
   "check.result": z.strictObject({
     checkId: z.string().min(1).max(64),
@@ -778,6 +786,8 @@ export const EventPayloads = {
     screenshotAuto: z.boolean().optional(),
     /** The first event of the task the card is about. */
     fromSeq: z.number().int().nonnegative().optional(),
+    /** SP1 (item 21.2): how the tests ran: only the affected ones in the rounds, the whole suite once at the end. */
+    testScope: z.strictObject({ affectedRuns: z.number().int().nonnegative(), affectedFiles: z.number().int().nonnegative(), wholeRuns: z.number().int().nonnegative(), wholeAtEnd: z.boolean() }).optional(),
     /** P14: the workers of an orchestrated task, each judged by its own checks. */
     workers: z.array(z.strictObject({ sessionId: Ulid, title: z.string().max(400), verified: z.boolean(), verdict: z.enum(["done", "failed", "not_verified"]) })).max(64).optional(),
     /** P14b: how many times the task waited for the connection (or a sign-in) and for how long. */
