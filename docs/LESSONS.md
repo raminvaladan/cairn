@@ -1653,3 +1653,81 @@ const parsed = checkDraft(fields); // the same limits, by hand
 - check: by hand: the lint passes without CI and fails with CI until CHANGELOG.md names src/clamp.js; the live table's row (e).
 - evidence: PROGRESS L1.
 - snippet: n/a
+
+## B1.1 — PowerShell's `-Command "<cmd>; exit $LASTEXITCODE"` exits 0 when the command failed before any native program ran
+- kind: not-in-docs
+- rule: If a wrapper ends PowerShell commands with `exit $LASTEXITCODE`, exit 1 when `$?` is false and `$LASTEXITCODE` is empty: a refused script or cmdlet error otherwise exits 0.
+- applies_to: other: Windows PowerShell 5.1 and PowerShell 7.x run with -Command from Node's child_process
+- packages: none (Windows PowerShell 5.1 on NARSIS; PowerShell 7 on the build laptop)
+- assumed: `exit $LASTEXITCODE` passes on the command's exit code in every case.
+- happened: on NARSIS (5.1 only, no execution policy set) `npm run test` resolved to npm.ps1, PowerShell refused it ("PSSecurityException UnauthorizedAccess"), no native program ran, `$LASTEXITCODE` was empty and `exit` of it was 0; Cairn's checks reported passed and 14 verify-loop proofs failed with "expected [true, true] to deeply equal [false, true]".
+- why: `$LASTEXITCODE` is only set by native programs; `exit $null` is `exit 0`.
+- fix: `<cmd>; $ok = $?; $code = $LASTEXITCODE; if ($code) { exit $code } elseif (-not $ok) { exit 1 } else { exit 0 }`.
+- check: `packages/tools/src/b1-shell.test.ts`: a script refused through `PSExecutionPolicyPreference=Restricted` and `Get-Item nope` exit 1 in both PowerShells (4 of 6 tests fail with the old wrapper).
+- evidence: PROGRESS B1, "Found on NARSIS".
+- snippet: n/a
+
+## B1.2 — Three cmd.exe traps in one runner: `if … & if …`, `echo %ERRORLEVEL%> f`, and a .cmd called without `call`
+- kind: tools
+- rule: In generated .cmd files: one `if` per line (or parentheses), write `>"f" echo %ERRORLEVEL%`, and `call` every .cmd (pnpm, npm) or the batch never returns.
+- applies_to: other: cmd.exe batch files and ssh commands to a Windows host (OpenSSH server, cmd as the shell)
+- packages: none
+- assumed: `if not exist A mkdir A& if not exist B mkdir B` runs two independent ifs; `echo %ERRORLEVEL%> done` writes the code; `pnpm test > log` returns to the next line.
+- happened: the second and third folders were never made when the first existed (every test's mkdtemp failed with ENOENT under the new TEMP); the done file held "ECHO is on." (the `1>` of exit code 1 is a redirect of stream 1), read as NaN; and after `pnpm test` (pnpm.cmd) the batch ended without writing its exit code, so the runner polled forever.
+- why: the rest of a line after `if cond cmd` belongs to the if; `N>` is a handle redirect; a batch file invoked without `call` replaces the caller.
+- fix: `for (const dir of …) ssh(\`if not exist ${dir} mkdir ${dir}\`)`, `>"${done}" echo %ERRORLEVEL%`, `call ${command} > log 2>&1`; the poll also fails a task that ended without a code.
+- check: `pnpm test:narsis` wrote its exit code and the folders existed (PROGRESS B1).
+- evidence: `artifacts/b1/narsis/*-unit/` logs of the trial runs.
+- snippet: n/a
+
+## B1.3 — A scheduled task with an Interactive principal, registered over SSH, runs in the logged-on user's desktop with no password
+- kind: tools
+- rule: If a test must draw windows on a Windows machine you reach only by SSH, register a task with New-ScheduledTaskPrincipal -LogonType Interactive for the logged-on user and start it; no password is stored.
+- applies_to: other: Windows 11, OpenSSH server as a service, key auth, Register-ScheduledTask
+- packages: none
+- assumed: a command over SSH can open windows (it has no desktop), or a task needs the user's password to run as him.
+- happened: a probe task wrote `interactive=True session=12 screen=1920x1080 user=marzb`: the console session's desktop, at once, with no password; it runs only while he is logged on.
+- why: an Interactive-logon task runs in the user's existing session instead of logging on anew.
+- fix: `tests/e2e/narsis.mjs` `inDesktop()`: register under \Cairn\, start, poll a done file, unregister at the end; refuse a locked screen (LogonUI running).
+- check: the two whole e2e runs of record on NARSIS (PROGRESS B1).
+- evidence: PROGRESS B1, NARSIS set-up.
+- snippet: n/a
+
+## B1.4 — Electron's GPU process keeps ~40–60 MiB from start-up until a later frame is drawn; the cursor does not matter
+- kind: not-in-docs
+- rule: If a still Electron window's GPU process reads 100–140 MiB one launch and 60 the next, check whether anything was drawn after start-up; any repaint gives it back. A 1 px self-resize shows and keeps more.
+- applies_to: electron@>=45 <46 (Chromium's GPU process on Windows 11, Intel Iris Plus, driver 27.20.100.8190)
+- packages: electron@45.3.1
+- assumed (S1, the supervisor): a cursor resting over the window, or keyboard focus, holds the upper level.
+- happened: cursor parked over the window (real hover) 10 launches: median 109.4 MiB; parked away 10: median 106.9; no process used CPU under the still cursor. The same launch sat at 104.7–122.1 MiB for 105 s, then fell to 61.5–64.4 within 45 s of a caret or a blur repaint. A 1 px resize and back at 3 s: median 133 vs 112.5 without, and the layout visibly jumped for ~100 ms.
+- why: not found in Chromium's documentation; the memory released is outside Chromium's own accounting (S1.3), so the driver's.
+- fix: the budget judges Cairn in use (touched once) and reports the untouched minute; no self-change shipped.
+- check: `pnpm test:e2e:probe -g "B1"` with CAIRN_B1_EXP=cursor, caret, change (PROGRESS B1 tables).
+- evidence: PROGRESS B1.
+- snippet: n/a
+
+## B1.5 — A path regex whose last segment allowed no dots read `test/stats.test.js` as `test/stats.test`
+- kind: my-mistake
+- rule: If a path finder's file-name segment is `[\w-]+\.[a-z]+`, allow inner dots (`[\w-]+(?:\.[\w-]+)*\.[a-z]+`): `a.test.js` and `vite.config.mts` are common.
+- applies_to: other: Cairn's memory text helpers (`pathsIn`)
+- packages: none
+- assumed: one dot before the extension.
+- happened: the task record linked `test/stats.test`, a file that does not exist, so it went stale at once and recall never returned it ("Nothing in memory matches that.").
+- why: the regex stopped at the first dot that was followed by a letter.
+- fix: `(?:[\w@.-]+[\\/])*[\w@-]+(?:\.[\w@-]+)*\.[A-Za-z][\w]{0,7}`.
+- check: `filing.test.ts` "normalises words…" (the new case), and the B1 loop proof.
+- evidence: PROGRESS B1.
+- snippet: n/a
+
+## B1.6 — `\b` in a non-raw Python string writes a backspace into a source file, and the Read tool shows nothing there
+- kind: tools
+- rule: If a regex edited through a Python or shell string loses its `\b`, the file holds byte 0x08: use the Edit tool for escapes, or raw strings.
+- applies_to: other: Python 3 non-raw strings in a quoted heredoc used to patch TypeScript
+- packages: none
+- assumed: `'\\b'` inside a quoted heredoc passed to Python stays `\b`.
+- happened: `/\b(?:…)` became `/<BS>(?:…)` in filing.ts; the Read tool printed it as `/(?:`; `node` found two U+0008 characters.
+- why: the heredoc kept `\\b`; Python's non-raw string turned it into `\b`, which is backspace.
+- fix: removed the U+0008 with a script and wrote `\b` with the Edit tool.
+- check: no character below U+0009 in the file (node one-liner), the filing tests pass.
+- evidence: this phase's session.
+- snippet: n/a

@@ -1155,3 +1155,129 @@ listed; within the hour the provider repriced the plain ids (`deepseek/deepseek-
 `z-ai/glm-5.3`, `z-ai/glm-5.3-flash`, `nvidia/nemotron-3-ultra-550b-a55b`) and the free offers moved to `<id>:free`. The
 suite's price check refused all three before any request was sent; the runs of record use
 `deepseek/deepseek-v4.1-flash:free`, `moonshotai/kimi-k3.1-pro:free` and `z-ai/glm-5.3:free`.
+
+## B1 — Three decided things, closed (2026-11-18)
+
+**D-B1-01. The 300 MiB idle promise is for Cairn in use** (Ramin, 2026-11-17: speed over memory wherever there is a
+real choice, so software compositing is out; the limits 300 and 190 MiB stay as the leak alarm). "In use" means its
+window was touched at least once after the launch. The idle check reads each state three ways: *untouched* (60 s after
+the window is usable, nothing done to it: reported in the test's output and in PROGRESS, never asserted, with the
+window's state as Windows gave it: on screen or not, foreground or not), *in use* (then touched once from outside: raised
+and kept on top with the person's mouse passing through, D-S1-04, left 30 s, CPU read over 30 s more; the total is judged
+here), and *collected* (below). Why the first minute is not promised: on this laptop a launch that holds the keyboard
+and is never touched kept its GPU process at 97.6–122.1 MiB in most of B1's 26 probe launches without a change (60–65 in
+the few where another window took the keyboard), and Cairn at up to 304.2 MiB in all; the first frame drawn later gives
+about 40–60 MiB back (D-B1-03). BRIEF §7.6 says so beside the limit.
+
+**D-B1-02. The 190 line is judged on the live memory, after a forced collection in the renderer.** The idle run starts
+the app with `--remote-debugging-port=0` (the port read from its own "DevTools listening" line), and after the in-use
+reading makes two DevTools calls on the main window's page, each on a socket opened and closed for it:
+`HeapProfiler.collectGarbage`, then nothing; 3 s later the processes are read again. Everything but the GPU process must
+be under 190 MiB in that reading; the raw reading before the collection is printed beside it, not asserted. A real leak
+survives a collection: `budgets.spec.ts` "a leak survives the forced collection and the 190 line catches it" makes the
+page keep 64 MiB of numbers and 200,000 objects reachable (one `Runtime.evaluate`) before the collection and must see
+the 190 line breached and the live memory at least 40 MiB above the raw reading. Open port: the DevTools endpoint
+listens on 127.0.0.1 only, for the test's launch only; the product never opens it.
+
+**D-B1-03. A cursor over the window does not hold the GPU process up; a window that draws nothing new does.** Measured
+(PROGRESS B1, the cursor and caret tables): with the window on screen, holding the keyboard and kept on top without the
+mouse passing through (so the page really sees the hover), the GPU process read the same with the cursor parked at the
+window's middle (10 launches: 74.5–117.9 MiB, median 109.4) as parked off it (10: 60–116.6, median 106.9); of the three low
+readings with the cursor away, two were launches where another window took the keyboard for a moment and one was taken
+with the machine at 100 % CPU. Under the still cursor
+no process of Cairn's used CPU (GPU process and renderer 0–0.02 s in 30 s; main 0.05–0.14): nothing animates, nothing
+to fix. What the level follows is whether a new frame is drawn after the start: in one launch the GPU process sat at
+104.7–122.1 MiB for 105 s and fell to 61.5–64.4 within 45 s of anything being drawn (the composer focused: a caret; or
+another repaint), and a window that never got the keyboard was not redrawn and stayed up (109.4). The supervisor's
+121.3 MiB run was the window holding the keyboard and drawing nothing; the cursor was a coincidence.
+
+**D-B1-04. Cairn does not change its own window after start.** Tried as S1 proposed (a 1 px resize and back, 3 s after
+the window is shown; a temporary hook in main, now removed), 10 launches each way, frames captured from 2.7 s to 4.7 s
+after the window appeared. It is visible: the whole layout moves by a pixel for about 100 ms (60,000 pixels differ at
++135 ms against about 100 without the change, which are the caret and the status line), and the numbers do not hold
+(PROGRESS B1). No setting: it is not there.
+
+**D-B1-05. Whole e2e runs of record run on NARSIS, through one command here.** `pnpm test:e2e:narsis [N]`
+(`tests/e2e/narsis.mjs`) ships the current commit as a git bundle (no key, token or account travels; the repository has
+none), checks out exactly that commit in `C:\Ramin\Cairn\Cairn` there (the same path as here), runs `pnpm install`,
+`pnpm package` and `tests/e2e/repeat.mjs N`, brings the repeat's folder and the logs back to
+`artifacts/b1/narsis/<time>/`, and exits non-zero when a test failed, a run left no report, or something of the run was
+left there. `pnpm test:narsis` is the same for `pnpm test`. *How it reaches the desktop:* sshd is a service, so an SSH
+command has no desktop; each long step is a scheduled task with an Interactive principal for the logged-on user (no
+stored password; it runs only while he is logged on, in his session, with his own rights), registered under `\Cairn\`,
+started from SSH, writing its log and exit code to files the script polls once a minute, and unregistered at the end
+whatever happened. Install and package run that way too, so a dropped Wi-Fi connection (seen several times on
+2026-11-18) cannot end them half-way. While a step runs the task holds the display awake with
+`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)`, what a video player does; no Windows
+setting is changed. *What stays outside the repository there:* TEMP, TMP, pnpm's store, cache and state, Electron's and
+electron-builder's caches all point inside `C:\Ramin\Cairn`; npmjs.org is passed explicitly (his `~/.npmrc` and its
+mirror stay); Node 22 is put first on PATH for our commands only (no `nvm use`). The suite's own per-user install
+(shortcuts, an uninstall entry) is removed by its teardown, and `leftovers()` checks for a process, a listener on
+7310–7313, a scheduled task, an uninstall entry, a shortcut or `%APPDATA%\Cairn` of ours after every run. *What must
+stay as it is there:* marzb logged in, the screen unlocked (the run refuses a locked screen and says so), plugged in,
+lid open, on the home Wi-Fi. The name `Narsis` is found by local-network lookup and misses now and then (1 in 8 short
+tries on 2026-11-18): the script tries a connection up to 20 times, 6 s apart, before it calls NARSIS unreachable.
+
+**D-B1-06. Which numbers are of record where.** The build laptop keeps the timing and memory specs it was tuned on;
+NARSIS is where whole runs are of record. A spec listed in `tests/e2e/narsis-of-record.json` is still run on NARSIS and
+its numbers printed beside this laptop's, but a failure of it there does not fail the NARSIS run; it is never loosened
+for NARSIS. What the list holds, and why, is in PROGRESS B1 with both machines' numbers.
+
+**D-B1-07. A task's own instruction is not a standing rule** (L1's open question 4, the supervisor's agreement). A
+thing said not to do inside the task's own request (the message that opens a task: the first the person typed in its
+turn, before any model reply in it) belongs to that task: it is kept with the task's record in the history layer only
+("Said for that task only: …" in the record's detail, so `recall` finds it and the record says whose it was), never
+filed as a project or person memory, and so never on a later card. It is a standing project rule as before (D-M1-15)
+when it is worded as a general rule (M1's own GENERAL words: always, never, from now on, every time, in all projects,
+«همیشه», «هرگز», «از این به بعد» …) or names the project as a whole ("in this project", "this repo", "this codebase",
+"project-wide", «در این پروژه», «کل پروژه», «این ریپو»). A correction typed after a model reply keeps M1's rules
+unchanged (it is checked first and returns before any instruction is read). Only the "do not" signal (M1's signal 7) is
+task-scoped: a decision with its reason and where a thing is are facts about the project, not instructions, and a
+preference is already only what is worded generally. Samples in `memory-samples.ts` (11 task instructions, 9 standing,
+English and Persian).
+
+**D-B1-08. A router's free model says so in the picker** (L1's open question 1). One line under the model's name, in the
+muted text of the row: "Free through a router: a third party you cannot see serves it and may keep your prompts." A model
+is marked when it is free (a `:free` id, or a price of 0 in and out), its id is a router's `vendor/model`, and its
+account's address is not this machine or its network (localhost, 127.x, ::1, 10.x, 172.16–31.x, 192.168.x, `*.local`): a
+model the person serves at home is not a third party's. A true fact shown; nothing is blocked, hidden or chosen for the
+person.
+
+**D-B1-09. A 503 "unavailable" checks the model list once** (L1's open question 3). On the first wait of a run for a 503
+whose code says unavailable, the provider's model list is read once (every page, no retries, no connection test). Still
+listed, or the list could not be read: the session waits for the provider as before (D-L1-03). Gone from the list: the
+task stops at once, in four parts ("… no longer offers <model>"; it was withdrawn, so waiting would not bring it back;
+the work so far is kept; switch to another model and continue). Once per run, not once per round, so a long wait does
+not read a 120 KB list every minute.
+
+**D-B1-10. A path with more than one dot is one path** (found by B1's loop proof). The memory filing step read
+`test/stats.test.js` as `test/stats.test`, so a task record naming it linked a file that does not exist and went stale at
+once (never recalled). The last segment of a path may now hold dots (`stats.test.js`, `vite.config.mts`); version
+numbers and "e.g." are still not paths.
+
+**D-B1-11. A command that failed in PowerShell itself exits 1, and the person's execution policy reaches Cairn's
+commands** (found on NARSIS, not in B1's brief; fixed because it made checks lie). Cairn ran PowerShell commands as
+`<command>; exit $LASTEXITCODE`. When no native program set an exit code (a script the execution policy refuses, as
+`npm` is, npm.ps1, under Windows PowerShell 5.1 with the default Restricted policy; a cmdlet's error), `$LASTEXITCODE`
+was empty and `exit` of nothing is 0: a check that never ran was reported as passed and the verify loop's card said done
+(14 unit proofs failed on NARSIS that way). Now: the last native code when there is one, else 1 when PowerShell's own
+`$?` is false, else 0 (`EXIT_CODE` in `shell.ts`; PowerShell 7 had the same lie). And `PSExecutionPolicyPreference`,
+the person's own process-scope policy when they set one, is now among the variables a command inherits (the allow-list
+dropped it); Cairn never sets it. A machine whose policy refuses npm.ps1 and that has no PowerShell 7 still cannot run
+`npm` in Cairn's commands: now said truthfully (exit 1 and PowerShell's own error), not hidden. Whether Cairn should run
+its commands with a policy of its own there is Ramin's call (PROGRESS B1, Open questions). On NARSIS the runner sets
+RemoteSigned, the build laptop's policy, for its own processes only.
+
+**D-B1-12. A menu opened and closed before its first frame keeps the focus on its trigger** (found by NARSIS's first
+whole run: `design.spec.ts:377`, "the trigger not focused"). The menu moves the focus into its panel one animation frame
+after opening, so the arrow keys reach it. An Escape before that frame closed the menu and gave the focus back to the
+trigger; then the late move put it into the panel that was fading out, which unmounted, and the focus was lost (to the
+page). A quick person (Enter, Escape) or a slower machine meets it. The move now happens only while the menu is still
+meant to be open. `design.spec.ts` sends Enter and then Escape after the menu is drawn but before the next frame (up to
+10 tries, at least one a real race) and requires the focus on the trigger with the menu gone every time.
+
+**D-B1-13. p10's proof card is found again at the end of the transcript before it is captured** (NARSIS's first whole
+run: `p10.spec.ts:277`, "Element is not attached to the DOM" after "element is not stable" twice). Expanding the tool row
+above it while scrolling to it let the virtualised transcript drop the card (S1, item 3: a row pushed past the edge the
+list keeps leaves the page). The test now scrolls to the end, where the card is, waits for it to be drawn, and then
+captures; the assertions and the screenshots are the same.

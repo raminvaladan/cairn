@@ -4658,3 +4658,364 @@ monthly 0`, currency USD, no limit set. Every one of the 522 + earlier requests 
 | Whole e2e 67/67 | 19:19 | 19:53 |
 | Kimi's top-up (14/14) | 19:52 | 20:36 |
 | Table of record, PROGRESS, the `sk-num` check, commit and push | 20:36 | ~20:50 |
+
+## B1 — Three decided things, closed (2026-11-18)
+
+Started from `9562f61` (L1), tree clean, on `main`. One phase, three things Ramin had already decided: the idle-memory
+budget (his decisions after S1), whole e2e runs on NARSIS so they stop blocking this laptop, and the memory fault L1's
+live test exposed (a task's own instruction became a standing project rule). Plus L1's two small open questions
+(the picker line, the 503 model-list check). Times UTC (IST = UTC + 3:30). Both laptops started on battery with Ramin's
+knowledge; nothing timed was taken until `BatteryStatus` read 2 on the machine that measured (this laptop from about
+06:00; every timed line below carries its battery status and the machine's CPU load).
+
+### Built
+
+**A. The idle budget** (`tests/e2e/budgets.spec.ts`, `proc.ts`; D-B1-01 … D-B1-04)
+- Each state (no session, 120 events, 5,000 events) is read three ways in one launch: **untouched** (60 s after it is
+  usable, the window as the desktop left it: reported with whether it was on screen and held the keyboard, never
+  asserted), **in use** (then raised and kept on top once, from outside, the mouse passing through; 30 s later the CPU
+  is read over 30 s and the memory read: the 300 MiB total is judged here), **collected** (a forced collection in the
+  renderer, then read again: the 190 line is judged here; the raw in-use number is printed beside it). Each run prints a
+  `[b1]` line with all three. The app is started with `--remote-debugging-port=0`; the collection is one DevTools call
+  on a socket opened and closed for it (Node 22's own WebSocket), so nothing stays attached.
+- **The leak proof**: "a leak survives the forced collection and the 190 line catches it": the page keeps 64 MiB of
+  numbers and 200,000 objects reachable (one `Runtime.evaluate`) before the collection; the test asserts the 190 line
+  breached and the live memory at least 40 MiB above the raw reading.
+- `CAIRN_E2E_PARK_CURSOR=over` parks the cursor at the window's middle for the in-use and collected readings.
+- `proc.ts`: `windowFacts()` (read only: shown, minimised, foreground, rectangle, cursor), `parkCursor()`, and
+  `keepOnTop(…, passThrough)`.
+- The experiments, kept as `tests/e2e/b1.probe.ts` (`pnpm test:e2e:probe -g "B1"` with `CAIRN_B1_EXP=cursor | caret |
+  change`; a `focus` mode is there too, not run: the launches all held the keyboard already) and `tests/e2e/b1-frames-diff.py` (needs Python with Pillow, not a project dependency).
+
+**B. Whole e2e runs on NARSIS** (`tests/e2e/narsis.mjs`, `electron-binary.cjs`, `narsis-of-record.json`; `repeat.mjs`
+takes `CAIRN_REPEAT_DIR`; D-B1-05, D-B1-06; BUILD-RULES "Whole runs on NARSIS")
+- `pnpm test:e2e:narsis [N]` (default 2) and `pnpm test:narsis` (the unit suite), one command each, from this laptop.
+
+**C. A task's own instruction is not a standing rule** (`memory/filing.ts`, D-B1-07): a "do not" said inside the message
+that opens a task is kept with that task's record in the history layer ("Said for that task only: …"), never filed as a
+project or person memory, unless worded as a general rule or naming the project as a whole. A correction after a model
+reply keeps M1's rule. Samples (`memory-samples.ts`): 11 task instructions and 9 standing ones, English and Persian.
+**The picker line** (`lib/models.ts` `isRoutedFree`, `Composer.tsx`, D-B1-08). **The 503 model-list check**
+(`providers.ts` `stillListed`, `discovery.ts` `listedModelIds`, `agent.ts`, D-B1-09). L1's question 2 (tiers): listed models keep
+`unknown` as the brief said (Ramin decided it during the phase; a next phase builds it). Not added to `pnpm test:live`: the live case needs two sessions with a real model, which
+costs nothing in money but cannot be kept optional and cheap on the router's free queue (L1 waited 23 times); the loop
+proof on the fake reproduces it exactly.
+
+**Found on the way** (each with a test that fails without the fix)
+- **Checks lied on a machine with only Windows PowerShell** (D-B1-11): `<cmd>; exit $LASTEXITCODE` exited 0 when
+  PowerShell refused the script (npm.ps1 under the default Restricted policy) or a cmdlet failed, so a check that never
+  ran was "passed". `shell.ts` `EXIT_CODE`; `b1-shell.test.ts` (4 of its 6 fail with the old wrapper, PowerShell 7 too).
+  `PSExecutionPolicyPreference` added to what commands inherit (`run-command.ts`).
+- **A file name with two dots was cut** (D-B1-10): `pathsIn` read `test/stats.test.js` as `test/stats.test`; the task
+  record then named a missing file and went stale at once (recall: "Nothing in memory matches that."). Found by the loop
+  proof below.
+- **A menu closed before its first frame lost the keyboard focus** (D-B1-12): found by NARSIS's first whole run
+  (`design.spec.ts:377`); `menu.tsx` moves the focus into the panel only while the menu is still open; the new race
+  check in design.spec fails 3 of 3 with the old menu and passes 3 of 3 with the fix. And a test fix: p10's proof card is
+  found again at the end of the transcript before it is captured (D-B1-13).
+
+### Part A — the experiments (this laptop, Intel Iris Plus, driver 27.20.100.8190; unpacked build; on mains)
+
+**Item 3: is it the cursor?** 20 launches with a 120-event session, alternating, raised and kept on top WITHOUT the
+pass-through (so the page really saw the hover), cursor parked at the window's middle or off it; GPU process 60 s after
+usable; per-process CPU over 30 s (2026-11-18 06:05–06:34 UTC):
+
+| Launch | Cursor | GPU MiB | Total MiB | Without GPU | Cursor over (of 6) | Foreground (of 6) | GPU / renderer / main CPU s in 30 s | Machine CPU |
+|---|---|---|---|---|---|---|---|---|
+| 1 | over | 74.5 | 255.6 | 181.1 | 6 | 6 | 0 / 0 / 0.09 | 36 % |
+| 1 | away | 105.8 | 283.4 | 177.6 | 0 | 6 | 0 / 0 / 0.09 | 3 % |
+| 2 | away | 60 | 239.3 | 179.3 | 0 | 6 | 0.02 / 0 / 0.13 | 100 % |
+| 2 | over | 110.6 | 288.5 | 177.9 | 6 | 6 | 0.02 / 0.02 / 0.14 | 68 % |
+| 3 | over | 115.3 | 292.8 | 177.5 | 6 | 6 | 0 / 0.02 / 0.06 | 34 % |
+| 3 | away | 111.7 | 291.4 | 179.7 | 0 | 6 | 0 / 0.02 / 0.13 | 15 % |
+| 4 | away | 114.8 | 296.6 | 181.8 | 0 | 6 | 0 / 0.02 / 0.11 | 9 % |
+| 4 | over | 108.2 | 288 | 179.8 | 6 | 6 | 0 / 0 / 0.05 | 16 % |
+| 5 | over | 104.1 | 283.3 | 179.2 | 6 | 6 | 0 / 0 / 0.11 | 5 % |
+| 5 | away | 116.6 | 295.5 | 178.9 | 0 | 6 | 0 / 0 / 0.05 | 8 % |
+| 6 | away | 113.5 | 290.9 | 177.4 | 0 | 6 | 0.02 / 0 / 0.06 | 13 % |
+| 6 | over | 117.9 | 299.7 | 181.8 | 6 | 6 | 0 / 0 / 0.08 | 14 % |
+| 7 | over | 102.4 | 282.7 | 180.3 | 6 | 6 | 0 / 0 / 0.06 | 11 % |
+| 7 | away | 61.4 | 234.2 | 172.8 | 0 | 5 | 0.05 / 0.08 / 0.33 | 23 % |
+| 8 | away | 65.2 | 250.2 | 185 | 0 | 4 | 0.22 / 0.23 / 0.38 | 13 % |
+| 8 | over | 114.7 | 294.6 | 179.9 | 6 | 6 | 0.02 / 0 / 0.06 | 7 % |
+| 9 | over | 117.1 | 295.5 | 178.4 | 6 | 6 | 0 / 0 / 0.14 | 17 % |
+| 9 | away | 107.9 | 291.8 | 183.9 | 0 | 6 | 0 / 0 / 0.11 | 22 % |
+| 10 | away | 97.3 | 278.3 | 181 | 0 | 6 | 0 / 0 / 0.06 | 15 % |
+| 10 | over | 103.1 | 281.9 | 178.8 | 6 | 6 | 0.02 / 0 / 0.11 | 6 % |
+
+over: 10 launches, GPU 74.5–117.9 MiB, median 109.4
+
+away: 10 launches, GPU 60–116.6 MiB, median 106.9
+
+Every launch held the keyboard ("foreground" 6 of 6 in 18). Under the still cursor no process used CPU worth the name
+(GPU process and renderer 0–0.02 s in 30 s, main 0.05–0.14): no animation or layer keeps running, nothing of the app's
+to fix. The cursor does not decide the level.
+
+**What does: a frame drawn after the start.** 6 launches, each read with the page's focus as launched (BODY: no caret
+anywhere), then the focus blurred, then the composer focused (06:38–06:53 UTC):
+
+| Launch | At 60 s: GPU / total | After the blur (+45 s) | After focusing the composer (+45 s) | Foreground | Machine CPU |
+|---|---|---|---|---|---|
+| 1 | 122.1 / 304.2 | 122.1 / 298.2 | **64.4** / 238.9 | yes | 21 % |
+| 2 | 60.8 / 235.1 | 59.7 / 232.6 | 59.7 / 232.5 | no | 59 % |
+| 3 | 109.4 / 285.1 | 109.4 / 282.9 | 109.4 / 283.2 | no | 97 % |
+| 4 | 118.5 / 297.4 | **62** / 235.5 | 63.8 / 235.2 | yes | 33 % |
+| 5 | 118.2 / 301.1 | **61.5** / 238.4 | 63.9 / 239.3 | yes | 19 % |
+| 6 | 104.7 / 288.6 | 104.6 / 282.8 | **63.6** / 239.2 | yes | 4 % |
+
+A window that holds the keyboard and has drawn nothing since start-up keeps 40–60 MiB more in its GPU process; the first
+repaint afterwards (a caret starting to blink, a blur that repaints the focus ring) gives it back within 45 s. A window
+without the keyboard is not repainted by a focus change (launch 3 stayed at 109.4). This is the supervisor's 121.3 MiB:
+the window held the keyboard and drew nothing; the cursor resting on it was a coincidence. It is also why "touched once"
+reads low: the test's raise sets the window's layered style, which repaints it (in use 216.7–269.3 MiB below).
+
+**Item 4: the window changing itself once.** A temporary hook in main (removed): 3 s after `ready-to-show`, `setSize(w,
+h + 1)` then `setSize(w, h)` 50 ms later; against the same hook doing nothing. 20 launches alternating, the window
+untouched from outside (it held the keyboard in all 20), frames of the window captured every ~35 ms from 2.7 s after it
+was shown (07:03–07:35 UTC):
+
+| Launch | Change | GPU MiB | Total MiB | Without GPU | Foreground (of 6) | Machine CPU |
+|---|---|---|---|---|---|---|
+| 1 | resize | 135.1 | 320.1 | 185 | 6 | 12 % |
+| 1 | none | 97.6 | 277 | 179.4 | 6 | 19 % |
+| 2 | none | 117.8 | 297.9 | 180.1 | 6 | 18 % |
+| 2 | resize | 62.3 | 240.6 | 178.3 | 6 | 29 % |
+| 3 | resize | 62.6 | 250.2 | 187.6 | 6 | 65 % |
+| 3 | none | 112.8 | 291.3 | 178.5 | 6 | 36 % |
+| 4 | none | 110.8 | 290.5 | 179.7 | 6 | 9 % |
+| 4 | resize | 135.7 | 318.2 | 182.5 | 6 | 12 % |
+| 5 | resize | 118.5 | 302.5 | 184 | 6 | 8 % |
+| 5 | none | 118.9 | 298 | 179.1 | 6 | 17 % |
+| 6 | none | 101.8 | 286.8 | 185 | 6 | 20 % |
+| 6 | resize | 137.9 | 320.7 | 182.8 | 6 | 12 % |
+| 7 | resize | 127.1 | 309.8 | 182.7 | 6 | 11 % |
+| 7 | none | 118.6 | 299.1 | 180.5 | 6 | 11 % |
+| 8 | none | 110.3 | 291.4 | 181.1 | 6 | 7 % |
+| 8 | resize | 141.2 | 324.4 | 183.2 | 6 | 15 % |
+| 9 | resize | 143.1 | 330.8 | 187.7 | 6 | 11 % |
+| 9 | none | 118.5 | 297.5 | 179 | 6 | 8 % |
+| 10 | none | 112.3 | 294.2 | 181.9 | 6 | 14 % |
+| 10 | resize | 131.7 | 312 | 180.3 | 6 | 11 % |
+
+resize: GPU 62.3–143.1, median 133.4; total 240.6–330.8, median 315.1; over 300 in 8 of 10
+
+none: GPU 97.6–118.9, median 112.6; total 277–299.1, median 292.8; over 300 in 0 of 10
+
+Frames (`artifacts/b1/frames/`, compared with `b1-frames-diff.py`; launches 1–2 of each arm caught the change, launch 3's
+capture started 0.6 s late): without the change about 100 pixels differ from the first frame (peak 52 of 255: the
+caret and the status line); with it, 2,236 pixels at +56 ms and 59,950 at +135 ms (peak 251): the whole layout moves by
+a pixel for about 100 ms (`artifacts/b1/resize-1-before-after-diff.png`). Visible, and the numbers are worse (the
+GPU process 133.4 median against 112.6; over 300 in all in 8 of 10). **Dropped** (D-B1-04). Not tried: a repaint with no
+window change (it would give the memory back by D-B1-03's finding, but it is a different change from the one asked, it
+adds a frame of work to every launch to make a reading look better, and the promise is now for Cairn in use).
+
+### Part A — `budgets.spec.ts` 10 times in a row (installed package of `76087c1`; on mains)
+
+Two consecutive repeat rounds (`CAIRN_E2E_PARK_CURSOR=over node tests/e2e/repeat.mjs 4 -- tests/e2e/budgets.spec.ts`, then the same 6 times without parking; `artifacts/b1/budgets-parked/`, `budgets-free/`), 08:01–09:50 UTC, battery status 2 before every run: **3 / 3 passed in each of the 10 runs** (the idle test, the leak proof, the heap test). Each cell: untouched total / in-use total / after the collection without the GPU process (the GPU process in use), MiB:
+
+| Run | Cursor | Machine CPU before | No session: untouched / in use / collected without GPU (GPU in use) | 120 events | 5,000 events | Leak proof: collected without GPU (raw) | Idle CPU % of a core |
+|---|---|---|---|---|---|---|---|
+| 1 | parked (6/6) | 9 %, 4 %, 10 % | 233.4 / 217.7 / 164.5 (52.7) | 264.2 / 262.2 / 171.2 (85.6) | 272 / 269.3 / 177.4 (84.7) | 249.9 (178.3) | 0.3, 0.1, 0.3 |
+| 2 | parked (6/6) | 12 %, 13 %, 23 % | 236.2 / 231.4 / 165.7 (62.7) | 260.9 / 258.8 / 169.5 (83.8) | 269.8 / 267.4 / 175.7 (84) | 252.9 (181.9) | 0.3, 0.4, 0.4 |
+| 3 | parked (6/6) | 15 %, 12 %, 13 % | 237.3 / 234 / 166 (63.2) | 268.9 / 266.5 / 174.8 (85) | 268.3 / 266 / 174.7 (84.3) | 252.9 (179.7) | 0.3, 0.1, 0.3 |
+| 4 | parked (6/6) | 7 %, 14 %, 12 % | 235.9 / 232.6 / 164.6 (63.6) | 263.3 / 261.1 / 169.9 (85.3) | 271.5 / 269 / 177.6 (84.3) | 250.8 (179.9) | 0.4, 0.3, 0.2 |
+| 5 | free (6/6) | 20 %, 11 %, 16 % | 234.7 / 231.2 / 164.5 (62.3) | 270.1 / 265.8 / 175.2 (85) | 269.8 / 265.2 / 174.7 (84.8) | 248.4 (178.7) | 0.2, 0.2, 0.2 |
+| 6 | free (6/6) | 13 %, 5 %, 19 % | 235.5 / 232.3 / 164.1 (63.6) | 262.1 / 262 / 173.6 (84.5) | 269.2 / 266.8 / 174.6 (85.1) | 250.3 (179.1) | 0.3, 0.4, 0.2 |
+| 7 | free (6/6) | 16 %, 8 %, 18 % | 235.6 / 232.2 / 163.8 (63.7) | 267.1 / 264.9 / 172.3 (85.3) | 269.1 / 236.4 / 175.5 (60.4) | 252 (180.3) | 0.6, 0.5, 0.5 |
+| 8 | free (6/6) | 18 %, 11 %, 16 % | 234.7 / 231.6 / 163.2 (63.4) | 265.6 / 263.3 / 174 (85) | 270.2 / 267.7 / 176.6 (83.2) | 252 (181.2) | 0.4, 0.5, 0.4 |
+| 9 | free (2/6) | 3 %, 11 %, 12 % | 232.6 / 213.4 / 160.6 (52.2) | 266.1 / 234.7 / 171.5 (62.2) | 271.6 / 239 / 177.6 (60.7) | 252.3 (177.2) | 0.6, 0.3, 0.2 |
+| 10 | free (6/6) | 7 %, 23 %, 42 % | 235.1 / 231.7 / 163.6 (63.4) | 268.9 / 238.8 / 176 (61.9) | 269.8 / 239.1 / 178.6 (58.6) | 247.2 (172.6) | 0.3, 0.6, 0.6 |
+
+The cursor was over the window in 9 of the 10: parked there by the test in runs 1–4, and left there in 5–8 and 10 (it stayed where run 4 put it; run 9 had it there 2 of 6 samples). Judged numbers: in use 213.4–269.3 MiB (limit 300); after the collection without the GPU process 160.6–178.6 (limit 190); the raw reading before it 161.2–184.7 (reported; 30 readings each). The leak proof: 247.2–252.9 MiB after the collection against 172.6–181.9 raw, the 190 line breached every time, so the collection hides garbage, not a leak. The untouched first minute read 232.6–272 MiB here: in these runs the windows of the sessions did not hold the keyboard (foreground 0 of 6 for the 120 and 5,000-event states), the level of D-B1-03 that stays lower.
+
+### Part B — NARSIS
+
+**Set-up, as steps someone can repeat** (all done by `narsis.mjs`; nothing to do by hand once the machine is as below):
+1. NARSIS: marzb logged in at the console, screen unlocked, plugged in, lid open, on `dlink-2A80`. sshd runs as a service.
+2. From here, `ssh laptop2` with `-o BatchMode=yes -o LogLevel=ERROR` (the alias holds user, key and IPv4).
+3. Once: Electron's and electron-builder's download caches copied from this laptop into `C:\Ramin\Cairn\cache\electron`
+   and `…\electron-builder` (266 MB + 17 MB in 77 s over the LAN), because NARSIS's own internet is slow.
+4. Each run: `git bundle create … HEAD` here; `scp` to `C:\Ramin\Cairn\b1\cairn.bundle`; there `git clone --no-checkout`
+   the first time, then `git fetch <bundle> HEAD`, `git checkout --force --detach <sha>`, `git clean -fdxq -e
+   node_modules -e /apps/desktop/release`.
+5. `C:\Ramin\Cairn\b1\env.cmd` (written each run): Node 22 first on PATH (`%APPDATA%\nvm\v22.23.1`), TEMP and TMP in
+   `C:\Ramin\Cairn\tmp`, every cache (pnpm store, cache and state; Electron; electron-builder; npm) in
+   `C:\Ramin\Cairn\cache`, `npm_config_registry=https://registry.npmjs.org/`, `FORCE_COLOR=0`,
+   `PSExecutionPolicyPreference=RemoteSigned` (process scope only: see D-B1-11).
+6. Each long step (install, package, the suite) is a scheduled task `\Cairn\<step>` with an Interactive principal for
+   marzb, run in his desktop, holding the display awake while it runs, writing `<step>.log` and `<step>.done` (its exit
+   code); the script polls once a minute and removes the task at the end.
+7. After the suite: the repeat folder and logs back to `artifacts/b1/narsis/<time>/`; `leftovers()` checks for any
+   process, listener, task, uninstall entry, shortcut or `%APPDATA%\Cairn` of ours.
+
+**What the person must leave as it is on NARSIS:** logged in (not signed out; switching user is fine only if marzb's
+session stays), the screen **unlocked** (the run refuses a locked screen and says so: nothing in Windows was changed to
+get around it, no password stored), plugged in (the repeat waits for mains before each run), lid open, on the home
+Wi-Fi. Do not run Cairn's tests by hand there while a run goes (ports 7310–7313).
+
+**NARSIS itself:** Intel Core i7-9850H (12 logical CPUs), Intel UHD Graphics 630, 16 GB, 1920×1080, Windows PowerShell
+5.1 only (no PowerShell 7), no execution policy set. Install 411 s the first time (over its own internet), 79 s after;
+`pnpm package` 454 s.
+
+**Round 1** (`pnpm test:e2e:narsis 2` on `4d8b20d`, 08:14–10:49 UTC; the repeat waited for mains from 08:23 to 09:42,
+NARSIS being on battery until it was plugged in; `artifacts/b1/narsis/2026-11-18T08-14-10/`):
+
+| Run | Started (UTC) | Minutes | CPU before | Passed | Failed |
+|---|---|---|---|---|---|
+| 1 | 2026-11-18 09:42 | 32.4 | 2 % | 67 / 69 | 2 |
+| 2 | 2026-11-18 10:15 | 32.6 | 7 % | 68 / 69 | 1 |
+
+| Test | Run 1 | Run 2 |
+|---|---|---|
+| `design.spec.ts:377` menus … close on Escape and on an outside press | **failed**: `toBeFocused()`: the trigger "inactive" after Escape | pass |
+| `p10.spec.ts:277` P10 1 … the proof card shows the screenshot | **failed**: `scrollIntoViewIfNeeded`: "Element is not attached to the DOM" | **failed**: the same |
+
+Both were found and fixed (`4cf6860`), not waved through: **design:377 was the app's** (D-B1-12): the menu moved the
+focus into itself one frame after opening, and an Escape before that frame lost the focus; the new check in
+design.spec reproduces it on this laptop (3 of 3 failed with the old menu: every race ended with the focus off the
+trigger) and passes with the fix (3 of 3). **p10:277 was the test's** (D-B1-13): the card was being scrolled to while the
+row above it grew, and the virtualised transcript dropped it; now found again at the end (3 of 3 here after). Nothing
+was left on NARSIS after the round (`processes=; uninstall=; shortcuts=; tasks=; listeners=; appdataCairn=False`).
+
+**The timing specs, NARSIS beside this laptop** (machine CPU before each reading in brackets):
+
+| | This laptop (i7-1065G7, Iris Plus) | NARSIS (i7-9850H, UHD 630) |
+|---|---|---|
+| Idle, in use, total: no session / 120 / 5,000 events (MiB) | 213.4–234 / 234.7–266.5 / 236.4–269.3 (10 runs, 3–42 %) | 211.5–212.3 / 244.2–246.4 / 251.3–253 (2 runs, 1–7 %) |
+| Idle, after the collection, without the GPU process (limit 190) | 160.6–178.6 | 154.7–174 |
+| The GPU process in use | 52.2–85.6 | 53–81.1 |
+| The leak proof, after the collection without GPU | 247.2–252.9 (caught every time) | 242.2–242.6 (caught both times) |
+| Idle CPU, % of one core (limit 2) | 0.1–0.6 | 0.2–0.4 |
+| 5,000-event scroll (design.spec 500): row at 100 ms, p95 frame, dropped, long tasks | 2,003 / 2,003; 17.0 ms; 0; 0 (the whole run here) | 2,003 / 2,003; 16.9 ms; 0; 0 (both runs) |
+| Launch to usable window (main's own clock) | 790–2,709 ms (40 readings) | 626–750 ms |
+
+Every timing and memory spec held on NARSIS: `tests/e2e/narsis-of-record.json` stays empty; no spec is "of record on
+this laptop only". The mechanism stays for a later spec that cannot hold there for a hardware reason.
+
+**Round 2, the runs of record** (`pnpm test:e2e:narsis 2` on the final code `4cf6860`, 10:51–12:04 UTC, on mains;
+`artifacts/b1/narsis/2026-11-18T10-50-08/`; install 79 s, package 242 s):
+
+| Run | Started (UTC) | Minutes | CPU before | Passed | Failed |
+|---|---|---|---|---|---|
+| 1 | 2026-11-18 10:55 | 33.7 | 0 % | 68 / 69 | 1 |
+| 2 | 2026-11-18 11:29 | 33.8 | 5 % | 68 / 69 | 1 |
+
+| Test | Run 1 | Run 2 |
+|---|---|---|
+| `session.spec.ts:196` screenshots of every new surface, in both themes | **failed**: `locator.click` (Send) timed out at 60 s: the button disabled | **failed**: the same |
+
+design:377 and p10:277 passed in both. The verdict exits 1; nothing was left on NARSIS
+(`processes=; uninstall=; shortcuts=; tasks=; listeners=; appdataCairn=False`). session:196 is **not explained**
+(Known gaps): it passed in both runs of round 1 (`4d8b20d`) and in the whole run here on the final package, and failed in
+both runs of round 2. The only app change between the rounds is D-B1-12's menu fix (`menu.tsx`), so it cannot be ruled
+out, though session:196 opens no `Menu` in its dark-theme pass before the failure (New session, the folder button, the
+composer).
+
+
+### Part C — the proofs
+
+| Proof | Sample | Result |
+|---|---|---|
+| `filing.test.ts` "said inside the task's request…" | 11 sentences (7 English, 4 Persian) | each: nothing outside history; the task record says `Said for that task only: "<sentence>"` |
+| `filing.test.ts` "worded as a general rule or naming the whole project…" | 9 (6 English, 3 Persian) | each: one project `forbidden` memory, as before |
+| `filing.test.ts` "a correction typed after a model reply keeps M1's rule…" | 3 turns | "Don't change the tests." after a reply: a project correction; the next task's own "Do not edit the fixtures.": history only |
+| `m1-memory.net.test.ts` "L1's two-session case" (the real loop, the fake model) | L1's two tasks | session 1 files only the task record (with the instruction); session 2's card has no history item and does not contain it; any appearance in session 2's request is inside that past task's line marked "for that task only"; `recall` ("change the tests") returns it as "a past task" |
+| `m1-memory.net.test.ts` "B1 through the loop" | 11 + 9 sessions | nothing outside history for the 11; the 9 are project `forbidden` memories |
+| `l1-router.net.test.ts` "B1 a 503 that may mean…" | 3 | withdrawn: stops at once in four parts, the list read once, 2 requests; still listed: waits 3 rounds, the list read once; list unreadable: waits as before |
+| `lib/b1-models.test.ts` | 2 marked, 9 not | a `:free` or 0-priced `vendor/model` on a public address is marked; paid, unknown price, a first-party id, localhost/127/::1/192.168/10/`.local` are not |
+| `b1.spec.ts` (packaged app) | one account, two models | the line under the free model only, inside the window, wrapped; screenshots `artifacts/b1/{light,dark}-01-picker-router-free-model.png` (looked at: muted text, no box, both themes) |
+
+### Checks (final code; on mains, battery status 2 before every timed run)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (last after the menu fix, ~11:00 UTC) |
+| `pnpm lint` | 0 problems (the same time) |
+| `pnpm test` | **809 passed, 13 skipped (822)**, 71 files passed, 2 skipped, 467 s (11:30–11:38 UTC; mains, CPU 18 % before; L1: 791 + 13). New: `b1-shell.test.ts` 7, `b1-models.test.ts` 2, `filing.test.ts` +4, `m1-memory.net.test.ts` +2, `l1-router.net.test.ts` +3. The 13 skipped are UpFork's local-API tests, as before. Earlier the same day on `76087c1`'s code: 809 + 13 in 407 s (CPU 11 %) |
+| `pnpm package` | ok on the final code (10:55–11:03 UTC) |
+| `pnpm test:e2e` (whole suite, final package, `node tests/e2e/repeat.mjs 1`) | **69 / 69 passed**, 37.6 min (10:48–11:26 UTC; mains, CPU 8 % before; L1: 67; new `b1.spec.ts` and the leak proof); isolation clean after the run (no Cairn process, no port, the person's data folder not written); `artifacts/b1/whole-here/` |
+| `budgets.spec.ts` × 10 | 10 / 10 green, 3 / 3 tests each (above) |
+| The two fixed specs, alone, final package | `design.spec.ts:377` and `p10.spec.ts:277` × 3 each: 6 / 6; with the old menu: design 0 / 3 |
+| Whole e2e on NARSIS, final code | **68 / 69 twice** (33.7 and 33.8 min, CPU 0 % and 5 % before): `session.spec.ts:196` failed in both (Known gaps); round 1 on `4d8b20d`: 67 / 69 and 68 / 69, its two failures fixed |
+| `pnpm test:narsis` (the unit twin) | ran on `9562f61` during the build of the runner: 777 / 804 → found D-B1-11 (14 checks reported passed that never ran), the cmd.exe traps and the missing TEMP; not re-run on the final code (time: Known gaps) |
+| No key in the tree | `git grep sk-num`: only the docs' mentions of the prefix (L1); `sk-ant-`: only the made-up keys of the M1 and M2 tests and the docs; nothing of the live key read or copied (not to NARSIS either) |
+
+### Departures
+
+- `preflight` and `search_lessons` were called after the work had started (about 07:35 UTC), not before the first line
+  of code as the brief asks. What they returned is below; none applied, so nothing built would have been different.
+- Item 4 was tried as a resize only; a repaint without a window change was not tried (above, why).
+- `pnpm test:live` was not extended (above, why) and not run (no live change in this phase; no key used).
+- Found on the way and fixed although outside the three things: D-B1-10 (needed for C's own proof) and D-B1-11 (it made
+  the NARSIS runs fail by making checks lie; a lying check is the verify loop's one forbidden outcome).
+- The runner sets `PSExecutionPolicyPreference=RemoteSigned` for its own processes on NARSIS (the build laptop's
+  policy); without it Cairn cannot run `npm` there at all (Windows PowerShell 5.1 only, Restricted by default).
+
+### Known gaps
+
+- **The untouched first minute** is over 300 MiB in some launches on this laptop (up to 304.2 without a change, 26
+  launches): reported, not promised (D-B1-01).
+- **Why** the driver keeps 40–60 MiB until a later frame is not known (the memory is outside Chromium's accounting,
+  S1.3); what gives it back is measured (D-B1-03).
+- **A machine with only Windows PowerShell and the default policy** cannot run `npm` (npm.ps1) in Cairn's commands; it
+  is now said truthfully (exit 1, PowerShell's own error) instead of passing. Open question 1.
+- **`session.spec.ts:196` failed in both runs of NARSIS's final round** ("screenshots of every new surface", the Send button disabled for 60 s in the dark-theme pass). Evidence: the capture taken just before (`dark-02-folder-opened.png`, copied to `artifacts/b1/narsis/session-196-dark-02.png`) shows the composer **empty** although the test had filled it, the folder chosen and a model set: the typed text was lost between the fill and Send. It passed in the other NARSIS runs (both runs of round 1 on `4d8b20d`; it failed in both runs of round 2 on the final code, so 2 of 4 NARSIS runs, 0 of 1 here; the menu fix is the only app change between the rounds and is not ruled out) and in every run here. Not found by the deadline Ramin set (17:00 local); the area is the new session's draft kept across the folder dialog's answer (D-P14-06: opening a folder re-keys the new session's view). Not skipped, not loosened; the next phase that touches the composer starts from this evidence.
+- `pnpm test:narsis` (the unit twin) was run only on `9562f61` while the runner was built (it found D-B1-11); not re-run on the final code, for the deadline.
+- NARSIS's name lookup misses about 1 in 8 short tries (2026-11-18); the runner retries up to 20 times. A Wi-Fi drop in
+  the middle of a step does not end it (it runs detached), only the polling waits.
+
+### Open questions for Ramin
+
+1. **Cairn's commands on a Windows machine with only Windows PowerShell 5.1 and the default policy.** Example: on NARSIS
+   (no PowerShell 7, no policy set), every `npm …` Cairn runs fails: "running scripts is disabled on this system"
+   (npm.ps1). Before B1 it even counted as passed; now it fails truthfully. Options: leave it (the person's machine,
+   the person's policy; Cairn says what failed and the model can use `npm.cmd`); run Cairn's own commands with
+   `-ExecutionPolicy RemoteSigned` for that process only (what most developers set, and what PowerShell 7 assumes;
+   the policy is not a security boundary, but it is the person's setting); or prefer `cmd.exe` when only 5.1 is there.
+   *Recommendation:* tell the model in the environment block that `npm`/`npx` are `npm.cmd`/`npx.cmd` on such a machine
+   (no policy changed), and keep the person's policy.
+2. **L1's question 2** was decided by Ramin today, after this phase's brief (all three strong, Kimi with a slow mark until Bench); not built here (the brief kept them `unknown`): a next phase's.
+3. **Keyboard isolation (S1's question 3) is answered by NARSIS** for runs of record; nothing else asked.
+
+### Lessons used (preflight and searches, 2026-11-18 ~07:35 UTC)
+
+- `preflight` (the sentence about this phase; @playwright/test, vitest, typescript, electron, electron-builder,
+  @types/node, eslint, zod) returned 10: L-TPZF, L-GPEG, L-NCZ9, L-VPZW, L-TGAH, L-4QB0, L-R5Y4, L-4V1G, L-QP24, L-TF5T.
+  None was about this phase's areas; L-VPZW (Vitest's 20 s timeout) is already in the config and held.
+- `search_lessons`: "PowerShell exit $LASTEXITCODE execution policy npm.ps1 exit 0" (total 0; near L-EMF2, unrelated),
+  "electron GPU process memory idle window focus" (total 0; near L-5KH8, shader compile, not this), "scheduled task
+  interactive session ssh windows desktop" (total 0). Not searched before debugging: the backspace in filing.ts, the
+  cmd.exe traps (found by reading the files and the logs).
+
+### Lessons recorded
+
+B1.1 (PowerShell `exit $LASTEXITCODE` exits 0 after a refused script), B1.2 (three cmd.exe traps), B1.3 (an Interactive
+scheduled task reaches the desktop from SSH with no password), B1.4 (the GPU process keeps memory until a later frame;
+the cursor does not matter; a self-resize shows), B1.5 (a path regex and two dots), B1.6 (`\b` in a Python string).
+
+### Handover
+
+- Whole runs of record: `pnpm test:e2e:narsis 2` (commit first); its table goes in PROGRESS. A phase's own specs here.
+- The idle check's `[b1]` line has all three readings; `CAIRN_E2E_PARK_CURSOR=over` for the cursor case.
+- `pnpm test:e2e:probe -g "B1"` re-runs the experiments (the change experiment needs its main hook put back).
+- A PowerShell command's exit code now tells the truth; a check that cannot run fails.
+
+### Stage times (2026-11-18, UTC)
+
+| Stage | Start | End |
+|---|---|---|
+| BUILD-RULES, PROGRESS S1 and L1, the specs and filing step read | ~05:15 | 05:28 |
+| Part C: the task-instruction rule, samples, filing and loop tests (found D-B1-10); the picker line; the 503 list check | 05:28 | ~05:50 |
+| NARSIS: the desktop-session probe, caches copied, the runner written; unit trials 1–5 (found the cmd.exe traps, the missing TEMP, D-B1-11) | 05:48 | 07:13 |
+| Part A item 3: the cursor experiment, 20 launches | 06:05 | 06:34 |
+| Part A: the caret experiment, 6 launches | 06:38 | 06:53 |
+| Part A item 4: the build with the hook; the change experiment, 20 launches and frames | 06:55 | 07:35 |
+| D-B1-11 fixed and proved; preflight and searches (late: Departures) | 07:13 | 07:36 |
+| typecheck, lint, `pnpm test` (809 + 13); package; b1.spec and budgets once; commit `76087c1` | 07:36 | 08:01 |
+| `budgets.spec.ts` × 10 (4 with the cursor parked) | 08:01 | 09:50 |
+| NARSIS round 1 (`4d8b20d`): install, package, waiting for mains 08:23–09:42, two whole runs | 08:14 | 10:49 |
+| design:377 and p10:277 diagnosed and fixed; the race check proved both ways; packages; commit `4cf6860` | 10:10 | 10:47 |
+| Whole e2e here, final package: 69 / 69 | 10:48 | 11:26 |
+| NARSIS round 2 (`4cf6860`): the two whole runs of record | 10:51 | 12:04 |
+| `pnpm test` on the final code (809 + 13) | 11:30 | 11:38 |
+| PROGRESS, DECISIONS, LESSONS, PLAN, THREAT-MODEL, BRIEF note; commit and push | 11:38 | ~12:20 |

@@ -493,4 +493,15 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] `pnpm test:live`: real tasks through the real loop on made-up projects, judged by checks that ran; free models only, the price read before every task, the spend read before and after (0)
 - [x] What real models showed the app got wrong, fixed with a fake test each: `grep` on one file, a missing path recorded as a Guard-1 refusal, adding a key lost on one stalled model list, the probe's 256 tokens, a free model's cost shown as unknown
 - [x] e2e: the fake as the router (503 then success, reasoning, a free cost), screenshots light and dark in `artifacts/l1/`
-- [ ] Later: mark a router's free models in the picker (third party sees the prompts; Ramin's call, PROGRESS L1); a model the router no longer offers answers 503 too, which waits (a check against the account's list is a gap); a key in another currency than USD
+- [x] (B1) A router's free models marked in the picker; a 503 checks the account's model list once and stops when the model was withdrawn
+- [ ] Later: a key in another currency than USD
+
+## B1 — Three decided things, closed
+
+- [x] The idle budget: 300 MiB judged on Cairn in use, the untouched first minute reported; the 190 line after a forced collection in the renderer, a deliberate leak proved caught; the cursor lead measured (not the cause); the self window change tried and dropped
+- [x] `budgets.spec.ts` green 10 times in a row on the build laptop, the cursor parked over the window in 4 of them
+- [x] Whole e2e runs on NARSIS from one command (`pnpm test:e2e:narsis`, twin `pnpm test:narsis`); BUILD-RULES says where runs are of record
+- [x] A task's own instruction kept with its task (history), not filed as a standing rule (D-B1-07)
+- [x] Found on the way: PowerShell commands that failed in PowerShell itself exited 0 (checks lied); fixed (D-B1-11); a menu closed before its first frame lost the focus; fixed (D-B1-12)
+- [ ] `session.spec.ts:196` failed in both runs of NARSIS's final round (composer emptied before Send; PROGRESS B1 Known gaps)
+- [ ] Ramin's call: tiers of the measured models (L1 question 2); Cairn's own execution policy on a machine with only Windows PowerShell (PROGRESS B1)
