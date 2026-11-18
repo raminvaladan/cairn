@@ -92,11 +92,16 @@ describe("P8 proof on three sample projects", () => {
   it("TypeScript library: typecheck and Vitest; broken test caught, fed back, fixed; the card is true", async () => {
     const s = tsLibrary();
     try {
-      const { run, card, results } = await proveOn(s);
+      const { run, card, results, events } = await proveOn(s);
       expect(run.outcome.status).toBe("done");
-      // Round 1: typecheck passes, the tests fail; round 2: both pass.
-      expect(results.map((r) => r.payload.ok)).toEqual([true, false, true, true]);
-      expect(results[1]!.payload.counts).toEqual({ passed: s.tests - s.breaks, failed: s.breaks, skipped: 0 });
+      // Round 1: typecheck passes, the affected tests fail (stopped at the first failure, SP1); round 2: both pass,
+      // then the whole suite once at the end (SP1, item 21.2), whose counts are the card's.
+      expect(results.map((r) => r.payload.ok)).toEqual([true, false, true, true, true]);
+      const started = events.filter((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started");
+      expect(started.map((e) => [e.payload.kind, e.payload.scope ?? null])).toEqual([["typecheck", null], ["test", "affected"], ["typecheck", null], ["test", "affected"], ["test", "final"]]);
+      expect(results[1]!.payload.stoppedEarly).toBe("--bail=1");
+      expect(results[1]!.payload.counts.failed).toBeGreaterThanOrEqual(1);
+      expect(results[4]!.payload.counts).toEqual({ passed: s.tests, failed: 0, skipped: 0 });
       expect(card.verdict).toBe("done");
       expect(card.checks.map((l) => [l.kind, l.result])).toEqual([
         ["typecheck", { ok: true, passed: 0, failed: 0, skipped: 0 }],

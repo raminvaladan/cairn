@@ -5097,9 +5097,16 @@ touches this phase's packages; the new real-run tests here have their own 60–2
 | 21.2 + item 16 affected first | `a487379` | `affectedPlan`: `vitest related <changed files> --run --passWithNoTests --bail=1` for a plain Vitest script, else the whole check and why (`scopeWhy`); when the round passes, the whole suite once, without the flag, whose result counts; `check.started.scope` (affected / whole / final), `affectedFiles`; card `testScope` | `session/sp1-affected.net.test.ts` (real Vitest: rounds 1–2 affected, 1 file, the other module's tests not run, whole suite once at the end, card `{affectedRuns 2, affectedFiles 1, wholeRuns 1, wholeAtEnd}`) |
 | 21.4 machine guard | `8ad2169` | `checks/machine.ts`: mains as repeat.mjs reads it, CPU from os.cpus() over 500 ms, free memory; one reading per 30 s; `check.started.machine`, card `machineWarning`; never skips; a time measured under a warning is not remembered | `checks/machine.test.ts` 4 (one real reading of this laptop); `sp1-loop.net.test.ts` (battery: runs, warns on row and card, no time kept; mains: none, kept) |
 
-Regression after the last code commit: 27 test files, 249 tests (verify, proofs, P13, P14, agent loops, server,
-checks, timing, db, tools, protocol), typecheck 0, lint 0. **The whole `pnpm test`, `package` and the whole e2e have
-not been run on SP1's code** (not today: the whole e2e takes 39 min here).
+**Whole `pnpm test` on `641d875`** (18:39–18:46 local, mains, CPU 17 % before): 834 passed, 13 skipped, **2 failed**,
+both in `samples.net.test.ts` (TypeScript library), both from SP1's intended changes: one more check result (the whole
+suite at the end), and a failed card showing the partial counts of a run stopped at its first failure (0 passed,
+1 failed, where a whole run by hand gives 1 and 3). The second is a real flaw of the card, fixed in the next commit:
+before a failed task's card is written, a check whose last run stopped early or ran only the affected tests is run once
+whole (`#wholeForCard`, both stopping paths), so the card matches a whole run by hand again. The first test now states
+the new order exactly (scopes affected, affected, final; `stoppedEarly` on round 1; the whole counts at the end). After
+it: those files and the verify / proofs / P13 / P14 / agent loops, checks and timing, 13 files, 107 tests; typecheck 0,
+lint 0. **The whole `pnpm test` has not been run again after that fix, and package and the whole e2e not at all** (not
+today: the whole e2e takes 39 min here).
 
 **Half done (the next steps, in this order):**
 1. **UI** (desktop renderer, both themes, screenshots in `artifacts/sp1/`): the command row shows "about 7 min here (last 3
@@ -5137,4 +5144,5 @@ D-SP1-01 to D-SP1-05. The composer and `session.spec.ts:196` were not touched.
 | 21.3: the argv experiment (SP1.1), bail plans, excerpts, the Vitest bail experiment (SP1.2), tests; commit `74f7255` | 18:02 | 18:21 |
 | 21.2: `vitest related` checked, affected rounds and the whole suite at the end, loop proof; commit `a487379` | 18:21 | 18:28 |
 | 21.4: machine guard, tests, loop proofs; commit `8ad2169` | 18:28 | 18:36 |
-| LESSONS, DECISIONS, this section; commit and push | 18:36 | ~18:50 |
+| LESSONS, DECISIONS, this section; commit `641d875` | 18:36 | 18:38 |
+| Whole `pnpm test` (2 failed, above); the card's whole counts after a stop; the tests; commit and push | 18:39 | 19:00 |

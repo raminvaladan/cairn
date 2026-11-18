@@ -746,6 +746,7 @@ export class Agent {
           if (repeats >= limit) {
             this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "no_progress", failed: failed.map((r) => r.kind), signature, repeats } }]);
             const stuck = stuckWords(failed, repeats, round);
+            await this.#wholeForCard(run);
             await this.#autoShot(run);
             this.#writeCard(run, { stopped: "no_progress", stuck });
             return this.#close(run, "checks_failed", stuck);
@@ -779,6 +780,7 @@ export class Agent {
         this.#writeCard(run, { stopped: "no_progress", stuck });
         return this.#close(run, "checks_failed", stuck);
       }
+      await this.#wholeForCard(run);
       this.#writeCard(run);
       return this.#close(run, "checks_failed", "The model stopped without changing anything after the checks failed. The proof card shows what failed. Continue to let it try again, or fix it yourself.");
     }
@@ -2412,6 +2414,26 @@ export class Agent {
       }
     }
     return run.view.output(callId);
+  }
+
+  /**
+   * SP1: before a failed task's card is written, each check whose last run in the task failed after stopping at its
+   * first failure or running only the affected tests is run once whole (no flag), so the card's counts are whole.
+   */
+  async #wholeForCard(run: Run): Promise<void> {
+    const v = run.view;
+    if (!v.task || run.abort.signal.aborted) return;
+    const started = new Map<string, EventPayload<"check.started">>();
+    const last = new Map<CheckKind, { started: EventPayload<"check.started">; ok: boolean; stoppedEarly?: string | undefined }>();
+    for (const e of this.#o.opened.events.read(run.sessionId, { fromSeq: v.task.fromSeq })) {
+      if (e.type === "check.started") started.set(e.payload.checkId, e.payload);
+      else if (e.type === "check.result") {
+        const s = started.get(e.payload.checkId);
+        if (s) last.set(s.kind, { started: s, ok: e.payload.ok, stoppedEarly: e.payload.stoppedEarly });
+      }
+    }
+    const redo = [...last.values()].filter((l) => !l.ok && (l.stoppedEarly !== undefined || l.started.scope === "affected")).map((l) => ({ kind: l.started.kind, command: l.started.command }));
+    if (redo.length > 0) await this.#runChecks(run, redo, Math.max(1, v.task.rounds), "final");
   }
 
   /** SP1: the files this task changed, relative to its folder (what an affected run is given). */
