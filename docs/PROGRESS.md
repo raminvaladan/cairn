@@ -5057,6 +5057,13 @@ under the fill (D-P14-06); here (faster) the swap has happened before the fill (
 body). D-P14-06 carries a draft's text across that swap, and it did in every traced run. The two failures' screenshots
 show the swapped view with an empty composer: the text was lost across that swap, by a path not found.
 
+**Was the text sent instead of lost?** (the supervisor's lead) No. The failure's screenshot lists one session under the
+project, "Change b to 20 and run t…" with "now": the light pass's own session (its first message was the same words, and
+it was updated seconds before, by the rewind and "Explain what you did"). A sent dark-pass message would have made a
+second session of that title in the same environment (same project folder) and moved the view to it; the view is "New
+session" and the list holds one. Playwright's log shows the Send button disabled from its first attempt (no click
+landed), and the test presses no Enter. So the dark pass's draft was lost, not sent.
+
 **What a person meets**: the system folder dialog is modal, so nobody can type while it is open; the swap follows its
 answer within milliseconds. A person typing during the swap is not possible in that flow; the test answers the dialog
 at once, which is why its fill can meet the swap. This is why it is recorded as a gap, not hidden by waiting for the
