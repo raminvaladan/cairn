@@ -5079,3 +5079,62 @@ before it was committed), and the cause.
 Runner fixes found on the way (committed): `--skip-package` builds the packages; a report holding no tests is a
 failure; a hung ssh call is tried again. A hung `scp` (11 minutes, the Wi-Fi) was stopped by hand: `spawnSync`'s
 timeout killed `scp` but its `ssh` child kept the pipes open (LESSONS B1.7); its 900 s limit is a known gap.
+
+## SP1 — Less waiting on tools (2026-11-18, in progress: stopped at 19:35 local for the laptops' 20:00 switch-off)
+
+Ramin's policy items 21 and 16. Started from `origin/main` = `c9f1cb4`, tree clean. Preflight was called before the
+first line of code (17:56 local); of what it returned, only L-VPZW (Vitest tests timing out at 5 s on a busy machine)
+touches this phase's packages; the new real-run tests here have their own 60–240 s limits.
+
+### SP1 — resume from here
+
+**Done, committed and pushed** (each with tests that fail without it; nothing is uncommitted):
+
+| Item | Commit | What | Proofs (all pass) |
+|---|---|---|---|
+| 21.1 command times | `2557022` | migration 8 `cmd_times` beside M1 under its keys (sealed text, HMAC lookup, last 20, secret-looking commands never stored); the task-start data block of the project's recent commands with expected times (once per task, cache-stable); run_command's result says expected and actual time as data; a run_command with no `timeoutMs` gets twice its known time; `tool.started` / `check.started` carry `expectedMs`, `expectedRuns` | `timing/timing.test.ts` 11; `session/sp1-loop.net.test.ts` (the check's time recorded, the next task's first request carries the block, the same block through the task, the row and the result; without the service nothing) |
+| 21.3 first failure | `74f7255` | `checks/fast.ts`: runner read from the project's script; `--bail=1` (Vitest) / `--max-failures=1` (Playwright) only, through npm (`-- flag`) and pnpm (bare flag), else no flag and why (`bailWhy`); the first failure's own lines (Vitest, Playwright, Jest, node TAP, tsc, ESLint) to the model as data with `read_output` by the check's id (now works); a bail run that reports nothing is run again whole (`bailRerun`); `stoppedEarly` on the card line | `checks/fast.test.ts` 6 on real Vitest, tsc and node --test runs; `sp1-loop.net.test.ts` (the feedback holds the first failing test only and names the whole output) |
+| 21.2 + item 16 affected first | `a487379` | `affectedPlan`: `vitest related <changed files> --run --passWithNoTests --bail=1` for a plain Vitest script, else the whole check and why (`scopeWhy`); when the round passes, the whole suite once, without the flag, whose result counts; `check.started.scope` (affected / whole / final), `affectedFiles`; card `testScope` | `session/sp1-affected.net.test.ts` (real Vitest: rounds 1–2 affected, 1 file, the other module's tests not run, whole suite once at the end, card `{affectedRuns 2, affectedFiles 1, wholeRuns 1, wholeAtEnd}`) |
+| 21.4 machine guard | `8ad2169` | `checks/machine.ts`: mains as repeat.mjs reads it, CPU from os.cpus() over 500 ms, free memory; one reading per 30 s; `check.started.machine`, card `machineWarning`; never skips; a time measured under a warning is not remembered | `checks/machine.test.ts` 4 (one real reading of this laptop); `sp1-loop.net.test.ts` (battery: runs, warns on row and card, no time kept; mains: none, kept) |
+
+Regression after the last code commit: 27 test files, 249 tests (verify, proofs, P13, P14, agent loops, server,
+checks, timing, db, tools, protocol), typecheck 0, lint 0. **The whole `pnpm test`, `package` and the whole e2e have
+not been run on SP1's code** (not today: the whole e2e takes 39 min here).
+
+**Half done (the next steps, in this order):**
+1. **UI** (desktop renderer, both themes, screenshots in `artifacts/sp1/`): the command row shows "about 7 min here (last 3
+   runs)" from `tool.started.expectedMs` / `check.started.expectedMs`, and the reading of the machine when it warns; the
+   proof card shows `testScope` ("affected: 1 file, 2 times; whole suite: once, at the end"), a line's `stoppedEarly`
+   ("stopped at the first failure: counts are partial"), and `machineWarning`. None of these fields is drawn yet.
+2. **21.4's rest**: for timing-sensitive checks only, wait or ask by the existing question path when the guard warns
+   (which checks are timing-sensitive: a per-environment mark the person sets, D-SP1-04 to extend); measure where this
+   laptop's timings drift and set the 85 % / 1 GiB thresholds from that (they are a starting point, not measured).
+3. **21.2's rest**: M2's index (find_uses of the changed files' exports → test files) for runners without a filter of
+   their own (node --test, Jest), still falling back to the whole check on any doubt.
+4. **21.5** the core's queue for heavy commands across sessions, with "waiting for <session>'s <command>, about N min
+   left" from 21.1's times. Not started.
+5. **21.6** no re-run of a check that passed on exactly this state of the files it depends on. Not started.
+6. **The before/after measurement** the brief asks for (same task, same fake, with and without SP1: wall time and tokens
+   given to the model), on mains, CPU load stated. Not measured yet; no number in this section is a saving.
+7. Then the full gate: typecheck, lint, `pnpm test`, package, whole e2e here, `pnpm test:e2e:narsis 2`; the PROGRESS
+   section in the usual shape; PLAN ticked. 21.7 (keeping servers and installs warm): build only if 1–6 are proved.
+
+**Lessons recorded so far:** SP1.1 (pnpm 12 passes `--` through; npm 11 strips it), SP1.2 (Vitest 5.1.0 `--bail=1`
+can exit 1 reporting no failure), SP1.3 (the Write tool turns a `\uFEFF` escape into the character). Decisions:
+D-SP1-01 to D-SP1-05. The composer and `session.spec.ts:196` were not touched.
+
+**Open questions for Ramin** (none blocks the next step):
+- Should a run_command with no `timeoutMs` get twice its known time as its limit (D-SP1-02)? Example: `pnpm test` known
+  at 7 min is no longer cut at the 2-minute default and run again. Recommendation: yes, as built; the model's own limit
+  is always kept.
+
+### Stage times (2026-11-18, local)
+
+| Stage | Start | End |
+|---|---|---|
+| Brief read, BUILD-RULES, run-command, checks and verify-loop code; preflight | 17:51 | 17:57 |
+| 21.1: store, tool hook, task-start block, tests, loop proof; commit `2557022` | 17:57 | 18:02 |
+| 21.3: the argv experiment (SP1.1), bail plans, excerpts, the Vitest bail experiment (SP1.2), tests; commit `74f7255` | 18:02 | 18:21 |
+| 21.2: `vitest related` checked, affected rounds and the whole suite at the end, loop proof; commit `a487379` | 18:21 | 18:28 |
+| 21.4: machine guard, tests, loop proofs; commit `8ad2169` | 18:28 | 18:36 |
+| LESSONS, DECISIONS, this section; commit and push | 18:36 | ~18:50 |

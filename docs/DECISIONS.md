@@ -1288,3 +1288,45 @@ not changed to avoid the moment (waiting for the folder's view before typing wou
 it); it prints the view, the focus and the composer's value before and after the folder button's click and for 600 ms
 after the fill, and fails at once, with that trace, when the text is not there, instead of timing out on a disabled
 Send 60 s later.
+
+## SP1 — Less waiting on tools (2026-11-18, in progress)
+
+**D-SP1-01. Command times live beside M1's store, under M1's keys** (migration 8, `cmd_times`). The command's text is
+sealed with AES-256-GCM under the master key and looked up by a 48-bit HMAC of the normalised command under M1's index
+key, in a domain of its own (`time:cmd:`); wall time, exit code, date and kind are plain columns, the last 20 runs per
+command are kept, rows go with their environment. A command the logs' scanner would redact is never stored (a command
+line can hold a key). Normalising only collapses spacing: `pnpm test` and `pnpm test -- foo` are different commands with
+different times. Only runs that ended are measurements: a timeout or the person's Stop says nothing about how long a
+command takes. The expectation is the median of the last 3 runs (one slow outlier does not move it).
+
+**D-SP1-02. The model is told before it runs, in the cached layer, once per task.** Each task's first request carries a
+data block of the project's 6 most recent commands with their expected times; it is read once per task and kept, so the
+slow layer stays the same through the task (a block that changed after every check would break the cache). The
+run_command result also says the expected time and this run's time, both marked as Cairn's measurement, data not an
+instruction. A run_command with no `timeoutMs` gets twice its known time as its limit (never under the 2-minute default
+or over the 10-minute maximum): a command known to take 7 minutes is not cut at 2 and run again. The model's own
+`timeoutMs` is kept as given.
+
+**D-SP1-03. A stop-at-first-failure flag only where it was read from the runner's own help on this machine**: Vitest
+5.1.0 `--bail=1`, Playwright `--max-failures=1`; only for one plain invocation of the runner; passed the way npm 11 and
+pnpm 12 were measured to pass arguments (LESSONS SP1.1). Jest, Mocha, node --test, yarn, bun and unknown runners get no
+flag, with the reason on the row. A run with the flag that fails and reports no failure Cairn can find is run again
+without it in the same round (LESSONS SP1.2). The whole suite at the end runs without the flag, so the card's counts are
+whole. The model is given the first failure's own lines (at most 4,000 characters), read from the runner's report, with
+the check's id for `read_output`; when Cairn cannot tell where the failure starts it says so and gives the end of the
+output as before. The failure signature (D-P13-05) is still computed from the end of the output, unchanged.
+
+**D-SP1-04. The machine guard reads mains the way the repository's own timing runs do** (BatteryStatus 2 or no battery
+is mains, any other status is not, unread is unknown), CPU use from os.cpus() over 500 ms, free memory from os.freemem(),
+once per 30 s for all sessions. Busy: CPU at or above 85 %, or free memory under 1 GiB or under 10 % of the total. These are a
+starting point chosen here, not measured yet: SP1's resume measures where this laptop's timings start to drift and
+sets them from that; a setting may only make them stricter (not built yet). A check is never skipped for it; the row and the card say "timings not trustworthy";
+a time measured under a warning is not remembered.
+
+**D-SP1-05. Affected tests by the runner's own import graph, and any doubt runs the whole check.** For a Vitest script
+that is plain `vitest` or `vitest run` with flags, a round runs `npx --no-install vitest related <the task's changed
+files> --run --passWithNoTests --bail=1`. Anything else (another runner, a chained script, a script that gives Vitest
+positional filters or a config file name, more than 50 changed files, a file name with a shell character) runs the whole
+check, with the reason on the row. When every check passed and a test check ran affected, the whole suite runs once in
+the same round and its result is the one that counts (and the one on the card). M2's index is not used yet for runners
+without a filter of their own (the next step).

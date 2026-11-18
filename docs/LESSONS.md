@@ -1744,3 +1744,52 @@ const parsed = checkDraft(fields); // the same limits, by hand
 - check: the run continued (the next step's log line) within 30 s of stopping ssh.exe.
 - evidence: PROGRESS B1 follow-up.
 - snippet: n/a
+
+## SP1.1 — pnpm 12 passes a `--` through to the script literally; npm 11 strips it: one flag needs two spellings
+- kind: not-in-docs
+- rule: If you add an argument to a package.json script through the package manager, write `npm run s -- --flag` but `pnpm run s --flag`: pnpm 12 hands the script `-- --flag`.
+- applies_to: pnpm@>=12 <13, npm@>=11 <12
+- packages: pnpm@12.8.1, npm@11.7.0, node@22.23.1
+- assumed: `<pm> run test -- --bail=1` hands the script `--bail=1` under both npm and pnpm, as it does under npm.
+- happened: a script `node -e "console.log(JSON.stringify(process.argv.slice(1)))" --` printed `["--","--bail=1"]` under `pnpm run test -- --bail=1` and the flag alone under npm; without the trailing `--` in the script, `pnpm run test --bail=1` handed node `--bail=1` (node: bad option: --bail=1) and `npm run test --bail=1` handed it nothing (npm took it as its own config).
+- why: npm 11 treats `--` as the end of its own options and drops it; pnpm 12 forwards everything after the script name, `--` included.
+- fix: Cairn's bail plan appends ` -- <flag>` for npm and ` <flag>` for pnpm; yarn and bun, not measured here, get no flag (packages/core/src/checks/fast.ts).
+- check: `pnpm exec vitest run packages/core/src/checks/fast.test.ts` → "Vitest through npm and pnpm stops at its first failure" passes; both runs echo `vitest run --bail=1`.
+- evidence: the argv experiment above (2026-11-18, this laptop); commit 74f7255.
+- snippet:
+```ts
+if (r.manager === "npm") return { command: `${command} -- ${flag}`, flag };
+if (r.manager === "pnpm") return { command: `${command} ${flag}`, flag }; // pnpm 12 would pass a `--` on
+```
+
+## SP1.2 — Vitest 5.1.0 `--bail=1` can exit 1 printing no failure at all when several test files fail at once
+- kind: not-in-docs
+- rule: If a `vitest run --bail=1` exits 1 and its report shows `Tests   (N)` with no FAIL line, the failure was not reported: run it again without `--bail` before reading the output.
+- applies_to: vitest@>=5.1 <6
+- packages: vitest@5.1.0, node@22.23.1, Windows 11
+- assumed: with `--bail=1` the first failing test is always reported, and only the later tests are skipped.
+- happened: a project of three test files that each fail: the first `npm run test -- --bail=1` printed `Tests  1 failed (9)` with the failure; the next five printed only ` Test Files   (3)` / `      Tests   (9)` and exited 1, with no FAIL line and no error (6 runs). With one failing file among passing ones it reported the failure 5 of 5 times in a shell, and sometimes not when run from inside a Vitest test. `--no-file-parallelism` reported it every time.
+- why: not found; it looks like the failing file's report is cancelled with the others when bail fires across parallel workers.
+- fix: Cairn keeps `--bail=1` (a passing run is unchanged and a failing one ends early) and, when a run with the flag fails and Cairn finds no failure in its output, runs the check again without the flag in the same round (`bailRerun` on the result). `--no-file-parallelism` was not used: it slows every passing run.
+- check: three failing files, `for i in 1 2 3 4 5 6; do npm run test -- --bail=1 | grep "Tests "; done` → 1 × `1 failed (9)`, 5 × `Tests   (9)`.
+- evidence: the run above (2026-11-18 18:09 local, this laptop, mains); commit 74f7255.
+- snippet:
+```ts
+if (bail && r.exitCode !== 0 && !failureExcerpt(kind, output)) r = await runCheck({ command: withoutFlag, ... });
+```
+
+## SP1.3 — The Write tool turns a `\uFEFF` escape inside a string into a real byte-order mark in the file
+- kind: tools
+- rule: If you write `"\uFEFF"` (or another invisible character's escape) into a source file with the Write tool, check the file: it may hold the character itself. Write it from a script with the escape doubled.
+- applies_to: other: Claude Code's Write tool on Windows
+- packages: other: Claude Code 2.1.159
+- assumed: the escape text `\uFEFF` lands in the file as six characters, as typed.
+- happened: `new RegExp("^\uFEFF")` in Write's content was saved as `new RegExp("^` + U+FEFF + `")`; the Read tool shows nothing there. The code still worked (the regex holds the same character) but the rules ask for the escape (an invisible character in source is a trap).
+- why: the tool's input is decoded as a JSON string, so `\u` escapes become characters before the file is written.
+- fix: rewrote the line from a Python script that writes `"\\" + "uFEFF"` and asserted no U+FEFF is left in the file.
+- check: `grep -n 'uFEFF' packages/core/src/checks/fast.ts` → line 34 shows the six-character escape.
+- evidence: commit 74f7255 (fast.ts line 34).
+- snippet:
+```py
+s = s.replace('new RegExp("^' + chr(0xFEFF) + '")', 'new RegExp("^' + "\\" + 'uFEFF")')
+```
