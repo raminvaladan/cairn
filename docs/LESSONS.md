@@ -1731,3 +1731,16 @@ const parsed = checkDraft(fields); // the same limits, by hand
 - check: no character below U+0009 in the file (node one-liner), the filing tests pass.
 - evidence: this phase's session.
 - snippet: n/a
+
+## B1.7 — Node's spawnSync timeout killed a hung `scp` but not its `ssh` child, and spawnSync kept waiting on the pipes
+- kind: tools
+- rule: If a spawnSync'd scp/ssh hangs past its timeout on Windows, kill the whole tree (taskkill /T) or spawn it async with your own timer: the ssh child holds the pipes open.
+- applies_to: other: Node 22 child_process.spawnSync with Git for Windows' scp.exe/ssh.exe
+- packages: none (Node 22.23.1)
+- assumed: `timeout` ends the call when it passes.
+- happened: an scp to NARSIS hung for 11 minutes during a Wi-Fi drop; stopping scp.exe by hand did not return the call until its ssh.exe child (started by scp) was stopped too.
+- why: spawnSync waits for the child's stdio to close; scp's own ssh child inherited them.
+- fix: stopped both by hand; noted as a known gap of tests/e2e/narsis.mjs (its scp limit is 900 s).
+- check: the run continued (the next step's log line) within 30 s of stopping ssh.exe.
+- evidence: PROGRESS B1 follow-up.
+- snippet: n/a

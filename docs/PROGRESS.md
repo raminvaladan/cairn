@@ -4959,7 +4959,16 @@ composer).
   S1.3); what gives it back is measured (D-B1-03).
 - **A machine with only Windows PowerShell and the default policy** cannot run `npm` (npm.ps1) in Cairn's commands; it
   is now said truthfully (exit 1, PowerShell's own error) instead of passing. Open question 1.
-- **`session.spec.ts:196` failed in both runs of NARSIS's final round** ("screenshots of every new surface", the Send button disabled for 60 s in the dark-theme pass). Evidence: the capture taken just before (`dark-02-folder-opened.png`, copied to `artifacts/b1/narsis/session-196-dark-02.png`) shows the composer **empty** although the test had filled it, the folder chosen and a model set: the typed text was lost between the fill and Send. It passed in the other NARSIS runs (both runs of round 1 on `4d8b20d`; it failed in both runs of round 2 on the final code, so 2 of 4 NARSIS runs, 0 of 1 here; the menu fix is the only app change between the rounds and is not ruled out) and in every run here. Not found by the deadline Ramin set (17:00 local); the area is the new session's draft kept across the folder dialog's answer (D-P14-06: opening a folder re-keys the new session's view). Not skipped, not loosened; the next phase that touches the composer starts from this evidence.
+- **`session.spec.ts:196`: cause not found** (the supervisor's follow-up, 16:00–18:45 local; the section "B1 follow-up"
+  below has every run). It lost the person's typed text in the dark-theme pass in 2 of 4 NARSIS whole runs on the final
+  menu (`4cf6860`) and in 0 of 3 with the menu as it was (`4d8b20d`'s round 1, and variant B); everything else about it
+  passed. Ruled out: the test alone (5 / 5 on NARSIS), its file (10 / 10), typing at once after the folder answer (40 /
+  40 on NARSIS, 8 / 8 here at 100 % CPU), and a direct effect of the menu change (`:196` opens no `Menu`; the changed
+  lines run only when a menu opens). Not ruled out: the menu change through something indirect, or chance (the samples
+  are small). What the trace showed on NARSIS: the folder's answer arrives after the click returns, so the fill starts in
+  the pre-folder composer and the view is swapped under it (D-P14-06's re-key); the text survived that time. The spec now
+  prints that trace every run and checks the text at once (D-B1-14), so the next failure says where the text went.
+  Not skipped, not loosened, no timeout raised.
 - `pnpm test:narsis` (the unit twin) was run only on `9562f61` while the runner was built (it found D-B1-11); not re-run on the final code, for the deadline.
 - NARSIS's name lookup misses about 1 in 8 short tries (2026-11-18); the runner retries up to 20 times. A Wi-Fi drop in
   the middle of a step does not end it (it runs detached), only the polling waits.
@@ -5019,3 +5028,47 @@ the cursor does not matter; a self-resize shows), B1.5 (a path regex and two dot
 | NARSIS round 2 (`4cf6860`): the two whole runs of record | 10:51 | 12:04 |
 | `pnpm test` on the final code (809 + 13) | 11:30 | 11:38 |
 | PROGRESS, DECISIONS, LESSONS, PLAN, THREAT-MODEL, BRIEF note; commit and push | 11:38 | ~12:20 |
+
+### B1 follow-up: `session.spec.ts:196` (2026-11-18, 16:00–18:45 local; the supervisor's request)
+
+The supervisor did not accept B1 while `session.spec.ts:196` failed 2 of 2 on NARSIS on the final code. Every run, in
+order (NARSIS on mains; UTC):
+
+| What ran | Code | Result |
+|---|---|---|
+| `:196` alone × 5 (12:07) | final (`4cf6860`'s app) | no report: the checkout's clean had removed the packages' `dist` (runner fixed: `--skip-package` still builds; a report with no tests now fails) |
+| `:196` alone × 5 (12:14–12:20) | final | **5 / 5 passed** (0.9 min each) |
+| `session.spec.ts` whole file × 5 (12:28–12:34) | final | **10 / 10 passed** |
+| a race probe × 40 (12:38): New session, Open a folder (answered at once), type at once, check 1 s later; half the tries waited for the folder view first | final | **40 / 40 kept the text** |
+| whole run, variant B (12:58–13:32): the final code with `menu.tsx` as in `4d8b20d` | old menu | 68 / 69: **`:196` passed**; `design.spec.ts:377` failed on its new race check, as it should without D-B1-12 (`focusOnTrigger: false` in every race) |
+| `session.spec.ts` instrumented × 4 here, 8 busy loops (8 CPUs at 100 %) (16:51–17:00 local) | final | the dark and light passes kept the text 8 / 8; `session.spec.ts:82` failed once under that artificial load (not this item) |
+| whole run, A3 (13:38–14:13): the final code with `session.spec.ts` instrumented | final | **69 / 69** |
+
+With the old menu `:196` has passed 3 whole runs of 3 (round 1 × 2, B); with the new one it failed 2 of 3 (round 2 × 2;
+A3 passed). It has never failed outside a whole run. The menu change cannot reach `:196` directly: that pass opens no
+`Menu`, and the two changed lines run only in `openAt` and `close` of an opened menu. The cause was not found by the
+limit (18:45 local).
+
+**What the trace shows** (A3 on NARSIS, the dark pass): before the click the view is a draft with "Open a folder"
+(`empty: true`), the focus on the composer; right after the click returns it is still that view with the focus on the
+button; the fill then lands, and by the next reading (+50 ms) the view has swapped to the folder's (`empty: false`) with
+the text in it. So on NARSIS the folder's answer comes after Playwright's click has returned, and the view is re-keyed
+under the fill (D-P14-06); here (faster) the swap has happened before the fill (`empty: false`, the focus on the page
+body). D-P14-06 carries a draft's text across that swap, and it did in every traced run. The two failures' screenshots
+show the swapped view with an empty composer: the text was lost across that swap, by a path not found.
+
+**What a person meets**: the system folder dialog is modal, so nobody can type while it is open; the swap follows its
+answer within milliseconds. A person typing during the swap is not possible in that flow; the test answers the dialog
+at once, which is why its fill can meet the swap. This is why it is recorded as a gap, not hidden by waiting for the
+swap in the test: the cause is not proved, so the test is not changed to avoid it.
+
+**Kept:** `session.spec.ts` now prints the trace (`[b1-trace]`) around that fill in both passes and checks the text at
+once with it in the message (D-B1-14): a next failure fails there, in two seconds, saying what the view, the focus and the
+composer held. Passed here after the change (1 / 1, 1.2 min).
+
+**Owed:** a whole run of record on the final committed code (A3 ran it with this same instrumentation, 69 / 69, but
+before it was committed), and the cause.
+
+Runner fixes found on the way (committed): `--skip-package` builds the packages; a report holding no tests is a
+failure; a hung ssh call is tried again. A hung `scp` (11 minutes, the Wi-Fi) was stopped by hand: `spawnSync`'s
+timeout killed `scp` but its `ssh` child kept the pipes open (LESSONS B1.7); its 900 s limit is a known gap.

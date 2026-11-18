@@ -503,5 +503,5 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Whole e2e runs on NARSIS from one command (`pnpm test:e2e:narsis`, twin `pnpm test:narsis`); BUILD-RULES says where runs are of record
 - [x] A task's own instruction kept with its task (history), not filed as a standing rule (D-B1-07)
 - [x] Found on the way: PowerShell commands that failed in PowerShell itself exited 0 (checks lied); fixed (D-B1-11); a menu closed before its first frame lost the focus; fixed (D-B1-12)
-- [ ] `session.spec.ts:196` failed in both runs of NARSIS's final round (composer emptied before Send; PROGRESS B1 Known gaps)
+- [ ] `session.spec.ts:196`: the typed text lost in 2 of 4 NARSIS whole runs on the final code, cause not found (PROGRESS B1 follow-up; the spec now traces it, D-B1-14); a whole run of record on the committed final code owed
 - [ ] Ramin's call: tiers of the measured models (L1 question 2); Cairn's own execution policy on a machine with only Windows PowerShell (PROGRESS B1)

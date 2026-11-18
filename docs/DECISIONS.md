@@ -1281,3 +1281,10 @@ run: `p10.spec.ts:277`, "Element is not attached to the DOM" after "element is n
 above it while scrolling to it let the virtualised transcript drop the card (S1, item 3: a row pushed past the edge the
 list keeps leaves the page). The test now scrolls to the end, where the card is, waits for it to be drawn, and then
 captures; the assertions and the screenshots are the same.
+
+**D-B1-14. `session.spec.ts` prints what happens around the dark pass's fill and checks the text at once** (the B1
+follow-up). The pass lost the typed text twice on NARSIS and the cause was not found (PROGRESS B1 follow-up). The test is
+not changed to avoid the moment (waiting for the folder's view before typing would hide the failure without explaining
+it); it prints the view, the focus and the composer's value before and after the folder button's click and for 600 ms
+after the fill, and fails at once, with that trace, when the text is not there, instead of timing out on a disabled
+Send 60 s later.

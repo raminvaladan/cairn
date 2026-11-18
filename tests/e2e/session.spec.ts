@@ -208,8 +208,21 @@ test("screenshots of every new surface, in both themes", async () => {
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await settle(page);
     shots.push(await capture(app, `${theme}-01-new-session-empty.png`));
+    // B1 (NARSIS: this pass lost the typed text twice, cause not found; PROGRESS B1 "session.spec.ts:196"): what the
+    // view, the focus and the composer hold around the fill, printed, and the text checked at once, so a next failure
+    // says where the text went instead of timing out on a disabled Send 60 s later.
+    const probe = () => page.evaluate(() => ({ t: Math.round(performance.now()), session: document.querySelector("[data-testid=session]")?.getAttribute("data-session"), empty: document.querySelector("[data-testid=empty-action]") !== null, composers: document.querySelectorAll("#composer").length, value: (document.querySelector("#composer") as HTMLTextAreaElement | null)?.value ?? null, focus: document.activeElement?.id || document.activeElement?.tagName }));
+    const trace: unknown[] = [await probe()];
     await page.getByTestId("empty-action").click();
+    trace.push(await probe());
     await page.locator("#composer").fill("Change b to 20 and run the tests");
+    trace.push(await probe());
+    for (let k = 0; k < 6; k++) {
+      await page.waitForTimeout(100);
+      trace.push(await probe());
+    }
+    console.log(`[b1-trace] ${theme} ${JSON.stringify(trace)}`);
+    await expect(page.locator("#composer"), JSON.stringify(trace)).toHaveValue("Change b to 20 and run the tests", { timeout: 2000 });
     await settle(page);
     shots.push(await capture(app, `${theme}-02-folder-opened.png`));
 
