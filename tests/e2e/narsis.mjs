@@ -55,7 +55,9 @@ function ssh(command, o = {}) {
   // 2026-11-18): up to 20 tries, 6 s apart, before it is called unreachable.
   for (let n = 1; ; n++) {
     r = spawnSync("ssh", [...SSH, HOST, command], { encoding: "utf8", stdio: o.stream ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"], timeout: o.timeoutMs ?? 120_000 });
-    if (!(r.status === 255 && /Could not resolve hostname/i.test(r.stderr ?? "")) || n >= 20) break;
+    // A call that hung (seen once: the Wi-Fi held the connection open with nothing coming) is tried again too.
+    const hung = r.error !== undefined && /ETIMEDOUT/.test(String(r.error)) && n < 3;
+    if (!hung && (!(r.status === 255 && /Could not resolve hostname/i.test(r.stderr ?? "")) || n >= 20)) break;
     spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 6000)"]);
   }
   if (r.error && /ETIMEDOUT/.test(String(r.error))) throw new Error("NARSIS did not answer in time: it is asleep, off or off the Wi-Fi.");
