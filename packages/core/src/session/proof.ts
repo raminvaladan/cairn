@@ -128,7 +128,9 @@ export function proofCard(
     const p = r.e.payload;
     const base = { kind, command: r.command, exitCode: p.exitCode, durationMs: p.durationMs, seq: r.e.seq, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true };
     if (p.stopped) return { ...base, result: "stopped" };
-    return { ...base, result: { ok: p.ok, passed: p.counts.passed, failed: p.counts.failed, skipped: p.counts.skipped } };
+    // SP1: a failed run that stopped at its first failure counted only what ran before it; the card says so.
+    const early = !p.ok && p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : {};
+    return { ...base, ...early, result: { ok: p.ok, passed: p.counts.passed, failed: p.counts.failed, skipped: p.counts.skipped } };
   };
   const checks = CHECK_ORDER.filter((k) => k !== "build" && kinds.has(k)).map(line);
   if (kinds.has("build")) checks.push(line("build"));

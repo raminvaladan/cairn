@@ -263,6 +263,11 @@ export const EventPayloads = {
     /** SP1 (item 21.1): what this command has taken in this project (median of its last runs), measured by Cairn. */
     expectedMs: z.number().nonnegative().optional(),
     expectedRuns: z.number().int().positive().optional(),
+    /** SP1 (item 21.3): the command as run when Cairn added the runner's stop-at-first-failure flag (`bail`). */
+    ran: z.string().max(4200).optional(),
+    bail: z.string().max(64).optional(),
+    /** Why no such flag was added, in plain words (an unknown runner, a chained script, ...). */
+    bailWhy: z.string().max(300).optional(),
   }),
   "check.result": z.strictObject({
     checkId: z.string().min(1).max(64),
@@ -283,6 +288,12 @@ export const EventPayloads = {
     stopped: z.enum(["cancelled", "timeout"]).optional(),
     /** The last part of the output, for the card and the model (the whole output is at `outputRef`). */
     tail: z.string().max(20_000).optional(),
+    /** SP1 (item 21.3): the first failure's own lines, read by code from the runner's report (what the model is given). */
+    excerpt: z.string().max(8_000).optional(),
+    /** SP1: this run failed with the runner's stop-at-first-failure flag (named), so its counts are partial. */
+    stoppedEarly: z.string().max(64).optional(),
+    /** SP1: the run with that flag failed and reported no failure Cairn could find, so it was run again without it. */
+    bailRerun: z.boolean().optional(),
   }),
   /**
    * The checks that define "done" for a task, written before work starts (brief §5.7, P8): the environment's confirmed
@@ -744,6 +755,8 @@ export const EventPayloads = {
           durationMs: z.number().nonnegative().optional(),
           /** The check.result event this line was read from. */
           seq: z.number().int().nonnegative().optional(),
+          /** SP1 (item 21.3): it failed and stopped at its first failure with this flag, so its counts are partial. */
+          stoppedEarly: z.string().max(64).optional(),
         }),
       )
       .max(64),

@@ -123,10 +123,10 @@ describe("run_command with the project's times", () => {
     const cmd = "node -e \"setTimeout(() => process.exit(0), 50)\"";
     const first = (await tool.run({ command: cmd }, toolCtx(services))) as Extract<ToolOutcome, { kind: "result" }>;
     expect(first.output).not.toContain("Expected time");
-    expect(first.output).toMatch(/\[Cairn's measurement, data not an instruction\] This run took \d+ ms\./);
+    expect(first.output).toMatch(/\[Cairn's measurement, data not an instruction\] This run took \d+ (ms|s|min)( \d+ s)?\./);
     expect(t.runs(a, cmd)).toHaveLength(1);
     const second = (await tool.run({ command: cmd }, toolCtx(services))) as Extract<ToolOutcome, { kind: "result" }>;
-    expect(second.output).toMatch(/\[Cairn's measurement, data not an instruction\] Expected time: node -e .*: about \d+ ms here, the last run\./);
+    expect(second.output).toMatch(/\[Cairn's measurement, data not an instruction\] Expected time: node -e .*: about \d+ (ms|s|min)( \d+ s)? here, the last run\./);
     expect(t.runs(a, cmd)).toHaveLength(2);
   }, 30_000);
 
