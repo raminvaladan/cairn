@@ -4,7 +4,7 @@
  * in a temporary project (the repository's node_modules linked, not installed), through npm 11 and pnpm 12.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,7 +14,11 @@ import { REPO_ROOT } from "../__test__/samples.js";
 
 const roots: string[] = [];
 afterAll(() => {
-  for (const r of roots) rmSync(r, { recursive: true, force: true });
+  for (const r of roots) {
+    // The junction to the repository's node_modules goes first, so nothing under it is touched (as samples.ts does).
+    if (existsSync(join(r, "node_modules"))) spawnSync("cmd.exe", ["/d", "/c", "rmdir", join(r, "node_modules")], { windowsHide: true });
+    rmSync(r, { recursive: true, force: true });
+  }
 });
 
 function project(scripts: Record<string, string>, files: Record<string, string> = {}, link = false): string {
