@@ -145,7 +145,9 @@ describe("structural no-secret guard (brief §5.8)", () => {
     // (how a memory was found, counts); the memory service runs the secret scanner before anything is filed or edited
     // (D-M1-12, proved in packages/core/src/memory/m1-memory.net.test.ts). M2: the project index (know_*) is the same:
     // ciphertext under the master key, HMACs, line numbers and counts; a file the scanner flags is never indexed (D-M2-02).
-    const exceptions = new Set(["events", "secrets", "_migrations", "memories", "memory_terms", "memory_links", "memory_tombstones", "memory_events", "know_projects", "know_files", "know_defs", "know_uses"]);
+    // SP1: cmd_times is the same again: the command sealed under the master key, an HMAC, numbers; a command the logs' scanner
+    // would redact is never stored (D-SP1-01, proved in packages/core/src/timing/timing.test.ts).
+    const exceptions = new Set(["events", "secrets", "_migrations", "memories", "memory_terms", "memory_links", "memory_tombstones", "memory_events", "know_projects", "know_files", "know_defs", "know_uses", "cmd_times"]);
     const domain = new Set(tables.filter((t) => !exceptions.has(t)));
     expect(new Set(Object.keys(writes))).toEqual(domain);
   });

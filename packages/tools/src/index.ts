@@ -17,6 +17,7 @@ export * from "./skill-tool.js";
 export * from "./memory-tool.js";
 export * from "./know-tools.js";
 export * from "./facts.js";
+export * from "./timing.js";
 
 import { BROWSER_TOOLS } from "./browser-tools.js";
 import { GIT_TOOLS } from "./git-tools.js";

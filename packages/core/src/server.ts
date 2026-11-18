@@ -27,6 +27,7 @@ import { ArchitectureService } from "./architecture/service.js";
 import { skillOp } from "./skills/ops.js";
 import { MemoryService } from "./memory/service.js";
 import { memoryOp } from "./memory/ops.js";
+import { TimingService } from "./timing/service.js";
 import { KnowingService } from "./knowing/service.js";
 import { knowingOp } from "./knowing/ops.js";
 import { GitHubService } from "./git/github.js";
@@ -243,6 +244,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         memory: memory(dir),
         // M2: knowing the project (the map, the symbol index, the notes, what changed).
         knowing: knowing(dir),
+        // SP1: how long commands took in each project (item 21.1), under M1's keys.
+        timing: timing(dir),
         // P9: the knowledge engine and the MCP servers' tools.
         knowledge: {
           preflight: (input, signal) => upfork(dir).knowledge.preflight(input, signal),
@@ -281,6 +284,16 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       knowings.set(dir, k);
     }
     return k;
+  }
+  // SP1: the command times of each data directory, made on first use.
+  const timings = new Map<string, TimingService>();
+  function timing(dir: string): TimingService {
+    let t = timings.get(dir);
+    if (!t) {
+      t = new TimingService({ opened: database(dir), encryptor: () => encryptor, mac: () => { const st = memory(dir).store(); return (v: string) => st.mac(v); }, log: opts.log });
+      timings.set(dir, t);
+    }
+    return t;
   }
   // P11: environments, their variables (secure storage) and their sessions' worktrees.
   const envServices = new Map<string, EnvironmentService>();

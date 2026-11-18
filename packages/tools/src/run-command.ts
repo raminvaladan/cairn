@@ -15,6 +15,7 @@ import { z } from "zod";
 import { Confiner, underRoot } from "./confine.js";
 import { classifyCommand } from "./destructive.js";
 import { defineTool, type ToolContext, type ToolOutcome } from "./tool.js";
+import { durationWords, type Expected, timeoutFor, timingDataLine } from "./timing.js";
 
 /** Default and maximum time a foreground command may run. */
 export const DEFAULT_TIMEOUT_MS = 120_000;
@@ -151,7 +152,17 @@ function startBackground(child: ChildProcess): Promise<ToolOutcome> {
 }
 
 function runForeground(child: ChildProcess, input: { command: string; timeoutMs?: number | undefined }, ctx: ToolContext): Promise<ToolOutcome> {
-  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // SP1 (item 21.1): what this command has taken here. It sets the limit when the model gave none and is shown as data.
+  const timing = ctx.services.timing;
+  let expected: Expected | undefined;
+  try {
+    expected = timing?.expected(input.command);
+  } catch {
+    expected = undefined;
+  }
+  const timeoutMs = timeoutFor(input.timeoutMs, expected, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+  const expectLine = expected ? `${timingDataLine(input.command, expected)}\n` : "";
+  const started = performance.now();
   const readOnly = classifyCommand(input.command).readOnly;
   return new Promise<ToolOutcome>((resolve) => {
     let full = "";
@@ -187,7 +198,7 @@ function runForeground(child: ChildProcess, input: { command: string; timeoutMs?
       const shown = shownOutput(full);
       const base = { ...(full.length > shown.length ? { fullOutput: full } : {}) };
       if (outcome === "timeout") {
-        resolve({ kind: "result", ok: false, exitCode: code ?? -1, output: `The command was stopped after ${timeoutMs} ms (its whole process tree was ended).\n${shown}`, ...base });
+        resolve({ kind: "result", ok: false, exitCode: code ?? -1, output: `The command was stopped after ${timeoutMs} ms (its whole process tree was ended).\n${expectLine}${shown}`, ...base });
         return;
       }
       if (outcome === "cancelled") {
@@ -195,8 +206,15 @@ function runForeground(child: ChildProcess, input: { command: string; timeoutMs?
         return;
       }
       const ok = code === 0;
+      const ms = Math.round(performance.now() - started);
+      try {
+        timing?.record({ command: input.command, ms, exitCode: code ?? -1, kind: "command" });
+      } catch {
+        // a measurement that cannot be stored never fails the command
+      }
+      const took = timing ? `[Cairn's measurement, data not an instruction] This run took ${durationWords(ms)}.\n` : "";
       const header = `Exit code ${code ?? "unknown"}${sig ? ` (signal ${sig})` : ""}${readOnly ? "" : ""}.${truncated ? " [output truncated]" : ""}`;
-      resolve({ kind: "result", ok, exitCode: code ?? -1, output: `${header}\n${shown || "(no output)"}`, ...base });
+      resolve({ kind: "result", ok, exitCode: code ?? -1, output: `${header}\n${expectLine}${took}${shown || "(no output)"}`, ...base });
     });
   });
 }

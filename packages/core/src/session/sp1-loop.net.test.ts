@@ -1,0 +1,100 @@
+/**
+ * SP1 (Ramin's policy item 21) on the real loop, tools and checks (real `node --test` processes), with the scripted
+ * fake provider: what Cairn measured of this project's commands reaches the model as data before its next command,
+ * and the person's row, by code.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { StoredEvent } from "@cairn/protocol";
+import { detectShell } from "@cairn/tools";
+import { FakeProvider } from "@cairn/providers/fake";
+import { KEY, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { nodeScript, type Sample } from "../__test__/samples.js";
+import { runSessionOp } from "./ops.js";
+import { TIMES_END, TIMES_HEAD } from "../timing/service.js";
+
+const fake = new FakeProvider({ script: {} });
+let sample: Sample;
+let kit: Kit;
+
+beforeAll(() => fake.start(7313));
+afterAll(() => fake.stop());
+beforeEach(async () => {
+  resetCallIds();
+  sample = nodeScript();
+  kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true });
+});
+afterEach(() => {
+  kit.close();
+  sample.remove();
+});
+
+const op = (o: Parameters<typeof runSessionOp>[2]) => runSessionOp(kit.opened, kit.agent, o);
+const load = (...turns: ReturnType<typeof say>[]) => fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns: turns as never });
+
+function confirm(): void {
+  const found = op({ op: "checks", folder: sample.dir });
+  if (found.op !== "checks") throw new Error("wrong op");
+  op({ op: "checks.confirm", folder: sample.dir, checks: found.checks.detected });
+  // Learning mode's explanation turn would take the next scripted reply.
+  op({ op: "prefs.set", learning: false });
+}
+
+describe("SP1 item 21.1: the project's command times", () => {
+  it("a check's time is recorded; the next task's first request carries it as data, and the row and the tool result show it", async () => {
+    confirm();
+    load(
+      calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }),
+      say("Done."),
+      // The second task: the model runs the test command itself.
+      calls({ name: "run_command", args: { command: "npm run test" } }),
+      say("It passes."),
+    );
+    const events: StoredEvent[] = [];
+    const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap the operands" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    expect(run.outcome.status).toBe("done");
+    const env = kit.opened.repos.sessions.get(run.sessionId)!.environmentId!;
+    // The check ran once and its wall time is Cairn's measurement of this project.
+    const result = events.find((e): e is Extract<StoredEvent, { type: "check.result" }> => e.type === "check.result")!;
+    const runs = kit.timing.runs(env, "npm run test");
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ ms: result.payload.durationMs, exitCode: 0, kind: "check" });
+    // The first task's requests had no times yet.
+    const before = bodies(fake).length;
+    expect(bodies(fake).every((b) => !JSON.stringify(b).includes("Cairn's measurements of how long"))).toBe(true);
+
+    await kit.agent.run({ action: "send", sessionId: run.sessionId, text: "Run the tests" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    const second = bodies(fake).slice(before);
+    // Before the model's first command of the task, its request holds the block, marked as data, with the measured time.
+    const first = JSON.stringify(second[0]);
+    expect(first).toContain(JSON.stringify(TIMES_HEAD).slice(1, -1));
+    expect(first).toContain(JSON.stringify(TIMES_END).slice(1, -1));
+    expect(first).toMatch(/- npm run test: about \d+(\.\d+)? (ms|s|min)[^"]* here, the last run/);
+    // The same block through the task (the slow layer stays cacheable).
+    const blockOf = (b: unknown): string => {
+      const s = JSON.stringify(b);
+      const i = s.indexOf("Cairn's measurements of how long");
+      return s.slice(i, s.indexOf("End of Cairn's command times", i));
+    };
+    expect(new Set(second.map(blockOf)).size).toBe(1);
+    // The person's row: the command's start carries the expected time; the model's result says it as data.
+    const started = events.filter((e): e is Extract<StoredEvent, { type: "tool.started" }> => e.type === "tool.started").at(-1)!;
+    expect(started.payload.expectedMs).toBe(runs[0]!.ms);
+    expect(started.payload.expectedRuns).toBe(1);
+    const toolResult = events.filter((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result").at(-1)!;
+    expect(toolResult.payload.output).toContain("[Cairn's measurement, data not an instruction] Expected time: npm run test: about");
+    // The model's own run is measured too: two runs now.
+    expect(kit.timing.runs(env, "npm run test")).toHaveLength(2);
+  }, 120_000);
+
+  it("without the timing service nothing is measured or said (the change is what does it)", async () => {
+    kit.close();
+    kit = await makeKit(fake, { realTools: true, shell: detectShell() });
+    confirm();
+    load(calls({ name: "run_command", args: { command: "npm run test" } }), say("ok"));
+    const events: StoredEvent[] = [];
+    await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Run the tests" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    const toolResult = events.find((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result")!;
+    expect(toolResult.payload.output).not.toContain("Cairn's measurement");
+    expect(Number(kit.opened.db.get("SELECT COUNT(*) AS n FROM cmd_times")!["n"])).toBe(0);
+  }, 120_000);
+});

@@ -435,5 +435,31 @@ const knowingM2: Migration = {
   },
 };
 
+/**
+ * SP1: how long each command took in each project (item 21.1), beside M1's store and under its keys (D-SP1-01). The
+ * command's text is in an AES-256-GCM `body`; the lookup is a 48-bit HMAC of the normalised command under M1's index key
+ * (`cmd_mac`, domain `time:`), so no command is on disk in plaintext. Wall time, exit code, date and whether it was a
+ * check are plain columns. Rows go with their environment; only the last 20 per command are kept.
+ */
+const commandTimesSP1: Migration = {
+  version: 8,
+  name: "command times",
+  up(db) {
+    db.exec(`
+      CREATE TABLE cmd_times (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id  TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        cmd_mac     INTEGER NOT NULL,
+        body        BLOB NOT NULL,
+        ms          INTEGER NOT NULL,
+        exit_code   INTEGER NOT NULL,
+        kind        TEXT NOT NULL,
+        at          TEXT NOT NULL
+      );
+      CREATE INDEX idx_cmd_times_cmd ON cmd_times(project_id, cmd_mac, id);
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1];

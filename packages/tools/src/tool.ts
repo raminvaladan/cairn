@@ -6,6 +6,7 @@
  *
  * The loop, not the tool, writes every event: a tool returns an outcome and never touches the log.
  */
+import type { TimingHost } from "./timing.js";
 import { z } from "zod";
 import type { BrowserReply, BrowserRequest, Mode, Risk, ToolDefinition } from "@cairn/protocol";
 import type { ShellInfo } from "./shell.js";
@@ -70,6 +71,8 @@ export interface ToolServices {
    * off here, and `read_file` behaves as before (no outline first, no fact sheet).
    */
   know?: KnowHost;
+  /** SP1: how long commands took in this project (item 21.1). Absent: nothing is measured or said. */
+  timing?: TimingHost;
 }
 
 /** What the file tools and the index tools see of Cairn's project index (M2): text and line numbers, never a permission. */

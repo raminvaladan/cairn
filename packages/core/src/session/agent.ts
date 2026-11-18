@@ -23,7 +23,7 @@ import { SettingsService, sha256Hex, ulid as defaultUlid, type BackupStore, type
 import { classifyFailure, layoutContext } from "@cairn/providers";
 import type { Connectivity } from "../connectivity.js";
 import { busyNotice, connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
-import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices } from "@cairn/tools";
+import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices, type Expected } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
@@ -47,6 +47,7 @@ import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } fro
 import { SkillService, type LoadedSkill } from "../skills/service.js";
 import type { MemoryService } from "../memory/service.js";
 import type { KnowingService } from "../knowing/service.js";
+import type { TimingService } from "../timing/service.js";
 import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
@@ -220,6 +221,8 @@ export interface AgentOptions {
   memory?: AgentMemory;
   /** M2: Cairn's knowledge of the project. Absent: none (the CLI's default, tests that do not test it). */
   knowing?: AgentKnowing;
+  /** SP1: how long commands took in each project (item 21.1). Absent: nothing is measured or said (tests, the CLI). */
+  timing?: TimingService;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -345,6 +348,7 @@ export class Agent {
       ...(this.#o.skills ? { skills: this.#o.skills.host() } : {}),
       ...this.#memoryFor(run),
       ...this.#knowFor(run),
+      ...(this.#o.timing && envId ? { timing: this.#o.timing.host(envId) } : {}),
     };
   }
 
@@ -831,6 +835,38 @@ export class Agent {
     }
   }
 
+  /** SP1: the command-times block of this view's task, made at the task's first request and kept for the task. */
+  #timesBlock(v: SessionView): string {
+    const env = v.created?.environmentId;
+    if (!this.#o.timing || !env) return "";
+    const key = `${env}|${v.task?.fromSeq ?? "none"}`;
+    const kept = this.#timesKept.get(v);
+    if (kept && kept.key === key) return kept.text;
+    let text = "";
+    try {
+      text = this.#o.timing.block(env);
+    } catch (error) {
+      this.#o.log.warn("the command times could not be read", { reason: error instanceof Error ? error.message : String(error) });
+    }
+    this.#timesKept.set(v, { key, text });
+    return text;
+  }
+
+  /** SP1: what a command has taken here, or undefined (no timing service, locked storage, never seen). */
+  #safeExpected(timing: ToolServices["timing"], command: string): Expected | undefined {
+    try {
+      return timing?.expected(command);
+    } catch {
+      return undefined;
+    }
+  }
+
+  #expectedOf(services: ToolServices, input: unknown): Expected | undefined {
+    const i = input as { command?: unknown; background?: unknown };
+    if (typeof i.command !== "string" || i.background === true) return undefined;
+    return this.#safeExpected(services.timing, i.command);
+  }
+
   /** Runs each check in order and records it; "cancelled" when the person stopped the run (the rest are not run). */
   async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number): Promise<CheckOutcome[] | "cancelled"> {
     const turnId = run.view.openTurn?.turnId ?? null;
@@ -840,7 +876,9 @@ export class Agent {
       if (run.abort.signal.aborted) return "cancelled";
       const checkId = this.#ulid();
       const stepId = this.#ulid();
-      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round } }]);
+      const timing = this.#o.timing && run.view.created?.environmentId ? this.#o.timing.host(run.view.created.environmentId) : undefined;
+      const expected = this.#safeExpected(timing, c.command);
+      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}) } }]);
       const vars = this.#servicesFor(run).commandEnv;
       const masker = new Masker(vars);
       const env = checkEnvironment();
@@ -850,6 +888,14 @@ export class Agent {
       const counts = parseCounts(c.kind, clean, r.exitCode);
       const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
       const ok = !r.stopped && r.exitCode === 0;
+      // SP1: a check that ended is a measurement of this project; a stopped one says nothing about how long it takes.
+      if (!r.stopped) {
+        try {
+          timing?.record({ command: c.command, ms: r.durationMs, exitCode: r.exitCode, kind: "check" });
+        } catch (error) {
+          this.#o.log.warn("a check's time could not be stored", { reason: error instanceof Error ? error.message : String(error) });
+        }
+      }
       const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
       this.#write(run, [
         {
@@ -1751,6 +1797,8 @@ export class Agent {
   #originOf = (tool: string): Origin => this.#tools.get(tool)?.origin ?? "app";
   /** M2: one index host per session view and tier (it remembers which big files a lower tier has read whole). */
   readonly #knowHosts = new WeakMap<SessionView, Map<string, KnowHost>>();
+  /** SP1: each view's task command-times block, kept for the task (cache-stable slow layer). */
+  readonly #timesKept = new WeakMap<SessionView, { key: string; text: string }>();
   /** M2: the structure of the map last written in each session (a new `project.known` only when it changed). */
   readonly #knownStructure = new Map<string, { mac: number; tier: string }>();
 
@@ -1814,6 +1862,10 @@ export class Agent {
       if (notes) layers.slow.push(notes);
       if (v.knownChanged) layers.slow.push(v.knownChanged);
     }
+    // SP1 (item 21.1): how long this project's commands took, read once per task so the slow layer stays the same
+    // through the task (the cache), before any command of it runs.
+    const times = this.#timesBlock(v);
+    if (times) layers.slow.push(times);
     if (!knowOn) for (const t of KNOW_TOOL_NAMES) keep.delete(t);
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
@@ -2200,10 +2252,12 @@ export class Agent {
       }
     }
 
-    this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId } }]);
+    const services = this.#servicesFor(run);
+    // SP1 (item 21.1): the row shows what this command has taken here before it ends.
+    const expected = call.tool === "run_command" ? this.#expectedOf(services, input) : undefined;
+    this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId, ...(expected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}) } }]);
     const started = performance.now();
     const signal = run.abort.signal;
-    const services = this.#servicesFor(run);
     const masker = new Masker(services.commandEnv);
     const emitOutput = this.#outputEmitter(run, turnId, stepId, call.callId, masker);
     let outcome: ToolOutcome | "cancelled";

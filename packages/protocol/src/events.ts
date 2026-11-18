@@ -208,6 +208,9 @@ export const EventPayloads = {
   "tool.started": z.strictObject({
     callId: z.string().min(1).max(64),
     pid: z.number().int().positive().optional(),
+    /** SP1 (item 21.1): what this command has taken in this project (median of its last runs), measured by Cairn. */
+    expectedMs: z.number().nonnegative().optional(),
+    expectedRuns: z.number().int().positive().optional(),
   }),
   "tool.output.delta": z.strictObject({
     callId: z.string().min(1).max(64),
@@ -257,6 +260,9 @@ export const EventPayloads = {
     command: z.string().max(4096),
     /** The verify loop's round, from 1 (P8). */
     round: z.number().int().positive().optional(),
+    /** SP1 (item 21.1): what this command has taken in this project (median of its last runs), measured by Cairn. */
+    expectedMs: z.number().nonnegative().optional(),
+    expectedRuns: z.number().int().positive().optional(),
   }),
   "check.result": z.strictObject({
     checkId: z.string().min(1).max(64),
