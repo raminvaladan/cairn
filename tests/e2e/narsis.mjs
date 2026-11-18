@@ -277,7 +277,7 @@ const OF_RECORD_HERE = JSON.parse(readFileSync(join(ROOT, "tests", "e2e", "narsi
 
 const head = preflight();
 ship(head);
-if (!flags.has("--skip-install")) await step("install", "pnpm install", "pnpm install --frozen-lockfile --reporter=append-only");
+if (!flags.has("--skip-install")) await step("install", "pnpm install", `pnpm install --frozen-lockfile --reporter=append-only && node tests${BS}e2e${BS}electron-binary.cjs`);
 let code;
 if (unit) {
   code = await inDesktop("unit", "pnpm test", 3);
