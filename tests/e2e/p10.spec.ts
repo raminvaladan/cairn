@@ -356,6 +356,13 @@ test("P10 1: a scripted session starts a sample app, opens it in the pane, reads
     await capture(app, page, `${theme}-01-model-reads-console-error.png`);
     await page.locator("[data-row=tool][data-tool=browser_console]").first().getByRole("button").first().click();
     await page.locator("[data-row=tool][data-tool=browser_screenshot]").first().getByRole("button").first().click();
+    // B1 (NARSIS run 1: "Element is not attached to the DOM" after "element is not stable" twice): the row opened
+    // above grows while the card is being scrolled to, and the virtualised transcript drops a row pushed past the edge
+    // it keeps (S1, item 3). Go to the end, where the card is, and find it again once it is drawn there.
+    await page.getByTestId("transcript").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(proof).toBeVisible();
     await proof.scrollIntoViewIfNeeded();
     await settle(page, 600);
     await capture(app, page, `${theme}-02-proof-card-with-screenshot.png`);

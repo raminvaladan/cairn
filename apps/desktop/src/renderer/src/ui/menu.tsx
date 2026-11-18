@@ -52,12 +52,15 @@ export function Menu({
   const [active, setActive] = useState(-1);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  // B1: whether the menu is meant to be open right now, read by the focus move one frame after opening.
+  const wanted = useRef(false);
   const presence = usePresence(open, 120);
   const id = useId();
   const actionable = items.filter((i): i is MenuItem => i !== "separator");
   const isDisabled = (i: number) => actionable[i]?.disabled === true;
 
   const close = (refocus = true) => {
+    wanted.current = false;
     setOpen(false);
     if (refocus) button.current?.focus();
   };
@@ -65,9 +68,14 @@ export function Menu({
 
   const openAt = (index: number) => {
     setActive(index);
+    wanted.current = true;
     setOpen(true);
-    // Focus moves into the menu once it is drawn, so the arrow keys reach it.
-    requestAnimationFrame(() => panel.current?.focus());
+    // Focus moves into the menu once it is drawn, so the arrow keys reach it. B1: only if it is still open then; an
+    // Escape before that frame had closed it and given the focus back to the trigger, and moving it into the closing
+    // panel lost it (found on NARSIS: design.spec "…close on Escape", the trigger not focused).
+    requestAnimationFrame(() => {
+      if (wanted.current) panel.current?.focus();
+    });
   };
 
   const run = (index: number) => {

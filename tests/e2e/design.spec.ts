@@ -392,6 +392,38 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(menuButton).toBeFocused();
+  // B1: Enter then Escape before the menu's first frame (a quick person, or a slower machine: NARSIS run 1). The
+  // menu moves the focus into itself one frame after opening; that move must not land in a menu already closed.
+  const race = () => page.evaluate(async () => {
+    const b = document.activeElement as HTMLElement;
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    // The menu's own focus move was queued for the next frame during that Enter; this flag is queued after it.
+    let framed = false;
+    requestAnimationFrame(() => (framed = true));
+    // Wait for React to draw the menu (a microtask or a message turn, both before the next frame), then Escape.
+    for (let i = 0; i < 20 && !document.querySelector("[role=menu]"); i++) {
+      await new Promise<void>((r) => {
+        const c = new MessageChannel();
+        c.port1.onmessage = () => r();
+        c.port2.postMessage(0);
+      });
+    }
+    const opened = document.querySelector("[role=menu]") !== null;
+    const escapeBeforeFirstFrame = !framed;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+    return { opened, escapeBeforeFirstFrame, focusOnTrigger: document.activeElement === b, menus: document.querySelectorAll("[role=menu]").length };
+  });
+  // Whether React draws the menu before the next frame varies, so up to 10 tries; at least one must be a real race,
+  // and in every one the focus must end on the trigger with the menu gone.
+  const tries: Awaited<ReturnType<typeof race>>[] = [];
+  for (let i = 0; i < 10 && tries.filter((t) => t.escapeBeforeFirstFrame).length < 3; i++) {
+    await menuButton.focus();
+    tries.push(await race());
+  }
+  expect(tries.filter((t) => t.escapeBeforeFirstFrame).length, JSON.stringify(tries)).toBeGreaterThan(0);
+  for (const t of tries) expect({ opened: t.opened, focusOnTrigger: t.focusOnTrigger, menus: t.menus }, JSON.stringify(tries)).toEqual({ opened: true, focusOnTrigger: true, menus: 0 });
+  results["menu race"] = `${tries.filter((t) => t.escapeBeforeFirstFrame).length} of ${tries.length} tries raced the first frame`;
   await menuButton.click();
   await expect(page.getByRole("menu")).toBeVisible();
   await page.mouse.click(400, 300);
