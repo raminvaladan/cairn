@@ -254,6 +254,21 @@ function timings(dir) {
   return rows;
 }
 
+/** How many tests a run's JSON report holds. */
+function countTests(file) {
+  let n = 0;
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? []) n += (spec.tests ?? []).length;
+    for (const x of suite.suites ?? []) walk(x);
+  };
+  try {
+    for (const x of JSON.parse(readFileSync(file, "utf8")).suites ?? []) walk(x);
+  } catch {
+    return 0;
+  }
+  return n;
+}
+
 /** Every test that did not pass in a run's JSON report, as "file:line title (run-i: status)". */
 function failures(dir) {
   const out = [];
@@ -283,7 +298,9 @@ if (unit) {
   code = await inDesktop("unit", "pnpm test", 3);
   say(`pnpm test there ended with exit ${code}; log in ${local}`);
 } else {
+  // Without a package, the packages' own dist (the tests import them) is still built: the checkout's clean removes it.
   if (!flags.has("--skip-package")) await step("package", "pnpm package", "pnpm package");
+  else await step("build", "pnpm build", "pnpm build");
   const dir = win("artifacts", "b1", `narsis-run-${stamp}`);
   const repeatExit = await inDesktop("e2e", [`set "CAIRN_REPEAT_DIR=${dir}"`, `node tests${BS}e2e${BS}repeat.mjs ${runs}${pwArgs.length ? ` -- ${pwArgs.join(" ")}` : ""}`].join(NL), 3 * runs + 2);
   const back = join(local, "repeat");
@@ -305,7 +322,8 @@ if (unit) {
   if (OF_RECORD_HERE.length > 0) console.log(`\nOf record on the build laptop only (run here, numbers above, not judged here):\n${OF_RECORD_HERE.map((o) => `- ${o.file}: ${o.why}`).join("\n")}`);
   if (theirs.length > 0) console.log(`\nFailed here, of record on the build laptop only:\n${theirs.map((f) => `- ${f}`).join("\n")}`);
   if (ours.length > 0) console.log(`\nFailed:\n${ours.map((f) => `- ${f}`).join("\n")}`);
-  const reports = existsSync(back) ? readdirSync(back).filter((n) => /^run-\d+\.json$/.test(n)).length : 0;
+  // A run counts as reported only when its report holds tests (Playwright writes one with none when it cannot start).
+  const reports = existsSync(back) ? readdirSync(back).filter((n) => /^run-\d+\.json$/.test(n) && countTests(join(back, n)) > 0).length : 0;
   code = reports === runs && ours.length === 0 ? 0 : 1;
   say(`verdict: the repeat exited ${repeatExit}; ${reports} / ${runs} runs reported, ${ours.length} failure(s) that count, ${theirs.length} of record on the build laptop only`);
 }
