@@ -97,9 +97,9 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
     <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state} data-scope={row.scope}>
       <StepRow
         state={state}
-        title={`${CHECK_NAMES[row.check]} · round ${row.round}${scope ? ` · ${scope}` : ""}`}
+        title={`${CHECK_NAMES[row.check]} · round ${row.round}${scope ? ` · ${scope}` : ""}${row.notRerun ? ` · not re-run, green at ${clockWords(row.notRerun.at)}` : ""}`}
         detail={`${row.command} · ${result}${early}${row.exitCode !== undefined ? ` · exit ${row.exitCode}` : ""}`}
-        duration={runningDuration(ms, row.expectedMs, row.state === "running")}
+        duration={row.notRerun ? undefined : runningDuration(ms, row.expectedMs, row.state === "running")}
         open={open}
         onToggle={onToggle}
       >
@@ -163,7 +163,7 @@ export function MachineLine({ words }: { words: string }) {
 function Feedback({ row, open, onToggle }: { row: FeedbackRow; open: boolean; onToggle: () => void }) {
   return (
     <div className={cx(COLUMN, "py-px")} data-row="feedback">
-      <StepRow state="done" title="Sent the failing checks to the model" detail="with the end of their output" open={open} onToggle={onToggle}>
+      <StepRow state="done" title="Sent the failing checks to the model" detail={row.text.includes("The first failure, as the runner reported it") ? "with the first failure of each" : "with the end of their output"} open={open} onToggle={onToggle}>
         <pre dir="ltr" data-selectable className="max-h-80 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words text-muted-foreground">
           {row.text}
         </pre>

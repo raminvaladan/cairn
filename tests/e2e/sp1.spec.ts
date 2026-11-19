@@ -133,6 +133,9 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await expect(rows.nth(2)).toContainText("Tests · round 2 · whole suite, once at the end");
   // The failed round, opened: how it ran, and the first failure the model was given.
   await rows.nth(0).getByRole("button").first().click();
+  // The opened round at the top of the view, so the shot shows how it ran and the first failure.
+  await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await expect(page.locator("[data-row=feedback]").first()).toContainText("with the first failure of each");
   await expect(rows.nth(0).getByTestId("check-facts")).toContainText('Ran as npx --no-install vitest related "src/slug.ts" --run --passWithNoTests --bail=1');
   await expect(rows.nth(0).getByTestId("check-excerpt")).toContainText("FAIL");
   await both("01-affected-rounds-first-failure", 700);
@@ -177,10 +180,11 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
   const again = page.getByTestId("proof-card").last();
   await expect(again).toHaveAttribute("data-verdict", "done");
-  await expect(again.locator("[data-testid=proof-check][data-kind=test]")).toContainText(/green on this version at \d\d:\d\d, not re-run/);
+  await expect(again.locator("[data-testid=proof-check][data-kind=test]")).toContainText(/Green on this version at \d\d:\d\d, not re-run/);
   await expect(again.getByTestId("proof-not-rerun")).toBeVisible();
   const greenRow = page.locator("[data-row=check]").last();
-  await expect(greenRow).toContainText("not re-run");
+  await expect(greenRow).toContainText(/not re-run, green at \d\d:\d\d/);
+  await expect(again.getByTestId("proof-check-note")).toContainText("not re-run: these are that run's counts.");
   await greenRow.getByRole("button").first().click();
   await expect(greenRow.getByTestId("check-facts")).toContainText("Not run again: it passed on exactly this version");
   await both("05-not-rerun-row", 600);

@@ -77,13 +77,22 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         ) : (
           <ul className="mt-1 flex flex-col">
             {card.checks.map((l) => (
-              <li key={l.kind} className="flex min-h-8 min-w-0 items-center gap-2.5 text-[12.5px]" data-testid="proof-check" data-kind={l.kind} data-result={typeof l.result === "object" ? (l.result.ok ? "passed" : "failed") : l.result}>
-                <StateIcon state={lineState(l)} />
-                <span className="w-20 shrink-0 font-medium">{CHECK_NAMES[l.kind]}</span>
-                <span className={cx("min-w-0 flex-1 truncate", l.result === "not_run" ? "text-muted-foreground" : "")}>{resultWords(l)}</span>
-                {!compact && l.command && <span className="max-w-[14rem] min-w-0 shrink truncate font-mono text-[11.5px] text-muted-foreground" title={l.command}>{l.command}</span>}
-                {l.exitCode !== undefined && <span className={cx("shrink-0 font-mono text-[11.5px] tabular-nums", l.exitCode === 0 ? "text-muted-foreground" : "text-danger")}>exit {l.exitCode}</span>}
-                {l.durationMs !== undefined && <span className="w-14 shrink-0 text-right text-[11.5px] text-muted-foreground tabular-nums">{formatDuration(l.durationMs)}</span>}
+              <li key={l.kind} className="flex min-w-0 flex-col text-[12.5px]" data-testid="proof-check" data-kind={l.kind} data-result={typeof l.result === "object" ? (l.result.ok ? "passed" : "failed") : l.result}>
+                <div className="flex min-h-8 min-w-0 items-center gap-2.5">
+                  <StateIcon state={lineState(l)} />
+                  <span className="w-20 shrink-0 font-medium">{CHECK_NAMES[l.kind]}</span>
+                  <span className={cx("min-w-0 flex-1 truncate", l.result === "not_run" ? "text-muted-foreground" : "")}>{typeof l.result === "object" ? countWords(l, l.result) : resultWords(l)}</span>
+                  {!compact && l.command && <span className="max-w-[14rem] min-w-0 shrink truncate font-mono text-[11.5px] text-muted-foreground" title={l.command}>{l.command}</span>}
+                  {l.exitCode !== undefined && <span className={cx("shrink-0 font-mono text-[11.5px] tabular-nums", l.exitCode === 0 ? "text-muted-foreground" : "text-danger")}>exit {l.exitCode}</span>}
+                  {l.durationMs !== undefined && !l.notRerun && <span className="w-14 shrink-0 text-right text-[11.5px] text-muted-foreground tabular-nums">{formatDuration(l.durationMs)}</span>}
+                  {l.notRerun && <span className="w-14 shrink-0" />}
+                </div>
+                {/* SP1: what the counts mean when they are not a whole run of now, on a line of its own so it is never cut. */}
+                {(l.notRerun || l.stoppedEarly) && (
+                  <p className="pb-1 pl-[30px] text-[12px] text-muted-foreground" data-testid="proof-check-note">
+                    {l.notRerun ? `Green on this version at ${clockWords(l.notRerun)}, not re-run: these are that run's counts.` : `Stopped at the first failure (${l.stoppedEarly}): the counts are of what ran before it.`}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

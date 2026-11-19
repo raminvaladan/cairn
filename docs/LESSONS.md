@@ -1793,3 +1793,23 @@ if (bail && r.exitCode !== 0 && !failureExcerpt(kind, output)) r = await runChec
 ```py
 s = s.replace('new RegExp("^' + chr(0xFEFF) + '")', 'new RegExp("^' + "\\" + 'uFEFF")')
 ```
+
+## SP1.4 — `pnpm run` in a temp project whose node_modules is a junction to the repo's rewrote the repo's install
+- kind: my-mistake
+- rule: If a test links a temporary project's node_modules to the repository's, run only npm (or the tool's own bin) in it, never pnpm; afterwards check node_modules/.modules.yaml's time did not move.
+- applies_to: pnpm@>=12 <13
+- packages: pnpm@12.8.1, electron@45.3.1, Windows 11 (a directory junction made with `mklink /J`)
+- assumed: `pnpm run test` in a project only runs the script, like `npm run test`, so a junction to the repository's node_modules is read-only for it.
+- happened: the repository's `node_modules/.modules.yaml` and `.pnpm/lock.yaml` were rewritten at 18:59:42, the minute `fast.test.ts` ran `pnpm run test --bail=1` in such a project; the next `pnpm test` in the repository began with "Packages: +539 … added 539" and left `node_modules/.pnpm/electron@45.3.1…/electron/dist` missing; `pnpm package` then failed with "ENOENT: no such file or directory, open '…\electron\dist\version'". `pnpm install --frozen-lockfile` and `pnpm rebuild electron` both answered "Already up to date" and did not bring the binary back.
+- why: pnpm 12 checks a project's dependencies before running its script and installs when they look out of date; through the junction that install wrote the repository's own node_modules metadata (seen by the times; the exact rule was not read in pnpm's source).
+- fix: the test runs pnpm only in a project with no node_modules (it checks the arguments a script receives) and only npm in the linked project; the repository's install was repaired by running Electron's own `install.js` again (it took the binary from its download cache: `dist/version` 45.3.1).
+- check: after `npx vitest run packages/core/src/checks/fast.test.ts`, `ls -la --time-style=full-iso node_modules/.modules.yaml` still shows the time of the repair (13:55:06), and `pnpm package` passes.
+- evidence: the times above; commits 29baacb (the test) and the package run of 2026-11-19 14:27–14:32 (exit 0).
+- snippet:
+```ts
+// before: pnpm through the junction
+run(linkedDir, "pnpm run test --bail=1");
+// after: pnpm where there is no node_modules at all, npm where there is a junction
+run(echoDir, "pnpm run argv --bail=1"); // the script prints the arguments it got
+run(linkedDir, "npm run test -- --bail=1");
+```

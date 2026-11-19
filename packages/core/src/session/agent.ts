@@ -157,6 +157,12 @@ export interface AgentLimits {
   noProgressRounds?: number;
   /** The most one check may run (P8). */
   checkTimeoutMs: number;
+  /**
+   * SP1's measurement only (never a person's setting): false runs the verify rounds as before SP1, with no affected
+   * tests, no stop-at-first-failure flag, no green skip and the end of the output as feedback, so the waiting SP1 saves
+   * can be measured on the same code, task and fake. Absent or true: SP1 as built.
+   */
+  waitingSavers?: boolean;
 }
 
 export const DEFAULT_LIMITS: AgentLimits = {
@@ -726,7 +732,7 @@ export class Agent {
       if (checks.length > 0) {
         const round = v.task.rounds + 1;
         const changed = this.#changedFiles(run);
-        let results = await this.#runChecks(run, checks, round, { changed });
+        let results = await this.#runChecks(run, checks, round, this.#limits.waitingSavers === false ? undefined : { changed });
         // SP1 (item 21.2): the affected tests passed; the whole suite runs once now, before "done".
         if (results !== "cancelled" && results.every((r) => r.ok) && results.some((r) => r.affected)) {
           const finals = await this.#runChecks(run, checks.filter((c) => results !== "cancelled" && results.some((r) => r.affected && r.kind === c.kind)), round, "final");
@@ -912,7 +918,8 @@ export class Agent {
       for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
       // SP1 (item 21.6): a check that passed on exactly this state of the project is not run again (D-SP1-08).
       const envId = run.view.created?.environmentId;
-      const before = envId ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
+      const savers = this.#limits.waitingSavers !== false;
+      const before = envId && savers ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
       const green = envId && before && "fp" in before ? greenFor(this.#o.opened, envId, c.command) : undefined;
       if (green && before && "fp" in before && green.fp === before.fp) {
         this.#write(run, [
@@ -928,7 +935,7 @@ export class Agent {
       if (release === "cancelled") return "cancelled";
       // SP1 (item 21.3): a verify round stops a test run at its first failure where the runner has a known flag.
       // The whole suite at the end runs without it, so the card's counts are whole.
-      const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
+      const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : !savers ? { why: "measured without SP1", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
       // SP1 (item 21.2): a round runs only the tests the task's changes can reach, where the runner can tell.
       const affected: AffectedPlan | undefined = scope && scope !== "final" ? affectedPlan(c.kind, cwd, c.command, scope.changed) : undefined;
       const useAffected = affected && "command" in affected ? affected : undefined;
@@ -981,7 +988,7 @@ export class Agent {
         }
       }
       const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
-      const excerpt = ok ? undefined : failureExcerpt(c.kind, clean);
+      const excerpt = ok || !savers ? undefined : failureExcerpt(c.kind, clean);
       this.#write(run, [
         {
           type: "check.result",

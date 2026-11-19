@@ -1330,3 +1330,31 @@ positional filters or a config file name, more than 50 changed files, a file nam
 check, with the reason on the row. When every check passed and a test check ran affected, the whole suite runs once in
 the same round and its result is the one that counts (and the one on the card). M2's index is not used yet for runners
 without a filter of their own (the next step).
+
+**D-SP1-06. The e2e tests' stand-in for the battery is a file named by `CAIRN_E2E_BATTERY_FILE`**, read at every reading
+with nothing cached, so a spec can show the machine guard's warning in the packaged app and switch it off again. It
+changes only what the guard reports (a warning, a time not remembered); nothing is skipped or allowed by it, so a
+stranger who sets it can only make Cairn say timings are not trustworthy. Same shape as `CAIRN_UPFORK_URL` (P9).
+
+**D-SP1-07. One heavy-job queue per core process, first come first served, no time limit.** Every session of the
+running app shares it (the leader and its workers included); the CLI is a process of its own and has its own (not shared
+with the app: a known gap). Heavy: test and build checks; `run_command`'s test, build and package scripts and known
+runners; anything that has taken a minute or more here (21.1). Light commands, a type check, a lint, and background
+commands (a server would hold the queue forever) are never queued. A wait ends when the holder ends or the waiting
+session is stopped; the line it waits in is announced again whenever the holder changes, with the time left from 21.1's
+times (none when the holder was never timed). A heavy command the model runs in the background is not queued: the
+known way around it, accepted because a queued dev server would block every session.
+
+**D-SP1-08. "No re-run of what has not changed" compares the whole project's state, not a guessed dependency set.**
+Cairn cannot know which files a check reads, so the fingerprint covers everything it could read: the kept files by
+content, the ignored files by size and time, `node_modules` by its install markers, other ignored folders entry by
+entry, the command and its environment. Any doubt runs the check (no git, more than 50,000 ignored entries, an
+unreadable file), and a check whose run changes that state (a formatter, a cache it writes into the project) is never
+remembered as green. The record (the fingerprint, a hash; when; the counts) is a setting per environment, like the
+confirmed checks; a failure forgets it. The person's "Run every check next time" on the card forgets them all: there is
+no "run now" button (the checks run when a task changes something; see Open questions).
+
+**D-SP1-09. The measurement's "without" is the same code with `waitingSavers: false`**, an agent limit given only by
+the measurement (never a setting): no affected runs, no stop flag, no green skip, the end of the output as feedback.
+Measuring against the commit before SP1 would also change the timing block, the queue and the guard, and the two builds
+would differ in more than what is measured.
