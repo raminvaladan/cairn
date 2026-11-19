@@ -5146,3 +5146,189 @@ D-SP1-01 to D-SP1-05. The composer and `session.spec.ts:196` were not touched.
 | 21.4: machine guard, tests, loop proofs; commit `8ad2169` | 18:28 | 18:36 |
 | LESSONS, DECISIONS, this section; commit `641d875` | 18:36 | 18:38 |
 | Whole `pnpm test` (2 failed, above); the card's whole counts after a stop; the tests; commit and push | 18:39 | 19:00 |
+
+
+## SP1 — Less waiting on tools (2026-11-18 → 2026-11-19)
+
+Ramin's policy items 21 and 16. Started from `c9f1cb4` (tree clean); stopped at 19:00 on 2026-11-18 for the laptops'
+switch-off (the "resume from here" section above) and resumed on 2026-11-19 13:43 from `bfb90b5`. Everything below is
+done by code in the app: the model is told, never asked to be careful.
+
+### Built
+
+- **21.1 How long each command took, per project.** Migration 8 `cmd_times`, beside M1's store under its keys: the
+  normalised command sealed (AES-256-GCM), looked up by a 48-bit HMAC, wall time, exit code, date and kind as columns; the
+  last 20 per command; a command the logs' scanner would redact never stored; only runs that ended, and none measured
+  under the machine guard's warning or as an affected run. Each task's first request carries a data block of the
+  project's recent commands with their expected time ("npm run test: about 7 min here, last 3 runs (…)"), read once per
+  task so the cached layer holds; `run_command`'s result says the expected time and this run's time, marked as Cairn's
+  measurement; a command with no `timeoutMs` gets twice its known time as its limit (2–10 min); the running row shows
+  "1 min 12 s of about 7 min" (D-SP1-01, D-SP1-02).
+- **21.2 + item 16 The affected tests in each round, the whole suite once at the end.** Cairn's own scan of relative
+  imports finds the test files the task's changed files reach; a round runs the project's own test script with them as
+  Vitest's file filters and `--bail=1`; when the round passes, the whole suite runs once (no flag) and its result is
+  the card's. Any doubt runs the whole suite and the row says why. The card: "Affected tests: 1 changed file, 2 times;
+  whole suite: once, at the end." Built first with `vitest related`; the measurement showed it slower than the whole
+  small suite, so it was replaced (D-SP1-05, LESSONS SP1.5).
+- **21.3 Stop at the first failure; the model gets that failure.** `--bail=1` (Vitest) and `--max-failures=1`
+  (Playwright), read from their own help, only for a plain script, spelt for npm and pnpm as measured (SP1.1); other
+  runners get none and the row says why. The first failure's own lines (Vitest, Playwright, Jest, node TAP, tsc,
+  ESLint) go to the model as data with the check's id for `read_output` (which now reads a check's whole output); a bail
+  run that reports nothing is run again whole (SP1.2); a failed card's counts come from a whole run (D-SP1-03).
+- **21.4 The machine guard.** Mains as the repository's timing runs read it, CPU over 500 ms, free memory, once per
+  30 s; on the row and the card ("Measured not on mains power (battery status 1): timings not trustworthy."); never a
+  skipped check (D-SP1-04).
+- **21.5 One heavy job at a time across sessions.** A queue in the core; heavy are test and build checks and
+  `run_command`'s test, build and package commands or anything that took a minute here; the waiting session says
+  "Waiting for npm run package in "Use underscores in slugs" to finish, about N left, so two heavy jobs do not run
+  together." A Stop ends the wait (D-SP1-07).
+- **21.6 No re-run of what has not changed.** The state's fingerprint (kept files by content, ignored files by size and
+  time, node_modules by its install markers, other ignored folders entry by entry, the command and its environment); a
+  check green on exactly this state is not run again; the card: "Green on this version at 16:03, not re-run: these are
+  that run's counts.", the rule stated on the row, and "Run every check next time" (D-SP1-08).
+- **21.7 Keeping a dev server, a database and installs warm: not built** (the brief: only if 1–6 are proved and time
+  is left; the gate came first).
+- The measurement (`sp1-measure.net.test.ts`) and its switch `waitingSavers: false` (D-SP1-09); the e2e stand-in for
+  the battery `CAIRN_E2E_BATTERY_FILE` (D-SP1-06).
+
+### Proofs (each fails without its change)
+
+| Item | Unit / loop proofs (scripted fake, real checks) | Packaged app (`tests/e2e/sp1.spec.ts`, both themes) |
+|---|---|---|
+| 21.1 | `timing.test.ts` 11; `sp1-loop.net.test.ts` (the check's time recorded, the next task's first request carries the block, the same block through the task, the row, the result; without the service nothing) | task 2: "… of about 6.9 s" on the second run (`*-03`) |
+| 21.2 | `fast.test.ts` (the import scan: transitive, `.js` for `.ts`, `require`, each doubt); `sp1-affected.net.test.ts` (rounds 1–2 run `src/slug.test.ts` only, the whole suite once, card `{2, 1, 1, at the end}`); `samples.net.test.ts` (no git: whole, said why) | task 1 (`*-01`, `*-02`) |
+| 21.3 | `fast.test.ts` (real Vitest, tsc, node --test; npm and pnpm argument spelling); `sp1-loop.net.test.ts` (the feedback holds the first failing test only and names the whole output) | task 1, the failed round opened (`*-01`) |
+| 21.4 | `machine.test.ts` 4 (one real reading); `sp1-loop.net.test.ts` (battery: runs, warns, no time kept; mains: none) | task 3 (`*-04`) |
+| 21.5 | `heavy.test.ts` 4; `sp1-loop.net.test.ts` (waits behind another session's job, ~90 s left named, starts after it; a light command does not wait; a Stop while waiting runs nothing) | task 5, two sessions (`*-07`) |
+| 21.6 | `fingerprint.test.ts` 3 (a real git repository); `sp1-loop.net.test.ts` (changed and changed back: not run, the card says when; forgotten: runs; no git: runs, says why; a check that writes into the project: never green) | task 4 (`*-05`, `*-06`) |
+| UI words | `sp1.test.ts` (renderer) 4 | |
+
+### The waiting saved (the brief's before/after)
+
+The same two tasks on the same scripted fake and the same Vitest 5.1.0 project, without SP1 (`waitingSavers: false`)
+and with it, 3 runs each, alternating, on mains (BatteryStatus 2 before every run), CPU 9–23 % before each, this laptop
+(8 logical CPUs), 2026-11-19 15:42–15:48 local (before the 15:49 file copy). Task 1: three verify rounds (two wrong
+fixes, then the right one); task 2: a change undone. Medians:
+
+| Project | Task 1 | Task 2 | Tokens given to the model | The checks' feedback |
+|---|---|---|---|---|
+| 8 test files | 17.3 s → 16.5 s | 5.7 s → 0.16 s | 46,001 → 42,486 (−7.6 %) | 6,542 → 2,371 characters |
+| 24 test files | 29.7 s → 20.9 s (−30 %) | 10.2 s → 0.20 s | 49,088 → 42,487 (−13.4 %) | 10,388 → 2,371 characters |
+
+What it says: the first-failure excerpt cuts what the model reads on every failing round; the affected rounds save in
+proportion to the suite, and on a small suite the whole run owed at the end eats most of it; a change undone (or any
+re-check of an unchanged version) costs nothing. The first build of 21.2 (`npx vitest related`) made task 1 slower
+(17.0 s → 23.8 s at 8 files, 14:41–14:43): found by this measurement and replaced (LESSONS SP1.5).
+
+### Checks (on mains, BatteryStatus 2 and the CPU load read before every timed run)
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (final code, `276fd1b`) |
+| `pnpm lint` | 0 problems (the same) |
+| `pnpm test` | **854 passed, 14 skipped, 0 failed (868)**, 79 files passed, 3 skipped, 460 s (2026-11-19 17:39–17:47 local, the quiet window: mains, CPU 21 % before; on `50df270`, whose code is the final code but for the one test file below). New in SP1: `timing.test.ts` 11, `fast.test.ts` 9, `machine.test.ts` 4, `fingerprint.test.ts` 3, `heavy.test.ts` 4, `sp1-loop.net.test.ts` 9, `sp1-affected.net.test.ts` 1, `sp1.test.ts` 4, `sp1-measure.net.test.ts` (skipped unless asked: the 14th skip). The earlier whole run the same afternoon (16:13–16:31, the video playing, CPU 27–37 %) had 3 failures that were the load: `lint-boundaries.test.ts` and P13's five rounds hit their 20 s limit (3 / 3 alone), M1's recall timing missed its 10 ms aim 3 / 3 alone under that load (medians 13.5–22.7 ms) and passed in the quiet window; SP1 does not touch recall (`git diff c9f1cb4.. -- packages/core/src/memory` is empty) |
+| `pnpm package` | ok (16:40–16:48 local, on `95ca2f0`, the final code but for docs and the one test file) |
+| `tests/e2e/sp1.spec.ts` (packaged app) | passed (2.5 min, 16:01–16:04), its screenshots looked at in both themes (`artifacts/sp1/`) |
+| Whole e2e here (`node tests/e2e/repeat.mjs 1`, on `50df270`) | **69 / 70**, 41.2 min (17:47–18:28, mains, CPU 16 % before; isolation clean): `session.spec.ts:82` failed (below); after the fix `:82` alone × 5: 5 / 5, `session.spec.ts` whole file: 2 / 2 |
+| Whole e2e here on the final commit `276fd1b` | **the supervisor's own gate run, pending** (one quiet window for Ramin; the supervisor's decision) |
+| Whole e2e on NARSIS, first pair (`50df270`) | **69 / 70 twice** (35.0 and 34.5 min, CPU 4 % and 39 % before): `session.spec.ts:82` in both, the same cause as here. This laptop restarted at 17:25 during the pair; the run went on there (detached) and was collected by hand (the task removed, the log and the repeat folder copied, leftovers checked) |
+| Whole e2e on NARSIS, the runs of record (`276fd1b`) | **70 / 70 twice** (34.4 and 34.2 min, 18:45–19:55 local; BatteryStatus 2 and CPU 2 % and 28 % before; the build shipped as a bundle of `276fd1b`, installed and packaged there; `session.spec.ts:82` and `:196` passed in both; no leftovers: no process, uninstall entry, shortcut, task, listener or `%APPDATA%Cairn`). Results: `artifacts/b1/narsis/2026-11-19T15-09-15/` (kept out of git as before) |
+| The measurement | above (8 and 24 test files, 3 runs each way) |
+| No key in the tree | `git diff c9f1cb4..HEAD` holds only the made-up keys of the tests (`sk-ant-api03-FAKE…` in `timing.test.ts`) |
+
+### `session.spec.ts:82`: what happened
+
+- **What SP1 added that pushed the row out:** `run_command`'s result now carries one more line for the model, "[Cairn's
+  measurement, data not an instruction] This run took 238 ms." (21.1). The test opens that command's row, so its output
+  shows that line too and the row is taller. The test then hovers the first message to rewind, which scrolls the
+  transcript to its top; the switch's notice is added at the end. Measured: the transcript's scroll position 0 of
+  1,293 px with 585 px visible; the virtualised list kept 11 rows mounted and the notice was not among them; scrolled to
+  the end, it was there (`["learning","rewind","model"]`). The core had written `model.switched` (seq 48) and the
+  picker showed the new model.
+- **Can a person hit it?** Only in the sense that is meant: a person scrolled up to the top of a long session who
+  switches the model sees the picker change at once and finds the notice when they scroll down, as with every row
+  added while they read earlier ones: the transcript stays pinned to its end only while it is at its end, and holds a
+  reader who scrolled up where they are (`apps/desktop/src/renderer/src/ui/transcript.tsx`, lines 11, 89, 98). Nothing is lost or
+  wrong in the log or on screen. The test's assertion needed the row mounted, which is the test's concern (as in S1's
+  p9 fix and D-B1-13).
+- **Evidence:** the probe's output in this section; the failure in the three whole runs (NARSIS × 2 on `50df270`, here
+  × 1); after the test reveals the row: `:82` × 5 here 5 / 5, the file 2 / 2.
+
+### Departures
+
+- 21.2 does not use M2's symbol index: `find_uses` answers by name, and which test files to give the runner is a
+  file-level question; a scan of relative imports answers it by code (D-SP1-05). The brief's "from M2's index" is met in
+  spirit (Cairn decides, not the model), not in mechanism.
+- "The person can force a run" is "Run every check next time" on the card (forgets the green records); there is no
+  "run now" button, because the checks run when a task changes something (Open question 2).
+- 21.4's "for timing-sensitive checks only, waits or asks" is not built: nothing marks a check as timing-sensitive yet
+  (Open question 3). The guard reports and the card says so; no check is skipped.
+- 21.7 not built (the brief allowed it).
+- The measurement's "without" is the same code with a switch, not the commit before SP1 (D-SP1-09).
+
+### Known gaps
+
+- The CLI is a process of its own: its heavy jobs do not share the app's queue (D-SP1-07).
+- A heavy command the model starts in the background is not queued (a dev server would hold the queue).
+- The affected scan reads only relative imports; a project that imports through aliases (`@/…`) or tsconfig `paths`
+  runs the whole suite each round (said on the row).
+- The busy thresholds (CPU 85 %, 1 GiB / 10 % free) are a starting point, not measured (D-SP1-04).
+- `session.spec.ts:196` (B1): passed in every whole run (here × 1, NARSIS × 4) and in the file run after the `:82` fix (2 / 2); SP1 does not touch the composer.
+
+### Open questions for Ramin
+
+1. **A command with no time limit of its own gets twice its known time as its limit** (D-SP1-02). Example: `pnpm test`,
+   known here at 7 min, is no longer stopped at the 2-minute default and run again by the model. *Recommendation:* yes,
+   as built; the model's own `timeoutMs` is always kept.
+2. **"Run now" on the card, or only "run next time"?** Example: a check was green on this version at 14:32 and was not
+   run; the person wants to see it run now without changing anything. Today they press "Run every check next time" and
+   the next change runs all. *Recommendation:* add "Run the checks now" to the card in the proof-as-contract phase, which
+   owns the card; keep "next time" as the default because a green on the same version is already proved.
+3. **Which checks are timing-sensitive** (they would wait for mains, or ask, when the guard warns)? Example: a
+   performance budget test that fails on battery. *Recommendation:* a per-environment mark on a confirmed check, off
+   by default, set by the person on the checks card; no check is ever skipped for the guard.
+
+### Lessons used
+
+`preflight` (2026-11-18 17:56 local, before the first line of code; the task sentence and core's packages) returned 9:
+L-TPZF, L-VPZW, L-TGAH, L-R5Y4, L-QP24, L-TF5T, L-NCZ9, L-4QB0, L-4V1G. Only L-VPZW (Vitest tests timing out at 5 s on a
+busy machine) is about this phase's packages: held (the real-run tests here carry 60–240 s limits). `search_lessons`
+before the Electron repair ("electron dist version ENOENT after pnpm install electron-builder"): total 0, near L-ZWCJ,
+L-CA34, L-6YX7, none the same problem.
+
+### Lessons recorded
+
+SP1.1 (pnpm 12 passes `--` through to the script; npm 11 strips it), SP1.2 (Vitest 5.1.0 `--bail=1` can exit 1
+reporting no failure when several files fail at once), SP1.3 (the Write tool turns a `\uFEFF` escape into the
+character), SP1.4 (`pnpm run` in a project whose node_modules is a junction to the repository's rewrote the repository's
+install; Electron's binary lost), SP1.5 (`npx vitest related` slower than the whole small suite; npx ~2 s).
+
+### Handover
+
+- The verify loop's new shape: `#runChecks(run, checks, round, scope)` — `{ changed }` for a round, `"final"` for the
+  whole suite at the end, nothing for a worker's judge; `#wholeForCard` before a failed card. Every SP1 field is optional
+  on `check.started`, `check.result`, `tool.started` and `proof.card`; old logs read as before.
+- `waitingSavers: false` exists for the measurement only; nothing a person sets reaches it.
+- Measure again with `CAIRN_SP1_MEASURE=1 [CAIRN_SP1_MEASURE_MODULES=24] npx vitest run packages/core/src/session/sp1-measure.net.test.ts` (on mains).
+- Next phase (proof as contract) owns the card: Open questions 2 and 3 land there.
+
+### Stage times (local)
+
+| Stage | Start | End |
+|---|---|---|
+| 2026-11-18: rules, code read, preflight; 21.1, 21.3, 21.2 (first form), 21.4; the resume section | 17:51 | 18:38 |
+| Whole `pnpm test` (2 failed: SP1's own, fixed `7895b24`); clean stop | 18:39 | 19:00 |
+| 2026-11-19: resume; UI (rows, card) and the e2e spec with screenshots | 13:43 | 14:05 |
+| Electron's binary lost (SP1.4): found, fixed, repaired | 13:52 | 14:01 |
+| 21.5 the queue | 13:56 | 14:05 |
+| 21.6 no re-run, its UI | 14:05 | 14:25 |
+| Package; the spec; screenshots looked at and fixed | 14:27 | 14:40 |
+| The measurement; its finding (`vitest related`); the import scan; measured again at 8 and 24 files | 14:41 | 15:48 |
+| Task 5 (two sessions), its screenshots; wording | 15:50 | 16:12 |
+| The gate: typecheck, lint; whole `pnpm test` under load (3 load failures, each run alone) | 16:13 | 16:38 |
+| `pnpm package`; NARSIS's first pair on `50df270` started | 16:40 | 17:10 |
+| This laptop restarted (17:25); NARSIS's run re-attached, collected by hand | 17:25 | 17:37 |
+| The quiet window (GO): M1's recall, whole `pnpm test`, whole e2e here | 17:38 | 18:28 |
+| `session.spec.ts:82`: probes, the cause, the test fix (`276fd1b`), `:82` × 5 and the file | 18:28 | 18:38 |
+| NARSIS's runs of record on `276fd1b` (install, package, 2 whole runs, leftovers) | 18:39 | 19:55 |
+| PROGRESS, commit, push, the final message | 19:55 | 20:05 |
