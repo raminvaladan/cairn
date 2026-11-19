@@ -10,7 +10,7 @@ import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
-import { CONTRACT_WAIT_KEY } from "./contract.js";
+import { CHECKER_KEY, CONTRACT_WAIT_KEY } from "./contract.js";
 import { checksView, confirmChecks } from "../checks/store.js";
 import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
@@ -159,7 +159,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always" };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always" };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
@@ -168,6 +168,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       if (op.keepAwake !== undefined) settings.set(KEEP_AWAKE_KEY, op.keepAwake);
       // SP2 (item 20): the person's own rule may only add waits; off returns to Cairn's rule, never to fewer than it.
       if (op.contractWait !== undefined) settings.set(CONTRACT_WAIT_KEY, op.contractWait ? "always" : "auto");
+      // SP2 (22.3, item 20): the person's rule may only add checks; off returns to Cairn's rule (large tasks).
+      if (op.checkerAlways !== undefined) settings.set(CHECKER_KEY, op.checkerAlways ? "always" : "large");
       return { op: "prefs.set" };
     case "orchestra.revoke":
       return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };

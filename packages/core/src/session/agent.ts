@@ -37,6 +37,7 @@ import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
 import { mergePauses, pausesOf, proofCard } from "./proof.js";
+import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts } from "./contract.js";
 import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
@@ -169,6 +170,8 @@ export interface AgentLimits {
    * change and no criteria run, so what the contract costs can be measured on the same code, task and fake.
    */
   contract?: boolean;
+  /** SP2 (22.3), tests and measurement only: false never runs the separate checker. */
+  checker?: boolean;
 }
 
 export const DEFAULT_LIMITS: AgentLimits = {
@@ -899,6 +902,65 @@ export class Agent {
     return contractOf(this.#o.opened.events.read(run.sessionId, { fromSeq }))?.criteria;
   }
 
+  /**
+   * SP2 (item 22.3): a checker separate from the builder. A child session of this one, on the same model (the one the
+   * person chose; a second model is Ramin's question), in plan mode so it cannot change anything, is given the request,
+   * the criteria with Cairn's evidence, the diff and the check results, never this conversation, and answers per
+   * criterion. Runs for a large task, or for every task when the person asked (D-SP2-10). Returns the criteria it says are
+   * not met (empty: it agrees), undefined when it did not run or could not judge (said on the card, never counted).
+   */
+  async #checker(run: Run, lines: NonNullable<ReturnType<typeof contractOf>>["criteria"]): Promise<{ id: string; reason: string }[] | "cancelled" | undefined> {
+    const v = run.view;
+    const created = v.created;
+    if (this.#limits.checker === false || !created || !v.task || lines.length === 0 || !this.#contractApplies(v)) return undefined;
+    const message = this.#taskMessage(run);
+    const changed = this.#changedFiles(run);
+    const setting = new SettingsService(this.#o.opened.db).get(CHECKER_KEY) === "always" ? "always" : "large";
+    const why = checkerWhy({ setting, message: message.text, criteria: lines.length, filesChanged: changed.length });
+    if (!why) return undefined;
+    let diff = "";
+    try {
+      const keep = new Set(changed.map((p) => p.toLowerCase()));
+      for (const f of this.changes(run.sessionId)) {
+        if (keep.size > 0 && !keep.has(f.path.toLowerCase()) && ![...keep].some((k) => f.path.toLowerCase().endsWith(k))) continue;
+        diff += `--- ${f.path} (${f.status})\n${f.note ? `${f.note}\n` : ""}${f.hunks.map((h) => `${h.header}\n${h.lines.map((l) => `${l.kind === "=" ? " " : l.kind}${l.text}`).join("\n")}`).join("\n")}\n`;
+        if (diff.length > CHECKER_DIFF_CHARS) break;
+      }
+    } catch (error) {
+      diff = `(The diff could not be read: ${error instanceof Error ? error.message : String(error)})`;
+    }
+    if (diff.length > CHECKER_DIFF_CHARS) diff = `${diff.slice(0, CHECKER_DIFF_CHARS)}\n[The diff is cut here at ${CHECKER_DIFF_CHARS} characters; read the files for the rest.]`;
+    const card = proofCard(this.#o.opened.events.read(run.sessionId), { fromSeq: v.task.fromSeq });
+    const checks = card.checks.map((c) => `- ${c.kind}: ${c.command ?? ""} → ${typeof c.result === "object" ? `exit ${c.exitCode ?? "?"}, ${c.result.passed} passed, ${c.result.failed} failed` : c.result}`).join("\n") || "(none)";
+    const brief = checkerBrief({ request: message.text, lines, diff: diff || "(no change recorded)", checks });
+    const model = this.#o.providers.modelById(v.modelId);
+    const turnId = v.openTurn?.turnId ?? null;
+    let childId: string | undefined;
+    const onAbort = (): void => {
+      if (childId) this.cancel(childId);
+    };
+    run.abort.signal.addEventListener("abort", onAbort, { once: true });
+    let report: EventPayload<"checker.reported">;
+    try {
+      const ran = await this.run(
+        { action: "start", title: `Check: ${created.title}`.slice(0, 400), model: { accountId: model.providerAccountId, modelKey: model.modelKey }, folders: created.folders, mode: "plan", text: brief },
+        { onQuestion: "stop", onAccepted: (id) => (childId = id) },
+        { parentSessionId: run.sessionId, brief, environmentId: created.environmentId, folders: created.folders },
+      );
+      const parsed = ran.outcome.status === "done" && ran.outcome.lastText ? parseVerdicts(ran.outcome.lastText, lines.map((l) => l.id)) : { error: `The checker ended without an answer (${ran.outcome.status}${ran.outcome.detail ? `: ${ran.outcome.detail}` : ""}).` };
+      report = { childSessionId: ran.sessionId, modelId: model.id, why, verdicts: "verdicts" in parsed ? parsed.verdicts : [], ...("error" in parsed ? { error: parsed.error.slice(0, 1000) } : {}) };
+    } catch (error) {
+      if (run.abort.signal.aborted) return "cancelled";
+      report = { childSessionId: childId ?? "none", modelId: model.id, why, verdicts: [], error: `The checker could not run: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) };
+    } finally {
+      run.abort.signal.removeEventListener("abort", onAbort);
+    }
+    if (run.abort.signal.aborted) return "cancelled";
+    this.#write(run, [{ type: "checker.reported", turnId, payload: report }]);
+    if (report.error) return undefined;
+    return report.verdicts.filter((x) => !x.met).map((x) => ({ id: x.id, reason: x.reason }));
+  }
+
   /** SP2: this round's last whole (or final) run of the test check, with its whole output, when it ran and passed. */
   #wholeTestRun(run: Run, fromSeq: number, round: number): { started: Extract<StoredEvent, { type: "check.started" }>; result: Extract<StoredEvent, { type: "check.result" }>; output: string } | undefined {
     const events = this.#o.opened.events.read(run.sessionId, { fromSeq });
@@ -980,6 +1042,32 @@ export class Agent {
           ]);
           return "next";
         }
+        // SP2 (item 22.3): every check and criterion is green; a large task is judged once more by a separate checker.
+        const checked = failed.length === 0 ? await this.#checker(run, contract ?? []) : undefined;
+        if (checked === "cancelled") {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "stopped", failed: [] } }]);
+          this.#writeCard(run, { stopped: "stopped", stuck: `Stopped by you while the separate checker judged round ${round}. Next step: continue to judge it again.` });
+          return this.#close(run, "cancelled", "Stopped by you while the separate checker ran.");
+        }
+        if (checked && checked.length > 0) {
+          const signature = sha256Hex(`checker\n${checked.map((d) => d.id).sort().join(",")}`).slice(0, 16);
+          const repeats = v.task.lastSignature === signature ? v.task.repeats + 1 : 1;
+          const limit = this.#noProgressRounds();
+          if (repeats >= limit) {
+            this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "no_progress", failed: [], signature, repeats } }]);
+            const stuck = `Stuck: the separate checker said the same criteria are not met ${repeats} rounds in a row (round ${round}): ${checked.map((d) => d.id).join(", ")}. Every check passed. Next step: read the checker's reasons on the card and decide yourself, change the criteria, or continue.`;
+            this.#writeCard(run, { stopped: "no_progress", stuck });
+            return this.#close(run, "checks_failed", stuck);
+          }
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "fed_back", failed: [], signature, repeats } }]);
+          this.#close(run, "stop");
+          const next = this.#ulid();
+          this.#write(run, [
+            { type: "turn.started", turnId: next, payload: { trigger: "check_failed" } },
+            { type: "message.user", turnId: next, payload: { text: checkerFeedback(checked, contract ?? [], round), attachments: [], lang: "en", source: "checks" } },
+          ]);
+          return "next";
+        }
         if (failed.length === 0) {
           this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "passed", failed: [] } }]);
         } else {
@@ -1021,6 +1109,14 @@ export class Agent {
       const failing = this.#failingWorkers(run);
       if (failing.length > 0) {
         const stuck = `Not done: the leader stopped while ${failing.length === 1 ? "a worker's checks still fail" : `${failing.length} workers' checks still fail`}.\n${failing.map((f) => `- "${f.title}" (session ${f.childSessionId}): ${f.checks}${f.stuck ? `. ${f.stuck}` : ""}`).join("\n")}\nNext step: continue, and give the part a better brief or a stronger model, or fix it yourself.`;
+        this.#writeCard(run, { stopped: "no_progress", stuck });
+        return this.#close(run, "checks_failed", stuck);
+      }
+      // SP2 (22.3): what was sent back was the separate checker's disagreement (every check passed), and the builder kept
+      // its change: the two disagree, and the person decides. The card shows the checker's reasons; it is not "done".
+      const lastVerify = this.#o.opened.events.read(run.sessionId, { fromSeq: v.task.fromSeq }).findLast((e) => e.type === "verify.ended");
+      if (lastVerify?.type === "verify.ended" && lastVerify.payload.outcome === "fed_back" && lastVerify.payload.failed.length === 0) {
+        const stuck = "Every check passed, but the separate checker says some criteria are not met, and the model kept its change. Next step: read the checker's reasons on this card and the model's answer above, and decide yourself.";
         this.#writeCard(run, { stopped: "no_progress", stuck });
         return this.#close(run, "checks_failed", stuck);
       }

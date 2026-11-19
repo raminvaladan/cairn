@@ -1434,3 +1434,17 @@ change outside the model's own call reaches the model as a note in its next requ
 
 **D-SP2-09. The measurement's "without" is the same code with `contract: false`**, an agent limit given only by the
 measurement: no criteria tool in the tool list, no gate, no criteria run. The system prompt is the same in both (it carries no criteria line: D-SP2-01).
+
+**D-SP2-10. The separate checker (item 22.3).** When every check passed and every criterion is proved (or has no
+check), a large task (D-SP2-05) is judged once more by a checker separate from the builder: a child session of the
+task's session, on the same model the person chose (with one model configured that is the only choice; a second model
+when there are several is Ramin's question), in plan mode so it can read the project and never change it. It is given the
+person's request, the criteria with Cairn's evidence, the task's diff (at most 40,000 characters) and Cairn's check
+results, marked as data, and never the builder's conversation (proved: a phrase only the builder said is not in its
+request). It answers one JSON verdict per criterion. A "not met" goes back to the builder as one message with the
+checker's reasons quoted as data, under the no-progress rule (its signature is the set of criteria it rejects, not its
+wording); a builder that keeps its change ends the task "Not done" with both sides on the card, for the person to
+decide. The checker's opinion never ticks a criterion: a criterion with no check stays yellow whatever it says. An
+answer Cairn cannot read, a provider failure or a stop is said on the card and never counted as agreement or as a
+failure. On by default only for a large task; the person can ask for every task ("Check every task separately",
+stricter only, item 20). `checker: false` exists for tests and measurement only.

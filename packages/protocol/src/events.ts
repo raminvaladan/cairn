@@ -115,6 +115,21 @@ export const Criterion = z.strictObject({
 });
 export type Criterion = z.infer<typeof Criterion>;
 
+/**
+ * SP2 (item 22.3): a checker separate from the builder judged the task's criteria in a fresh session (a child of this
+ * one) that got the criteria, the diff and Cairn's check results, never the builder's conversation.
+ */
+export const CheckerReport = z.strictObject({
+  childSessionId: z.string().min(1).max(64),
+  modelId: z.string().max(200),
+  /** Why it ran: a large task by Cairn's rule, or the person's own rule (D-SP2-10). */
+  why: z.string().max(300),
+  verdicts: z.array(z.strictObject({ id: z.string().max(16), met: z.boolean(), reason: z.string().max(1000) })).max(16),
+  /** It could not judge (no answer Cairn could read, the provider failed, it was stopped): said, never counted as agreement. */
+  error: z.string().max(1000).optional(),
+});
+export type CheckerReport = z.infer<typeof CheckerReport>;
+
 /** SP2 (item 22.4): how one criterion stands on the card, read by code from the log. */
 export const CriterionState = z.enum(["proved", "failed", "not_seen", "not_run", "no_check"]);
 export type CriterionState = z.infer<typeof CriterionState>;
@@ -355,6 +370,8 @@ export const EventPayloads = {
    * `wait` says Cairn held the work for the person to confirm it, and why (the rule is code's, D-SP2-01);
    * `confirmed` that the person confirmed it.
    */
+  /** SP2 (item 22.3): the separate checker's verdict on each criterion (or why it could not judge). */
+  "checker.reported": CheckerReport,
   "criteria.defined": z.strictObject({
     criteria: z.array(Criterion).max(16),
     by: z.enum(["model", "user"]),
@@ -915,6 +932,8 @@ export const EventPayloads = {
         setBeforeChange: z.boolean(),
       })
       .optional(),
+    /** SP2 (item 22.3): the separate checker's last report in the task, when one ran. */
+    checker: CheckerReport.optional(),
     /**
      * SP2 (items 22.2, 22.4): what the model's final report claimed with a number, kept apart from what Cairn saw. A
      * claim about tests is compared with the counts Cairn observed; any other number is `supported` only when it names

@@ -282,6 +282,91 @@ describe("SP2 (D-SP2-01): when the contract waits for the person, and the person
   }, 120_000);
 });
 
+describe("SP2 item 22.3: a checker separate from the builder", () => {
+  const SECRET = "BUILDER-NOTE-7731";
+  const verdicts = (met: Record<string, boolean>) => say(JSON.stringify({ criteria: Object.entries(met).map(([id, m]) => ({ id, met: m, reason: m ? "The change does it." : "The error says nothing about expiry." })) }));
+  // A large task by its changed files (5): the criteria do not wait, the checker runs by Cairn's rule.
+  const large = () => [
+    write(sample.testFile, sample.tests),
+    criteria([named(0), named(1), named(2)]),
+    calls(
+      { name: "write_file", args: { path: sample.code, content: sample.fixed } },
+      { name: "write_file", args: { path: "docs/a.md", content: "a\n" } },
+      { name: "write_file", args: { path: "docs/b.md", content: "b\n" } },
+      { name: "write_file", args: { path: "docs/c.md", content: "c\n" } },
+    ),
+    say(`Done. ${SECRET}`),
+  ];
+
+  it("a large task is judged by a fresh session that sees the criteria, the diff and the checks, not the builder's words; a disagreement goes back; agreement ends it done", async () => {
+    confirm();
+    load(
+      ...large(),
+      verdicts({ c1: true, c2: false, c3: true }), // the checker, round 1
+      calls({ name: "edit_file", args: { path: sample.code, old: 'throw new Error("This code has expired.")', new: 'throw new Error("This code has expired: it cannot be used.")' } }),
+      say("Made the expiry error say why."),
+      verdicts({ c1: true, c2: true, c3: true }), // the checker, round 2
+    );
+    const { run, events } = await start("Add expiry and single use to discount codes");
+    expect(run.outcome.status).toBe("done");
+    const reports = events.filter((e) => e.type === "checker.reported").map((e) => e.payload as EventPayload<"checker.reported">);
+    expect(reports).toHaveLength(2);
+    expect(reports[0]!.why).toBe("A large task (5 changed files): checked separately by default.");
+    expect(reports[0]!.verdicts.filter((v) => !v.met).map((v) => v.id)).toEqual(["c2"]);
+    // The checker is a child session in plan mode, on the same model; its request holds the criteria and the diff, and
+    // nothing the builder said.
+    const child = kit.opened.repos.sessions.get(reports[0]!.childSessionId)!;
+    expect(child.parentSessionId).toBe(run.sessionId);
+    const childBody = JSON.stringify(bodies(fake).find((b) => JSON.stringify(b).includes("You are checking work you did not do"))!);
+    expect(childBody).toContain("c2: An expired code shows an error");
+    expect(childBody).toContain("+  if (code.expires && today > code.expires)");
+    expect(childBody).not.toContain(SECRET);
+    const fed = events.filter((e) => e.type === "message.user" && e.payload.source === "checks").map((e) => (e.payload as { text: string }).text);
+    expect(fed).toHaveLength(1);
+    expect(fed[0]).toContain('c2: "An expired code shows an error": The error says nothing about expiry.');
+    const card = cards(events).at(-1)!;
+    expect(card.verdict).toBe("done");
+    expect(card.checker!.verdicts.every((v) => v.met)).toBe(true);
+  }, 240_000);
+
+  it("the builder keeps its change against the checker: the person decides, and the card is not done", async () => {
+    confirm();
+    load(...large(), verdicts({ c1: true, c2: false, c3: true }), say("The checker is wrong: the message names expiry."));
+    const { run, events } = await start("Add expiry and single use to discount codes");
+    expect(run.outcome.status).toBe("failed");
+    const card = cards(events).at(-1)!;
+    expect(card.verdict).toBe("failed");
+    expect(card.stuck).toContain("the separate checker says some criteria are not met, and the model kept its change");
+    expect(card.checker!.verdicts.find((v) => v.id === "c2")!.met).toBe(false);
+  }, 240_000);
+
+  it("an answer Cairn cannot read is said on the card and never counted as agreement or as a failure", async () => {
+    confirm();
+    load(...large(), say("Looks fine to me."));
+    const { run, events } = await start("Add expiry and single use to discount codes");
+    expect(run.outcome.status).toBe("done");
+    // Nothing went back to the builder: one round, passed.
+    expect(events.filter((e) => e.type === "message.user" && e.payload.source === "checks")).toHaveLength(0);
+    expect(events.filter((e) => e.type === "verify.ended").map((e) => (e.payload as { outcome: string }).outcome)).toEqual(["passed"]);
+    const card = cards(events).at(-1)!;
+    expect(card.checker!.error).toContain("no verdicts Cairn could read");
+    expect(card.verdict).toBe("done");
+  }, 240_000);
+
+  it("a small task is not checked separately, unless the person asked for every task (stricter only)", async () => {
+    confirm();
+    load(write(sample.testFile, sample.tests), criteria([named(1)]), write(sample.code, sample.fixed), say("Done."));
+    const small = await start("Add expiry to discount codes");
+    expect(small.events.some((e) => e.type === "checker.reported")).toBe(false);
+    expect(kit.opened.repos.sessions.list().filter((x) => x.parentSessionId === small.run.sessionId)).toHaveLength(0);
+    op({ op: "prefs.set", checkerAlways: true });
+    load(criteria([named(1)]), calls({ name: "edit_file", args: { path: sample.code, old: "function applyCode(", new: "// Applies a code.\nfunction applyCode(" } }), say("Done."), verdicts({ c1: true }));
+    const always = await start("Document applyCode");
+    const report = always.events.find((e) => e.type === "checker.reported")!.payload as EventPayload<"checker.reported">;
+    expect(report.why).toBe("You asked for a separate check of every task.");
+  }, 240_000);
+});
+
 describe("SP2: old logs still read", () => {
   it("a P8-era proof card and check events with none of the new fields parse, and a card is built with no contract", () => {
     const env = (type: string, payload: unknown, seq: number) => ({ id: "01J0000000000000000000000" + String(seq % 10), sessionId: "01J00000000000000000000000", seq, type, v: 1, ts: "2026-11-13T05:20:00.000Z", turnId: null, stepId: null, parentId: null, payload, checksum: "0".repeat(64) });

@@ -142,6 +142,7 @@ most events. Keep this table and those schemas in step.
 | `check.started` | A detected check begins | `checkId`, `kind` (`typecheck`, `lint`, `test`, `build`), `command`, `round?` (P8) |
 | `check.result` | A check finishes | `checkId`, `ok`, `exitCode`, `counts` (`passed`, `failed`, `skipped`), `durationMs`, `outputRef`, `unit?` (`tests`, `errors`, `problems`), `countsFound?`, `stopped?` (`cancelled`, `timeout`), `tail?` (P8) |
 | `done.defined` | A task starts with confirmed checks, or the person chooses (P8) | `checks[]` (`kind`, `command`), `by` (`cairn`, `user`) |
+| `criteria.defined` | The model sets the task's acceptance criteria before its first change to a non-test file, or the person adds, removes, edits or confirms them (SP2) | `criteria[]` (`id`, `text`, `by`, `proof?`: `{check}` or `{test: {file, name}}`), `by` (`model`, `user`), `callId?`, `wait?` (`reason`), `confirmed?` |
 | `verify.ended` | A verify round ends (P8; P13: no ceiling) | `round`, `ceiling?` (older logs), `outcome` (`passed`, `fed_back`, `no_progress`, `stopped`; `ceiling` in older logs), `failed[]`, `signature?`, `repeats?` |
 | `file.reverted` | The person reverts a file or a hunk (P8) | `path`, `scope` (`file`, `hunk`), `hunk?`, `beforeHash`, `afterHash` (null: deleted) |
 | `comment.added` | The person comments on a line of a change (P8) | `commentId`, `path`, `line`, `side` (`new`, `old`), `excerpt`, `text` |
@@ -454,7 +455,10 @@ model stops (no tool calls) ─▶ Agent.#afterStop
         │ yes
         ▼
    done.defined (task) ─▶ checks/run.ts, each check ─▶ check.started / check.result (counts: checks/counts.ts)
-        │ all pass ─▶ verify.ended passed ─▶ proof.card (session/proof.ts, from events only)
+        │ all pass ─▶ (SP2) the criteria's named tests: check.started scope criteria (read from the whole run on node:test,
+        │             else only their files, Vitest --reporter=verbose) ─▶ unproved: fed back like a failed check
+        │ all pass and every criterion proved ─▶ verify.ended passed ─▶ proof.card (session/proof.ts, from events only;
+        │             SP2: contract, said, runs and conditions per check)
         │ a failure ─▶ verify.ended fed_back (signature, repeats) ─▶ turn.ended stop ─▶ turn.started check_failed + message.user source=checks
         │ the same signature N rounds in a row (P13, no ceiling) ─▶ verify.ended no_progress ─▶ proof.card (failed, stuck) ─▶ turn.ended checks_failed
 ```

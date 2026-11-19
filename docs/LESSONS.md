@@ -1832,3 +1832,55 @@ run(linkedDir, "npm run test -- --bail=1");
 // after: Cairn picks the files, the project's script runs them
 "npm run test -- \"src/m1.test.ts\" --bail=1"
 ```
+
+## SP2.1 — Python's text mode on Windows rewrote every file a patch script touched to CRLF line endings
+- kind: tools
+- rule: If git warns "CRLF will be replaced by LF" on files a Python script edited on Windows, open them with newline='' for both read and write.
+- applies_to: other: Python 3 open() in text mode on Windows, editing LF source files
+- packages: Python 3 (Windows), Git for Windows
+- assumed: open(p, "w").write(s) writes s as it is.
+- happened: after the first batch of edits, `git diff --stat` printed "warning: in the working copy of 'packages/core/src/session/agent.ts', CRLF will be replaced by LF the next time Git touches it" for every patched file (9 files).
+- why: text mode translates "\n" to os.linesep ("\r\n") on write.
+- fix: converted the files back (bytes, b"\r\n" → b"\n") and used open(p, encoding="utf8", newline="") in every later script.
+- check: `git diff --stat 2>&1 | grep -c warning` → 0 after the fix; every later patch script left no warning.
+- evidence: commit c92b2e5 (the files stored LF).
+- snippet:
+```python
+# before
+s = open(p, encoding="utf8").read(); open(p, "w", encoding="utf8").write(s)
+# after
+s = open(p, encoding="utf8", newline="").read(); open(p, "w", encoding="utf8", newline="").write(s)
+```
+
+## SP2.2 — node:test's TAP already names every test in a whole run; Vitest's default report does not: read, don't re-run
+- kind: not-in-docs
+- rule: If you need one test's result by name, read node --test's own TAP from the run you already have; for Vitest add --reporter=verbose and only that test's files.
+- applies_to: vitest@>=5.1 <6, other: node:test (Node 22) when stdout is not a terminal
+- packages: vitest@5.1.0, Node 22.23.1
+- assumed: proving each acceptance criterion by name needs its own run of the tests.
+- happened: node --test, not on a terminal, prints TAP with every test ("ok 1 - name", "not ok 2 - name", "# SKIP"); Vitest's default reporter prints only file lines and failures, and its verbose reporter prints " ✓ file > group > title 3ms" for each. Running the criteria's tests again on a node:test project doubled the small task's time.
+- why: node:test picks TAP when stdout is not a TTY; Vitest's default reporter summarises passing files.
+- fix: Cairn reads the criteria from the round's whole test run when the runner is node:test (`readFrom`); for Vitest it runs only the criteria's files with --reporter=verbose.
+- check: `CAIRN_SP2_MEASURE=1 npx vitest run packages/core/src/session/sp2-measure.net.test.ts` (on mains): the small task's median 4.66 s with a second run, 2.31 s reading the first run's TAP; without the contract 2.09 s.
+- evidence: artifacts/sp2/measure.json; commit 364599f.
+- snippet:
+```
+not ok 2 - an expired code shows an error     ← node --test (TAP, not a TTY)
+ × src/discount.test.js > discount > an expired code shows an error 8ms   ← vitest run --reporter=verbose
+```
+
+## SP2.3 — A new tool's description in every request pushed a 3,000-token budget proof over (3,029): offer it only where it applies
+- kind: design
+- rule: If a new tool matters only in some sessions, leave it out of the tool list elsewhere and say the rule in its own description, not in the system prompt.
+- applies_to: other: an agent loop that sends its whole tool list with every model request
+- packages: Cairn core (P5's context budget proof)
+- assumed: one more short tool and one prompt line cost nothing worth measuring.
+- happened: P5's proof "60 turns, each with a large tool result, in a 3,000-token budget" stopped: "even after summarising, this step needs about 3029 tokens and the budget for this model is 3000"; M1's 8,000-token tier sent no request at all.
+- why: the fixed part of every request (system prompt and tool definitions) is paid on each step; a small model's budget has little room left.
+- fix: the criteria tool only where checks define done and not in a worker; its description shortened; the system prompt line dropped (the tool's description and the refusal tell the model).
+- check: `npx vitest run packages/core/src/session/proofs.net.test.ts packages/core/src/memory/m1-memory.net.test.ts` → green again, budgets unchanged.
+- evidence: commit b081f8a; the tool's description and schema measure 157 tokens (estimateTokens).
+- snippet:
+```ts
+if (!this.#contractApplies(v)) keep.delete(CRITERIA_TOOL);
+```

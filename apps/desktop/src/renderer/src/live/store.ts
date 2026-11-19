@@ -111,6 +111,7 @@ export class LiveStore {
       this.notify = p.notify;
       this.orchestra = p.orchestra;
       this.contractWait = p.contractWait === true;
+      this.checkerAlways = p.checkerAlways === true;
     } catch {
       /* the core is not up yet: none */
     }
@@ -126,10 +127,13 @@ export class LiveStore {
   orchestra: OrchestraSetting = "ask";
   /** SP2: the person's own rule: wait for their confirmation of every task's acceptance criteria (stricter only). */
   contractWait = false;
+  /** SP2 (22.3): a separate checker for every task with criteria, not only a large one (stricter only). */
+  checkerAlways = false;
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean }): Promise<void> {
+    if (patch.checkerAlways !== undefined) this.checkerAlways = patch.checkerAlways;
     if (patch.orchestra !== undefined) this.orchestra = patch.orchestra;
     if (patch.contractWait !== undefined) this.contractWait = patch.contractWait;
     if (patch.learning !== undefined) this.learning = patch.learning;

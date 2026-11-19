@@ -493,6 +493,15 @@ export class Timeline {
       case "heavy.acquired":
         this.#notice(e, at, "queue", "neutral", `Waited ${formatDuration(e.payload.waitedMs)} for another session’s heavy job; ${e.payload.command} runs now.`, undefined);
         return true;
+      case "checker.reported": {
+        // SP2 (22.3): the separate checker's verdict, in plain words; its own session holds what it read.
+        const p = e.payload;
+        const off = p.verdicts.filter((x) => !x.met);
+        if (p.error) this.#notice(e, at, "verify", "warning", `The separate checker could not judge: ${p.error}`, p.why);
+        else if (off.length === 0) this.#notice(e, at, "verify", "success", `A separate checker agreed on ${p.verdicts.length === 1 ? "the criterion" : `all ${p.verdicts.length} criteria`}. It worked in a fresh session that saw the criteria, the diff and Cairn's checks, not this conversation.`, p.why);
+        else this.#notice(e, at, "verify", "warning", `A separate checker says ${off.length === 1 ? "1 criterion is" : `${off.length} criteria are`} not met (${off.map((x) => x.id).join(", ")}). Its reasons went back to the model.`, off.map((x) => `${x.id}: ${x.reason}`).join("\n"));
+        return true;
+      }
       case "verify.ended": {
         const p = e.payload;
         const names = listWords(p.failed.map((k) => CHECK_NAMES[k]));

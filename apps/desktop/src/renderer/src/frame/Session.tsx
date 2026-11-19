@@ -370,7 +370,12 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           contractWait: store.contractWait,
           onContractWait: (on: boolean) => {
             store.setPrefs({ contractWait: on }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
-            toast(on ? "Each task's criteria now wait for your confirmation before work starts." : "Criteria wait for you only when Cairn's rule says so (a large task, manual or plan mode).");
+            toast(on ? "Each task's criteria now wait for your confirmation before work starts." : "Criteria wait for you only when Cairn's rule says so (a large task, or plan mode).");
+          },
+          checkerAlways: store.checkerAlways,
+          onCheckerAlways: (on: boolean) => {
+            store.setPrefs({ checkerAlways: on }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+            toast(on ? "Every task with criteria is now checked by a separate checker too." : "A separate checker judges large tasks only, as Cairn's rule says.");
           },
         }
       : undefined;

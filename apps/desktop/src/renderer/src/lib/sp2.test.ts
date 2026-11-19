@@ -66,6 +66,24 @@ describe("SP2 on screen", () => {
     expect(scopeWords(row)).toBe("the criteria's tests");
   });
 
+  it("the separate checker's report is a notice: agreement, a disagreement naming the criteria, or why it could not judge", () => {
+    seq = 0;
+    const base = { childSessionId: "01JBBBBBBBBBBBBBBBBBBBBBBB", modelId: "m1", why: "A large task (4 criteria): checked separately by default." };
+    const t = Timeline.from([
+      created(),
+      ev("turn.started", { trigger: "user" }),
+      ev("checker.reported", { ...base, verdicts: [{ id: "c1", met: true, reason: "ok" }, { id: "c2", met: false, reason: "The error says nothing about expiry." }] }),
+      ev("checker.reported", { ...base, verdicts: [{ id: "c1", met: true, reason: "ok" }, { id: "c2", met: true, reason: "ok" }] }),
+      ev("checker.reported", { ...base, verdicts: [], error: "The checker's answer held no verdicts Cairn could read." }),
+    ]);
+    const notices = t.rows.filter((r) => r.kind === "notice").map((r) => (r as { text: string; tone: string }));
+    expect(notices.map((n) => [n.tone, n.text])).toEqual([
+      ["warning", "A separate checker says 1 criterion is not met (c2). Its reasons went back to the model."],
+      ["success", "A separate checker agreed on all 2 criteria. It worked in a fresh session that saw the criteria, the diff and Cairn's checks, not this conversation."],
+      ["warning", "The separate checker could not judge: The checker's answer held no verdicts Cairn could read."],
+    ]);
+  });
+
   it("the card's words: each criterion's proof, a number with its sample and conditions, and an unrecorded one marked unsupported", () => {
     expect(proofWords(c1 as never)).toBe('Proved by the test "a 10% code on a 200 cart gives 180"');
     expect(proofWords({ proof: { check: "build" } })).toBe("Proved by the build check");

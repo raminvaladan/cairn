@@ -125,6 +125,13 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
     say("Done."),
     calls({ name: "write_file", args: { path: "src/discount.js", content: FIXED } }),
     say("Fixed. All 4 tests pass, and applyCode is 2x faster now."),
+    // Item 22.3: a large task (4 criteria) is judged once more by a separate checker in a fresh child session.
+    say(JSON.stringify({ criteria: [
+      { id: "c1", met: true, reason: "applyCode takes 10 per cent off a 200 total." },
+      { id: "c2", met: true, reason: "An expired code throws an error that says it expired." },
+      { id: "c3", met: true, reason: "The cart keeps the codes it used and skips a second one." },
+      { id: "c4", met: true, reason: "applyCode returns the new total, which the checkout can show beside the old one." },
+    ] })),
   ]);
   await page.locator("#composer").fill("Discount codes: a code takes its percentage off the cart, an expired code must show an error instead of a price, and the same code must never be applied twice to one cart. Write the tests that prove each of these first, then change the code; keep the existing cart test green; tell me what you checked.");
   await page.getByTestId("send-button").click();
@@ -174,8 +181,14 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await expect(claims.nth(1)).toContainText("Unsupported: it names no sample");
   await toTop(page, proof);
   await both("03-card-contract-ticked");
-  await toTop(page, proof.getByTestId("proof-said"));
-  await both("04-card-said-and-seen");
+  await toTop(page, proof.getByTestId("proof-checker"));
+  await both("04-card-checker-said-and-seen");
+  // Item 22.3: the checker's view beside Cairn's evidence; its "met" on the person's unproved criterion is shown, and
+  // the criterion stays yellow and the card "Not verified" (an opinion never ticks a criterion).
+  await expect(proof.getByTestId("proof-checker-verdict")).toHaveCount(4);
+  await expect(proof.getByTestId("proof-checker-verdict").nth(3)).toHaveAttribute("data-met", "true");
+  await expect(proof.getByTestId("proof-checker")).toContainText("A large task (4 criteria): checked separately by default.");
+  await expect(lines.nth(3)).toHaveAttribute("data-state", "no_check");
 
   // ─── Task 2: small; a change before the criteria is refused; shown, and the work goes on; the card is done ───
   load(fake, [
@@ -211,4 +224,8 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await both("07-done-menu-wait", 300);
   await wait.click();
   await expect.poll(() => page.evaluate(() => window.cairn.sessions.op({ op: "prefs" }).then((r) => (r.ok && r.result.op === "prefs" ? r.result.contractWait : undefined)))).toBe(true);
+  // Item 22.3: the person's own rule for the separate checker, stricter only, beside it.
+  await page.getByRole("button", { name: /Checks that define done/ }).click();
+  await page.getByRole("menuitem", { name: "Check every task separately" }).click();
+  await expect.poll(() => page.evaluate(() => window.cairn.sessions.op({ op: "prefs" }).then((r) => (r.ok && r.result.op === "prefs" ? r.result.checkerAlways : undefined)))).toBe(true);
 });

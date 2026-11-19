@@ -86,7 +86,7 @@ export interface ComposerProps {
   onQueue?: ((text: string) => void) | undefined;
   onUnqueue?: ((queueId: string) => void) | undefined;
   /** The checks confirmed for the project and the kinds that define done now (P8). */
-  done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void; contractWait: boolean; onContractWait: (on: boolean) => void } | undefined;
+  done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void; contractWait: boolean; onContractWait: (on: boolean) => void; checkerAlways: boolean; onCheckerAlways: (on: boolean) => void } | undefined;
   learning: boolean;
   onLearning: (on: boolean) => void;
   /** P14: before a task that could be split, always ask, automatic, or never (brief §10). */
@@ -125,6 +125,13 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
           label: "Wait for me to confirm criteria",
           icon: done.contractWait ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
           onSelect: () => done.onContractWait(!done.contractWait),
+        },
+        // SP2 (22.3): a separate checker for every task, not only a large one (stricter only).
+        {
+          id: "checker-always",
+          label: "Check every task separately",
+          icon: done.checkerAlways ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
+          onSelect: () => done.onCheckerAlways(!done.checkerAlways),
         },
       ]}
     />

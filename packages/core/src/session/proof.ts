@@ -177,12 +177,17 @@ export function proofCard(
     else if (verdict === "done" && contract.criteria.some((c) => c.state === "no_check")) verdict = "not_verified";
   }
   const said = lastSaid ? saidAndSeen(lastSaid, checks) : [];
+  // SP2 (22.3): the separate checker's last report in the task. A disagreement it still holds keeps the card from
+  // "done" (the loop sends it back first; the card says it when the loop stopped); an error is said, never counted.
+  const checker = task.findLast((e): e is Extract<StoredEvent, { type: "checker.reported" }> => e.type === "checker.reported")?.payload;
+  if (checker && !checker.error && checker.verdicts.some((x) => !x.met) && verdict === "done") verdict = "failed";
 
   const fileStats = [...files].map(([path, f]) => ({ path, ...(o.stat?.(path, f.first, f.last) ?? { added: f.added, removed: f.removed }) }));
   const pauses = pausesOf(task);
   return {
     ...(pauses ? { pauses } : {}),
     ...(contract ? { contract } : {}),
+    ...(checker ? { checker } : {}),
     ...(said.length > 0 ? { said } : {}),
     files: [...files.keys()],
     checks,

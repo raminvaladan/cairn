@@ -113,6 +113,39 @@ function ContractList({ contract }: { contract: Contract }) {
   );
 }
 
+/** SP2 (item 22.3): the separate checker's verdict on each criterion, beside Cairn's own evidence (never instead of it). */
+function CheckerLines({ checker, contract }: { checker: NonNullable<Card["checker"]>; contract: Contract | undefined }) {
+  const text = (id: string) => contract?.criteria.find((c) => c.id === id)?.text ?? id;
+  return (
+    <div className="border-t px-3.5 py-2.5" data-testid="proof-checker" data-error={String(!!checker.error)}>
+      <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Checked separately</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">
+        {checker.why} A fresh session on the same model saw the criteria, the diff and Cairn&apos;s checks, not the work&apos;s conversation. Its opinion never ticks a criterion.
+      </p>
+      {checker.error ? (
+        <p className="mt-1 text-[12.5px] text-warning">{checker.error}</p>
+      ) : (
+        <ul className="mt-1 flex flex-col">
+          {checker.verdicts.map((x) => (
+            <li key={x.id} className="flex min-w-0 items-start gap-2.5 py-1 text-[12.5px]" data-testid="proof-checker-verdict" data-met={String(x.met)}>
+              <StateIcon state={x.met ? "done" : "failed"} className="mt-px" />
+              <div className="min-w-0 flex-1">
+                <p className="break-words" dir="auto">
+                  {text(x.id)}
+                </p>
+                <p className={cx("mt-0.5 text-[12px] break-words", x.met ? "text-muted-foreground" : "text-danger")} dir="auto">
+                  {x.met ? "Met" : "Not met"}
+                  {x.reason ? `: ${x.reason}` : ""}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** SP2 (item 22.4): what the final report claimed with a number, kept apart from what Cairn saw. */
 function SaidAndSeen({ said }: { said: NonNullable<Card["said"]> }) {
   // A sentence can claim two things ("all tests pass, and it is 2x faster"): it is quoted once, with each claim's line.
@@ -209,6 +242,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </ul>
         )}
       </div>
+      {card.checker && <CheckerLines checker={card.checker} contract={card.contract} />}
       {card.said && card.said.length > 0 && <SaidAndSeen said={card.said} />}
       {card.testScope && <ScopeLine scope={card.testScope} />}
       {card.checks.some((l) => l.notRerun) && folders[0] && <NotRerunLine folder={folders[0]} />}
