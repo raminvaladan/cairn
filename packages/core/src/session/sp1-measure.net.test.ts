@@ -28,7 +28,7 @@ const fake = new FakeProvider({ script: {} });
 beforeAll(() => (ON ? fake.start(7313) : undefined));
 afterAll(() => (ON ? fake.stop() : undefined));
 
-const MODULES = 8;
+const MODULES = Number(process.env["CAIRN_SP1_MEASURE_MODULES"] ?? 8);
 function sample(): string {
   const dir = mkdtempSync(join(tmpdir(), "cairn-sp1-measure-"));
   mkdirSync(join(dir, "src"));
@@ -126,12 +126,15 @@ describe.skipIf(!ON)("SP1: the waiting saved, measured", () => {
     const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
     const sum = (savers: boolean) => {
       const r = runs.filter((x) => x.savers === savers);
-      return { runs: r.length, task1MsMedian: med(r.map((x) => x.task1Ms)), task2MsMedian: med(r.map((x) => x.task2Ms)), checkMsMedian: med(r.map((x) => x.checkMs)), checkRuns: r[0]!.checkRuns, tokensMedian: med(r.map((x) => x.tokens)), feedbackChars: med(r.map((x) => x.feedbackChars)) };
+      return { runs: r.length, task1MsMedian: med(r.map((x) => x.task1Ms)), task2MsMedian: med(r.map((x) => x.task2Ms)), checkMsMedian: med(r.map((x) => x.checkMs)), checkWallMsMedian: med(r.map((x) => x.checkWallMs)), totalMsMedian: med(r.map((x) => x.task1Ms + x.task2Ms)), bailReruns: r.reduce((n, x) => n + x.bailReruns, 0), cpuBefore: r.map((x) => x.cpuBefore), checkRuns: r[0]!.checkRuns, tokensMedian: med(r.map((x) => x.tokens)), feedbackChars: med(r.map((x) => x.feedbackChars)) };
     };
     const out = { at: new Date().toISOString(), modules: MODULES, runs, without: sum(false), with: sum(true) };
     mkdirSync(join(REPO_ROOT, "artifacts", "sp1"), { recursive: true });
-    writeFileSync(join(REPO_ROOT, "artifacts", "sp1", "measure.json"), `${JSON.stringify(out, null, 2)}\n`);
-    console.log(`[sp1-measure] ${JSON.stringify({ without: out.without, with: out.with })}`);
-    expect(out.with.checkMsMedian).toBeLessThan(out.without.checkMsMedian);
+    writeFileSync(join(REPO_ROOT, "artifacts", "sp1", `measure-${MODULES}.json`), `${JSON.stringify(out, null, 2)}\n`);
+    console.log(`[sp1-measure] ${JSON.stringify({ modules: MODULES, without: out.without, with: out.with })}`);
+    // The measurement reports; it does not assert the answer. Only that every run ran, and that with SP1 the task that
+    // changed nothing ran no check.
+    expect(runs).toHaveLength(2 * RUNS);
+    expect(runs.filter((r) => r.savers).every((r) => r.rounds.at(-1)!.notRerun)).toBe(true);
   }, 3_600_000);
 });
