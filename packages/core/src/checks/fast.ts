@@ -10,8 +10,9 @@
  * here: npm 11 strips a `--` before them (`npm run test -- --bail=1`), pnpm 12 passes a `--` through to the script
  * literally, so it gets the flag bare (`pnpm run test --bail=1`) (LESSONS SP1.1). yarn and bun were not measured: no flag.
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { CheckKind } from "@cairn/protocol";
 
 export type Runner = "vitest" | "playwright" | "jest" | "mocha" | "node-test" | "unknown";
@@ -127,16 +128,89 @@ export function failureExcerpt(kind: CheckKind, output: string): string | undefi
   return undefined;
 }
 
-export type AffectedPlan = { command: string; files: number; runner: Runner } | { why: string; runner: Runner };
+export type AffectedPlan = { command: string; files: number; tests: string[]; runner: Runner } | { why: string; runner: Runner };
 
 /** The most changed files an affected run is given; beyond it the whole check runs. */
 export const AFFECTED_MAX_FILES = 50;
+/** The most kept files Cairn scans for imports; beyond it the whole check runs. */
+export const AFFECTED_MAX_SCAN = 5_000;
+
+const SOURCE = /\.(?:[cm]?[jt]sx?)$/i;
+const TEST = /(?:\.(?:test|spec)\.[cm]?[jt]sx?$)|(?:(?:^|\/)__tests__\/.+\.[cm]?[jt]sx?$)/i;
+/** Files whose change can reach every test whatever imports it. */
+const EVERYTHING = /(?:^|\/)(?:package\.json|tsconfig[^/]*\.json|(?:vitest|vite|jest|babel)\.config\.[^/]+|vitest\.(?:workspace|setup)\.[^/]+|\.babelrc[^/]*|setup[^/]*\.[cm]?[jt]sx?|global-?setup[^/]*\.[cm]?[jt]sx?)$/i;
+const IMPORT = /(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|import\s*\(\s*['"]([^'"]+)['"]\s*\)|require\(\s*['"]([^'"]+)['"]\s*\)|import\s+['"]([^'"]+)['"]/g;
+
+function gitFiles(folder: string): string[] | undefined {
+  const r = spawnSync("git", ["-C", folder, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout.split("\0").filter(Boolean) : undefined;
+}
+
+/** A relative import's file among the kept ones: exact, with an extension, `.js` written for `.ts`, or an index file. */
+function resolveImport(from: string, spec: string, kept: ReadonlySet<string>): string | undefined {
+  const base = posix.normalize(posix.join(posix.dirname(from), spec));
+  const stem = base.replace(/\.[cm]?jsx?$/i, "");
+  const tries = [base, ...["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].flatMap((e) => [`${stem}.${e}`, `${base}.${e}`, `${base}/index.${e}`])];
+  return tries.find((t) => kept.has(t));
+}
 
 /**
- * SP1 (item 21.2 and item 16): the command that runs only the tests a change can affect, by the runner's own filter
- * (Vitest 5.1.0 `vitest related <files>`: the tests whose import graph reaches those files), or why Cairn cannot tell
- * and runs the whole check. Any doubt means the whole check. Only for a test script that is plain `vitest` or
- * `vitest run` with flags, so nothing the script passes is lost; it gets `--run --passWithNoTests --bail=1`.
+ * The test files the task's changed files can reach, by a static scan of relative imports (D-SP1-05, changed after the
+ * measurement): every kept source file's `import`/`export … from`/`import()`/`require()` of a relative path, read once,
+ * walked back from the changed files. Any doubt is the whole check: no git, too many files, a changed file that is not
+ * source or that every test may read (package.json, a tsconfig, a test runner's config or setup), an import that is
+ * neither relative nor a package (an alias such as `@/x`, `~/x`, `#x`), or no test reached.
+ */
+export function affectedTests(folder: string, changed: readonly string[]): { tests: string[] } | { why: string } {
+  const kept = gitFiles(folder);
+  if (!kept) return { why: "the folder is not a git repository, so Cairn cannot list the project's files" };
+  if (kept.length > AFFECTED_MAX_SCAN) return { why: `more than ${AFFECTED_MAX_SCAN.toLocaleString("en")} files to scan` };
+  const rels = changed.map((c) => c.split("\\").join("/"));
+  const wide = rels.find((c) => EVERYTHING.test(c) || !SOURCE.test(c));
+  if (wide) return { why: `${wide} can reach every test, so the whole suite runs` };
+  const keptSet = new Set(kept);
+  const importers = new Map<string, Set<string>>();
+  for (const file of kept) {
+    if (!SOURCE.test(file)) continue;
+    let text: string;
+    try {
+      text = readFileSync(join(folder, file), "utf8");
+    } catch {
+      return { why: `${file} could not be read` };
+    }
+    for (const m of text.matchAll(IMPORT)) {
+      const spec = m[1] ?? m[2] ?? m[3] ?? m[4] ?? "";
+      if (spec.startsWith(".")) {
+        const target = resolveImport(file, spec, keptSet);
+        if (!target) continue;
+        let set = importers.get(target);
+        if (!set) importers.set(target, (set = new Set()));
+        set.add(file);
+      } else if (/^(?:@\/|~|#|\/)/.test(spec)) {
+        return { why: `${file} imports "${spec}", a path Cairn does not resolve, so the whole suite runs` };
+      }
+    }
+  }
+  const reached = new Set<string>(rels);
+  const queue = [...rels];
+  while (queue.length > 0) {
+    const f = queue.pop()!;
+    for (const i of importers.get(f) ?? []) {
+      if (reached.has(i)) continue;
+      reached.add(i);
+      queue.push(i);
+    }
+  }
+  const tests = [...reached].filter((f) => TEST.test(f) && keptSet.has(f)).sort();
+  if (tests.length === 0) return { why: "no test imports the changed files, so the whole suite runs" };
+  return { tests };
+}
+
+/**
+ * SP1 (item 21.2 and item 16): the command that runs only the tests a change can affect: the project's own test script
+ * with those test files as Vitest's file filters and `--bail=1`, through npm or pnpm as measured (LESSONS SP1.1), never
+ * through npx (it cost about 2 s a run here). Only for a script that is plain `vitest` or `vitest run` with flags, so a
+ * filter added at the end reaches Vitest as a file filter. Any doubt is the whole check, said why.
  */
 export function affectedPlan(kind: CheckKind, folder: string, command: string, changed: readonly string[]): AffectedPlan {
   if (kind !== "test") return { why: "not a test run", runner: "unknown" };
@@ -145,14 +219,18 @@ export function affectedPlan(kind: CheckKind, folder: string, command: string, c
   if (changed.length > AFFECTED_MAX_FILES) return { why: `more than ${AFFECTED_MAX_FILES} files changed`, runner: r.runner };
   if (r.runner !== "vitest") return { why: r.runner === "unknown" ? "Cairn does not know this test runner, so it cannot tell which tests a change affects" : `Cairn cannot tell which ${r.runner} tests a change affects`, runner: r.runner };
   if (!r.single || !r.text) return { why: "the test script runs more than one command", runner: r.runner };
+  if (r.manager !== "npm" && r.manager !== "pnpm") return { why: "Cairn has not measured how this package manager passes arguments", runner: r.runner };
   const words = r.text.trim().split(/\s+/);
   while (words[0] === "npx" || (words[0]?.startsWith("--") ?? false)) words.shift();
   const rest = words.slice(words[1] === "run" ? 2 : 1);
   if (words[0] !== "vitest" || (words[1] !== undefined && words[1] !== "run" && !words[1].startsWith("-")) || rest.some((w) => !w.startsWith("-"))) {
-    return { why: "the test script gives Vitest more than flags, so Cairn cannot carry it over to a related run", runner: r.runner };
+    return { why: "the test script gives Vitest more than flags, so a file filter added at the end would not reach it alone", runner: r.runner };
   }
-  if (changed.some((f) => /["%^&|<>]/.test(f))) return { why: "a changed file's name has a character Cairn will not put in a command", runner: r.runner };
-  const files = changed.map((f) => `"${f.split("\\").join("/")}"`).join(" ");
-  const flags = rest.filter((w) => !/^--(bail|run)\b/.test(w));
-  return { command: ["npx --no-install vitest related", files, "--run --passWithNoTests --bail=1", ...flags].join(" "), files: changed.length, runner: r.runner };
+  if (rest.some((w) => /^--bail\b/.test(w))) return { why: "the script already stops early", runner: r.runner };
+  const found = affectedTests(folder, changed);
+  if ("why" in found) return { why: found.why, runner: r.runner };
+  if (found.tests.some((f) => /["%^&|<>\s]/.test(f))) return { why: "a test file's name has a character Cairn will not put in a command", runner: r.runner };
+  const files = found.tests.map((f) => `"${f}"`).join(" ");
+  const command2 = r.manager === "npm" ? `${command.trim()} -- ${files} --bail=1` : `${command.trim()} ${files} --bail=1`;
+  return { command: command2, files: changed.length, tests: found.tests, runner: r.runner };
 }

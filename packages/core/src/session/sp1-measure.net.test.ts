@@ -73,6 +73,10 @@ interface Run {
   checkRuns: number;
   tokens: number;
   feedbackChars: number;
+  /** Wall time from each check's start to its result (a re-run without the stop flag included). */
+  checkWallMs: number;
+  bailReruns: number;
+  rounds: { scope: string | undefined; ok: boolean; ms: number; rerun: boolean; notRerun: boolean }[];
 }
 
 async function once(savers: boolean): Promise<Run> {
@@ -103,7 +107,12 @@ async function once(savers: boolean): Promise<Run> {
     expect(r2.outcome.status).toBe("done");
     const results = events.filter((e): e is Extract<StoredEvent, { type: "check.result" }> => e.type === "check.result");
     const feedback = events.filter((e) => e.type === "message.user" && e.payload.source === "checks").map((e) => (e.payload as { text: string }).text);
-    return { savers, battery, cpuBefore, task1Ms: Math.round(task1Ms), task2Ms: Math.round(task2Ms), checkMs: results.reduce((n, r) => n + r.payload.durationMs, 0), checkRuns: results.filter((r) => !r.payload.notRerun).length, tokens, feedbackChars: feedback.reduce((n, t) => n + t.length, 0) };
+    const started = new Map(events.filter((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started").map((e) => [e.payload.checkId, e]));
+    const rounds = results.map((r) => {
+      const s = started.get(r.payload.checkId)!;
+      return { scope: s.payload.scope, ok: r.payload.ok, ms: Date.parse(r.ts) - Date.parse(s.ts), rerun: !!r.payload.bailRerun, notRerun: !!r.payload.notRerun };
+    });
+    return { rounds, checkWallMs: rounds.reduce((n, r) => n + r.ms, 0), bailReruns: rounds.filter((r) => r.rerun).length, savers, battery, cpuBefore, task1Ms: Math.round(task1Ms), task2Ms: Math.round(task2Ms), checkMs: results.reduce((n, r) => n + r.payload.durationMs, 0), checkRuns: results.filter((r) => !r.payload.notRerun).length, tokens, feedbackChars: feedback.reduce((n, t) => n + t.length, 0) };
   } finally {
     kit.close();
     remove(dir);

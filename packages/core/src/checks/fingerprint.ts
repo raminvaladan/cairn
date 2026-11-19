@@ -11,7 +11,7 @@
  * - the command, and the environment the check runs with (its variables' names and values, hashed).
  *
  * Any doubt means the check runs: not a git repository (Cairn cannot list what the project ignores), more than
- * {@link MAX_IGNORED_ENTRIES} ignored entries, a file that cannot be read. A check that changes the state it ran on
+ * {@link MAX_KEPT_FILES} kept files or {@link MAX_IGNORED_ENTRIES} ignored entries, a file that cannot be read. A check that changes the state it ran on
  * (a formatter, a cache it writes) is never skipped, because the state before and after its run differ.
  * Only the hash is kept; no file's content leaves this function.
  */
@@ -21,6 +21,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 export const MAX_IGNORED_ENTRIES = 50_000;
+/** The most kept files hashed; past it, doubt (a project that keeps its dependencies would be read whole each round). */
+export const MAX_KEPT_FILES = 30_000;
 export const FINGERPRINT_RULE =
   "the project's kept files by content, its ignored files by size and time, node_modules by its install markers, other ignored folders entry by entry, and the command and its environment";
 
@@ -70,6 +72,7 @@ export async function stateFingerprint(folder: string, o: { command: string; env
   h.update(`command\t${o.command}\n`);
   for (const [k, v] of Object.entries(o.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) h.update(`env\t${k}\t${createHash("sha256").update(v).digest("hex")}\n`);
   const keptFiles = kept.split("\0").filter(Boolean).sort();
+  if (keptFiles.length > MAX_KEPT_FILES) return { doubt: `more than ${MAX_KEPT_FILES.toLocaleString("en")} files are kept by the project` };
   const cache = o.cache ?? new Map();
   for (const rel of keptFiles) {
     let s;

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bailPlan, EXCERPT_CHARS, failureExcerpt, runnerOf } from "./fast.js";
+import { affectedPlan, affectedTests, bailPlan, EXCERPT_CHARS, failureExcerpt, runnerOf } from "./fast.js";
 import { checkEnvironment } from "./run.js";
 import { REPO_ROOT } from "../__test__/samples.js";
 
@@ -129,5 +129,45 @@ describe("on real runs", () => {
 
   it("says it cannot tell when the output has no failure it knows", () => {
     expect(failureExcerpt("test", "something went wrong\nexit 1")).toBeUndefined();
+  });
+});
+
+describe("the affected test files, by Cairn's own scan of relative imports", () => {
+  const scanRepo = (files: Record<string, string>): string => {
+    const dir = project({ test: "vitest run" }, files);
+    spawnSync("git", ["init", "-q", dir], { windowsHide: true });
+    return dir;
+  };
+  const base = {
+    "src/b.ts": "export const b = 1;\n",
+    "src/a.ts": 'import { b } from "./b.js";\nexport const a = b + 1;\n',
+    "src/a.test.ts": 'import { a } from "./a";\n',
+    "src/c.ts": "export const c = 3;\n",
+    "src/c.test.ts": 'import { c } from "./c.ts";\n',
+    "test/deep/d.test.ts": 'const { b } = require("../../src/b.js");\n',
+  };
+
+  it("walks back from the changed files through imports, `.js` written for `.ts` and require included", () => {
+    const dir = scanRepo(base);
+    expect(affectedTests(dir, ["src/b.ts"])).toEqual({ tests: ["src/a.test.ts", "test/deep/d.test.ts"] });
+    // A changed path as Windows writes it.
+    expect(affectedTests(dir, [["src", "c.ts"].join(String.fromCharCode(92))])).toEqual({ tests: ["src/c.test.ts"] });
+    expect(affectedTests(dir, ["src/a.test.ts"])).toEqual({ tests: ["src/a.test.ts"] });
+    const plan = affectedPlan("test", dir, "npm run test", ["src/b.ts"]);
+    expect(plan).toEqual({ command: 'npm run test -- "src/a.test.ts" "test/deep/d.test.ts" --bail=1', files: 1, tests: ["src/a.test.ts", "test/deep/d.test.ts"], runner: "vitest" });
+    expect(affectedPlan("test", dir, "pnpm run test", ["src/b.ts"])).toMatchObject({ command: 'pnpm run test "src/a.test.ts" "test/deep/d.test.ts" --bail=1' });
+  });
+
+  it("runs the whole suite on any doubt, and says why", () => {
+    const dir = scanRepo(base);
+    expect(affectedTests(dir, ["package.json"])).toEqual({ why: expect.stringContaining("package.json can reach every test") });
+    expect(affectedTests(dir, ["vitest.config.ts"])).toEqual({ why: expect.stringContaining("can reach every test") });
+    expect(affectedTests(dir, ["README.md"])).toEqual({ why: expect.stringContaining("README.md can reach every test") });
+    const lonely = scanRepo({ ...base, "src/lonely.ts": "export const l = 1;\n" });
+    expect(affectedTests(lonely, ["src/lonely.ts"])).toEqual({ why: "no test imports the changed files, so the whole suite runs" });
+    const alias = scanRepo({ ...base, "src/e.ts": 'import { b } from "@/b";\n' });
+    expect(affectedTests(alias, ["src/b.ts"])).toEqual({ why: expect.stringContaining('imports "@/b"') });
+    const nogit = project({ test: "vitest run" }, base);
+    expect(affectedTests(nogit, ["src/b.ts"])).toEqual({ why: expect.stringContaining("not a git repository") });
   });
 });

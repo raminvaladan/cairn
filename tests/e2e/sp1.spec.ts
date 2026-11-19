@@ -1,7 +1,7 @@
 /**
  * SP1 on the packaged app (Ramin's policy item 21): on a Vitest sample project, through the real window, core, tools
  * and checks, every model reply from the scripted fake on 7313. Task 1: the rounds run only the affected tests
- * (`vitest related`), the failing round gives the first failure, and the whole suite runs once at the end; the proof
+ * (the test files that import the changed file, by Cairn's own scan), the failing round gives the first failure, and the whole suite runs once at the end; the proof
  * card says which was which. Task 2: a command Cairn has timed before shows "… of about N s" while it runs. Task 3: on
  * "battery" (the e2e stand-in, D-SP1-06) the check rows and the card say the timings cannot be trusted, and the check
  * still runs. Every state is captured light then dark (artifacts/sp1/).
@@ -136,7 +136,7 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   // The opened round at the top of the view, so the shot shows how it ran and the first failure.
   await rows.nth(0).evaluate((el) => el.scrollIntoView({ block: "start" }));
   await expect(page.locator("[data-row=feedback]").first()).toContainText("with the first failure of each");
-  await expect(rows.nth(0).getByTestId("check-facts")).toContainText('Ran as npx --no-install vitest related "src/slug.ts" --run --passWithNoTests --bail=1');
+  await expect(rows.nth(0).getByTestId("check-facts")).toContainText('Ran as npm run test -- "src/slug.test.ts" --bail=1');
   await expect(rows.nth(0).getByTestId("check-excerpt")).toContainText("FAIL");
   await both("01-affected-rounds-first-failure", 700);
   await rows.nth(0).getByRole("button").first().click();

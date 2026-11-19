@@ -505,3 +505,18 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Found on the way: PowerShell commands that failed in PowerShell itself exited 0 (checks lied); fixed (D-B1-11); a menu closed before its first frame lost the focus; fixed (D-B1-12)
 - [ ] `session.spec.ts:196`: the typed text lost in 2 of 4 NARSIS whole runs on the final code, cause not found (PROGRESS B1 follow-up; the spec now traces it, D-B1-14); a whole run of record on the committed final code owed
 - [ ] Ramin's call: tiers of the measured models (L1 question 2); Cairn's own execution policy on a machine with only Windows PowerShell (PROGRESS B1)
+
+## SP1 — Less waiting on tools (Ramin's policy items 21 and 16)
+
+- [x] 21.1 How long each command took, per project (sealed beside M1, under its keys); the expected time told to the model before it runs (the task's data block) and in run_command's result; shown on the running row ("1 min 12 s of about 7 min"); a slow command's default limit from its own time
+- [x] 21.2 + item 16 Only the affected tests in each verify round (`vitest related`), the whole suite once before done; anything Cairn cannot tell runs whole and says why; the card says which was which
+- [x] 21.3 Stop at the first failure where the runner has a verified flag (Vitest, Playwright; npm and pnpm spelt as measured); the model gets the first failure's own lines, the whole output one `read_output` away; a failed card's counts from a whole run
+- [x] 21.4 The machine guard (mains, CPU, memory) before each round: on the row and the card, never a skipped check, no time remembered under it
+- [x] 21.5 One heavy job at a time across the app's sessions, with "Waiting for "<session>"'s <command>, about N left"
+- [x] 21.6 No re-run of a check green on exactly this version of the project; the card says when it was green; "Run every check next time"
+- [x] UI in both themes (`artifacts/sp1/`), `tests/e2e/sp1.spec.ts`
+- [x] The before/after measurement of the waiting saved (`sp1-measure.net.test.ts`, `artifacts/sp1/measure.json`)
+- [ ] 21.4's rest: wait or ask before a timing-sensitive check when the guard warns (which checks are timing-sensitive is a mark the person sets; not built); the busy thresholds measured, not chosen
+- [ ] 21.2's rest: M2's index for runners without a filter of their own (node --test, Jest)
+- [ ] 21.7 Keeping a dev server, a database and installs warm: not built
+- [ ] The CLI's heavy jobs share the app's queue (separate processes today)
