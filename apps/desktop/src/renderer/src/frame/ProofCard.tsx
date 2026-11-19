@@ -5,7 +5,7 @@
  * one is shown only when the event carries its hash (P10). Since P13 the app takes it itself (D-P13-07), and a task the
  * verify loop could not finish says where it is stuck (D-P13-05).
  */
-import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, WifiOff } from "lucide-react";
+import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, FlaskConical, Gauge, WifiOff } from "lucide-react";
 import type { EventPayload, Pauses } from "@cairn/protocol";
 import { CHECK_NAMES, formatDuration, shortPath, waitedWords } from "../lib/timeline";
 import { Button, StateIcon } from "../ui/controls";
@@ -29,7 +29,8 @@ export function resultWords(l: Line): string {
   if (l.countsFound === false) return r.ok ? "Passed · counts not reported" : "Failed · counts not reported";
   if (l.unit === "errors") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "error" : "errors"}`;
   if (l.unit === "problems") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "problem" : "problems"}`;
-  if (l.unit === "tests") return `${r.passed} passed · ${r.failed} failed${r.skipped > 0 ? ` · ${r.skipped} skipped` : ""}`;
+  // SP1: a run that stopped at its first failure counted only the tests before it.
+  if (l.unit === "tests") return `${r.passed} passed · ${r.failed} failed${r.skipped > 0 ? ` · ${r.skipped} skipped` : ""}${l.stoppedEarly ? " · stopped at the first failure" : ""}`;
   return r.ok ? "Passed" : "Failed";
 }
 
@@ -80,6 +81,13 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </ul>
         )}
       </div>
+      {card.testScope && <ScopeLine scope={card.testScope} />}
+      {card.machineWarning && (
+        <p className="flex min-w-0 items-start gap-2 border-t px-3.5 py-2 text-[12.5px] text-warning" data-testid="proof-machine">
+          <Gauge aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 break-words">{card.machineWarning}</span>
+        </p>
+      )}
       {card.workers && card.workers.length > 0 && (
         // P14: an orchestrated task rests on its workers, each judged by its own checks.
         <div className="border-t px-3.5 py-2.5" data-testid="proof-workers">
@@ -134,6 +142,22 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         )}
       </footer>
     </section>
+  );
+}
+
+/** SP1: "Affected tests: 1 changed file, 2 times; whole suite: once, at the end." */
+export function scopeLineWords(s: NonNullable<Card["testScope"]>): string {
+  const affected = `Affected tests: ${s.affectedFiles === 1 ? "1 changed file" : `${s.affectedFiles} changed files`}, ${s.affectedRuns === 1 ? "once" : `${s.affectedRuns} times`}`;
+  const whole = s.wholeRuns === 0 ? "the whole suite did not run" : s.wholeAtEnd ? `whole suite: ${s.wholeRuns === 1 ? "once" : `${s.wholeRuns} times`}, at the end` : `whole suite: ${s.wholeRuns === 1 ? "once" : `${s.wholeRuns} times`}, not after the last change`;
+  return `${affected}; ${whole}.`;
+}
+
+function ScopeLine({ scope }: { scope: NonNullable<Card["testScope"]> }) {
+  return (
+    <p className="flex min-w-0 items-start gap-2 border-t px-3.5 py-2 text-[12.5px] text-muted-foreground" data-testid="proof-scope" data-whole-at-end={String(scope.wholeAtEnd)}>
+      <FlaskConical aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 break-words">{scopeLineWords(scope)}</span>
+    </p>
   );
 }
 

@@ -9,6 +9,7 @@
  * {@link MACHINE_CACHE_MS}, so a round of checks costs one reading.
  */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { cpus, freemem, totalmem } from "node:os";
 import { join } from "node:path";
 
@@ -116,12 +117,37 @@ export function machineWarning(m: MachineState): string | undefined {
 export class MachineGuard {
   readonly #r: MachineReaders;
   #last: { at: number; state: Promise<MachineState> } | undefined;
-  constructor(r: MachineReaders = {}) {
+  readonly #cacheMs: number;
+  constructor(r: MachineReaders = {}, cacheMs = MACHINE_CACHE_MS) {
     this.#r = r;
+    this.#cacheMs = cacheMs;
   }
   read(): Promise<MachineState> {
     const now = Date.now();
-    if (!this.#last || now - this.#last.at > MACHINE_CACHE_MS) this.#last = { at: now, state: readMachine(this.#r) };
+    if (!this.#last || now - this.#last.at > this.#cacheMs) this.#last = { at: now, state: readMachine(this.#r) };
     return this.#last.state;
   }
+}
+
+/**
+ * The end-to-end tests' stand-in for the battery (D-SP1-06): with `CAIRN_E2E_BATTERY_FILE` set, the status is read from
+ * that file at every reading (a number, or empty for no battery) and nothing is cached, so a spec can show the warning.
+ * It changes only what the guard reports; nothing is skipped or allowed by it.
+ */
+export function machineGuardFor(env: NodeJS.ProcessEnv = process.env): MachineGuard {
+  const file = env["CAIRN_E2E_BATTERY_FILE"];
+  if (!file) return new MachineGuard();
+  return new MachineGuard(
+    {
+      battery: () => {
+        try {
+          const t = readFileSync(file, "utf8").trim();
+          return Promise.resolve(t === "" ? null : Number.isFinite(Number(t)) ? Number(t) : undefined);
+        } catch {
+          return Promise.resolve(undefined);
+        }
+      },
+    },
+    0,
+  );
 }

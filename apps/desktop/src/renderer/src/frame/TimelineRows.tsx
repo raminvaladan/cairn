@@ -5,7 +5,7 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, Compass, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Compass, Gauge, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { KnowledgeRowView } from "./Knowledge";
@@ -13,7 +13,7 @@ import { MemoryRowView } from "./Memory";
 import { KnownRowView } from "./Project";
 import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
-import { CHECK_NAMES, formatDuration, isWrite, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
+import { CHECK_NAMES, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
 import { Content } from "../ui/content";
@@ -90,9 +90,28 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
       ? "running"
       : resultWords({ kind: row.check, result: row.state === "stopped" ? "stopped" : { ok: row.state === "done", ...(row.counts ?? { passed: 0, failed: 0, skipped: 0 }) }, ...(row.unit ? { unit: row.unit } : {}), countsFound: row.countsFound ?? true });
   const state: StepState = row.state === "running" ? "running" : row.state === "done" ? "done" : row.state === "stopped" ? "unfinished" : "failed";
+  const scope = scopeWords(row);
+  // SP1: a run that stopped at its first failure counted only what ran before it.
+  const early = row.stoppedEarly ? " · stopped at the first failure" : "";
   return (
-    <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state}>
-      <StepRow state={state} title={`${CHECK_NAMES[row.check]} · round ${row.round}`} detail={`${row.command} · ${result}${row.exitCode !== undefined ? ` · exit ${row.exitCode}` : ""}`} duration={ms !== undefined ? formatDuration(ms) : undefined} open={open} onToggle={onToggle}>
+    <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state} data-scope={row.scope}>
+      <StepRow
+        state={state}
+        title={`${CHECK_NAMES[row.check]} · round ${row.round}${scope ? ` · ${scope}` : ""}`}
+        detail={`${row.command} · ${result}${early}${row.exitCode !== undefined ? ` · exit ${row.exitCode}` : ""}`}
+        duration={runningDuration(ms, row.expectedMs, row.state === "running")}
+        open={open}
+        onToggle={onToggle}
+      >
+        <CheckFacts row={row} />
+        {row.excerpt && row.state === "failed" ? (
+          <>
+            <p className="pb-1 text-[12px] text-muted-foreground">The first failure, as the runner reported it. This is what the model was given; the end of the output is below it.</p>
+            <pre dir="ltr" data-selectable data-testid="check-excerpt" className="mb-2 max-h-80 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words">
+              {row.excerpt}
+            </pre>
+          </>
+        ) : null}
         {row.tail ? (
           <pre dir="ltr" data-selectable className="max-h-80 overflow-auto rounded-lg border bg-muted px-3 py-2 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap break-words text-muted-foreground">
             {row.tail}
@@ -101,7 +120,40 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
           <p className="text-[12.5px] text-muted-foreground">{row.state === "running" ? "Running…" : row.stopped === "timeout" ? "Stopped at its time limit." : "No output."}</p>
         )}
       </StepRow>
+      {row.machineWarning && <MachineLine words={row.machineWarning} />}
     </div>
+  );
+}
+
+/** SP1: how the check was run, in plain lines: the command as run, what it is expected to take, why it ran whole. */
+function CheckFacts({ row }: { row: CheckRow }) {
+  const facts: string[] = [];
+  if (row.ran && row.ran !== row.command) facts.push(`Ran as ${row.ran}`);
+  if (row.expectedMs !== undefined) facts.push(`It takes ${expectedWords(row.expectedMs, row.expectedRuns ?? 1)}.`);
+  if (row.scope === "whole" && row.scopeWhy) facts.push(`Whole suite: ${row.scopeWhy}.`);
+  if (row.scope === "final") facts.push("The affected tests passed, so the whole suite ran once before done.");
+  if (row.stoppedEarly) facts.push(`Stopped at the first failure (${row.stoppedEarly}): the counts are of what ran before it.`);
+  if (row.bailRerun) facts.push("It stopped at its first failure without reporting one, so Cairn ran it again whole.");
+  if (row.bailWhy && row.scope !== "final") facts.push(`Not stopped at the first failure: ${row.bailWhy}.`);
+  if (facts.length === 0) return null;
+  return (
+    <ul className="mb-1.5 flex flex-col gap-0.5 text-[12px] text-muted-foreground" data-testid="check-facts">
+      {facts.map((f) => (
+        <li key={f} className="min-w-0 break-words">
+          {f}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** SP1: the machine guard's words beneath a row: shown, never hidden in the body. */
+export function MachineLine({ words }: { words: string }) {
+  return (
+    <p className="flex min-w-0 items-start gap-1.5 pl-10 text-[12px] text-warning" data-testid="machine-warning">
+      <Gauge aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 break-words">{words}</span>
+    </p>
   );
 }
 
@@ -228,7 +280,14 @@ function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff
     <div className={cx(COLUMN, "py-px")} data-row="tool" data-tool={row.tool} data-state={row.refused ? "refused" : row.state} data-call={row.callId}>
       <div className="group flex items-start gap-1">
         <div className="min-w-0 flex-1">
-          <StepRow state={stepState(row)} title={row.refused ? `Refused · ${toolTitle(row)}` : toolTitle(row)} detail={subject ? `${subject}${counts}` : counts.trim() || undefined} duration={ms !== undefined ? formatDuration(ms) : undefined} open={open} onToggle={onToggle}>
+          <StepRow
+            state={stepState(row)}
+            title={row.refused ? `Refused · ${toolTitle(row)}` : toolTitle(row)}
+            detail={subject ? `${subject}${counts}` : counts.trim() || undefined}
+            duration={runningDuration(ms, row.expectedMs, row.state === "running")}
+            open={open}
+            onToggle={onToggle}
+          >
             <ToolBody row={row} open={open} loadDiff={loadDiff} loadOutput={loadOutput} />
             {row.screenshotRef && open && <Screenshot sessionId={sessionId} hash={row.screenshotRef} label="Screenshot of the browser pane" className="mt-1.5 max-w-xl" />}
           </StepRow>

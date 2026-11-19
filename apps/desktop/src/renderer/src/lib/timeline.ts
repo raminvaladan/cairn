@@ -70,6 +70,9 @@ export interface ToolRow extends RowBase {
   state: StepStatus;
   startedAt?: number;
   durationMs?: number;
+  /** SP1: what this command has taken in this project (the median of its last runs), as Cairn measured it. */
+  expectedMs?: number;
+  expectedRuns?: number;
   /** Live output while it runs (deltas), then the recorded output. Display-capped. */
   output: string;
   outputRef?: string;
@@ -108,6 +111,22 @@ export interface CheckRow extends RowBase {
   unit?: "tests" | "errors" | "problems";
   tail?: string;
   stopped?: "cancelled" | "timeout";
+  /** SP1: what the check has taken here, how it ran (affected tests, the whole check, the whole suite at the end) and why. */
+  expectedMs?: number;
+  expectedRuns?: number;
+  scope?: "affected" | "whole" | "final";
+  affectedFiles?: number;
+  scopeWhy?: string;
+  /** The command as run (with the stop-at-first-failure flag or as a related run), and why no flag was added. */
+  ran?: string;
+  bailWhy?: string;
+  /** The machine's state when it made timings untrustworthy (on battery, busy). */
+  machineWarning?: string;
+  /** It failed and stopped at its first failure with this flag: its counts are partial. */
+  stoppedEarly?: string;
+  /** The first failure's own lines: what the model was given. */
+  excerpt?: string;
+  bailRerun?: boolean;
 }
 
 /** The failing checks sent back to the model (P8). */
@@ -361,7 +380,26 @@ export class Timeline {
           this.#notice(e, at, "done", "neutral", doneWords(e.payload.checks.map((c) => c.kind), e.payload.by), e.payload.checks.map((c) => c.command).join("\n"));
         return true;
       case "check.started": {
-        const row: CheckRow = { kind: "check", id: `k:${e.payload.checkId}`, seq: e.seq, lastSeq: e.seq, at, checkId: e.payload.checkId, check: e.payload.kind, command: e.payload.command, round: e.payload.round ?? 1, state: "running" };
+        const p = e.payload;
+        const row: CheckRow = {
+          kind: "check",
+          id: `k:${p.checkId}`,
+          seq: e.seq,
+          lastSeq: e.seq,
+          at,
+          checkId: p.checkId,
+          check: p.kind,
+          command: p.command,
+          round: p.round ?? 1,
+          state: "running",
+          ...(p.expectedMs !== undefined ? { expectedMs: p.expectedMs, expectedRuns: p.expectedRuns ?? 1 } : {}),
+          ...(p.scope ? { scope: p.scope } : {}),
+          ...(p.affectedFiles !== undefined ? { affectedFiles: p.affectedFiles } : {}),
+          ...(p.scopeWhy ? { scopeWhy: p.scopeWhy } : {}),
+          ...(p.ran ? { ran: p.ran } : {}),
+          ...(p.bailWhy ? { bailWhy: p.bailWhy } : {}),
+          ...(p.machine?.warning ? { machineWarning: p.machine.warning } : {}),
+        };
         this.#checkRows.set(e.payload.checkId, row.id);
         this.#push(row);
         this.checking = row;
@@ -383,6 +421,9 @@ export class Timeline {
             ...(p.unit ? { unit: p.unit } : {}),
             ...(p.tail ? { tail: p.tail } : {}),
             ...(p.stopped ? { stopped: p.stopped } : {}),
+            ...(p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : {}),
+            ...(p.excerpt ? { excerpt: p.excerpt } : {}),
+            ...(p.bailRerun ? { bailRerun: true } : {}),
           };
           this.#set(next);
         }
@@ -578,7 +619,7 @@ export class Timeline {
         this.#call(e.payload.callId, e.seq, (r) => ({ ...r, refused: { guard: e.payload.guard, reason: e.payload.reason } }));
         return true;
       case "tool.started":
-        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, state: "running", startedAt: at }));
+        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, state: "running", startedAt: at, ...(e.payload.expectedMs !== undefined ? { expectedMs: e.payload.expectedMs, expectedRuns: e.payload.expectedRuns ?? 1 } : {}) }));
         return true;
       case "tool.output.delta":
         this.#call(e.payload.callId, e.seq, (r) => ({ ...r, output: tail(r.output + e.payload.text) }));
@@ -852,6 +893,25 @@ export function formatDuration(ms: number): string {
   const m = Math.floor(s / 60);
   const rest = Math.round(s - m * 60);
   return rest === 0 ? `${m} min` : `${m} min ${rest} s`;
+}
+
+/** SP1: "about 7 min here, last 3 runs": what Cairn measured of a command in this project. */
+export function expectedWords(ms: number, runs: number): string {
+  return `about ${formatDuration(ms)} here, ${runs === 1 ? "the last run" : `last ${runs} runs`}`;
+}
+
+/** SP1: a running step's time against what it has taken here: "1 min 12 s of about 7 min". */
+export function runningDuration(elapsedMs: number | undefined, expectedMs: number | undefined, running: boolean): string | undefined {
+  if (elapsedMs === undefined) return undefined;
+  return running && expectedMs !== undefined ? `${formatDuration(elapsedMs)} of about ${formatDuration(expectedMs)}` : formatDuration(elapsedMs);
+}
+
+/** SP1: how a test check ran in a round, for its row's title. */
+export function scopeWords(row: Pick<CheckRow, "scope" | "affectedFiles">): string | undefined {
+  if (row.scope === "affected") return `affected tests (${row.affectedFiles === 1 ? "1 changed file" : `${row.affectedFiles ?? 0} changed files`})`;
+  if (row.scope === "final") return "whole suite, once at the end";
+  if (row.scope === "whole") return "whole suite";
+  return undefined;
 }
 
 /** Cost as the meter shows it: cents below a dollar, never a fake zero for "unknown". */

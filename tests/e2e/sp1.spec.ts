@@ -1,0 +1,166 @@
+/**
+ * SP1 on the packaged app (Ramin's policy item 21): on a Vitest sample project, through the real window, core, tools
+ * and checks, every model reply from the scripted fake on 7313. Task 1: the rounds run only the affected tests
+ * (`vitest related`), the failing round gives the first failure, and the whole suite runs once at the end; the proof
+ * card says which was which. Task 2: a command Cairn has timed before shows "… of about N s" while it runs. Task 3: on
+ * "battery" (the e2e stand-in, D-SP1-06) the check rows and the card say the timings cannot be trusted, and the check
+ * still runs. Every state is captured light then dark (artifacts/sp1/).
+ */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { FakeProvider } from "@cairn/providers/fake";
+import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
+import { addFakeAccount as addAccount, answerFolderDialog, calls, say, script as load } from "./live.js";
+import { ROOT } from "./paths.js";
+
+const OUT = "artifacts/sp1";
+const fake = new FakeProvider({ script: {} });
+let current: Launched | undefined;
+let project: string;
+const battery = join(mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-power-")), "battery.txt");
+
+const SLUG = 'export function slug(title: string): string {\n  return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");\n}\n';
+function makeSample(): string {
+  const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-"));
+  mkdirSync(join(dir, "src"), { recursive: true });
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "slugs", private: true, type: "module", scripts: { test: "vitest run" } }, null, 2));
+  writeFileSync(join(dir, "src", "slug.ts"), SLUG);
+  writeFileSync(join(dir, "src", "slug.test.ts"), 'import { expect, it } from "vitest";\nimport { slug } from "./slug.js";\n\nit("joins words", () => expect(slug("Hello World")).toBe("hello-world"));\nit("drops punctuation", () => expect(slug("Ready, set: go!")).toBe("ready-set-go"));\nit("trims", () => expect(slug("  spaced  ")).toBe("spaced"));\n');
+  writeFileSync(join(dir, "src", "money.ts"), "export function cents(n: number): number {\n  return Math.round(n * 100);\n}\n");
+  writeFileSync(join(dir, "src", "money.test.ts"), 'import { expect, it } from "vitest";\nimport { cents } from "./money.js";\n\nit("rounds to cents", () => expect(cents(1.234)).toBe(123));\nit("keeps whole units", () => expect(cents(2)).toBe(200));\n');
+  // The repository's node_modules (Vitest), linked, not installed.
+  const link = spawnSync("cmd.exe", ["/d", "/c", "mklink", "/J", join(dir, "node_modules"), join(ROOT, "node_modules")], { windowsHide: true, encoding: "utf8" });
+  if (link.status !== 0) throw new Error(`could not link node_modules: ${link.stderr || link.stdout}`);
+  return dir;
+}
+
+test.beforeAll(async () => {
+  await fake.start(7313);
+});
+test.afterAll(async () => {
+  await fake.stop();
+  rmSync(join(battery, ".."), { recursive: true, force: true });
+});
+test.afterEach(async () => {
+  if (current) await closeApp(current.app);
+  current = undefined;
+  // The junction first, so nothing under the repository's node_modules is touched.
+  spawnSync("cmd.exe", ["/d", "/c", "rmdir", join(project, "node_modules")], { windowsHide: true });
+  rmSync(project, { recursive: true, force: true });
+  delete process.env["CAIRN_E2E_BATTERY_FILE"];
+  await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
+});
+
+async function setTheme(app: CairnApp, page: Page, theme: "light" | "dark"): Promise<void> {
+  await app.evaluate(({ nativeTheme }, t) => {
+    nativeTheme.themeSource = t;
+  }, theme);
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "no-preference" });
+  await expect.poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(theme === "dark");
+}
+
+async function settle(page: Page, ms = 450): Promise<void> {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(ms);
+}
+
+async function capture(app: CairnApp, file: string): Promise<void> {
+  const png = await bounded(`capture ${file}`, 20_000, () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("app://cairn/index.html"));
+      return (await win?.webContents.capturePage())?.toPNG().toString("base64");
+    }),
+  );
+  if (!png) throw new Error("no capture");
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(join(OUT, file), Buffer.from(png, "base64"));
+}
+
+test("SP1 in the packaged app: affected tests in the rounds and the whole suite once at the end, the first failure, a command's expected time, and the machine guard", async () => {
+  test.setTimeout(480_000);
+  project = makeSample();
+  // Mains at first (BatteryStatus 2), so the check's time is remembered; task 3 switches it.
+  writeFileSync(battery, "2");
+  process.env["CAIRN_E2E_BATTERY_FILE"] = battery;
+  current = await launch();
+  const { app, page } = current;
+  const both = async (name: string, ms = 450) => {
+    for (const theme of ["light", "dark"] as const) {
+      await setTheme(app, page, theme);
+      await settle(page, ms);
+      await capture(app, `${theme}-${name}.png`);
+    }
+  };
+  await addAccount(page, fake);
+  await answerFolderDialog(app, project);
+  await page.getByTestId("empty-action").click();
+  await expect(page.getByTestId("learning-toggle")).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+  await page.getByTestId("learning-toggle").click();
+  const card = page.getByTestId("checks-card");
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await expect(card).toContainText("npm run test");
+  await page.getByTestId("checks-confirm").click();
+  await expect(card).toBeHidden();
+  await page.getByTestId("mode-picker").click();
+  await page.getByTestId("mode-option-bypass").click();
+  await page.getByTestId("bypass-dialog").getByRole("button", { name: "Switch to Bypass" }).click();
+
+  // ─── Task 1: a change that breaks slug's tests; the rounds run only slug's tests; the whole suite at the end ───
+  load(fake, [
+    calls({ name: "edit_file", args: { path: "src/slug.ts", old: 'replace(/[^a-z0-9]+/g, "-")', new: 'replace(/[^a-z0-9]+/g, "_")' } }),
+    say("Done: underscores."),
+    calls({ name: "edit_file", args: { path: "src/slug.ts", old: 'replace(/[^a-z0-9]+/g, "_")', new: 'replace(/[^a-z0-9]+/g, "-")' } }),
+    say("Back to hyphens: the tests expect them."),
+  ]);
+  await page.locator("#composer").fill("Use underscores in slugs");
+  await page.getByTestId("send-button").click();
+  const proof = page.getByTestId("proof-card").last();
+  await expect(proof).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+  await expect(proof).toHaveAttribute("data-verdict", "done");
+  await expect(proof.getByTestId("proof-scope")).toHaveText("Affected tests: 1 changed file, 2 times; whole suite: once, at the end.");
+  await expect(proof.locator("[data-testid=proof-check][data-kind=test]")).toContainText("5 passed · 0 failed");
+  const rows = page.locator("[data-row=check]");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveAttribute("data-scope", "affected");
+  await expect(rows.nth(0)).toContainText("Tests · round 1 · affected tests (1 changed file)");
+  await expect(rows.nth(2)).toContainText("Tests · round 2 · whole suite, once at the end");
+  // The failed round, opened: how it ran, and the first failure the model was given.
+  await rows.nth(0).getByRole("button").first().click();
+  await expect(rows.nth(0).getByTestId("check-facts")).toContainText('Ran as npx --no-install vitest related "src/slug.ts" --run --passWithNoTests --bail=1');
+  await expect(rows.nth(0).getByTestId("check-excerpt")).toContainText("FAIL");
+  await both("01-affected-rounds-first-failure", 700);
+  await rows.nth(0).getByRole("button").first().click();
+  await proof.scrollIntoViewIfNeeded();
+  await both("02-proof-card-scope");
+
+  // ─── Task 2: a command run twice; the second time its row shows what it took here ───
+  const slow = 'node -e "setTimeout(() => {}, 6000)"';
+  load(fake, [calls({ name: "run_command", args: { command: slow } }), calls({ name: "run_command", args: { command: slow } }), say("Waited twice.")]);
+  await page.locator("#composer").fill("Wait for six seconds, twice");
+  await page.getByTestId("send-button").click();
+  const commands = page.locator("[data-row=tool][data-tool=run_command]");
+  await expect(commands).toHaveCount(2, { timeout: 60_000 });
+  await expect(commands.nth(1)).toHaveAttribute("data-state", "running", { timeout: 30_000 });
+  await expect(commands.nth(1)).toContainText(/of about \d+(\.\d)? s/);
+  await both("03-command-expected-time", 300);
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 60_000 });
+
+  // ─── Task 3: not on mains: the check still runs and passes; its row and the card say timings are not trustworthy ───
+  writeFileSync(battery, "1");
+  load(fake, [calls({ name: "edit_file", args: { path: "src/money.ts", old: "return Math.round(n * 100);", new: "return Math.round(n * 100 + Number.EPSILON);" } }), say("Rounded with care.")]);
+  await page.locator("#composer").fill("Round cents with care");
+  await page.getByTestId("send-button").click();
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
+  const last = page.getByTestId("proof-card").last();
+  await expect(last).toHaveAttribute("data-verdict", "done");
+  await expect(last.getByTestId("proof-machine")).toHaveText("Measured not on mains power (battery status 1): timings not trustworthy.");
+  await expect(page.locator("[data-row=check]").last().getByTestId("machine-warning")).toBeVisible();
+  await last.scrollIntoViewIfNeeded();
+  await both("04-machine-warning");
+});
