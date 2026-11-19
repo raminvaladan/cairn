@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
-import { ORIGINAL, addFakeAccount as addAccount, answerFolderDialog, calls, makeProject, say, script as load, type Turn } from "./live.js";
+import { ORIGINAL, addFakeAccount as addAccount, answerFolderDialog, calls, makeProject, revealInTranscript, say, script as load, type Turn } from "./live.js";
 import { recordMetric } from "./metrics.js";
 
 const OUT = "artifacts/p7";
@@ -157,7 +157,12 @@ test("a scripted session in the packaged app: edit and diff, command and output,
   await expect(page.getByTestId("picker-group-cairn")).toBeVisible();
   await expect(page.getByTestId("picker-group-community")).toBeVisible();
   await page.getByTestId("model-option-fake-other").click();
-  await expect(page.locator("[data-row=notice][data-notice=model]")).toContainText("fake-other", { timeout: 15_000 });
+  // SP1: the rewind's hover scrolled the transcript to its top, and the switch's notice is added at its end. The command
+  // row is one line taller since SP1 (Cairn's measured time), so the end is past the rows the virtualised list keeps
+  // mounted (S1's p9 fix, D-B1-13): the notice is revealed first; what is asserted is unchanged.
+  const switched = page.locator("[data-row=notice][data-notice=model]");
+  await revealInTranscript(page, switched, 15_000);
+  await expect(switched).toContainText("fake-other", { timeout: 15_000 });
   await expect(page.getByTestId("model-picker")).toContainText("fake-other");
   await page.locator("#composer").fill("What did you change?");
   await page.getByTestId("send-button").click();
