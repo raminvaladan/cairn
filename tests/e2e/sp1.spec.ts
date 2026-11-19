@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
-import { addFakeAccount as addAccount, answerFolderDialog, calls, say, script as load } from "./live.js";
+import { addFakeAccount as addAccount, answerFolderDialog, calls, contract, say, script as load } from "./live.js";
 import { ROOT } from "./paths.js";
 
 const OUT = "artifacts/sp1";
@@ -113,6 +113,8 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
 
   // ─── Task 1: a change that breaks slug's tests; the rounds run only slug's tests; the whole suite at the end ───
   load(fake, [
+    // SP2: each task's criteria before its first change (the gate refuses a change before them where checks define done).
+    contract("Slugs use underscores and the tests pass"),
     calls({ name: "edit_file", args: { path: "src/slug.ts", old: 'replace(/[^a-z0-9]+/g, "-")', new: 'replace(/[^a-z0-9]+/g, "_")' } }),
     say("Done: underscores."),
     calls({ name: "edit_file", args: { path: "src/slug.ts", old: 'replace(/[^a-z0-9]+/g, "_")', new: 'replace(/[^a-z0-9]+/g, "-")' } }),
@@ -157,7 +159,7 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
 
   // ─── Task 3: not on mains: the check still runs and passes; its row and the card say timings are not trustworthy ───
   writeFileSync(battery, "1");
-  load(fake, [calls({ name: "edit_file", args: { path: "src/money.ts", old: "return Math.round(n * 100);", new: "return Math.round(n * 100 + Number.EPSILON);" } }), say("Rounded with care.")]);
+  load(fake, [contract("Cents round with care and the tests pass"), calls({ name: "edit_file", args: { path: "src/money.ts", old: "return Math.round(n * 100);", new: "return Math.round(n * 100 + Number.EPSILON);" } }), say("Rounded with care.")]);
   await page.locator("#composer").fill("Round cents with care");
   await page.getByTestId("send-button").click();
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
@@ -171,6 +173,7 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   // ─── Task 4: changed and changed back: exactly the version the last whole run passed on. Not run again. ───
   writeFileSync(battery, "2");
   load(fake, [
+    contract("cents is as it was, and the tests pass"),
     calls({ name: "edit_file", args: { path: "src/money.ts", old: "Number.EPSILON", new: "0" } }),
     calls({ name: "edit_file", args: { path: "src/money.ts", old: "n * 100 + 0", new: "n * 100 + Number.EPSILON" } }),
     say("Tried it without the epsilon and put it back."),
@@ -197,6 +200,8 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   // ─── Task 5: one heavy job at a time across sessions. This session packages for 25 s; a second session's tests wait ───
   load(fake, [
     calls({ name: "run_command", args: { command: "npm run package", timeoutMs: 120000 } }),
+    // The second session's task sets its criteria first, while the first session's command runs.
+    contract("cents reads 100 times n first, and the tests pass"),
     calls({ name: "edit_file", args: { path: "src/money.ts", old: "n * 100 + Number.EPSILON", new: "100 * n + Number.EPSILON" } }),
     say("Reordered."),
     say("Packaged."),

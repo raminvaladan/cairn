@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { EventPayload, StoredEvent } from "@cairn/protocol";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
-import { KEY, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { KEY, calls, contract, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
 import { tsLibrary, type Sample } from "../__test__/samples.js";
 import { runSessionOp } from "./ops.js";
 
@@ -46,7 +46,7 @@ describe("SP1 item 21.2: the affected tests in each round, the whole suite once 
     if (found.op !== "checks") throw new Error("wrong op");
     op({ op: "checks.confirm", folder: sample.dir, checks: found.checks.detected.filter((c) => c.kind === "test") });
     op({ op: "prefs.set", learning: false });
-    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: sample.broken } }), say("Done."), calls({ name: "edit_file", args: { path: sample.file, old: sample.broken, new: sample.fixed } }), say("Fixed."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: sample.broken } }), say("Done."), calls({ name: "edit_file", args: { path: sample.file, old: sample.broken, new: sample.fixed } }), say("Fixed."));
     const events: StoredEvent[] = [];
     const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Use underscores in slugs" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     expect(run.outcome.status).toBe("done");

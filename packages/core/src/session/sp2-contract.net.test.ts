@@ -104,9 +104,10 @@ describe("SP2 items 15 + 22.1: the contract before the first line of code", () =
       expect.objectContaining({ kind: "tests", supported: true, seen: "Cairn's run: 4 passed, 0 failed (exit 0)" }),
       expect.objectContaining({ kind: "number", supported: false, why: expect.stringContaining("no sample") }),
     ]);
-    // The model was told the rule in its tool list and the system prompt.
-    const first = bodies(fake)[0]!;
-    expect(JSON.stringify(first)).toContain("set the task's acceptance criteria with the criteria tool");
+    // The model was told the rule by the criteria tool's own description, in its tool list from the first request.
+    const first = JSON.stringify(bodies(fake)[0]!);
+    expect(first).toContain('"name":"criteria"');
+    expect(first).toContain("Cairn refuses the change until then");
   }, 180_000);
 
   it("the list is checked by code: a test that is not written yet, a title not in the file, a check the project has not confirmed, are each refused", async () => {
@@ -172,12 +173,13 @@ describe("SP2 items 15 + 22.1: the contract before the first line of code", () =
     expect(card.said).toEqual([expect.objectContaining({ kind: "tests", supported: false, seen: "Cairn's run: 4 passed, 0 failed (exit 0)" })]);
   }, 120_000);
 
-  it("with no checks confirmed the contract is offered, not required: a change is never refused for it", async () => {
+  it("with no checks confirmed the contract does not apply: no criteria tool costs the requests, and a change is never refused for it", async () => {
     op({ op: "prefs.set", learning: false });
     load(write(sample.code, sample.fixed), say("Done."));
     const { events } = await start("Add expiry to discount codes");
     expect(results(events)[0]!.payload.ok).toBe(true);
     expect(cards(events).at(-1)!.contract).toBeUndefined();
+    expect(bodies(fake).every((b) => !JSON.stringify(b).includes('"name":"criteria"'))).toBe(true);
   }, 60_000);
 });
 

@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { EventPayload, StoredEvent } from "@cairn/protocol";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
-import { KEY, allValid, calls, makeKit, resetCallIds, say } from "../__test__/kit.js";
+import { KEY, allValid, calls, contract, makeKit, resetCallIds, say } from "../__test__/kit.js";
 import { nextApp, nodeScript, tsLibrary, type Sample } from "../__test__/samples.js";
 import { parseCounts } from "../checks/counts.js";
 import { checkEnvironment } from "../checks/run.js";
@@ -42,8 +42,8 @@ async function proveOn(sample: Sample, o: { neverFixed?: boolean } = {}) {
     op({ op: "checks.confirm", folder: sample.dir, checks: found.checks.detected });
     const edit = (from: string, to: string) => calls({ name: "edit_file", args: { path: sample.file, old: from, new: to } });
     const turns = o.neverFixed
-      ? [edit(sample.good, sample.broken), say("Done."), say("I could not find the cause.")]
-      : [edit(sample.good, sample.broken), say("Done: tidied."), edit(sample.broken, sample.fixed), say("Fixed.")];
+      ? [contract(), edit(sample.good, sample.broken), say("Done."), say("I could not find the cause.")]
+      : [contract(), edit(sample.good, sample.broken), say("Done: tidied."), edit(sample.broken, sample.fixed), say("Fixed.")];
     fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns });
     const events: StoredEvent[] = [];
     const run = await kit.agent.run(

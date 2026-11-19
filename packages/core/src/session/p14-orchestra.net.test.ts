@@ -23,7 +23,7 @@ import type { EventPayload, Mode, StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider, testPassport } from "@cairn/providers/fake";
-import { allValid, bodies, calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
+import { allValid, bodies, calls, contract, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { runSessionOp } from "./ops.js";
 import { ORCHESTRA_KEY, claimsSuccess, forecastOffer, secondModel, workerModel, type Priced } from "./orchestra.js";
 
@@ -98,6 +98,7 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
       doPart("price"), say("formatPrice is in, with its test."), // worker 1
       spawn("tax"),
       doPart("tax"), say("addTax is in, with its test."), // worker 2
+      contract("The three helpers are in and the tests pass"), // SP2: the leader's criteria before its own change
       doPart("label"), // the leader's own part
       say("All three helpers are in. The checks decide."),
     );
@@ -159,6 +160,7 @@ describe("P14 a worker that lies is caught by its check (proof 2)", () => {
       spawn("price"),
       doPart("price", true), say("All tests pass. formatPrice is done."), // the lie: the helper is wrong
       say("Fixed. Everything passes now."), // told the checks failed, it changes nothing and claims success again
+      contract("formatPrice and addTax are in and the tests pass"), // SP2: the leader's criteria before its own change
       write(PARTS.price.file, PARTS.price.code()), // the leader fixes it itself
       doPart("tax"),
       say("Both helpers are done."),
@@ -287,7 +289,7 @@ describe("P14 the forecast against the real cost (proof 3)", () => {
   it("says plainly when the orchestra is not cheaper, and Automatic then keeps the strong model alone", async () => {
     // A worker model almost as dear as the leader: the leader's own calls and the workers' fresh contexts cost more.
     await setup({ setting: "auto", workerPrice: { inputPerMTok: 2.8, outputPerMTok: 14, cachedInputPerMTok: 0.28 } });
-    load(split("price", "tax"), doPart("price"), doPart("tax"), say("Both are in."));
+    load(split("price", "tax"), contract("formatPrice and addTax are in and the tests pass"), doPart("price"), doPart("tax"), say("Both are in."));
     const events: StoredEvent[] = [];
     const r = await start("Add formatPrice and addTax.", "bypass", events);
     expect(r.outcome.status).toBe("done");

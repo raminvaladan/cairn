@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, logLines, type CairnApp, type Launched } from "./app.js";
-import { addFakeAccount as addAccount, answerFolderDialog, calls, say, script as load, type Turn } from "./live.js";
+import { addFakeAccount as addAccount, answerFolderDialog, calls, contract, say, script as load, type Turn } from "./live.js";
 import { recordMetric } from "./metrics.js";
 
 const OUT = "artifacts/p8";
@@ -124,6 +124,8 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
 
   // ─── Task 1: a change that breaks a test; the model leaves its first task "in progress" (defect b) ───
   const turns1: Turn[] = [
+    // SP2: the task's criteria first (the gate refuses a change before them where checks define done).
+    contract("The tests still pass after sum is simplified"),
     calls(
       { name: "task_list", args: { items: [{ text: "Simplify sum", state: "in_progress" }, { text: "Check the tests", state: "pending" }] } },
       { name: "edit_file", args: { path: "src/sum.js", old: "return a + b;", new: "return a - b;" } },
@@ -184,6 +186,7 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
   await page.getByTestId("learning-toggle").click();
   await expect(page.getByTestId("learning-toggle")).toHaveAttribute("aria-pressed", "true");
   load(fake, [
+    contract("sum is documented and exported as add, and the tests still pass"),
     calls(
       { name: "edit_file", args: { path: "src/sum.js", old: "function sum(a, b) {", new: "// Adds two numbers.\nfunction sum(a, b) {" } },
       { name: "edit_file", args: { path: "src/sum.js", old: "module.exports = { sum };", new: "module.exports = { sum, add: sum };" } },

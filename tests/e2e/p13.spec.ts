@@ -295,7 +295,8 @@ test("P13: the Skills page and a manual install with its warning; the architectu
   await page.getByTestId("mode-picker").click();
   await page.getByTestId("mode-option-accept_edits").click();
   const edit = (from: string, to: string) => calls({ name: "edit_file", args: { path: "src/sum.js", old: from, new: to } });
-  script(fake, [edit("return a + b;", "return a - b;"), say("Simplified."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."), edit("// tidy", "// tidied"), say("Fixed now.")]);
+  // SP2: the task's criteria before its first change (the gate refuses a change before them where checks define done).
+  script(fake, [calls({ name: "criteria", args: { criteria: [{ text: "sum is simpler and the tests pass", check: "test" }] } }), edit("return a + b;", "return a - b;"), say("Simplified."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."), edit("// tidy", "// tidied"), say("Fixed now.")]);
   await send(page, "Simplify sum.");
   const proof = page.getByTestId("proof-card");
   await expect(proof).toHaveAttribute("data-verdict", "failed", { timeout: 120_000 });

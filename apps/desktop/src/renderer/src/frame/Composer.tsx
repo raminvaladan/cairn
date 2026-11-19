@@ -118,6 +118,7 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
           icon: on.has(c.kind) ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
           onSelect: () => done.onChange(on.has(c.kind) ? done.kinds.filter((k) => k !== c.kind) : done.confirmed.map((x) => x.kind).filter((k) => on.has(k) || k === c.kind)),
         })),
+        "separator" as const,
         // SP2: the person's own rule may only add waits (item 20): on, every task's criteria wait for them.
         {
           id: "contract-wait",

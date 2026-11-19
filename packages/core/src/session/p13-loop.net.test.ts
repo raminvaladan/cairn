@@ -13,7 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { SettingsService } from "@cairn/db";
-import { allValid, calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
+import { allValid, calls, contract, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { nodeScript, type Sample } from "../__test__/samples.js";
 import { runSessionOp } from "./ops.js";
 import { failureSignature, isLocalPage, NO_PROGRESS_KEY, normaliseFailure } from "./agent.js";
@@ -63,6 +63,7 @@ describe("P13 the verify loop without a ceiling (proof 5)", () => {
     await setup();
     // Four different wrong fixes, each failing differently, then the right one.
     load(
+      contract(),
       edit(sample.good, "return a - b;"), say("Done."),
       edit("return a - b;", "return a * b;"), say("Fixed."),
       edit("return a * b;", "return a + b + 1;"), say("Fixed now."),
@@ -86,7 +87,7 @@ describe("P13 the verify loop without a ceiling (proof 5)", () => {
   it("the same failure stops it on no progress after the number the setting gives, naming where it is stuck", async () => {
     await setup();
     new SettingsService(kit.opened.db).set(NO_PROGRESS_KEY, 2);
-    load(edit(sample.good, sample.broken), say("Done."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."));
+    load(contract(), edit(sample.good, sample.broken), say("Done."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."));
     const events: StoredEvent[] = [];
     const run = await start(events);
     expect(run.outcome).toMatchObject({ status: "failed", reason: "checks_failed" });
@@ -100,7 +101,7 @@ describe("P13 the verify loop without a ceiling (proof 5)", () => {
 
   it("a quota-out answer from the provider stops it with that reason, and the card says failed", async () => {
     await setup();
-    load(edit(sample.good, sample.broken), say("Done."), { reply: { kind: "error", error: "quota" } });
+    load(contract(), edit(sample.good, sample.broken), say("Done."), { reply: { kind: "error", error: "quota" } });
     const events: StoredEvent[] = [];
     const run = await start(events);
     expect(run.outcome).toMatchObject({ status: "failed", reason: "error" });
@@ -114,7 +115,7 @@ describe("P13 the verify loop without a ceiling (proof 5)", () => {
   it("the person's Stop still stops it, and the card says failed", async () => {
     await setup();
     // After round 1 is fed back, the model's next answer is slow; the person stops it while it waits.
-    load(edit(sample.good, sample.broken), say("Done."), { reply: { kind: "text", text: "thinking" }, delivery: { headersDelayMs: 8_000 } });
+    load(contract(), edit(sample.good, sample.broken), say("Done."), { reply: { kind: "text", text: "thinking" }, delivery: { headersDelayMs: 8_000 } });
     const events: StoredEvent[] = [];
     let sid = "";
     const run = await start(events, (e) => {
@@ -143,7 +144,7 @@ describe("P13 learning mode on by default, and the automatic screenshot (proof 6
     const prefs = op({ op: "prefs" });
     expect(prefs).toMatchObject({ op: "prefs", learning: true, notify: true });
     confirm();
-    load(edit(sample.good, "return b + a;"), say("Swapped."), say("I swapped the operands of sum; the tests passed."));
+    load(contract(), edit(sample.good, "return b + a;"), say("Swapped."), say("I swapped the operands of sum; the tests passed."));
     const events: StoredEvent[] = [];
     const run = await start(events);
     expect(run.outcome.status).toBe("done");
@@ -172,7 +173,7 @@ describe("P13 learning mode on by default, and the automatic screenshot (proof 6
     kit = await makeKit(fake, { realTools: true, shell: detectShell(), browser: pane("http://127.0.0.1:7311/", seen) });
     new SettingsService(kit.opened.db).set("learning.mode", false);
     confirm();
-    load(edit(sample.good, "return b + a;"), say("Swapped."));
+    load(contract(), edit(sample.good, "return b + a;"), say("Swapped."));
     const events: StoredEvent[] = [];
     await start(events);
     expect(events.some((e) => e.type === "tool.call.requested" && e.payload.tool.startsWith("browser_"))).toBe(false);
@@ -197,7 +198,7 @@ describe("P13 learning mode on by default, and the automatic screenshot (proof 6
       kit = await makeKit(fake, { realTools: true, shell: detectShell(), browser: pane(url, seen) });
       new SettingsService(kit.opened.db).set("learning.mode", false);
       confirm();
-      load(edit(sample.good, "return b + a;"), say("Swapped."));
+      load(contract(), edit(sample.good, "return b + a;"), say("Swapped."));
       const events: StoredEvent[] = [];
       await start(events);
       expect(seen.map((r) => r.op)).toEqual(["state"]);

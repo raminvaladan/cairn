@@ -1,0 +1,81 @@
+/**
+ * SP2 — the screen's projection of the contract: one contract row per task, replaced as the model or the person
+ * changes it, waiting while Cairn holds the work, read only once the card is written; a successful criteria call is
+ * the card, not a second step; the proof card's words for each criterion, each number's sample, and said apart from seen.
+ */
+import { describe, expect, it } from "vitest";
+import type { EventPayload, StoredEvent } from "@cairn/protocol";
+import { Timeline, scopeWords, type CheckRow, type ContractRow } from "./timeline";
+import { sampleWords } from "../frame/ProofCard";
+import { proofWords } from "../frame/Contract";
+
+let seq = 0;
+const SID = "01JAAAAAAAAAAAAAAAAAAAAAAA";
+function ev(type: string, payload: unknown, extra: Partial<StoredEvent> = {}): StoredEvent {
+  return { id: `E${String(seq).padStart(25, "0")}`, sessionId: SID, seq: seq++, type, v: 1, ts: new Date(1_700_000_000_000 + seq * 1000).toISOString(), turnId: "T", stepId: null, parentId: null, payload, checksum: "x", ...extra } as StoredEvent;
+}
+const created = () => ev("session.created", { environmentId: SID, folders: ["C:/p"], title: "t", mode: "manual", modelId: "m1" });
+const c1 = { id: "c1", text: "A 10% code on a 200 cart gives 180", by: "model", proof: { test: { file: "test/discount.test.js", name: "a 10% code on a 200 cart gives 180" } } };
+const c2 = { id: "c2", text: "The page says which code was used", by: "model" };
+
+describe("SP2 on screen", () => {
+  it("one contract row per task: the model's list, the wait, the person's edit replacing it, closed by the card", () => {
+    seq = 0;
+    const t = Timeline.from([
+      created(),
+      ev("turn.started", { trigger: "user" }),
+      ev("message.user", { text: "Add codes", attachments: [], lang: "en" }),
+      ev("tool.call.requested", { callId: "q1", tool: "criteria", input: { criteria: [] } }, { stepId: "S1" }),
+      ev("criteria.defined", { criteria: [c1, c2], by: "model", callId: "q1", wait: { reason: "This task has 4 criteria (4 or more), so it waits." } }, { stepId: "S1" }),
+      ev("question.asked", { callId: "q1", question: "Is this what done means?", options: ["Start work"] }, { stepId: "S1" }),
+    ]);
+    const rows = t.rows.filter((r): r is ContractRow => r.kind === "contract");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ callId: "q1", wait: "This task has 4 criteria (4 or more), so it waits.", confirmed: false, closed: false });
+    expect(t.waiting).toEqual({ callId: "q1", kind: "question" });
+    // The criteria call's own step is the card: TimelineRows draws it only when Cairn refused it (state failed).
+    expect(t.rows.find((r) => r.kind === "tool")).toMatchObject({ tool: "criteria" });
+
+    seq = 0;
+    const later = Timeline.from([
+      ...[created(), ev("turn.started", { trigger: "user" }), ev("criteria.defined", { criteria: [c1, c2], by: "model", callId: "q1" })],
+      ev("criteria.defined", { criteria: [c1, { ...c2, text: "Shoppers see which code was used", by: "user" }], by: "user" }),
+      ev("proof.card", { files: ["src/a.js"], checks: [], build: "not_run", verdict: "not_verified" }),
+      ev("turn.ended", { reason: "stop", steps: 1 }),
+      ev("turn.started", { trigger: "user" }),
+      ev("criteria.defined", { criteria: [c1], by: "model", callId: "q2" }),
+    ]);
+    const all = later.rows.filter((r): r is ContractRow => r.kind === "contract");
+    expect(all).toHaveLength(2);
+    expect(all[0]).toMatchObject({ closed: true, confirmed: true, by: "user" });
+    expect(all[0]!.criteria[1]).toMatchObject({ by: "user", text: "Shoppers see which code was used" });
+    expect(all[1]).toMatchObject({ closed: false, callId: "q2" });
+    expect(later.contract?.id).toBe(all[1]!.id);
+  });
+
+  it("a criteria run's row names its scope and keeps each test the runner reported", () => {
+    seq = 0;
+    const t = Timeline.from([
+      created(),
+      ev("turn.started", { trigger: "user" }),
+      ev("check.started", { checkId: "k1", kind: "test", command: "npm run test", round: 1, scope: "criteria", criteria: ["c1"], ran: "npm run test" }, { stepId: "S1" }),
+      ev("check.result", { checkId: "k1", ok: true, exitCode: 0, counts: { passed: 4, failed: 0, skipped: 0 }, durationMs: 300, countsFound: true, unit: "tests", tests: [{ name: "a 10% code on a 200 cart gives 180", state: "passed" }] }, { stepId: "S1" }),
+    ]);
+    const row = t.rows.find((r): r is CheckRow => r.kind === "check")!;
+    expect(row).toMatchObject({ scope: "criteria", criteria: ["c1"], tests: [{ name: "a 10% code on a 200 cart gives 180", state: "passed" }] });
+    expect(scopeWords(row)).toBe("the criteria's tests");
+  });
+
+  it("the card's words: each criterion's proof, a number with its sample and conditions, and an unrecorded one marked unsupported", () => {
+    expect(proofWords(c1 as never)).toBe('Proved by the test "a 10% code on a 200 cart gives 180"');
+    expect(proofWords({ proof: { check: "build" } })).toBe("Proved by the build check");
+    expect(proofWords({})).toBe("No check yet");
+    type Line = EventPayload<"proof.card">["checks"][number];
+    const line: Line = { kind: "test", result: { ok: true, passed: 4, failed: 0, skipped: 0 }, command: "npm run test", exitCode: 0, durationMs: 300, runs: 2, at: "2026-11-19T17:03:00.000Z", conditions: "on mains, CPU 12 %, 5.9 GiB free" };
+    expect(sampleWords(line)).toEqual({ words: expect.stringMatching(/^2 runs in this task · the last ended at .+ · on mains, CPU 12 %, 5\.9 GiB free$/), supported: true });
+    // A P8-era line has no runs, time or conditions: its time is said to be unsupported, never shown as if measured well.
+    const old: Line = { kind: "test", result: { ok: true, passed: 3, failed: 0, skipped: 0 }, command: "npm run test", exitCode: 0, durationMs: 300 };
+    expect(sampleWords(old)).toEqual({ words: "its conditions were not recorded, so its time is unsupported", supported: false });
+    expect(sampleWords({ kind: "test", result: "not_run" })).toBeUndefined();
+  });
+});

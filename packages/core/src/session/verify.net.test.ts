@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { EventPayload, StoredEvent } from "@cairn/protocol";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
-import { KEY, allValid, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { KEY, allValid, bodies, calls, contract, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
 import { nodeScript, type Sample } from "../__test__/samples.js";
 import { runSessionOp } from "./ops.js";
 
@@ -64,7 +64,7 @@ function realTestExit(): number {
 describe("P8 verify loop and proof card (node script sample, real checks)", () => {
   it("detects the checks, defines done before work starts, catches the broken test, feeds it back, the fix passes, and the card is true", async () => {
     confirm();
-    load(edit(sample.good, sample.broken), say("Done: simplified sum."), edit(sample.broken, sample.fixed), say("Fixed the sign."));
+    load(contract(), edit(sample.good, sample.broken), say("Done: simplified sum."), edit(sample.broken, sample.fixed), say("Fixed the sign."));
     const events: StoredEvent[] = [];
     const run = await start("Refactor sum", events);
     expect(run.outcome.status).toBe("done");
@@ -106,7 +106,7 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
   it("when the fix never comes, the loop stops on no progress, names where it is stuck, and the card says failed, not done", async () => {
     confirm();
     // Each round the model "fixes" something else: a comment. The test keeps failing.
-    load(edit(sample.good, sample.broken), say("Done."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."), edit("// tidy", "// tidied"), say("Fixed now."));
+    load(contract(), edit(sample.good, sample.broken), say("Done."), edit("module.exports", "// tidy\nmodule.exports"), say("Fixed."), edit("// tidy", "// tidied"), say("Fixed now."));
     const events: StoredEvent[] = [];
     const run = await start("Refactor sum", events);
     expect(run.outcome.status).toBe("failed");
@@ -150,7 +150,7 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     expect(first.some((e) => e.type === "proof.card")).toBe(false);
     // The person narrows "done" to the test check only; then a task changes a file.
     op({ op: "done", sessionId: run.sessionId, kinds: ["test"] });
-    load(edit("return a + b;", "return b + a;"), say("Done."));
+    load(contract(), edit("return a + b;", "return b + a;"), say("Done."));
     const events: StoredEvent[] = [];
     await kit.agent.run({ action: "send", sessionId: run.sessionId, text: "Swap the operands" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     const c = card(events);
@@ -235,7 +235,7 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
   it("learning mode asks for an explanation after the card; the queue sends the next message when the turn ends", async () => {
     confirm();
     op({ op: "prefs.set", learning: true });
-    load(edit("return a + b;", "return b + a;"), say("Done."), say("I swapped the operands of sum in src/sum.js; the test check passed."), say("Second task done."));
+    load(contract(), edit("return a + b;", "return b + a;"), say("Done."), say("I swapped the operands of sum in src/sum.js; the test check passed."), say("Second task done."));
     const events: StoredEvent[] = [];
     const sessionIds: string[] = [];
     const running = kit.agent.run(

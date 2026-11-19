@@ -316,7 +316,7 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, criteriaTool, ...(options.tools ?? [])], {
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.limits?.contract === false ? [] : [criteriaTool]), ...(options.tools ?? [])], {
       dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
     });
     this.#gate = options.gate;
@@ -762,11 +762,16 @@ export class Agent {
     return envId ? (confirmedChecks(this.#o.opened, envId)?.checks ?? []).map((c) => ({ kind: c.kind, command: c.command })) : [];
   }
 
+  /** D-SP2-01: the contract applies to this task: checks define done, it is not a worker's, and it is not measured off. */
+  #contractApplies(v: SessionView): boolean {
+    return this.#limits.contract !== false && !v.parentSessionId && (v.task?.done?.length ?? 0) > 0;
+  }
+
   /** Why a change is refused before the task has criteria, or undefined (D-SP2-01: only where checks define done). */
   #contractBlock(run: Run, tool: Tool<unknown>, input: unknown): string | undefined {
     const v = run.view;
-    if (this.#limits.contract === false || !v.task || v.task.criteria || v.parentSessionId) return undefined;
-    if (tool.kind !== "write" || !v.task.done || v.task.done.length === 0) return undefined;
+    if (!this.#contractApplies(v) || !v.task || v.task.criteria) return undefined;
+    if (tool.kind !== "write") return undefined;
     const path = (input as { path?: unknown } | null)?.path;
     if (typeof path === "string" && isTestPath(path)) return undefined;
     return (
@@ -2155,6 +2160,9 @@ export class Agent {
     if (!knowOn) for (const t of KNOW_TOOL_NAMES) keep.delete(t);
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     if (!this.#canOrchestrate(v, passport)) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
+    // SP2 (D-SP2-01): the criteria tool only where the contract applies (checks define done, not a worker): elsewhere it
+    // would cost every request its description for nothing.
+    if (!this.#contractApplies(v)) keep.delete(CRITERIA_TOOL);
     // P9: an MCP server's tools are for a strong model (a lower tier gets the lessons the app picks, D-P9-04); a blocked
     // one is never shown (the gate still refuses it if called); UpFork's own only while its knowledge is on here.
     const upforkOpen = this.#o.knowledge?.upforkOpen(v.created?.environmentId) ?? false;

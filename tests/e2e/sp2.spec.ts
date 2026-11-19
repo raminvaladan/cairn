@@ -1,0 +1,192 @@
+/**
+ * SP2 on the packaged app (Ramin's policy items 15, 22.1, 22.2, 22.4): on Ramin's own discount example (node --test),
+ * through the real window, core, tools and checks, every model reply from the scripted fake on 7313.
+ * Task 1, large (a long request, four criteria): the contract waits for the person; they reword one criterion and
+ * start the work; the model writes the tests first, a half fix is caught by the checks and sent back, the fix passes,
+ * Cairn runs the criteria's named tests and ticks each on the card with its evidence; the person's criterion has no
+ * check, so the card is not "Done" green; the report's "2x faster" is marked unsupported, "all 4 tests pass" is seen.
+ * Task 2, small: a change before the criteria is refused; the contract is shown and the work goes on; the card is done.
+ * The person's own rule ("wait for me") is in the done-when menu. Every state is captured light then dark (artifacts/sp2/).
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { FakeProvider } from "@cairn/providers/fake";
+import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
+import { addFakeAccount as addAccount, answerFolderDialog, calls, say, script as load } from "./live.js";
+
+const OUT = "artifacts/sp2";
+const fake = new FakeProvider({ script: {} });
+let current: Launched | undefined;
+let project: string;
+
+const NAMES = ["a 10% code on a 200 cart gives 180", "an expired code shows an error", "a code is not applied twice"] as const;
+const START = "function applyCode(cart, code) {\n  return cart.total * (1 - code.percent / 100);\n}\n\nmodule.exports = { applyCode };\n";
+const HALF = 'function applyCode(cart, code, today = new Date()) {\n  if (code.expires && today > code.expires) throw new Error("This code has expired.");\n  return cart.total * (1 - code.percent / 100);\n}\n\nmodule.exports = { applyCode };\n';
+const FIXED =
+  'function applyCode(cart, code, today = new Date()) {\n  if (code.expires && today > code.expires) throw new Error("This code has expired.");\n  if ((cart.codes ?? []).includes(code.id)) return cart.total;\n  cart.codes = [...(cart.codes ?? []), code.id];\n  cart.total = cart.total * (1 - code.percent / 100);\n  return cart.total;\n}\n\nmodule.exports = { applyCode };\n';
+const TESTS =
+  'const test = require("node:test");\nconst assert = require("node:assert");\nconst { applyCode } = require("../src/discount.js");\n\n' +
+  `test("${NAMES[0]}", () => assert.equal(applyCode({ total: 200 }, { id: "TEN", percent: 10 }), 180));\n` +
+  `test("${NAMES[1]}", () => assert.throws(() => applyCode({ total: 200 }, { id: "OLD", percent: 10, expires: new Date("2020-01-01") }), /expired/));\n` +
+  `test("${NAMES[2]}", () => {\n  const cart = { total: 200 };\n  applyCode(cart, { id: "TEN", percent: 10 });\n  applyCode(cart, { id: "TEN", percent: 10 });\n  assert.equal(cart.total, 180);\n});\n`;
+
+function makeSample(): string {
+  const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-sp2-"));
+  mkdirSync(join(dir, "src"), { recursive: true });
+  mkdirSync(join(dir, "test"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "discount", private: true, scripts: { test: "node --test" } }, null, 2));
+  writeFileSync(join(dir, "src", "discount.js"), START);
+  writeFileSync(join(dir, "test", "cart.test.js"), 'const test = require("node:test");\nconst assert = require("node:assert");\n\ntest("an empty cart costs nothing", () => assert.equal(0, 0));\n');
+  return dir;
+}
+
+test.beforeAll(async () => {
+  await fake.start(7313);
+});
+test.afterAll(async () => {
+  await fake.stop();
+});
+test.afterEach(async () => {
+  if (current) await closeApp(current.app);
+  current = undefined;
+  rmSync(project, { recursive: true, force: true });
+  await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
+});
+
+async function setTheme(app: CairnApp, page: Page, theme: "light" | "dark"): Promise<void> {
+  await app.evaluate(({ nativeTheme }, t) => {
+    nativeTheme.themeSource = t;
+  }, theme);
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "no-preference" });
+  await expect.poll(() => page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(theme === "dark");
+}
+
+async function settle(page: Page, ms = 450): Promise<void> {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(ms);
+}
+
+async function capture(app: CairnApp, file: string): Promise<void> {
+  const png = await bounded(`capture ${file}`, 20_000, () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith("app://cairn/index.html"));
+      return (await win?.webContents.capturePage())?.toPNG().toString("base64");
+    }),
+  );
+  if (!png) throw new Error("no capture");
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(join(OUT, file), Buffer.from(png, "base64"));
+}
+
+const criterion = (text: string, i?: 0 | 1 | 2) => ({ text, ...(i !== undefined ? { test: { file: "test/discount.test.js", name: NAMES[i] } } : {}) });
+
+test("SP2 in the packaged app: the contract before the code, waited on for a large task, the person's edit, each criterion ticked with its evidence, said apart from seen", async () => {
+  test.setTimeout(420_000);
+  project = makeSample();
+  current = await launch();
+  const { app, page } = current;
+  const both = async (name: string, ms = 450) => {
+    for (const theme of ["light", "dark"] as const) {
+      await setTheme(app, page, theme);
+      await settle(page, ms);
+      await capture(app, `${theme}-${name}.png`);
+    }
+  };
+  await addAccount(page, fake);
+  await answerFolderDialog(app, project);
+  await page.getByTestId("empty-action").click();
+  await expect(page.getByTestId("learning-toggle")).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+  await page.getByTestId("learning-toggle").click();
+  const checks = page.getByTestId("checks-card");
+  await expect(checks).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId("checks-confirm").click();
+  await expect(checks).toBeHidden();
+  await page.getByTestId("mode-picker").click();
+  await page.getByTestId("mode-option-bypass").click();
+  await page.getByTestId("bypass-dialog").getByRole("button", { name: "Switch to Bypass" }).click();
+
+  // ─── Task 1: a large request; the contract waits; the person rewords one criterion and starts the work ───
+  load(fake, [
+    calls({ name: "write_file", args: { path: "test/discount.test.js", content: TESTS } }),
+    calls({ name: "criteria", args: { criteria: [criterion("A 10% code on a 200 cart gives 180", 0), criterion("An expired code shows an error", 1), criterion("A code is not applied twice", 2), criterion("The checkout says which code was used")] } }),
+    calls({ name: "write_file", args: { path: "src/discount.js", content: HALF } }),
+    say("Done."),
+    calls({ name: "write_file", args: { path: "src/discount.js", content: FIXED } }),
+    say("Fixed. All 4 tests pass, and applyCode is 2x faster now."),
+  ]);
+  await page.locator("#composer").fill("Discount codes: a code takes its percentage off the cart, an expired code must show an error instead of a price, and the same code must never be applied twice to one cart. Write the tests that prove each of these first, then change the code; keep the existing cart test green; tell me what you checked.");
+  await page.getByTestId("send-button").click();
+  const contract = page.getByTestId("contract").last();
+  await expect(contract).toHaveAttribute("data-waiting", "true", { timeout: 60_000 });
+  await expect(contract.getByTestId("contract-why")).toContainText("4 criteria (4 or more)");
+  await expect(contract.getByTestId("contract-input")).toHaveCount(4);
+  await contract.scrollIntoViewIfNeeded();
+  await both("01-contract-waiting");
+  // The person rewords the fourth (it has no check: a sentence for a person, not a test).
+  await contract.getByTestId("contract-input").nth(3).fill("Shoppers see the price before and after the code");
+  await both("02-contract-edited");
+  await contract.getByTestId("contract-start").click();
+  const proof = page.getByTestId("proof-card").last();
+  await expect(proof).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+  // The contract stays on the timeline, read only, with the person's words.
+  await expect(contract).toHaveAttribute("data-closed", "true");
+  await expect(contract.locator("[data-testid=contract-criterion][data-by=user]")).toContainText("Shoppers see the price before and after the code");
+  // Round 1 failed (the half fix), round 2 passed, then the criteria's tests ran by name.
+  await expect(page.locator("[data-row=check][data-scope=criteria]")).toHaveCount(1);
+  await expect(page.locator("[data-row=feedback]")).toHaveCount(1);
+  // The card: each criterion ticked with its evidence; the person's has no check, so it is not "Done" green.
+  await expect(proof).toHaveAttribute("data-verdict", "not_verified");
+  const lines = proof.getByTestId("proof-criterion");
+  await expect(lines).toHaveCount(4);
+  for (const i of [0, 1, 2]) await expect(lines.nth(i)).toHaveAttribute("data-state", "proved");
+  await expect(lines.nth(3)).toHaveAttribute("data-state", "no_check");
+  await expect(lines.nth(2).getByTestId("proof-criterion-evidence")).toContainText(`"${NAMES[2]}" · npm run test · exit 0 · 4 passed · 0 failed`);
+  await expect(proof).toContainText("Every check passed, but 1 criterion has no check, so Cairn cannot call the task done.");
+  // Item 22.2: the test line names its runs and conditions.
+  await expect(proof.getByTestId("proof-check-sample").first()).toContainText("2 runs in this task");
+  // Item 22.4: said apart from seen.
+  const claims = proof.getByTestId("proof-claim");
+  await expect(claims).toHaveCount(2);
+  await expect(claims.nth(0)).toHaveAttribute("data-supported", "true");
+  await expect(claims.nth(0)).toContainText("Seen: Cairn's run: 4 passed, 0 failed (exit 0)");
+  await expect(claims.nth(1)).toHaveAttribute("data-supported", "false");
+  await expect(claims.nth(1)).toContainText("Unsupported: it names no sample");
+  await proof.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await both("03-card-contract-ticked");
+  await proof.getByTestId("proof-said").scrollIntoViewIfNeeded();
+  await both("04-card-said-and-seen");
+
+  // ─── Task 2: small; a change before the criteria is refused; shown, and the work goes on; the card is done ───
+  load(fake, [
+    calls({ name: "edit_file", args: { path: "src/discount.js", old: "function applyCode(", new: "// Applies one discount code to a cart.\nfunction applyCode(" } }),
+    calls({ name: "criteria", args: { criteria: [criterion("An expired code still shows an error", 1)] } }),
+    calls({ name: "edit_file", args: { path: "src/discount.js", old: "function applyCode(", new: "// Applies one discount code to a cart.\nfunction applyCode(" } }),
+    say("Documented applyCode."),
+  ]);
+  await page.locator("#composer").fill("Document applyCode");
+  await page.getByTestId("send-button").click();
+  const proof2 = page.getByTestId("proof-card").last();
+  await expect(page.getByTestId("proof-card")).toHaveCount(2, { timeout: 120_000 });
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+  const refused = page.locator("[data-row=tool][data-tool=edit_file][data-state=failed]").last();
+  await expect(refused).toBeVisible();
+  const contract2 = page.getByTestId("contract").last();
+  await expect(contract2).toHaveAttribute("data-waiting", "false");
+  await expect(proof2).toHaveAttribute("data-verdict", "done");
+  await expect(proof2.getByTestId("proof-criterion")).toHaveAttribute("data-state", "proved");
+  await refused.scrollIntoViewIfNeeded();
+  await both("05-refused-before-criteria");
+  await proof2.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await both("06-card-done");
+
+  // ─── The person's own rule, stricter only: in the done-when menu ───
+  await page.getByRole("button", { name: /Checks that define done/ }).click();
+  const wait = page.getByRole("menuitem", { name: "Wait for me to confirm each task's criteria" });
+  await expect(wait).toBeVisible();
+  await both("07-done-menu-wait", 300);
+  await wait.click();
+  await expect.poll(() => page.evaluate(() => window.cairn.sessions.op({ op: "prefs" }).then((p) => (p as { contractWait?: boolean }).contractWait))).toBe(true);
+});

@@ -240,6 +240,12 @@ export const calls = (...list: { name: string; args: unknown; id?: string }[]): 
   reply: { kind: "tool_calls" as const, calls: list.map((c) => ({ name: c.name, arguments: typeof c.args === "string" ? c.args : JSON.stringify(c.args), id: c.id ?? `call_${++callNo}` })) },
 });
 export const say = (text: string): Turn => ({ reply: { kind: "text" as const, text } });
+/**
+ * SP2: a scripted model sets the task's acceptance criteria before its first change where checks define done (the
+ * gate refuses the change otherwise). One criterion tied to a confirmed check, the plain case of a task whose own
+ * test already exists.
+ */
+export const contract = (text = "The project's tests pass after the change", check: "test" | "typecheck" | "lint" | "build" = "test"): Turn => calls({ name: "criteria", args: { criteria: [{ text, check }] } });
 export const resetCallIds = (): void => {
   callNo = 0;
 };

@@ -8,7 +8,7 @@ import type { EventPayload, StoredEvent } from "@cairn/protocol";
 import { MachineGuard } from "../checks/machine.js";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
-import { KEY, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { KEY, bodies, calls, contract, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
 import { nodeScript, type Sample } from "../__test__/samples.js";
 import { runSessionOp } from "./ops.js";
 import { TIMES_END, TIMES_HEAD } from "../timing/service.js";
@@ -48,7 +48,7 @@ function confirm(): void {
 describe("SP1 item 21.3: the model gets the first failure, not the whole log", () => {
   it("the verify round's feedback holds the first failing test's own lines and names the whole output; the log keeps it all", async () => {
     confirm();
-    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: sample.broken } }), say("Done."), calls({ name: "edit_file", args: { path: sample.file, old: sample.broken, new: sample.fixed } }), say("Fixed."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: sample.broken } }), say("Done."), calls({ name: "edit_file", args: { path: sample.file, old: sample.broken, new: sample.fixed } }), say("Fixed."));
     const events: StoredEvent[] = [];
     const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Simplify sum" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     expect(run.outcome.status).toBe("done");
@@ -84,12 +84,12 @@ describe("SP1 item 21.6: no re-run of what has not changed", () => {
     const cardOf = (events: StoredEvent[]) => events.filter((e) => e.type === "proof.card").at(-1)!.payload as EventPayload<"proof.card">;
 
     // Task 1: a change; the check runs and passes on that state.
-    load(there(), say("Swapped."));
+    load(contract(), there(), say("Swapped."));
     const e1: StoredEvent[] = [];
     await start("Swap the operands", e1);
     expect(results(e1).map((r) => [r.payload.ok, r.payload.notRerun])).toEqual([[true, undefined]]);
     // Task 2: changed and changed back: exactly the state task 1's check passed on. Not run again.
-    load(back(), there(), say("Same as before."));
+    load(contract(), back(), there(), say("Same as before."));
     const e2: StoredEvent[] = [];
     await start("Try it the other way and back", e2);
     const [r2] = results(e2);
@@ -107,7 +107,7 @@ describe("SP1 item 21.6: no re-run of what has not changed", () => {
     // The person's "run it next time": the same state runs again.
     const forgot = op({ op: "checks.forgetGreen", folder: sample.dir });
     expect(forgot).toEqual({ op: "checks.forgetGreen", forgotten: 1 });
-    load(back(), there(), say("Same again."));
+    load(contract(), back(), there(), say("Same again."));
     const e3: StoredEvent[] = [];
     await start("Once more", e3);
     expect(results(e3).map((r) => [r.payload.ok, r.payload.notRerun])).toEqual([[true, undefined]]);
@@ -116,7 +116,7 @@ describe("SP1 item 21.6: no re-run of what has not changed", () => {
   it("a check that changes the files it ran on is never skipped; without git every check runs and says why", async () => {
     // Not a git repository: the check runs and its row says why it was not compared.
     confirm();
-    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Swapped."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Swapped."));
     const events: StoredEvent[] = [];
     await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     const started = events.find((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started")!;
@@ -125,7 +125,7 @@ describe("SP1 item 21.6: no re-run of what has not changed", () => {
     spawnSync("git", ["init", "-q", sample.dir], { windowsHide: true });
     writeFileSync(join(sample.dir, "package.json"), JSON.stringify({ name: "node-script", private: true, scripts: { test: 'node --test && node -e "require(\'fs\').writeFileSync(\'stamp.txt\', String(Date.now()))"' } }, null, 2));
     const env = kit.opened.repos.sessions.get(events[0]!.sessionId)!.environmentId!;
-    load(calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: sample.good } }), say("Back."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: sample.good } }), say("Back."));
     await kit.agent.run({ action: "start", title: "t2", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Back" }, { onQuestion: "stop" });
     expect(greenFor(kit.opened, env, "npm run test")).toBeUndefined();
   }, 180_000);
@@ -138,7 +138,7 @@ describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
     confirm();
     // Another session holds the queue (the same queue every session of the core shares).
     const releaseOther = await kit.heavy.acquire({ sessionId: "01JOTHERSESSION00000000000", title: "Build the docs", command: "pnpm run build", expectedMs: 90_000 }, new AbortController().signal, () => undefined);
-    load(calls({ name: "run_command", args: { command: "node -v" } }), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    load(contract(), calls({ name: "run_command", args: { command: "node -v" } }), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
     const events: StoredEvent[] = [];
 
     const running = kit.agent.run({ action: "start", title: "Swap", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
@@ -169,7 +169,7 @@ describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
     kit = await makeKit(fake, { realTools: true, shell: detectShell(), heavy: true });
     confirm();
     const releaseOther = await kit.heavy.acquire({ sessionId: "01JOTHERSESSION00000000000", title: "Other", command: "pnpm test" }, new AbortController().signal, () => undefined);
-    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
     const events: StoredEvent[] = [];
     const running = kit.agent.run({ action: "start", title: "Swap", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     await expect.poll(() => events.some((e) => e.type === "heavy.waiting"), { timeout: 60_000 }).toBe(true);
@@ -190,7 +190,7 @@ describe("SP1 item 21.4: the machine guard on the rows and the card", () => {
     kit.close();
     kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true, machine });
     confirm();
-    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
     const events: StoredEvent[] = [];
     const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     const env = kit.opened.repos.sessions.get(run.sessionId)!.environmentId!;
@@ -221,6 +221,7 @@ describe("SP1 item 21.1: the project's command times", () => {
   it("a check's time is recorded; the next task's first request carries it as data, and the row and the tool result show it", async () => {
     confirm();
     load(
+      contract(),
       calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }),
       say("Done."),
       // The second task: the model runs the test command itself.

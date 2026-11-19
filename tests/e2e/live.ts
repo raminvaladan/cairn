@@ -21,6 +21,8 @@ export const calls = (...list: { name: string; args: unknown }[]): Turn => ({
   reply: { kind: "tool_calls", calls: list.map((c) => ({ name: c.name, arguments: JSON.stringify(c.args), id: `call_${++n}` })) },
 });
 export const say = (text: string, slow = false): Turn => ({ reply: { kind: "text", text }, ...(slow ? { chunkChars: 6, delivery: { eventDelayMs: 25 } } : {}) });
+/** SP2: the task's acceptance criteria, set before the first change where checks define done (one tied to a check). */
+export const contract = (text = "The project's tests pass after the change", check: "test" | "typecheck" | "lint" | "build" = "test"): Turn => calls({ name: "criteria", args: { criteria: [{ text, check }] } });
 
 export function script(fake: FakeProvider, turns: Turn[]): void {
   fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], turns });

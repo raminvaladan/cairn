@@ -1366,3 +1366,71 @@ no "run now" button (the checks run when a task changes something; see Open ques
 the measurement (never a setting): no affected runs, no stop flag, no green skip, the end of the output as feedback.
 Measuring against the commit before SP1 would also change the timing block, the queue and the guard, and the two builds
 would differ in more than what is measured.
+
+## SP2 — Proof as contract (2026-11-19)
+
+**D-SP2-01. When the contract is required, shown, and waited on (by code, never the model's choice).** *Required*: a
+task's first change to a file that is not a test is refused until the task has acceptance criteria, in every mode and
+before any permission question, wherever checks define done for the task (P8's `done.defined` is not empty). Writing a
+test is always allowed first (`isTestPath`: `*.test.*`, `*.spec.*`, a `test/`, `tests/`, `spec/`, `__tests__/` or `e2e/`
+folder, `test_*.py`, `*_test.go|py`), because item 15 is "the test first". Questions, reads and commands never meet it
+(run_command is not gated: see Known gaps). Where the contract does not apply (no confirmed checks, a worker), the
+`criteria` tool is not in the request at all: a project with no checks has nothing to prove criteria with, its card
+already says "not verified", and the tool's description would cost every request for nothing (found by P5's
+3,000-token budget proof: 3,029 tokens with the tool and a prompt line in every request; the prompt line was then
+dropped and the tool's description shortened, so the model is told by the tool itself and by the refusal). A worker
+(P14) is exempt: its brief is its contract and its own checks judge it. *Shown*: always, as the contract card on the timeline, from the moment it is
+set; the person can change it while the work goes on, and the model is told in its next request. *Waited on* (the
+`criteria` call becomes a question with "Start work"): only when the person's own rule says "always" (stricter, item
+20), or in plan mode, or for a large task (D-SP2-05: 4 or more criteria, or a request of 80 or more words). A task from
+the queue never waits on Cairn's rule (the person is away; principle 6), only on their own "always". Once the person
+has written or confirmed the contract in a task, a later call of the model's never waits again. Manual mode was in the
+first draft and was taken out: new sessions start in manual, so it would have stopped every small task.
+
+**D-SP2-02. What proves a criterion, checked when it is proposed.** A criterion names one of: a confirmed check
+(`check: "build"`) or a named test (`test: {file, name}`). Cairn refuses a proposed list, with the reason, when a named
+test's file is not a test file, is outside the project, does not exist yet ("write the test first"), or does not hold
+the title; when the check is not one the project confirmed; when the project has no confirmed test check to run a test
+by; or when the runner cannot be read one test at a time (only Vitest 5.1.0 with `--reporter=verbose` and node:test's
+TAP were read on this machine, 2026-11-19; Jest, Mocha, Playwright and unknown runners are refused at proposal, "tie it
+to the test check instead"). A criterion with neither is allowed and stays unproved (yellow). At most 12.
+
+**D-SP2-03. The criteria's named tests run once after the project's checks pass, in the same round.** One run for all
+of them: Vitest gets their files and `--reporter=verbose` (npm `-- files --reporter=verbose`, pnpm bare, as SP1.1
+measured), node:test runs as it is (its TAP lists every test). Each test is read by name from the runner's report;
+Vitest's "file > group > title" must match the file too; a skipped test proves nothing (`not_seen`), a missing one is
+`not_seen`. The run is a check of its own (`check.started` `scope: "criteria"`, `check.result.tests`), never the
+project's test check: it is not on the card's check lines, not on the home page, not remembered as a time (21.1) or as
+green (21.6). It waits behind another session's heavy job like any test run (21.5). Unproved criteria go back to the
+model as one message (`source: "checks"`), with the same no-progress rule as a check (D-P13-05).
+
+**D-SP2-04. The verdict.** A criterion `failed`, `not_seen`, or `not_run` with a named test makes the card "Not done",
+whatever the checks say. A criterion with no check keeps it from "Done": every check passed reads "Not verified", with
+the sentence "Every check passed, but 1 criterion has no check, so Cairn cannot call the task done." The enum is P8's
+(`done`, `failed`, `not_verified`): no new value, so old cards and the board read as before. `setBeforeChange` says
+whether the contract existed before the task's first change to a file that is not a test (always true where the gate
+holds; shown in warning tone when false).
+
+**D-SP2-05. A large task, by code**: 4 or more criteria, or a request of 80 or more words (`wordsIn`), or (for the
+checker, 22.3) 5 or more changed files. The numbers are a starting point chosen, not measured: Ramin's question 1.
+
+**D-SP2-06. Numbers on the card name their sample (item 22.2).** Counts of things (files, lines, tests, errors) are their
+own sample. A time is a measurement: each check line says how many times the check ran in this task, when its own run
+ended, and the conditions SP1's guard read before it ("on mains, CPU 12 %, 5.9 GiB free"). A line without conditions (an
+old log, or no reading) says "its conditions were not recorded, so its time is unsupported". A criterion's evidence is
+the command, exit code, counts, time, runs, conditions and the clock time of its run.
+
+**D-SP2-07. Said and seen (items 22.2, 22.4).** The card keeps the model's final report (its last message of the task)
+apart from what Cairn saw. Read by code (`claimsOf`, pure, in the protocol package): a claim about tests passing or
+failing is compared with the card's test counts ("Seen: Cairn's run: 4 passed, 0 failed (exit 0)"), and a mismatch is
+marked; a measured quantity (a time, a size, a percentage, a speed-up) is supported only when its sentence names its
+sample (N runs, samples, a median of N) and, for a time, a size or a speed-up, its conditions. Counts of things, line
+numbers, versions, list numbers, code, paths and URLs are not read. The report's words never change the verdict.
+
+**D-SP2-08. The person's words are theirs.** A criterion the person writes or rewords is `by: "user"`; the model may later
+add a test or a check to it, never change or drop it (its list is refused, with the reason). A reworded criterion loses
+its old proof (the test may no longer prove the new words) and is yellow until a proof is named again. The person's
+change outside the model's own call reaches the model as a note in its next request (the comment pattern of P8).
+
+**D-SP2-09. The measurement's "without" is the same code with `contract: false`**, an agent limit given only by the
+measurement: no criteria tool in the tool list, no gate, no criteria run. The system prompt is the same in both (it carries no criteria line: D-SP2-01).

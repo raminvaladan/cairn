@@ -30,16 +30,16 @@ export const LARGE_WORDS = 80;
 export const LARGE_FILES = 5;
 
 const CriterionInput = z.strictObject({
-  id: z.string().trim().min(1).max(16).optional().describe("Keep the id of a criterion you already have; leave it out for a new one."),
-  text: z.string().trim().min(1).max(300).describe("What the person will see or be able to do when the task is done, in plain words. Not a step of your work."),
+  id: z.string().trim().min(1).max(16).optional().describe("Keep an existing criterion's id."),
+  text: z.string().trim().min(1).max(300).describe("What the person will see or can do, in plain words."),
   test: z
     .strictObject({
-      file: z.string().trim().min(1).max(4096).describe("The test file, relative to the project folder."),
-      name: z.string().trim().min(1).max(400).describe("The test's own title, exactly as written in the file."),
+      file: z.string().trim().min(1).max(4096).describe("Test file, relative to the project."),
+      name: z.string().trim().min(1).max(400).describe("The test's title, exactly as written."),
     })
     .optional()
-    .describe("The test you wrote first that proves this criterion. Cairn runs it after your change and reads its result by name."),
-  check: z.enum(["typecheck", "lint", "test", "build"]).optional().describe("Or: one of the project's confirmed checks that proves it (e.g. build for 'the project still builds')."),
+    .describe("The test you wrote first that proves it."),
+  check: z.enum(["typecheck", "lint", "test", "build"]).optional().describe("Or a confirmed check that proves it."),
 });
 
 export const CriteriaInput = z.strictObject({ criteria: z.array(CriterionInput).min(1).max(MAX_CRITERIA) });
@@ -49,12 +49,9 @@ export type CriteriaInput = z.infer<typeof CriteriaInput>;
 export const criteriaTool = defineTool({
   name: CRITERIA_TOOL,
   description:
-    "Set this task's acceptance criteria before you change any file that is not a test: 'This task is done when…', a short list in plain words from the person's point of view (what they will see or be able to do), not the steps of your work. " +
-    "Where a test can prove a criterion, write that test first (test files can be written before the criteria), then name it here with test {file, name}, the test's title exactly as written. " +
-    "Tie a criterion to one of the project's confirmed checks with check (e.g. build for 'the project still builds'). A criterion with neither stays unproved, and the task is then not shown as done. " +
-    "After your change Cairn runs each named test and reads its result by name: the work is done when exactly these are green. " +
-    "Send the whole list each time and keep the id of a criterion you already have; a criterion the person wrote or changed must stay as they wrote it (you may add a test or a check to it). " +
-    "The answer says the list as Cairn holds it, and whether the person confirmed or changed it.",
+    "Call this before your first change to a file that is not a test (Cairn refuses the change until then): the task's acceptance criteria, 'This task is done when…', a short list in plain words from the person's view, not steps of your work. " +
+    "Where a test can prove one, write that test first, then name it (test). Else tie it to a confirmed check (check). One with neither stays unproved and the task is not shown as done. " +
+    "Cairn runs each named test after your change: the work is done when exactly these are green. Send the whole list each time; keep the person's criteria as they wrote them.",
   input: CriteriaInput,
   kind: "loop",
   origin: "app",
@@ -232,7 +229,6 @@ export function wordsIn(text: string): number {
 export function waitFor(f: WaitFacts): string | undefined {
   if (f.setting === "always") return "You asked Cairn to wait for your confirmation of every task's criteria.";
   if (f.fromQueue) return undefined;
-  if (f.mode === "manual") return "Manual mode: you approve each change, so the criteria wait for you first.";
   if (f.mode === "plan") return "Plan mode: nothing changes before you agree, so the criteria wait for you first.";
   if (f.criteria >= LARGE_CRITERIA) return `This task has ${f.criteria} criteria (${LARGE_CRITERIA} or more), so it waits for your confirmation before work starts.`;
   const words = wordsIn(f.message);
