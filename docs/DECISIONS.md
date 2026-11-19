@@ -1323,13 +1323,21 @@ starting point chosen here, not measured yet: SP1's resume measures where this l
 sets them from that; a setting may only make them stricter (not built yet). A check is never skipped for it; the row and the card say "timings not trustworthy";
 a time measured under a warning is not remembered.
 
-**D-SP1-05. Affected tests by the runner's own import graph, and any doubt runs the whole check.** For a Vitest script
-that is plain `vitest` or `vitest run` with flags, a round runs `npx --no-install vitest related <the task's changed
-files> --run --passWithNoTests --bail=1`. Anything else (another runner, a chained script, a script that gives Vitest
-positional filters or a config file name, more than 50 changed files, a file name with a shell character) runs the whole
-check, with the reason on the row. When every check passed and a test check ran affected, the whole suite runs once in
-the same round and its result is the one that counts (and the one on the card). M2's index is not used yet for runners
-without a filter of their own (the next step).
+**D-SP1-05. Affected tests by Cairn's own scan of relative imports, run through the project's own script; any doubt
+runs the whole suite** (changed on 2026-11-19 by the measurement). Built first with Vitest's `vitest related <files>`
+through npx; the before/after measurement found task 1 slower with it (23.8 s against 17.0 s, 8 test files): an
+affected run of one file took 7.1 s, more than the whole suite's 5.9 s, because `related` builds the import graph inside
+Vitest and npx alone cost about 2 s a run here (`npm run test -- src/m1.test.ts` 3.6 s against `npx --no-install
+vitest run src/m1.test.ts` 5.6 s). Now Cairn reads each kept source file's relative imports once (`import`/`export …
+from`, `import()`, `require()`; `.js` written for `.ts`; index files), walks back from the task's changed files to the
+test files, and a round runs the project's own test script with those files as Vitest's file filters and `--bail=1`
+(npm `-- files`, pnpm bare, SP1.1). Only for a script that is plain `vitest` or `vitest run` with flags. The whole suite
+runs instead, with the reason on the row, when: the folder is not a git repository, more than 5,000 files, more than 50
+changed, a changed file that is not source or that every test may read (package.json, a tsconfig, a runner's config or
+setup file), an import Cairn does not resolve (`@/`, `~`, `#`, an absolute path), or no test is reached. When every
+check passed and a test check ran affected, the whole suite runs once in the same round, without the flag, and its result
+is the one that counts (and the one on the card). M2's symbol index was not used: its `find_uses` answers by name, not by
+file, and a file-level import scan is what decides which test files to give the runner.
 
 **D-SP1-06. The e2e tests' stand-in for the battery is a file named by `CAIRN_E2E_BATTERY_FILE`**, read at every reading
 with nothing cached, so a spec can show the machine guard's warning in the packaged app and switch it off again. It

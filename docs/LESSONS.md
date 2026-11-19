@@ -1813,3 +1813,22 @@ run(linkedDir, "pnpm run test --bail=1");
 run(echoDir, "pnpm run argv --bail=1"); // the script prints the arguments it got
 run(linkedDir, "npm run test -- --bail=1");
 ```
+
+## SP1.5 — `npx vitest related` on one changed file ran slower than the whole 8-file suite; npx alone cost ~2 s
+- kind: tools
+- rule: If you run "only the affected tests" to save time, time it against the whole suite first: run them through the project's own script with file filters, not `npx vitest related`.
+- applies_to: vitest@>=5.1 <6, npm@>=11 <12
+- packages: vitest@5.1.0, npm@11.7.0, node@22.23.1, Windows 11 (8 logical CPUs)
+- assumed: running only the tests that import the changed file (`vitest related`) is always cheaper than the whole suite.
+- happened: on a project of 8 test files (3 tests of 0.5 s each per file), timed twice each: `npm run test` 5.5–5.7 s; `npx --no-install vitest related src/m1.ts --run --passWithNoTests` 5.5 s; `npx --no-install vitest run src/m1.test.ts` 5.6 s; `npm run test -- src/m1.test.ts` 3.6 s. Inside Cairn's loop the affected round took 7.1 s against the whole suite's 5.9 s, and task 1 (three rounds and the whole suite at the end) went from 17.0 s to 23.8 s.
+- why: Vitest runs test files in parallel, so a small whole suite costs about one file's time; `related` must load the test files' import graph to answer; npx resolving the binary costs about 2 s on this machine.
+- fix: Cairn finds the affected test files itself (a scan of relative imports) and runs the project's script with them as file filters (D-SP1-05). Measured again: task 1 17.3 s → 16.5 s at 8 files, 29.7 s → 20.9 s at 24 files (medians of 3).
+- check: `CAIRN_SP1_MEASURE=1 CAIRN_SP1_MEASURE_MODULES=24 npx vitest run packages/core/src/session/sp1-measure.net.test.ts` → `[sp1-measure]` line with the medians; artifacts/sp1/measure-24.json has every round.
+- evidence: commits cfd597f and 1643673; the timings above (2026-11-19 14:41–15:48 local, mains, CPU 7–23 % before each run).
+- snippet:
+```ts
+// before: Vitest builds the graph, npx adds its start-up
+"npx --no-install vitest related \"src/m1.ts\" --run --passWithNoTests --bail=1"
+// after: Cairn picks the files, the project's script runs them
+"npm run test -- \"src/m1.test.ts\" --bail=1"
+```
