@@ -143,7 +143,7 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection" | "queue";
   tone: Tone;
   text: string;
   detail?: string;
@@ -430,6 +430,16 @@ export class Timeline {
         this.checking = undefined;
         return true;
       }
+      case "heavy.waiting": {
+        // SP1 (item 21.5): this session's heavy job waits for another session's, said with how long is left.
+        const p = e.payload;
+        const left = p.leftMs !== undefined ? `, about ${formatDuration(p.leftMs)} left` : "";
+        this.#notice(e, at, "queue", "info", `Waiting for “${p.holderTitle}”’s ${p.holderCommand} to finish${left}, so two heavy jobs do not run together.`, `Next here: ${p.command}`);
+        return true;
+      }
+      case "heavy.acquired":
+        this.#notice(e, at, "queue", "neutral", `Waited ${formatDuration(e.payload.waitedMs)} for another session’s heavy job; ${e.payload.command} runs now.`, undefined);
+        return true;
       case "verify.ended": {
         const p = e.payload;
         const names = listWords(p.failed.map((k) => CHECK_NAMES[k]));

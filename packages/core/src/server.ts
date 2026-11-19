@@ -29,6 +29,7 @@ import { MemoryService } from "./memory/service.js";
 import { memoryOp } from "./memory/ops.js";
 import { TimingService } from "./timing/service.js";
 import { machineGuardFor } from "./checks/machine.js";
+import { HeavyQueue } from "./session/heavy.js";
 import { KnowingService } from "./knowing/service.js";
 import { knowingOp } from "./knowing/ops.js";
 import { GitHubService } from "./git/github.js";
@@ -248,6 +249,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         // SP1: how long commands took in each project (item 21.1), under M1's keys.
         timing: timing(dir),
         machine,
+        heavy,
         // P9: the knowledge engine and the MCP servers' tools.
         knowledge: {
           preflight: (input, signal) => upfork(dir).knowledge.preflight(input, signal),
@@ -289,6 +291,8 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   }
   // SP1: one reading of the machine per 30 s, shared by every session (item 21.4).
   const machine = machineGuardFor();
+  // SP1: one heavy job at a time across every session of this core (item 21.5).
+  const heavy = new HeavyQueue();
   // SP1: the command times of each data directory, made on first use.
   const timings = new Map<string, TimingService>();
   function timing(dir: string): TimingService {

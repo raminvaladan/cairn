@@ -69,11 +69,23 @@ describe("on real runs", () => {
     dir = project({ test: "vitest run", types: "tsc --noEmit -p tsconfig.json" }, { "src/a.test.ts": failing("a"), "src/b.test.ts": passing("b"), "src/c.test.ts": passing("c"), "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, noEmit: true, skipLibCheck: true, types: [] }, files: ["t.ts"] }), "t.ts": "const a: number = 'one';\nconst b: string = 2;\nexport { a, b };\n" }, true);
   });
 
-  it("Vitest through npm and pnpm stops at its first failure with the planned command; the whole run does not", () => {
+  it("each package manager hands the script exactly the flag the plan adds (pnpm in a project of its own, no junction)", () => {
+    // pnpm 12 run in a project whose node_modules is a junction to the repository's wrote through it (LESSONS SP1.4):
+    // pnpm runs here only in a project with no node_modules at all; the script prints the arguments it was given.
+    const echo = project({ argv: 'node -e "console.log(JSON.stringify(process.argv.slice(1)))" --' });
+    const args = (manager: string, flag: string): string => run(echo, `${manager} run argv ${flag}`).out;
+    // The plan's spelling for each: npm `-- flag`, pnpm the flag bare. Each reaches the script as one `--bail=1`.
+    expect(args("npm", "-- --bail=1")).toContain('["--bail=1"]');
+    expect(args("pnpm", "--bail=1")).toContain('["--bail=1"]');
+    // The other spelling for pnpm hands the script a `--` too: why the plan does not use it.
+    expect(args("pnpm", "-- --bail=1")).toContain('["--","--bail=1"]');
+  }, 60_000);
+
+  it("Vitest through npm stops at its first failure with the planned command; the whole run does not", () => {
     const whole = run(dir, "npm run test");
     expect(whole.code).not.toBe(0);
     expect(whole.out).toMatch(/Tests\s+2 failed \| 7 passed \(9\)/);
-    for (const manager of ["npm", "pnpm"]) {
+    for (const manager of ["npm"]) {
       const plan = bailPlan("test", dir, `${manager} run test`);
       if (!("command" in plan)) throw new Error(plan.why);
       const early = run(dir, plan.command);

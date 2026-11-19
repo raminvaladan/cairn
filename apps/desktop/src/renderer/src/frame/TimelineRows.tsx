@@ -556,6 +556,7 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   architecture: <Compass aria-hidden className="size-3.5" />,
   orchestra: <Network aria-hidden className="size-3.5" />,
   connection: <Wifi aria-hidden className="size-3.5" />,
+  queue: <ListOrdered aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {

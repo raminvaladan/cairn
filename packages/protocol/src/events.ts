@@ -330,6 +330,22 @@ export const EventPayloads = {
     /** How many rounds in a row ended with this same signature (P13). */
     repeats: z.number().int().positive().optional(),
   }),
+  /**
+   * SP1 (item 21.5): this session's heavy job (a test suite, a build, packaging) waits for another session's, so the two
+   * do not run together. Written again when the job it waits behind changes. `leftMs` from that job's times (21.1).
+   */
+  "heavy.waiting": z.strictObject({
+    command: z.string().max(4096),
+    holderSessionId: z.string().min(1).max(64),
+    holderTitle: z.string().max(400),
+    holderCommand: z.string().max(4096),
+    leftMs: z.number().nonnegative().optional(),
+  }),
+  /** SP1: the wait ended and the heavy job starts now. */
+  "heavy.acquired": z.strictObject({
+    command: z.string().max(4096),
+    waitedMs: z.number().nonnegative(),
+  }),
   /** The person put a file, or one hunk of it, back to how it was before the session changed it (P8). */
   "file.reverted": z.strictObject({
     path: z.string().max(4096),

@@ -19,6 +19,7 @@ import { SecretStore, createAesGcmEncryptor, openAndMigrate, ulid, type OpenedDa
 import { MemoryService } from "../memory/service.js";
 import { KnowingService } from "../knowing/service.js";
 import { TimingService } from "../timing/service.js";
+import { HeavyQueue } from "../session/heavy.js";
 import { Catalog } from "@cairn/providers";
 import { testPassport, type FakeProvider, type FakeScriptInput } from "@cairn/providers/fake";
 
@@ -134,6 +135,8 @@ export interface Kit {
   knowing: KnowingService;
   /** SP1: the command times over the kit's database and the memory service's keys (given to the agent with `timing`). */
   timing: TimingService;
+  /** SP1: the heavy-job queue (given to the agent with `heavy`). */
+  heavy: HeavyQueue;
   /** Another agent over the same database: what a restarted core is. */
   restart(): Agent;
   close(): void;
@@ -153,7 +156,7 @@ export interface LiveAccount {
   maxAttempts: number;
 }
 
-export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount; limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; timing?: boolean; machine?: AgentOptions["machine"]; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount; limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; timing?: boolean; machine?: AgentOptions["machine"]; heavy?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const encryptor = createAesGcmEncryptor(randomBytes(32));
@@ -201,7 +204,8 @@ export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount
   const knowingExtras = o.knowing ? { knowing } : {};
   const timing = new TimingService({ opened, encryptor: () => encryptor, mac: () => { const st = memory.store(); return (v: string) => st.mac(v); }, log });
   const timingExtras = o.timing ? { timing } : {};
-  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...knowledgeExtras, ...memoryExtras, ...knowingExtras, ...timingExtras, ...(o.machine ? { machine: o.machine } : {}), ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}), ...(o.connectivity ? { connectivity: o.connectivity } : {}) }));
+  const heavy = new HeavyQueue();
+  const make = (): Agent => (agentRef = new Agent({ opened, providers, log, os: "Windows", ...knowledgeExtras, ...memoryExtras, ...knowingExtras, ...timingExtras, ...(o.machine ? { machine: o.machine } : {}), ...(o.heavy ? { heavy } : {}), ...realToolExtras, ...envExtras, ...gitExtras, ...p13Extras, ...(o.shell ? { shell: o.shell } : {}), ...(o.browser ? { browser: o.browser } : {}), ...(o.limits ? { limits: o.limits } : {}), ...(o.policyText !== undefined ? { policyText: o.policyText } : {}), ...(o.onRequest ? { onRequest: o.onRequest } : {}), ...(o.connectivity ? { connectivity: o.connectivity } : {}) }));
   return {
     dir,
     opened,
@@ -218,6 +222,7 @@ export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount
     memory,
     knowing,
     timing,
+    heavy,
     logLines,
     restart: make,
     close: () => {

@@ -50,6 +50,7 @@ import type { MemoryService } from "../memory/service.js";
 import type { KnowingService } from "../knowing/service.js";
 import type { TimingService } from "../timing/service.js";
 import { machineWarning, type MachineGuard } from "../checks/machine.js";
+import { isHeavyCommand, leftMs, type HeavyQueue } from "./heavy.js";
 import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
@@ -225,6 +226,8 @@ export interface AgentOptions {
   knowing?: AgentKnowing;
   /** SP1: how long commands took in each project (item 21.1). Absent: nothing is measured or said (tests, the CLI). */
   timing?: TimingService;
+  /** SP1: one heavy job at a time across this core's sessions (item 21.5). Absent: nothing is queued. */
+  heavy?: HeavyQueue;
   /** SP1: reads mains power, CPU load and free memory before a round of checks (item 21.4). Absent: not read. */
   machine?: Pick<MachineGuard, "read">;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
@@ -901,6 +904,9 @@ export class Agent {
       const stepId = this.#ulid();
       const timing = this.#o.timing && run.view.created?.environmentId ? this.#o.timing.host(run.view.created.environmentId) : undefined;
       const expected = this.#safeExpected(timing, c.command);
+      // SP1 (item 21.5): a test run or a build waits for another session's heavy job first.
+      const release = c.kind === "test" || c.kind === "build" ? await this.#takeHeavy(run, c.command, expected?.ms, turnId) : undefined;
+      if (release === "cancelled") return "cancelled";
       // SP1 (item 21.3): a verify round stops a test run at its first failure where the runner has a known flag.
       // The whole suite at the end runs without it, so the card's counts are whole.
       const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
@@ -938,6 +944,7 @@ export class Agent {
       const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
       const ok = !r.stopped && r.exitCode === 0;
       // SP1: a check that ended is a measurement of this project; a stopped one says nothing about how long it takes.
+      release?.();
       // An affected run is not a measurement of the check itself.
       // Nor is a run on battery or on a busy machine: its time would mislead the next expectation.
       if (!r.stopped && !useAffected && !machine?.warning) {
@@ -2307,6 +2314,12 @@ export class Agent {
     const services = this.#servicesFor(run);
     // SP1 (item 21.1): the row shows what this command has taken here before it ends.
     const expected = call.tool === "run_command" ? this.#expectedOf(services, input) : undefined;
+    // SP1 (item 21.5): a heavy command waits for another session's heavy job before it starts.
+    const heavy = call.tool === "run_command" ? await this.#heavyFor(run, input, expected, turnId) : undefined;
+    if (heavy === "cancelled") {
+      this.#write(run, [result(false, "Stopped while it waited for another session's heavy job; it did not run.", "cancelled", 0)]);
+      return this.#close(run, "cancelled", "Cancelled by the person.");
+    }
     this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId, ...(expected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}) } }]);
     const started = performance.now();
     const signal = run.abort.signal;
@@ -2325,6 +2338,8 @@ export class Agent {
         this.#write(run, [result(false, masker.mask(`${call.tool} failed: ${message}`), "failed", performance.now() - started)]);
         return "next";
       }
+    } finally {
+      heavy?.();
     }
     const durationMs = Math.round((performance.now() - started) * 10) / 10;
     emitOutput.flush();
@@ -2434,6 +2449,32 @@ export class Agent {
     }
     const redo = [...last.values()].filter((l) => !l.ok && (l.stoppedEarly !== undefined || l.started.scope === "affected")).map((l) => ({ kind: l.started.kind, command: l.started.command }));
     if (redo.length > 0) await this.#runChecks(run, redo, Math.max(1, v.task.rounds), "final");
+  }
+
+  /** SP1 (item 21.5): run_command's heavy commands (not background ones) take the queue; light ones never do. */
+  #heavyFor(run: Run, input: unknown, expected: Expected | undefined, turnId: string | null): Promise<(() => void) | "cancelled" | undefined> {
+    const i = input as { command?: unknown; background?: unknown };
+    if (!this.#o.heavy || typeof i.command !== "string" || i.background === true || !isHeavyCommand(i.command, expected)) return Promise.resolve(undefined);
+    return this.#takeHeavy(run, i.command, expected?.ms, turnId);
+  }
+
+  /** Waits for the heavy-job queue, saying in the log for whom; "cancelled" when the person stopped the wait. */
+  async #takeHeavy(run: Run, command: string, expectedMs: number | undefined, turnId: string | null): Promise<(() => void) | "cancelled" | undefined> {
+    const q = this.#o.heavy;
+    if (!q) return undefined;
+    const startedWait = performance.now();
+    let waited = false;
+    try {
+      const release = await q.acquire({ sessionId: run.sessionId, title: run.view.created?.title ?? "a session", command, expectedMs }, run.abort.signal, (holder) => {
+        waited = true;
+        const left = leftMs(holder, Date.now());
+        this.#write(run, [{ type: "heavy.waiting", turnId, payload: { command: command.slice(0, 4096), holderSessionId: holder.sessionId, holderTitle: holder.title.slice(0, 400), holderCommand: holder.command.slice(0, 4096), ...(left !== undefined ? { leftMs: left } : {}) } }]);
+      });
+      if (waited) this.#write(run, [{ type: "heavy.acquired", turnId, payload: { command: command.slice(0, 4096), waitedMs: Math.round(performance.now() - startedWait) } }]);
+      return release;
+    } catch {
+      return "cancelled";
+    }
   }
 
   /** SP1: the files this task changed, relative to its folder (what an affected run is given). */

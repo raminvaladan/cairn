@@ -69,6 +69,59 @@ describe("SP1 item 21.3: the model gets the first failure, not the whole log", (
   }, 120_000);
 });
 
+describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
+  it("a heavy check waits for another session's job, says whose and how long is left, and starts only after it; a light command does not wait", async () => {
+    kit.close();
+    kit = await makeKit(fake, { realTools: true, shell: detectShell(), heavy: true });
+    confirm();
+    // Another session holds the queue (the same queue every session of the core shares).
+    const releaseOther = await kit.heavy.acquire({ sessionId: "01JOTHERSESSION00000000000", title: "Build the docs", command: "pnpm run build", expectedMs: 90_000 }, new AbortController().signal, () => undefined);
+    load(calls({ name: "run_command", args: { command: "node -v" } }), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    const events: StoredEvent[] = [];
+    let releasedAt = 0;
+    const running = kit.agent.run({ action: "start", title: "Swap", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    // Release the other session's job once this session is seen waiting, 1.5 s later.
+    await expect.poll(() => events.some((e) => e.type === "heavy.waiting"), { timeout: 60_000 }).toBe(true);
+    await new Promise((r) => setTimeout(r, 1500));
+    releasedAt = events.at(-1)!.seq;
+    releaseOther();
+    const run = await running;
+    expect(run.outcome.status).toBe("done");
+    // The light command ran without waiting.
+    const light = events.find((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result")!;
+    expect(light.payload.ok).toBe(true);
+    const waiting = events.find((e): e is Extract<StoredEvent, { type: "heavy.waiting" }> => e.type === "heavy.waiting")!;
+    expect(waiting.seq).toBeGreaterThan(light.seq);
+    expect(waiting.payload).toMatchObject({ command: "npm run test", holderTitle: "Build the docs", holderCommand: "pnpm run build" });
+    expect(waiting.payload.leftMs).toBeGreaterThan(80_000);
+    const acquired = events.find((e): e is Extract<StoredEvent, { type: "heavy.acquired" }> => e.type === "heavy.acquired")!;
+    expect(acquired.payload.waitedMs).toBeGreaterThanOrEqual(1400);
+    const started = events.find((e) => e.type === "check.started")!;
+    expect(started.seq).toBeGreaterThan(acquired.seq);
+    expect(started.seq).toBeGreaterThan(releasedAt);
+    expect(kit.heavy.holder).toBeUndefined();
+  }, 120_000);
+
+  it("a Stop while waiting ends the wait; the check did not run and the queue is left as it was", async () => {
+    kit.close();
+    kit = await makeKit(fake, { realTools: true, shell: detectShell(), heavy: true });
+    confirm();
+    const releaseOther = await kit.heavy.acquire({ sessionId: "01JOTHERSESSION00000000000", title: "Other", command: "pnpm test" }, new AbortController().signal, () => undefined);
+    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    const events: StoredEvent[] = [];
+    const running = kit.agent.run({ action: "start", title: "Swap", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    await expect.poll(() => events.some((e) => e.type === "heavy.waiting"), { timeout: 60_000 }).toBe(true);
+    const sessionId = events[0]!.sessionId;
+    expect(kit.agent.cancel(sessionId)).toBe(true);
+    const run = await running;
+    expect(run.outcome.status).not.toBe("done");
+    expect(events.some((e) => e.type === "check.started")).toBe(false);
+    expect(kit.heavy.holder?.sessionId).toBe("01JOTHERSESSION00000000000");
+    expect(kit.heavy.waiting).toBe(0);
+    releaseOther();
+  }, 120_000);
+});
+
 describe("SP1 item 21.4: the machine guard on the rows and the card", () => {
   const stub = (battery: number, cpu: number) => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(cpu) });
   const task = async (machine: MachineGuard) => {
