@@ -327,6 +327,8 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("comment"), sessionId, path: z.string().min(1).max(4096), line: z.number().int().positive(), side: z.enum(["new", "old"]), text: z.string().trim().min(1).max(20_000) }),
   z.strictObject({ op: z.literal("checks"), folder: z.string().min(1).max(4096) }),
   z.strictObject({ op: z.literal("checks.confirm"), folder: z.string().min(1).max(4096), checks: z.array(CheckSpec).max(16) }),
+  /** SP1 (item 21.6): the person's "run it next time": forget which checks passed on which version of this project. */
+  z.strictObject({ op: z.literal("checks.forgetGreen"), folder: z.string().min(1).max(4096) }),
   z.strictObject({ op: z.literal("done"), sessionId, kinds: z.array(CheckKind).max(4) }),
   z.strictObject({ op: z.literal("queue.add"), sessionId, text: z.string().trim().min(1).max(1_000_000) }),
   z.strictObject({ op: z.literal("queue.remove"), sessionId, queueId: z.string().min(1).max(64) }),
@@ -387,6 +389,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("comment"), events: eventList }),
   z.strictObject({ op: z.literal("checks"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.confirm"), checks: ChecksView }),
+  z.strictObject({ op: z.literal("checks.forgetGreen"), forgotten: z.number().int().nonnegative() }),
   z.strictObject({ op: z.literal("done"), events: eventList }),
   z.strictObject({ op: z.literal("queue.add"), events: eventList }),
   z.strictObject({ op: z.literal("queue.remove"), events: eventList }),

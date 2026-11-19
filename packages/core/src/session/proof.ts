@@ -141,7 +141,7 @@ export function proofCard(
     const base = { kind, command: r.command, exitCode: p.exitCode, durationMs: p.durationMs, seq: r.e.seq, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true };
     if (p.stopped) return { ...base, result: "stopped" };
     // SP1: a failed run that stopped at its first failure counted only what ran before it; the card says so.
-    const early = !p.ok && p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : {};
+    const early = !p.ok && p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : p.notRerun ? { notRerun: p.notRerun.at } : {};
     return { ...base, ...early, result: { ok: p.ok, passed: p.counts.passed, failed: p.counts.failed, skipped: p.counts.skipped } };
   };
   const checks = CHECK_ORDER.filter((k) => k !== "build" && kinds.has(k)).map(line);

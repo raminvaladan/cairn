@@ -11,6 +11,7 @@ import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, typ
 import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
 import { checksView, confirmChecks } from "../checks/store.js";
+import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
 
 export const PINNED_KEY = "sidebar.pinned";
@@ -180,6 +181,10 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       const env = agent.environmentForFolder(op.folder, true)!;
       confirmChecks(opened, env.id, op.checks);
       return { op: "checks.confirm", checks: checksView(opened, env.id, op.folder) };
+    }
+    case "checks.forgetGreen": {
+      const env = agent.environmentForFolder(op.folder, false);
+      return { op: "checks.forgetGreen", forgotten: env ? forgetGreen(opened, env.id) : 0 };
     }
     case "done":
       return { op: "done", events: agent.setDone(op.sessionId, op.kinds) };

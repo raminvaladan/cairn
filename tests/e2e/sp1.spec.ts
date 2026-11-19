@@ -26,8 +26,9 @@ const SLUG = 'export function slug(title: string): string {\n  return title.trim
 function makeSample(): string {
   const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-"));
   mkdirSync(join(dir, "src"), { recursive: true });
-  mkdirSync(join(dir, ".git"), { recursive: true });
-  writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  // A real git repository (item 21.6 compares the project's state through git's own file list).
+  spawnSync("git", ["init", "-q", dir], { windowsHide: true });
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "slugs", private: true, type: "module", scripts: { test: "vitest run" } }, null, 2));
   writeFileSync(join(dir, "src", "slug.ts"), SLUG);
   writeFileSync(join(dir, "src", "slug.test.ts"), 'import { expect, it } from "vitest";\nimport { slug } from "./slug.js";\n\nit("joins words", () => expect(slug("Hello World")).toBe("hello-world"));\nit("drops punctuation", () => expect(slug("Ready, set: go!")).toBe("ready-set-go"));\nit("trims", () => expect(slug("  spaced  ")).toBe("spaced"));\n');
@@ -163,4 +164,29 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await expect(page.locator("[data-row=check]").last().getByTestId("machine-warning")).toBeVisible();
   await last.scrollIntoViewIfNeeded();
   await both("04-machine-warning");
+
+  // ─── Task 4: changed and changed back: exactly the version the last whole run passed on. Not run again. ───
+  writeFileSync(battery, "2");
+  load(fake, [
+    calls({ name: "edit_file", args: { path: "src/money.ts", old: "Number.EPSILON", new: "0" } }),
+    calls({ name: "edit_file", args: { path: "src/money.ts", old: "n * 100 + 0", new: "n * 100 + Number.EPSILON" } }),
+    say("Tried it without the epsilon and put it back."),
+  ]);
+  await page.locator("#composer").fill("Try it without the epsilon, then put it back");
+  await page.getByTestId("send-button").click();
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
+  const again = page.getByTestId("proof-card").last();
+  await expect(again).toHaveAttribute("data-verdict", "done");
+  await expect(again.locator("[data-testid=proof-check][data-kind=test]")).toContainText(/green on this version at \d\d:\d\d, not re-run/);
+  await expect(again.getByTestId("proof-not-rerun")).toBeVisible();
+  const greenRow = page.locator("[data-row=check]").last();
+  await expect(greenRow).toContainText("not re-run");
+  await greenRow.getByRole("button").first().click();
+  await expect(greenRow.getByTestId("check-facts")).toContainText("Not run again: it passed on exactly this version");
+  await both("05-not-rerun-row", 600);
+  await greenRow.getByRole("button").first().click();
+  await again.scrollIntoViewIfNeeded();
+  await both("06-not-rerun-card");
+  await again.getByTestId("proof-forget-green").click();
+  await expect(again.getByTestId("proof-not-rerun")).toHaveAttribute("data-state", "done");
 });

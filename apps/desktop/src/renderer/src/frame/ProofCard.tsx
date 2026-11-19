@@ -7,7 +7,9 @@
  */
 import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, FlaskConical, Gauge, WifiOff } from "lucide-react";
 import type { EventPayload, Pauses } from "@cairn/protocol";
-import { CHECK_NAMES, formatDuration, shortPath, waitedWords } from "../lib/timeline";
+import { CHECK_NAMES, clockWords, formatDuration, shortPath, waitedWords } from "../lib/timeline";
+import { useLive } from "../live/store";
+import { useState } from "react";
 import { Button, StateIcon } from "../ui/controls";
 import { cx } from "../ui/presence";
 import { Screenshot } from "./Screenshot";
@@ -26,6 +28,12 @@ export function resultWords(l: Line): string {
   if (l.result === "not_run") return "Not run";
   if (l.result === "stopped") return "Stopped before it finished";
   const r = l.result;
+  // SP1 (item 21.6): green on exactly this version earlier; its counts are that run's.
+  const again = l.notRerun ? ` · green on this version at ${clockWords(l.notRerun)}, not re-run` : "";
+  return `${countWords(l, r)}${again}`;
+}
+
+function countWords(l: Line, r: Exclude<Line["result"], "not_run" | "stopped">): string {
   if (l.countsFound === false) return r.ok ? "Passed · counts not reported" : "Failed · counts not reported";
   if (l.unit === "errors") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "error" : "errors"}`;
   if (l.unit === "problems") return `${r.ok ? "Passed" : "Failed"} · ${r.failed} ${r.failed === 1 ? "problem" : "problems"}`;
@@ -82,6 +90,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         )}
       </div>
       {card.testScope && <ScopeLine scope={card.testScope} />}
+      {card.checks.some((l) => l.notRerun) && folders[0] && <NotRerunLine folder={folders[0]} />}
       {card.machineWarning && (
         <p className="flex min-w-0 items-start gap-2 border-t px-3.5 py-2 text-[12.5px] text-warning" data-testid="proof-machine">
           <Gauge aria-hidden className="mt-0.5 size-3.5 shrink-0" />
@@ -142,6 +151,37 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         )}
       </footer>
     </section>
+  );
+}
+
+/** SP1 (item 21.6): why a check was not run again, and the person's way to have every check run at the next round. */
+function NotRerunLine({ folder }: { folder: string }) {
+  const store = useLive();
+  const [state, setState] = useState<"idle" | "busy" | "done" | "failed">("idle");
+  const forget = async () => {
+    setState("busy");
+    try {
+      await store.op({ op: "checks.forgetGreen", folder });
+      setState("done");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="flex min-h-11 min-w-0 items-center gap-2 border-t px-3.5 py-2 text-[12.5px] text-muted-foreground" data-testid="proof-not-rerun" data-state={state}>
+      <p className="min-w-0 flex-1 break-words">
+        {state === "done"
+          ? "Every check of this project runs at the next round, whatever it passed on before."
+          : state === "failed"
+            ? "Cairn could not forget the green runs. Try again."
+            : "A check marked green on this version passed on exactly these files earlier, so Cairn did not run it again."}
+      </p>
+      {state !== "done" && (
+        <Button size="sm" variant="secondary" onClick={() => void forget()} disabled={state === "busy"} data-testid="proof-forget-green">
+          Run every check next time
+        </Button>
+      )}
+    </div>
   );
 }
 

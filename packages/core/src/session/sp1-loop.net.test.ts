@@ -13,6 +13,9 @@ import { nodeScript, type Sample } from "../__test__/samples.js";
 import { runSessionOp } from "./ops.js";
 import { TIMES_END, TIMES_HEAD } from "../timing/service.js";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { greenFor } from "../checks/green.js";
 import { BackupStore } from "@cairn/db";
 
 const fake = new FakeProvider({ script: {} });
@@ -67,6 +70,65 @@ describe("SP1 item 21.3: the model gets the first failure, not the whole log", (
     expect(feedback.length).toBeLessThan(whole.length + 600);
     console.log(`SP1 21.3 sample (node --test, 2 of 3 failing): whole output ${whole.length} chars, excerpt ${failed.payload.excerpt!.length} chars, end-of-log tail before SP1 ${failed.payload.tail!.length} chars`);
   }, 120_000);
+});
+
+describe("SP1 item 21.6: no re-run of what has not changed", () => {
+  it("a check green on exactly this state is not run again and the card says when it was green; forgotten, it runs", async () => {
+    spawnSync("git", ["init", "-q", sample.dir], { windowsHide: true });
+    confirm();
+    const start = (text: string, events: StoredEvent[]) => kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    const swapped = "return b + a;";
+    const there = () => calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: swapped } });
+    const back = () => calls({ name: "edit_file", args: { path: sample.file, old: swapped, new: sample.good } });
+    const results = (events: StoredEvent[]) => events.filter((e): e is Extract<StoredEvent, { type: "check.result" }> => e.type === "check.result");
+    const cardOf = (events: StoredEvent[]) => events.filter((e) => e.type === "proof.card").at(-1)!.payload as EventPayload<"proof.card">;
+
+    // Task 1: a change; the check runs and passes on that state.
+    load(there(), say("Swapped."));
+    const e1: StoredEvent[] = [];
+    await start("Swap the operands", e1);
+    expect(results(e1).map((r) => [r.payload.ok, r.payload.notRerun])).toEqual([[true, undefined]]);
+    // Task 2: changed and changed back: exactly the state task 1's check passed on. Not run again.
+    load(back(), there(), say("Same as before."));
+    const e2: StoredEvent[] = [];
+    await start("Try it the other way and back", e2);
+    const [r2] = results(e2);
+    // Green since task 1's own run: recorded after its check started and before task 2 began.
+    const greenAt = Date.parse(r2!.payload.notRerun!.at);
+    expect(greenAt).toBeGreaterThanOrEqual(Date.parse(e1.find((e) => e.type === "check.started")!.ts));
+    expect(greenAt).toBeLessThanOrEqual(Date.parse(e2[0]!.ts));
+    expect(e2.some((e) => e.type === "heavy.waiting")).toBe(false);
+    expect(r2!.payload.notRerun!.rule).toContain("kept files by content");
+    expect(r2!.payload.durationMs).toBe(0);
+    expect(r2!.payload.counts).toEqual(results(e1)[0]!.payload.counts);
+    const c2 = cardOf(e2);
+    expect(c2.verdict).toBe("done");
+    expect(c2.checks.find((l) => l.kind === "test")!.notRerun).toBe(r2!.payload.notRerun!.at);
+    // The person's "run it next time": the same state runs again.
+    const forgot = op({ op: "checks.forgetGreen", folder: sample.dir });
+    expect(forgot).toEqual({ op: "checks.forgetGreen", forgotten: 1 });
+    load(back(), there(), say("Same again."));
+    const e3: StoredEvent[] = [];
+    await start("Once more", e3);
+    expect(results(e3).map((r) => [r.payload.ok, r.payload.notRerun])).toEqual([[true, undefined]]);
+  }, 180_000);
+
+  it("a check that changes the files it ran on is never skipped; without git every check runs and says why", async () => {
+    // Not a git repository: the check runs and its row says why it was not compared.
+    confirm();
+    load(calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Swapped."));
+    const events: StoredEvent[] = [];
+    await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    const started = events.find((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started")!;
+    expect(started.payload.fingerprintWhy).toContain("not a git repository");
+    // A test script that writes into the project: before and after differ, so nothing is remembered as green.
+    spawnSync("git", ["init", "-q", sample.dir], { windowsHide: true });
+    writeFileSync(join(sample.dir, "package.json"), JSON.stringify({ name: "node-script", private: true, scripts: { test: 'node --test && node -e "require(\'fs\').writeFileSync(\'stamp.txt\', String(Date.now()))"' } }, null, 2));
+    const env = kit.opened.repos.sessions.get(events[0]!.sessionId)!.environmentId!;
+    load(calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: sample.good } }), say("Back."));
+    await kit.agent.run({ action: "start", title: "t2", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Back" }, { onQuestion: "stop" });
+    expect(greenFor(kit.opened, env, "npm run test")).toBeUndefined();
+  }, 180_000);
 });
 
 describe("SP1 item 21.5: one heavy job at a time across sessions", () => {

@@ -13,7 +13,7 @@ import { MemoryRowView } from "./Memory";
 import { KnownRowView } from "./Project";
 import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
-import { CHECK_NAMES, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
+import { CHECK_NAMES, clockWords, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
 import { Content } from "../ui/content";
@@ -92,7 +92,7 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
   const state: StepState = row.state === "running" ? "running" : row.state === "done" ? "done" : row.state === "stopped" ? "unfinished" : "failed";
   const scope = scopeWords(row);
   // SP1: a run that stopped at its first failure counted only what ran before it.
-  const early = row.stoppedEarly ? " · stopped at the first failure" : "";
+  const early = row.stoppedEarly ? " · stopped at the first failure" : row.notRerun ? ` · green on this version at ${clockWords(row.notRerun.at)}, not re-run` : "";
   return (
     <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state} data-scope={row.scope}>
       <StepRow
@@ -128,6 +128,8 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
 /** SP1: how the check was run, in plain lines: the command as run, what it is expected to take, why it ran whole. */
 function CheckFacts({ row }: { row: CheckRow }) {
   const facts: string[] = [];
+  if (row.notRerun) facts.push(`Not run again: it passed on exactly this version at ${clockWords(row.notRerun.at)}. The version is ${row.notRerun.rule}.`);
+  if (row.fingerprintWhy) facts.push(`${row.fingerprintWhy}.`);
   if (row.ran && row.ran !== row.command) facts.push(`Ran as ${row.ran}`);
   if (row.expectedMs !== undefined) facts.push(`It takes ${expectedWords(row.expectedMs, row.expectedRuns ?? 1)}.`);
   if (row.scope === "whole" && row.scopeWhy) facts.push(`Whole suite: ${row.scopeWhy}.`);

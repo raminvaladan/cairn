@@ -276,6 +276,8 @@ export const EventPayloads = {
     affectedFiles: z.number().int().nonnegative().optional(),
     /** Why a test check ran whole in a round, in plain words (Cairn could not tell what a change affects, ...). */
     scopeWhy: z.string().max(300).optional(),
+    /** SP1 (item 21.6): why this run was not compared with an earlier green one (not a git repository, ...). */
+    fingerprintWhy: z.string().max(300).optional(),
     /** SP1 (item 21.4): the machine as Cairn read it before this round of checks (mains, CPU, memory). */
     machine: z
       .strictObject({ onBattery: z.boolean().nullable(), cpuPercent: z.number().nonnegative(), freeMemMiB: z.number().nonnegative(), totalMemMiB: z.number().nonnegative(), warning: z.string().max(300).optional() })
@@ -304,6 +306,11 @@ export const EventPayloads = {
     excerpt: z.string().max(8_000).optional(),
     /** SP1: this run failed with the runner's stop-at-first-failure flag (named), so its counts are partial. */
     stoppedEarly: z.string().max(64).optional(),
+    /**
+     * SP1 (item 21.6): not run again: it passed on exactly this state of the project at `at` (the counts are that run's).
+     * `rule` says what the state's fingerprint covers.
+     */
+    notRerun: z.strictObject({ at: z.string().max(40), rule: z.string().max(400) }).optional(),
     /** SP1: the run with that flag failed and reported no failure Cairn could find, so it was run again without it. */
     bailRerun: z.boolean().optional(),
   }),
@@ -785,6 +792,8 @@ export const EventPayloads = {
           seq: z.number().int().nonnegative().optional(),
           /** SP1 (item 21.3): it failed and stopped at its first failure with this flag, so its counts are partial. */
           stoppedEarly: z.string().max(64).optional(),
+          /** SP1 (item 21.6): not run again; green on exactly this version at this time (ISO), its counts from then. */
+          notRerun: z.string().max(40).optional(),
         }),
       )
       .max(64),

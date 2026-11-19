@@ -54,5 +54,7 @@ describe("SP1 on screen", () => {
     expect(scopeLineWords({ affectedRuns: 1, affectedFiles: 3, wholeRuns: 0, wholeAtEnd: false })).toBe("Affected tests: 3 changed files, once; the whole suite did not run.");
     const line: EventPayload<"proof.card">["checks"][number] = { kind: "test", result: { ok: false, passed: 0, failed: 1, skipped: 0 }, unit: "tests", stoppedEarly: "--bail=1" };
     expect(resultWords(line)).toBe("0 passed · 1 failed · stopped at the first failure");
+    const green: EventPayload<"proof.card">["checks"][number] = { kind: "test", result: { ok: true, passed: 5, failed: 0, skipped: 0 }, unit: "tests", notRerun: new Date(2026, 10, 19, 14, 32).toISOString() };
+    expect(resultWords(green)).toBe("5 passed · 0 failed · green on this version at 14:32, not re-run");
   });
 });

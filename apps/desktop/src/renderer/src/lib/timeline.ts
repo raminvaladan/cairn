@@ -127,6 +127,9 @@ export interface CheckRow extends RowBase {
   /** The first failure's own lines: what the model was given. */
   excerpt?: string;
   bailRerun?: boolean;
+  /** SP1 (item 21.6): not run again: green on exactly this version at `at`; `rule` is what the fingerprint covers. */
+  notRerun?: { at: string; rule: string };
+  fingerprintWhy?: string;
 }
 
 /** The failing checks sent back to the model (P8). */
@@ -399,6 +402,7 @@ export class Timeline {
           ...(p.ran ? { ran: p.ran } : {}),
           ...(p.bailWhy ? { bailWhy: p.bailWhy } : {}),
           ...(p.machine?.warning ? { machineWarning: p.machine.warning } : {}),
+          ...(p.fingerprintWhy ? { fingerprintWhy: p.fingerprintWhy } : {}),
         };
         this.#checkRows.set(e.payload.checkId, row.id);
         this.#push(row);
@@ -424,6 +428,7 @@ export class Timeline {
             ...(p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : {}),
             ...(p.excerpt ? { excerpt: p.excerpt } : {}),
             ...(p.bailRerun ? { bailRerun: true } : {}),
+            ...(p.notRerun ? { notRerun: p.notRerun } : {}),
           };
           this.#set(next);
         }
@@ -908,6 +913,12 @@ export function formatDuration(ms: number): string {
 /** SP1: "about 7 min here, last 3 runs": what Cairn measured of a command in this project. */
 export function expectedWords(ms: number, runs: number): string {
   return `about ${formatDuration(ms)} here, ${runs === 1 ? "the last run" : `last ${runs} runs`}`;
+}
+
+/** SP1: a time of day as the person's clock shows it: "14:32". */
+export function clockWords(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** SP1: a running step's time against what it has taken here: "1 min 12 s of about 7 min". */

@@ -51,6 +51,8 @@ import type { KnowingService } from "../knowing/service.js";
 import type { TimingService } from "../timing/service.js";
 import { machineWarning, type MachineGuard } from "../checks/machine.js";
 import { isHeavyCommand, leftMs, type HeavyQueue } from "./heavy.js";
+import { FINGERPRINT_RULE, stateFingerprint, type ContentCache, type Fingerprint } from "../checks/fingerprint.js";
+import { greenFor, setGreen } from "../checks/green.js";
 import { packagesIn, pathsIn } from "../memory/text.js";
 import { isLowerTier, pickOne, skillList } from "../skills/select.js";
 import {
@@ -904,6 +906,23 @@ export class Agent {
       const stepId = this.#ulid();
       const timing = this.#o.timing && run.view.created?.environmentId ? this.#o.timing.host(run.view.created.environmentId) : undefined;
       const expected = this.#safeExpected(timing, c.command);
+      const vars = this.#servicesFor(run).commandEnv;
+      const masker = new Masker(vars);
+      const env = checkEnvironment();
+      for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
+      // SP1 (item 21.6): a check that passed on exactly this state of the project is not run again (D-SP1-08).
+      const envId = run.view.created?.environmentId;
+      const before = envId ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
+      const green = envId && before && "fp" in before ? greenFor(this.#o.opened, envId, c.command) : undefined;
+      if (green && before && "fp" in before && green.fp === before.fp) {
+        this.#write(run, [
+          { type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round } },
+          { type: "check.result", turnId, stepId, payload: { checkId, ok: true, exitCode: 0, counts: green.counts, durationMs: 0, ...(green.unit ? { unit: green.unit } : {}), countsFound: green.countsFound, notRerun: { at: green.at, rule: FINGERPRINT_RULE } } },
+        ]);
+        out.push({ kind: c.kind, command: c.command, ok: true, exitCode: 0, tail: "", counts: { ...green.counts, ...(green.unit ? { unit: green.unit } : {}), countsFound: green.countsFound }, checkId });
+        continue;
+      }
+      const fingerprintWhy = before && "doubt" in before ? { fingerprintWhy: `Run, not compared with an earlier green run: ${before.doubt}`.slice(0, 300) } : {};
       // SP1 (item 21.5): a test run or a build waits for another session's heavy job first.
       const release = c.kind === "test" || c.kind === "build" ? await this.#takeHeavy(run, c.command, expected?.ms, turnId) : undefined;
       if (release === "cancelled") return "cancelled";
@@ -923,11 +942,7 @@ export class Agent {
           : c.kind === "test" && scope !== "final"
             ? { bailWhy: plan.why.slice(0, 300) }
             : {};
-      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields, ...(machine ? { machine } : {}) } }]);
-      const vars = this.#servicesFor(run).commandEnv;
-      const masker = new Masker(vars);
-      const env = checkEnvironment();
-      for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
+      this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields, ...fingerprintWhy, ...(machine ? { machine } : {}) } }]);
       let r = await runCheck({ command: ranCommand, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
       let bail = useAffected ? "--bail=1" : "command" in plan ? plan.flag : undefined;
       let bailRerun = false;
@@ -952,6 +967,17 @@ export class Agent {
           timing?.record({ command: c.command, ms: r.durationMs, exitCode: r.exitCode, kind: "check" });
         } catch (error) {
           this.#o.log.warn("a check's time could not be stored", { reason: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      // SP1 (item 21.6): a whole run that passed and left the state as it found it is green on that state.
+      if (envId && before && "fp" in before && !r.stopped) {
+        try {
+          if (ok && !useAffected) {
+            const after = await this.#fingerprint(cwd, c.command, env, run.abort.signal);
+            setGreen(this.#o.opened, envId, c.command, "fp" in after && after.fp === before.fp ? { fp: before.fp, at: new Date().toISOString(), counts: { passed: counts.passed, failed: counts.failed, skipped: counts.skipped }, ...(counts.unit ? { unit: counts.unit } : {}), countsFound: counts.countsFound } : undefined);
+          } else if (!ok) setGreen(this.#o.opened, envId, c.command, undefined);
+        } catch (error) {
+          this.#o.log.warn("a check's green state could not be stored", { reason: error instanceof Error ? error.message : String(error) });
         }
       }
       const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
@@ -1858,6 +1884,8 @@ export class Agent {
   readonly #knowHosts = new WeakMap<SessionView, Map<string, KnowHost>>();
   /** SP1: each view's task command-times block, kept for the task (cache-stable slow layer). */
   readonly #timesKept = new WeakMap<SessionView, { key: string; text: string }>();
+  /** SP1: content hashes of each folder's kept files, so a fingerprint reads only what changed. */
+  readonly #contentCaches = new Map<string, ContentCache>();
   /** M2: the structure of the map last written in each session (a new `project.known` only when it changed). */
   readonly #knownStructure = new Map<string, { mac: number; tier: string }>();
 
@@ -2449,6 +2477,17 @@ export class Agent {
     }
     const redo = [...last.values()].filter((l) => !l.ok && (l.stoppedEarly !== undefined || l.started.scope === "affected")).map((l) => ({ kind: l.started.kind, command: l.started.command }));
     if (redo.length > 0) await this.#runChecks(run, redo, Math.max(1, v.task.rounds), "final");
+  }
+
+  /** SP1 (item 21.6): the project's state for one check; file contents are hashed once per size and time, per folder. */
+  async #fingerprint(folder: string, command: string, env: Record<string, string>, signal: AbortSignal): Promise<Fingerprint> {
+    let cache = this.#contentCaches.get(folder);
+    if (!cache) this.#contentCaches.set(folder, (cache = new Map()));
+    try {
+      return await stateFingerprint(folder, { command, env, cache, signal });
+    } catch (error) {
+      return { doubt: `the project's state could not be read (${error instanceof Error ? error.message : String(error)})` };
+    }
   }
 
   /** SP1 (item 21.5): run_command's heavy commands (not background ones) take the queue; light ones never do. */
