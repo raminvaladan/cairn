@@ -58,3 +58,20 @@ describe("SP1 on screen", () => {
     expect(resultWords(green)).toBe("5 passed · 0 failed · green on this version at 14:32, not re-run");
   });
 });
+
+describe("SP1 item 21.5 on screen", () => {
+  it("the waiting session says for whose job it waits and how long is left, then how long it waited", () => {
+    seq = 0;
+    const t = Timeline.from([
+      created(),
+      ev("turn.started", { trigger: "user" }),
+      ev("heavy.waiting", { command: "npm run test", holderSessionId: "01JOTHERSESSION00000000000", holderTitle: "Build the docs", holderCommand: "pnpm run build", leftMs: 180_000 }),
+      ev("heavy.acquired", { command: "npm run test", waitedMs: 95_000 }),
+    ]);
+    const notices = t.rows.filter((r) => r.kind === "notice").map((r) => (r as { text: string; icon: string }).text);
+    expect(notices).toEqual([
+      "Waiting for pnpm run build in “Build the docs” to finish, about 3 min left, so two heavy jobs do not run together.",
+      "Waited 1 min 35 s for another session’s heavy job; npm run test runs now.",
+    ]);
+  });
+});

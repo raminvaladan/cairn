@@ -439,7 +439,7 @@ export class Timeline {
         // SP1 (item 21.5): this session's heavy job waits for another session's, said with how long is left.
         const p = e.payload;
         const left = p.leftMs !== undefined ? `, about ${formatDuration(p.leftMs)} left` : "";
-        this.#notice(e, at, "queue", "info", `Waiting for “${p.holderTitle}”’s ${p.holderCommand} to finish${left}, so two heavy jobs do not run together.`, `Next here: ${p.command}`);
+        this.#notice(e, at, "queue", "info", `Waiting for ${p.holderCommand} in “${p.holderTitle}” to finish${left}, so two heavy jobs do not run together.`, `Next here: ${p.command}`);
         return true;
       }
       case "heavy.acquired":

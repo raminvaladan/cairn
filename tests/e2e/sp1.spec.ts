@@ -29,7 +29,7 @@ function makeSample(): string {
   // A real git repository (item 21.6 compares the project's state through git's own file list).
   spawnSync("git", ["init", "-q", dir], { windowsHide: true });
   writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "slugs", private: true, type: "module", scripts: { test: "vitest run" } }, null, 2));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "slugs", private: true, type: "module", scripts: { test: "vitest run", package: 'node -e "setTimeout(() => {}, 25000)"' } }, null, 2));
   writeFileSync(join(dir, "src", "slug.ts"), SLUG);
   writeFileSync(join(dir, "src", "slug.test.ts"), 'import { expect, it } from "vitest";\nimport { slug } from "./slug.js";\n\nit("joins words", () => expect(slug("Hello World")).toBe("hello-world"));\nit("drops punctuation", () => expect(slug("Ready, set: go!")).toBe("ready-set-go"));\nit("trims", () => expect(slug("  spaced  ")).toBe("spaced"));\n');
   writeFileSync(join(dir, "src", "money.ts"), "export function cents(n: number): number {\n  return Math.round(n * 100);\n}\n");
@@ -193,4 +193,27 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await both("06-not-rerun-card");
   await again.getByTestId("proof-forget-green").click();
   await expect(again.getByTestId("proof-not-rerun")).toHaveAttribute("data-state", "done");
+
+  // ─── Task 5: one heavy job at a time across sessions. This session packages for 25 s; a second session's tests wait ───
+  load(fake, [
+    calls({ name: "run_command", args: { command: "npm run package", timeoutMs: 120000 } }),
+    calls({ name: "edit_file", args: { path: "src/money.ts", old: "n * 100 + Number.EPSILON", new: "100 * n + Number.EPSILON" } }),
+    say("Reordered."),
+    say("Packaged."),
+  ]);
+  await page.locator("#composer").fill("Package the app");
+  await page.getByTestId("send-button").click();
+  await expect(page.locator("[data-row=tool][data-tool=run_command]").last()).toHaveAttribute("data-state", "running", { timeout: 30_000 });
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await page.getByTestId("empty-action").click();
+  await page.locator("#composer").fill("Write 100 times n first");
+  await page.getByTestId("send-button").click();
+  const waiting = page.locator("[data-row=notice]").filter({ hasText: "Waiting for" });
+  await expect(waiting).toBeVisible({ timeout: 60_000 });
+  await expect(waiting).toContainText("Waiting for npm run package in \u201cUse underscores in slugs\u201d to finish");
+  await expect(waiting).toContainText("so two heavy jobs do not run together.");
+  await both("07-waiting-for-another-session", 300);
+  // The first session's job ends; this session's tests run then, and its card is done.
+  await expect(page.getByTestId("proof-card").last()).toHaveAttribute("data-verdict", "done", { timeout: 120_000 });
+  await expect(page.locator("[data-row=notice]").filter({ hasText: "for another session\u2019s heavy job" })).toBeVisible();
 });
