@@ -5332,3 +5332,174 @@ install; Electron's binary lost), SP1.5 (`npx vitest related` slower than the wh
 | `session.spec.ts:82`: probes, the cause, the test fix (`276fd1b`), `:82` × 5 and the file | 18:28 | 18:38 |
 | NARSIS's runs of record on `276fd1b` (install, package, 2 whole runs, leftovers) | 18:39 | 19:55 |
 | PROGRESS, commit, push, the final message | 19:55 | 20:05 |
+
+## SP2 — Proof as contract (2026-11-19)
+
+Ramin's policy items 22 (22.1, 22.2, 22.4, then 22.3) and 15. Started from `origin/main` = `f2f13b4` (SP1, verified by
+the supervisor: 854 passed / 14 skipped, whole e2e 70/70), tree clean, 2026-11-19 ~20:55 local. Everything below is
+decided by code in the app: the model is told, never trusted to be careful. Not built, as the brief said: 22.5, 22.6,
+22.7; and SP1's two held questions ("Run the checks now", the "timing-sensitive" mark): room is left on the card.
+
+### Built
+
+- **The contract before the first line of code (22.1 + item 15).** A `criteria` tool the loop answers itself (like
+  `split_task`): "This task is done when…", up to 12 criteria in plain words, each proved by a named test
+  (`test: {file, name}`), by one of the project's confirmed checks (`check: "build"`), or by nothing (yellow). Written as
+  `criteria.defined` (new event; `by` model or person, the `wait` and its reason, `confirmed`). **The gate**: where
+  checks define done, a change to any file that is not a test is refused until the task has criteria, in every mode and
+  before any permission question; writing a test first is always allowed. **The list is checked by code** when proposed:
+  a named test's file must be a test file inside the project that already exists and holds the title ("write the test
+  first"); a check must be one the project confirmed; the runner must be one Cairn can read one test at a time; the
+  person's own criteria must be kept word for word. **The person** adds, removes, edits and confirms on the contract card
+  (op `criteria`); their words are theirs (`by: "user"`): the model may add a proof to them, never change or drop them; a
+  change made while the work goes on reaches the model as a note in its next request.
+- **When it waits (D-SP2-01).** Shown always; waited on (the call becomes a question with "Start work") only for the
+  person's own "Wait for me to confirm criteria" (done-when menu, stricter only), plan mode, or a large task (4 or more
+  criteria, or an 80-word request); a queued task never waits on Cairn's rule; once confirmed, never again in the task.
+  Manual mode was in the first draft and taken out: new sessions start in manual, so it would have stopped every task.
+- **The loop runs until exactly these are green (22.4, D-SP2-03).** After the project's checks pass, the criteria's named
+  tests are read by name: from the round's own whole run when the runner names every test (node:test's TAP:
+  `readFrom`, nothing runs twice), else by running only their files with Vitest's `--reporter=verbose`. A failed,
+  skipped or missing test leaves its criterion unproved and goes back to the model as one message, under the same
+  no-progress rule as a check. The run is its own scope (`criteria`): never the card's test line, never a remembered time
+  or a green record.
+- **The card is the formal list (22.4, D-SP2-04).** "This task is done when…", each criterion Proved / Failed / Not seen
+  / Not run / No check, with its evidence (the test's name, the command, exit code, counts, time, runs, conditions, the
+  clock time). A criterion that failed or was not seen makes the card "Not done"; one with no check keeps it from "Done"
+  ("Every check passed, but 1 criterion has no check, so Cairn cannot call the task done"). **Said apart from seen**: the
+  model's final report's claims (`claimsOf`, pure, in the protocol package): a test claim compared with Cairn's own
+  counts, any measured number checked for its sample.
+- **A number names its sample (22.2, D-SP2-06, D-SP2-07).** Each check line says how many times it ran in the task, when
+  its own run ended and under what conditions SP1's guard read ("2 runs in this task · the last ended at 22:12 · on
+  mains, CPU 75 %, 1.1 GiB free"); a line without conditions (an old log) says its time is unsupported. In the report,
+  "2x faster" without "over N runs … on mains" is marked "Unsupported: it names no sample … and no conditions".
+- **A checker separate from the builder (22.3, D-SP2-10).** When everything is green on a large task (also 5 or more
+  changed files), or on every task if the person asks ("Check every task separately"), a child session on the same
+  model, in plan mode, gets the request, the criteria with Cairn's evidence, the diff and the check results, never the
+  builder's conversation, and answers one verdict per criterion (`checker.reported`). "Not met" goes back with its reasons
+  as data; a builder that keeps its change ends the task "Not done" with both sides on the card for the person; an
+  unreadable answer is said, never counted; its opinion never ticks a criterion.
+- The criteria tool is offered only where the contract applies (no checks, or a worker: no tool), its description is
+  the model's only instruction besides the refusal (D-SP2-01; LESSONS SP2.3).
+- Existing scripted tasks that edit code in a project with confirmed checks now set one criterion first (`contract()`
+  in the unit kit and the e2e helper): samples, verify, p13-loop, p14-orchestra (the leader's own changes; workers are
+  exempt), sp1-loop, sp1-affected, and the e2e specs p8, p13, sp1. No assertion was loosened.
+
+### Proofs (each fails without its change: `artifacts/sp2/mutations.txt`, 14 mutations, each caught)
+
+| Item | Unit and loop proofs (scripted fake, real `node --test` and Vitest runs) | Packaged app (`tests/e2e/sp2.spec.ts`, both themes) |
+|---|---|---|
+| 15, 22.1 gate | `sp2-contract.net.test.ts`: a code change before criteria refused (`denied`, the file unchanged), the test written first allowed, criteria before the first change; no checks: no tool, never refused | task 2: the refused edit, then the criteria, then the edit (`*-05`) |
+| list checked | the same: a test not written yet, a title not in the file, an unconfirmed check, a non-test file, each refused with why | |
+| wait rule | `contract.test.ts` (each edge: 79/80 words, 3/4 criteria, plan, manual not, queue, always); loop: small goes on, long waits, the person rewords and adds and confirms, the model's list that drops their words refused; "always" makes a small task wait | task 1 waits (`*-01`), the person rewords (`*-02`), Start work |
+| loop to green | the half fix fed back by the checks; a skipped criterion test fed back though every check passed; Vitest path runs only the criteria's file with `--reporter=verbose`; node:test read from the whole run (`readFrom`) | task 1: round 1 failed, round 2 passed, one criteria row |
+| 22.4 card | each criterion's state and evidence; yellow keeps "Done" away (`not_verified`) | `*-03`: 3 proved, 1 no check, "Not verified" |
+| 22.2 | check line runs and conditions; said vs seen ("All 5 tests pass" against 4 seen: marked); `claims.test.ts`; renderer `sp2.test.ts` (an old line's time unsupported) | `*-03`, `*-04` |
+| 22.3 | 4 loop proofs: disagreement sent back then agreement; the builder holding its ground ends Not done; an unreadable answer neither; small tasks not checked unless "always"; the checker's request holds the criteria and the diff and not the builder's own phrase | task 1: the checker agreed on 4, its section on the card (`*-04`) |
+| old logs | a P8-era card and check events parse; the card is built with no contract | |
+
+### What the contract costs (the brief's before/after)
+
+The same small task (make an expired code show an error, node:test, one criterion naming the test the model wrote),
+the same scripted fake, without the contract (`contract: false`: no tool, no gate, no criteria run) and with it, 3 runs
+each, alternating, on mains (BatteryStatus 2 before every run), CPU 10–18 % before each, this laptop, 2026-11-19
+21:57–21:58 local (`artifacts/sp2/measure.json`). Medians:
+
+| | Without | With | |
+|---|---|---|---|
+| Task time | 2.09 s | 2.31 s | +0.22 s (+10 %) |
+| Model requests | 3 | 4 | the criteria call |
+| Tokens given to the model | 13,596 | 20,052 | +6,456 (+47 %): the extra request carries the whole context; the tool's description is 157 tokens of each request |
+| Test runs | 1 | 1 (+1 read from it) | node:test's TAP named every test |
+
+Before reading from the whole run the same task took 4.66 s with the contract (2.1 s → 4.7 s, 21:53–21:54, CPU 10–23 %):
+the second run of the suite was the cost, found by this measurement and removed (LESSONS SP2.2). On Vitest the criteria's
+own files run once more, with the verbose reporter. What it says: in time the contract is nearly free on a small task;
+in tokens it is one more model turn, which a real model can halve by sending the test and the criteria in one reply.
+
+### Checks
+
+(Filled in at the end of the phase, from the gate's own runs.)
+
+### Departures
+
+- **No gate where the project has no confirmed checks** (D-SP2-01): nothing could prove the criteria there; the tool is
+  not even offered (its description would cost every request). Open question 2.
+- **run_command is not gated**: a model could change files through a shell command before the criteria. The write tools
+  are gated; commands are needed to look and to run tests, and telling a command that writes from one that reads is
+  P6's classifier's job, not reliable enough to refuse on. Known gap.
+- **Runners**: only Vitest and node:test can prove a criterion by a named test (read on this machine); Jest, Mocha,
+  Playwright and unknown runners are refused at proposal ("tie it to the test check instead").
+- **The checker is the same model** (one configured is the brief's case); a second model when there are several is open
+  question 3. It runs as a child session in plan mode (it can read the project), not a bare request, so the person can
+  open it and see what it read.
+- **The 22.2 claim reader is English only and reads the final report**; learning mode's explanation and earlier messages
+  are not read.
+
+### Known gaps
+
+- A command (run_command) can still change files before the criteria (above).
+- The checker's diff covers the task's files from the session's start (an earlier task's change to the same file is in
+  it); cut at 40,000 characters, with a note.
+- The large-task numbers (4 criteria, 80 words, 5 files) are chosen, not measured (open question 1).
+- "Run the checks now" and the timing-sensitive mark are not built (held for Ramin's answers).
+- The token cost is the scripted model's (one more turn); a real model's was not measured in this phase (no live run).
+
+### Open questions for Ramin
+
+1. **When should the contract stop and wait for you?** Built: only when you ask for it always, in plan mode, or for a
+   large task (4 or more criteria, or a request of 80 or more words); otherwise you see it and the work goes on.
+   Example: "Make an expired discount code show an error" shows its one criterion and goes on; a paragraph describing a
+   checkout feature waits for your "Start work". *Recommendation:* keep this; the measurement says a small task's
+   contract costs 0.2 s and one model turn, so the stop is the real cost, and it belongs only where the task is big
+   enough to be built wrong.
+2. **Should the contract be required where the project has no checks?** Example: a folder of Python scripts with no
+   tests: today the model may change files without criteria; the card already says "Not verified". *Recommendation:*
+   not yet; require it together with item 27 (help writing the request, P19), which turns the request into criteria for
+   any project.
+3. **The separate checker: same model, or another one when you have several?** Example: Kimi built the task; with GLM
+   also configured, should GLM judge it? *Recommendation:* another model when one of the same tier or better is
+   configured (two models rarely share a blind spot), else the same model in a fresh session, as built; and keep it on
+   by default for large tasks only (a check costs one more model call with the diff).
+4. **Is "large" right?** 4 criteria, 80 words, 5 changed files. *Recommendation:* keep them until Bench (P21) can count
+   how often a small task was built wrong.
+
+### Lessons used
+
+`preflight` (21:00 local; the task sentence and the root devDependencies) returned 10: L-TPZF, L-VPZW, L-TGAH, L-BZHV,
+L-GPEG, L-NCZ9, L-R5Y4, L-0XVJ, L-4QB0, L-QP24. Used: L-VPZW (the real-run tests carry 60–240 s limits; held), L-TPZF
+(the e2e asserts once per state; held). The rest are about packages or surfaces this phase does not touch.
+`search_lessons`, run after the fixes rather than before them (a lapse, said plainly): the budget proof's exact error
+text, Python's CRLF writes on Windows (near L-83P9 and L-BM2N: git archive, not this), Vitest verbose and node:test TAP
+names: total 0 each.
+
+### Lessons recorded
+
+SP2.1 (Python's text mode on Windows wrote CRLF into every patched file), SP2.2 (node:test's TAP names every test in a
+whole run, Vitest's default report does not: read, don't re-run; 4.66 s → 2.31 s), SP2.3 (design: a new tool's
+description in every request pushed a 3,000-token budget proof to 3,029; offer it only where it applies).
+
+### Handover
+
+- The contract's code is `packages/core/src/session/contract.ts` (pure parts: `isTestPath`, `testResults`,
+  `resultFor`, `criteriaPlan`, `checkCriteria`, `waitFor`, `isLarge`, `contractOf`, the checker's `checkerBrief` and
+  `parseVerdicts`) and the agent's `#contractApplies`, `#contractBlock`, `#criteria`, `#runCriteria`, `#checker`.
+- Every new field is optional: `criteria.defined` and `checker.reported` are new events; `check.started.scope:
+  "criteria"`, `criteria`, `readFrom`; `check.result.tests`; `proof.card.contract`, `said`, `checker`, and each line's
+  `runs`, `at`, `conditions`. Old logs read as before.
+- A scripted task that edits code in a project with confirmed checks needs `contract()` first (kit and e2e helper).
+- "Run the checks now" belongs on the card's footer beside "Review changes"; the timing-sensitive mark on the checks
+  card: both wait for Ramin.
+- Measure again: `CAIRN_SP2_MEASURE=1 npx vitest run packages/core/src/session/sp2-measure.net.test.ts` (on mains).
+
+### Stage times (local)
+
+| Stage | Start | End |
+|---|---|---|
+| Rules, brief, PLAN, PROGRESS (P8, M2, B1, SP1), Ramin's items 15 and 22 in the supervisor's notes, preflight, the code read | 20:55 | 21:10 |
+| Protocol, `claimsOf`, the contract module, the agent (gate, tool, wait, person, criteria run), the card, the window; loop proofs 8/8 first run | 21:10 | 21:28 (`c92b2e5`) |
+| Mutation checks (9), the existing tests found by the gate (30 in 9 files), adapted; the 3,000-token budget finding | 21:28 | 21:53 (`b081f8a`) |
+| The measurement (2.1 → 4.7 s), reading from the whole run, measured again (2.09 → 2.31 s); the Vitest proof | 21:53 | 21:59 (`364599f`) |
+| Package; the SP2 spec (the virtualised rows), screenshots looked at and fixed; p8, p13, sp1 specs 4/4 | 21:59 | 22:40 (`dd8f62d`) |
+| 22.3 the checker, its proofs, 14 mutations (one weak proof found and tightened) | 22:20 | 22:52 (`a32c584`) |
+| The gate: package, five specs here, NARSIS's runs | 22:52 | |

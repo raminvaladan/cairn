@@ -520,3 +520,16 @@ moved to another phase is struck through here and added there, with a line in `d
 - [ ] 21.2's rest: M2's index for runners without a filter of their own (node --test, Jest)
 - [ ] 21.7 Keeping a dev server, a database and installs warm: not built
 - [ ] The CLI's heavy jobs share the app's queue (separate processes today)
+
+## SP2 — Proof as contract (Ramin's policy items 22 and 15)
+
+- [x] 22.1 + item 15 The contract before the first line of code: the `criteria` tool; a change to anything but a test refused before it where checks define done; a named test must exist and hold its title (the test first); the person adds, removes, edits and confirms; the model may never change the person's words
+- [x] The rule of when the contract waits (the person's "always", plan mode, a large task) and when it is shown and work goes on (D-SP2-01); a queued task never waits on Cairn's rule
+- [x] The verify loop runs until exactly the criteria are green: their named tests read by name (node:test's TAP from the round's whole run; Vitest only their files with --reporter=verbose); unproved criteria fed back under the no-progress rule
+- [x] 22.2 A number names its sample: every check line its runs and conditions; a time without conditions shown as unsupported; the report's measured numbers without a sample marked unsupported
+- [x] 22.4 One check per criterion: the card's formal list, each criterion ticked with its evidence (command, exit code, counts, time, runs, conditions); a criterion with no check is yellow and the card not "Done"; said kept apart from seen
+- [x] 22.3 A checker separate from the builder: a fresh child session on the same model, in plan mode, given the criteria, the diff and the check results, never the conversation; on by default for a large task, "Check every task separately" for every task
+- [x] UI in both themes (`artifacts/sp2/`), `tests/e2e/sp2.spec.ts`; the cost on a small task measured (`artifacts/sp2/measure.json`)
+- [ ] "Run the checks now" on the card; a per-environment "timing-sensitive" mark on a confirmed check (SP1's open questions, held for Ramin's answers)
+- [ ] The contract where the project has no confirmed checks (Ramin's question); run_command's writes gated by the contract
+- [ ] 22.5, 22.6, 22.7 (not this phase)
