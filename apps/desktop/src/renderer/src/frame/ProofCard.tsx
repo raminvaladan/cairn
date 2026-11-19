@@ -101,7 +101,7 @@ function ContractList({ contract }: { contract: Contract }) {
                   <span className={cx("shrink-0 text-[12px] font-medium", c.state === "proved" ? "text-success" : c.state === "no_check" ? "text-warning" : c.state === "not_run" ? "text-muted-foreground" : "text-danger")}>{st.words}</span>
                 </p>
                 <p className="mt-0.5 text-[12px] break-words text-muted-foreground" data-testid="proof-criterion-evidence">
-                  {c.evidence && c.state === "proved" ? evidenceWords(c.evidence) : `${proofWords(c)}${c.why ? `. ${c.why}` : ""}`}
+                  {c.evidence && c.state === "proved" ? evidenceWords(c.evidence) : c.state === "no_check" ? (c.why ?? proofWords(c)) : `${proofWords(c)}${c.why ? `. ${c.why}` : ""}`}
                 </p>
               </div>
             </li>
@@ -115,21 +115,30 @@ function ContractList({ contract }: { contract: Contract }) {
 
 /** SP2 (item 22.4): what the final report claimed with a number, kept apart from what Cairn saw. */
 function SaidAndSeen({ said }: { said: NonNullable<Card["said"]> }) {
+  // A sentence can claim two things ("all tests pass, and it is 2x faster"): it is quoted once, with each claim's line.
+  const sentences: { text: string; claims: typeof said }[] = [];
+  for (const x of said) {
+    const last = sentences.at(-1);
+    if (last && last.text === x.text) last.claims.push(x);
+    else sentences.push({ text: x.text, claims: [x] });
+  }
   return (
     <div className="border-t px-3.5 py-2.5" data-testid="proof-said">
       <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Said and seen</p>
       <ul className="mt-1 flex flex-col">
-        {said.map((x, i) => (
-          <li key={i} className="flex min-w-0 items-start gap-2.5 py-1 text-[12.5px]" data-testid="proof-claim" data-kind={x.kind} data-supported={String(x.supported)}>
+        {sentences.map((s, i) => (
+          <li key={i} className="flex min-w-0 items-start gap-2.5 py-1 text-[12.5px]">
             <Quote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
               <p className="break-words" dir="auto">
                 <span className="text-muted-foreground">Said: </span>
-                {x.text}
+                {s.text}
               </p>
-              <p className={cx("mt-0.5 text-[12px] break-words", x.supported ? "text-muted-foreground" : "text-warning")}>
-                {x.kind === "tests" ? `Seen: ${x.seen ?? "nothing"}${x.supported ? "" : ". It does not match."}` : x.supported ? "Names its sample and conditions." : `Unsupported: it ${x.why ?? "names no sample"}.`}
-              </p>
+              {s.claims.map((x, j) => (
+                <p key={j} className={cx("mt-0.5 text-[12px] break-words", x.supported ? "text-muted-foreground" : "text-warning")} data-testid="proof-claim" data-kind={x.kind} data-supported={String(x.supported)}>
+                  {x.kind === "tests" ? `Seen: ${x.seen ?? "nothing"}${x.supported ? "" : ". It does not match."}` : x.supported ? "Names its sample and conditions." : `Unsupported: it ${x.why ?? "names no sample"}.`}
+                </p>
+              ))}
             </div>
           </li>
         ))}

@@ -96,38 +96,48 @@ export function ContractCard({ row, sessionId, waiting }: { row: ContractRow; se
       ) : (
         <div className="border-t px-3.5 py-2">
           <ol className="flex flex-col gap-1.5">
-            {drafts.map((d, i) => (
-              <li key={d.key} className="flex min-w-0 items-center gap-2">
-                <span className="w-4 shrink-0 text-right text-[12px] text-muted-foreground tabular-nums">{i + 1}.</span>
-                <label className="visually-hidden" htmlFor={`criterion-${d.key}`}>
-                  Criterion {i + 1}
-                </label>
-                <input
-                  id={`criterion-${d.key}`}
-                  value={d.text}
-                  dir="auto"
-                  maxLength={300}
-                  data-testid="contract-input"
-                  onChange={(e) => {
-                    setEditing(true);
-                    setDrafts((list) => list.map((x) => (x.key === d.key ? { ...x, text: e.target.value } : x)));
-                  }}
-                  placeholder="What you will see or be able to do"
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15 focus-visible:outline-none"
-                />
-                <IconButton
-                  size="sm"
-                  label={`Remove criterion ${i + 1}`}
-                  disabled={drafts.length <= 1}
-                  onClick={() => {
-                    setEditing(true);
-                    setDrafts((list) => list.filter((x) => x.key !== d.key));
-                  }}
-                >
-                  <X aria-hidden className="size-3.5" />
-                </IconButton>
-              </li>
-            ))}
+            {drafts.map((d, i) => {
+              const was = d.id ? row.criteria.find((c) => c.id === d.id) : undefined;
+              // A reworded criterion loses its proof (D-SP2-08): what it will have is said under it.
+              const proof = was && was.text === d.text.trim() ? was : undefined;
+              return (
+                <li key={d.key} className="flex min-w-0 flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="w-4 shrink-0 text-right text-[12px] text-muted-foreground tabular-nums">{i + 1}.</span>
+                    <label className="visually-hidden" htmlFor={`criterion-${d.key}`}>
+                      Criterion {i + 1}
+                    </label>
+                    <input
+                      id={`criterion-${d.key}`}
+                      value={d.text}
+                      dir="auto"
+                      maxLength={300}
+                      data-testid="contract-input"
+                      onChange={(e) => {
+                        setEditing(true);
+                        setDrafts((list) => list.map((x) => (x.key === d.key ? { ...x, text: e.target.value } : x)));
+                      }}
+                      placeholder="What you will see or be able to do"
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15 focus-visible:outline-none"
+                    />
+                    <IconButton
+                      size="sm"
+                      label={`Remove criterion ${i + 1}`}
+                      disabled={drafts.length <= 1}
+                      onClick={() => {
+                        setEditing(true);
+                        setDrafts((list) => list.filter((x) => x.key !== d.key));
+                      }}
+                    >
+                      <X aria-hidden className="size-3.5" />
+                    </IconButton>
+                  </div>
+                  <p className={cx("pl-6 text-[12px]", proof?.proof ? "text-muted-foreground" : "text-warning")} data-testid="contract-input-proof">
+                    {proof ? `${proofWords(proof)}${proof.proof && "test" in proof.proof ? ` in ${proof.proof.test.file}` : ""}` : "No check yet: the model is told and may name the test that proves it."}
+                  </p>
+                </li>
+              );
+            })}
           </ol>
           {drafts.length < 12 && (
             <Button

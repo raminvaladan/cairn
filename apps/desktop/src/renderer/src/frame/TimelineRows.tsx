@@ -104,9 +104,9 @@ function CheckStep({ row, open, onToggle }: { row: CheckRow; open: boolean; onTo
     <div className={cx(COLUMN, "py-px")} data-row="check" data-check={row.check} data-state={row.state} data-scope={row.scope}>
       <StepRow
         state={state}
-        title={`${CHECK_NAMES[row.check]} · round ${row.round}${scope ? ` · ${scope}` : ""}${row.notRerun ? ` · not re-run, green at ${clockWords(row.notRerun.at)}` : ""}`}
+        title={`${CHECK_NAMES[row.check]} · round ${row.round}${scope ? ` · ${scope}` : ""}${row.notRerun ? ` · not re-run, green at ${clockWords(row.notRerun.at)}` : ""}${row.readFrom ? " · read from the whole run" : ""}`}
         detail={`${row.command} · ${result}${early}${row.exitCode !== undefined ? ` · exit ${row.exitCode}` : ""}`}
-        duration={row.notRerun ? undefined : runningDuration(ms, row.expectedMs, row.state === "running")}
+        duration={row.notRerun || row.readFrom ? undefined : runningDuration(ms, row.expectedMs, row.state === "running")}
         open={open}
         onToggle={onToggle}
       >

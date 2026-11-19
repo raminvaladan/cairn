@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
-import { addFakeAccount as addAccount, answerFolderDialog, calls, say, script as load } from "./live.js";
+import { addFakeAccount as addAccount, answerFolderDialog, calls, revealInTranscript, say, script as load } from "./live.js";
 
 const OUT = "artifacts/sp2";
 const fake = new FakeProvider({ script: {} });
@@ -80,6 +80,16 @@ async function capture(app: CairnApp, file: string): Promise<void> {
   writeFileSync(join(OUT, file), Buffer.from(png, "base64"));
 }
 
+/** Puts a row at the top of the transcript by scrolling the transcript itself (an element's scrollIntoView also scrolls the page). */
+async function toTop(page: Page, row: ReturnType<Page["locator"]>): Promise<void> {
+  await revealInTranscript(page, row);
+  const handle = await row.first().elementHandle();
+  await page.getByTestId("transcript").evaluate((t, el) => {
+    if (el) t.scrollTop += (el as Element).getBoundingClientRect().top - t.getBoundingClientRect().top - 8;
+    document.scrollingElement?.scrollTo(0, 0);
+  }, handle);
+}
+
 const criterion = (text: string, i?: 0 | 1 | 2) => ({ text, ...(i !== undefined ? { test: { file: "test/discount.test.js", name: NAMES[i] } } : {}) });
 
 test("SP2 in the packaged app: the contract before the code, waited on for a large task, the person's edit, each criterion ticked with its evidence, said apart from seen", async () => {
@@ -122,22 +132,28 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await expect(contract).toHaveAttribute("data-waiting", "true", { timeout: 60_000 });
   await expect(contract.getByTestId("contract-why")).toContainText("4 criteria (4 or more)");
   await expect(contract.getByTestId("contract-input")).toHaveCount(4);
-  await contract.scrollIntoViewIfNeeded();
+  await toTop(page, contract);
   await both("01-contract-waiting");
   // The person rewords the fourth (it has no check: a sentence for a person, not a test).
+  await expect(contract.getByTestId("contract-input-proof").nth(0)).toContainText('Proved by the test "a 10% code on a 200 cart gives 180"');
   await contract.getByTestId("contract-input").nth(3).fill("Shoppers see the price before and after the code");
   await both("02-contract-edited");
   await contract.getByTestId("contract-start").click();
   const proof = page.getByTestId("proof-card").last();
   await expect(proof).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
-  // The contract stays on the timeline, read only, with the person's words.
+  // The contract stays on the timeline, read only, with the person's words. The transcript is virtualised: a row far
+  // above the end is revealed before it is asserted (as session.spec.ts:82 since SP1).
+  await revealInTranscript(page, contract);
   await expect(contract).toHaveAttribute("data-closed", "true");
   await expect(contract.locator("[data-testid=contract-criterion][data-by=user]")).toContainText("Shoppers see the price before and after the code");
   // Round 1 failed (the half fix), round 2 passed, then the criteria's tests ran by name.
-  await expect(page.locator("[data-row=check][data-scope=criteria]")).toHaveCount(1);
+  await revealInTranscript(page, page.locator("[data-row=feedback]"));
   await expect(page.locator("[data-row=feedback]")).toHaveCount(1);
+  await revealInTranscript(page, page.locator("[data-row=check][data-scope=criteria]"));
+  await expect(page.locator("[data-row=check][data-scope=criteria]")).toHaveCount(1);
   // The card: each criterion ticked with its evidence; the person's has no check, so it is not "Done" green.
+  await revealInTranscript(page, proof);
   await expect(proof).toHaveAttribute("data-verdict", "not_verified");
   const lines = proof.getByTestId("proof-criterion");
   await expect(lines).toHaveCount(4);
@@ -150,13 +166,15 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   // Item 22.4: said apart from seen.
   const claims = proof.getByTestId("proof-claim");
   await expect(claims).toHaveCount(2);
+  // One sentence held both claims: it is quoted once.
+  await expect(proof.getByTestId("proof-said").getByText("Said:")).toHaveCount(1);
   await expect(claims.nth(0)).toHaveAttribute("data-supported", "true");
   await expect(claims.nth(0)).toContainText("Seen: Cairn's run: 4 passed, 0 failed (exit 0)");
   await expect(claims.nth(1)).toHaveAttribute("data-supported", "false");
   await expect(claims.nth(1)).toContainText("Unsupported: it names no sample");
-  await proof.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await toTop(page, proof);
   await both("03-card-contract-ticked");
-  await proof.getByTestId("proof-said").scrollIntoViewIfNeeded();
+  await toTop(page, proof.getByTestId("proof-said"));
   await both("04-card-said-and-seen");
 
   // ─── Task 2: small; a change before the criteria is refused; shown, and the work goes on; the card is done ───
@@ -168,25 +186,29 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   ]);
   await page.locator("#composer").fill("Document applyCode");
   await page.getByTestId("send-button").click();
-  const proof2 = page.getByTestId("proof-card").last();
-  await expect(page.getByTestId("proof-card")).toHaveCount(2, { timeout: 120_000 });
+  // Task 2's card, told apart by its own criterion (the virtualised list may hold only one card mounted).
+  const proof2 = page.getByTestId("proof-card").filter({ hasText: "An expired code still shows an error" });
+  await expect(proof2).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
   const refused = page.locator("[data-row=tool][data-tool=edit_file][data-state=failed]").last();
+  await revealInTranscript(page, refused);
   await expect(refused).toBeVisible();
-  const contract2 = page.getByTestId("contract").last();
+  const contract2 = page.getByTestId("contract").filter({ hasText: "An expired code still shows an error" });
+  await revealInTranscript(page, contract2);
   await expect(contract2).toHaveAttribute("data-waiting", "false");
+  await revealInTranscript(page, proof2);
   await expect(proof2).toHaveAttribute("data-verdict", "done");
   await expect(proof2.getByTestId("proof-criterion")).toHaveAttribute("data-state", "proved");
-  await refused.scrollIntoViewIfNeeded();
+  await toTop(page, refused);
   await both("05-refused-before-criteria");
-  await proof2.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await toTop(page, proof2);
   await both("06-card-done");
 
   // ─── The person's own rule, stricter only: in the done-when menu ───
   await page.getByRole("button", { name: /Checks that define done/ }).click();
-  const wait = page.getByRole("menuitem", { name: "Wait for me to confirm each task's criteria" });
+  const wait = page.getByRole("menuitem", { name: "Wait for me to confirm criteria" });
   await expect(wait).toBeVisible();
   await both("07-done-menu-wait", 300);
   await wait.click();
-  await expect.poll(() => page.evaluate(() => window.cairn.sessions.op({ op: "prefs" }).then((p) => (p as { contractWait?: boolean }).contractWait))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.cairn.sessions.op({ op: "prefs" }).then((r) => (r.ok && r.result.op === "prefs" ? r.result.contractWait : undefined)))).toBe(true);
 });

@@ -122,7 +122,7 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
         // SP2: the person's own rule may only add waits (item 20): on, every task's criteria wait for them.
         {
           id: "contract-wait",
-          label: "Wait for me to confirm each task's criteria",
+          label: "Wait for me to confirm criteria",
           icon: done.contractWait ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
           onSelect: () => done.onContractWait(!done.contractWait),
         },
