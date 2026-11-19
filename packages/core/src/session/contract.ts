@@ -297,6 +297,8 @@ export function contractOf(task: readonly StoredEvent[]): NonNullable<EventPaylo
   if (!def) return undefined;
   const evidence = (x: { s: Started; r: Result }, runs: number, test?: string): NonNullable<ContractLine["evidence"]> => {
     const conditions = x.r.payload.notRerun ? `not re-run: green on this version at ${x.r.payload.notRerun.at}` : conditionsWords(x.s.payload.machine);
+    // Read from the test check's own whole run: that run is the evidence, and it ran once.
+    if (x.s.payload.readFrom) runs = Math.max(1, runs);
     return {
       command: (x.s.payload.ran ?? x.s.payload.command).slice(0, 4200),
       exitCode: x.r.payload.exitCode,

@@ -11,7 +11,7 @@ import { parseStoredEvent, type EventPayload, type StoredEvent } from "@cairn/pr
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { KEY, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
-import { discountSample, type DiscountSample } from "../__test__/samples.js";
+import { discountSample, tsLibrary, type DiscountSample } from "../__test__/samples.js";
 import { MachineGuard } from "../checks/machine.js";
 import { runSessionOp } from "./ops.js";
 
@@ -82,6 +82,10 @@ describe("SP2 items 15 + 22.1: the contract before the first line of code", () =
     // Round 1: the project's test check failed (the code was half done), fed back; round 2 passed, then the criteria ran.
     const criteriaRun = events.find((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started" && e.payload.scope === "criteria")!;
     expect(criteriaRun.payload.criteria).toEqual(["c1", "c2", "c3"]);
+    // node:test's TAP names every test: the criteria were read from this round's whole run, and nothing ran twice.
+    const lastTest = events.filter((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started" && e.payload.scope !== "criteria").at(-1)!;
+    expect(criteriaRun.payload.readFrom).toBe(lastTest.payload.checkId);
+    expect(events.filter((e) => e.type === "check.started")).toHaveLength(3);
     const card = cards(events).at(-1)!;
     expect(card.verdict).toBe("done");
     expect(card.rounds).toBe(2);
@@ -181,6 +185,36 @@ describe("SP2 items 15 + 22.1: the contract before the first line of code", () =
     expect(cards(events).at(-1)!.contract).toBeUndefined();
     expect(bodies(fake).every((b) => !JSON.stringify(b).includes('"name":"criteria"'))).toBe(true);
   }, 60_000);
+});
+
+describe("SP2 (D-SP2-03): on Vitest the criteria's own files run once more, with the verbose reporter, each test read by name", () => {
+  it("a TypeScript library: the criteria run names only the criteria's test file and the reporter, and the card ticks the named test", async () => {
+    const lib = tsLibrary();
+    try {
+      const found = op({ op: "checks", folder: lib.dir });
+      if (found.op !== "checks") throw new Error("wrong op");
+      op({ op: "checks.confirm", folder: lib.dir, checks: found.checks.detected });
+      op({ op: "prefs.set", learning: false });
+      load(
+        criteria([{ text: "Punctuation is dropped from a slug", test: { file: "src/slug.test.ts", name: "drops punctuation" } }, { text: "The library still type-checks", check: "typecheck" }]),
+        calls({ name: "edit_file", args: { path: lib.file, old: lib.good, new: lib.good.replace('"-"', '"-" /* joiner */') } }),
+        say("Done."),
+      );
+      const events: StoredEvent[] = [];
+      const run = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [lib.dir], mode: "bypass", text: "Note the joiner in slug" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+      expect(run.outcome.status).toBe("done");
+      const crit = events.find((e): e is Extract<StoredEvent, { type: "check.started" }> => e.type === "check.started" && e.payload.scope === "criteria")!;
+      expect(crit.payload.readFrom).toBeUndefined();
+      expect(crit.payload.ran).toBe('npm run test -- "src/slug.test.ts" --reporter=verbose');
+      const res = events.find((e): e is Extract<StoredEvent, { type: "check.result" }> => e.type === "check.result" && e.payload.checkId === crit.payload.checkId)!;
+      expect(res.payload.tests).toContainEqual({ name: "src/slug.test.ts > drops punctuation", state: "passed" });
+      const card = cards(events).at(-1)!;
+      expect(card.contract!.criteria.map((c) => c.state)).toEqual(["proved", "proved"]);
+      expect(card.verdict).toBe("done");
+    } finally {
+      lib.remove();
+    }
+  }, 180_000);
 });
 
 describe("SP2 (D-SP2-01): when the contract waits for the person, and the person's own words", () => {

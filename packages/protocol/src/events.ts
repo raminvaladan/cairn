@@ -300,6 +300,11 @@ export const EventPayloads = {
     scope: z.enum(["affected", "whole", "final", "criteria"]).optional(),
     /** SP2: a `criteria` run runs the named tests of these acceptance criteria (their ids), read by name. */
     criteria: z.array(z.string().max(16)).max(32).optional(),
+    /**
+     * SP2: nothing ran again: the named tests were read from this round's whole run of the test check (that check id),
+     * whose runner reports every test by name (node:test's TAP). The result repeats that run's exit code, counts and time.
+     */
+    readFrom: z.string().max(64).optional(),
     affectedFiles: z.number().int().nonnegative().optional(),
     /** Why a test check ran whole in a round, in plain words (Cairn could not tell what a change affects, ...). */
     scopeWhy: z.string().max(300).optional(),

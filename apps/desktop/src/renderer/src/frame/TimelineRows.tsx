@@ -144,7 +144,7 @@ function CheckFacts({ row }: { row: CheckRow }) {
   if (row.stoppedEarly) facts.push(`Stopped at the first failure (${row.stoppedEarly}): the counts are of what ran before it.`);
   if (row.bailRerun) facts.push("It stopped at its first failure without reporting one, so Cairn ran it again whole.");
   if (row.bailWhy && row.scope !== "final") facts.push(`Not stopped at the first failure: ${row.bailWhy}.`);
-  if (row.scope === "criteria") facts.push(`The tests named by the task's criteria (${(row.criteria ?? []).join(", ")}), each read by name from the runner's report.`);
+  if (row.scope === "criteria") facts.push(`The tests named by the task's criteria (${(row.criteria ?? []).join(", ")}), each read by name from the runner's report${row.readFrom ? ": read from this round's whole test run, so nothing ran again" : ""}.`);
   for (const t of (row.tests ?? []).slice(0, 12)) facts.push(`${t.state === "passed" ? "Passed" : t.state === "failed" ? "Failed" : "Skipped"}: ${t.name}`);
   if ((row.tests?.length ?? 0) > 12) facts.push(`and ${row.tests!.length - 12} more tests.`);
   if (facts.length === 0) return null;

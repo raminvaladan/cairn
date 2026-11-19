@@ -118,6 +118,8 @@ export interface CheckRow extends RowBase {
   /** SP2: a criteria run: the criteria whose named tests it ran, and each test the runner reported by name. */
   criteria?: string[];
   tests?: { name: string; state: "passed" | "failed" | "skipped" }[];
+  /** SP2: read from this round's whole test run (its check id): nothing ran again. */
+  readFrom?: string;
   affectedFiles?: number;
   scopeWhy?: string;
   /** The command as run (with the stop-at-first-failure flag or as a related run), and why no flag was added. */
@@ -441,6 +443,7 @@ export class Timeline {
           ...(p.expectedMs !== undefined ? { expectedMs: p.expectedMs, expectedRuns: p.expectedRuns ?? 1 } : {}),
           ...(p.scope ? { scope: p.scope } : {}),
           ...(p.criteria ? { criteria: p.criteria } : {}),
+          ...(p.readFrom ? { readFrom: p.readFrom } : {}),
           ...(p.affectedFiles !== undefined ? { affectedFiles: p.affectedFiles } : {}),
           ...(p.scopeWhy ? { scopeWhy: p.scopeWhy } : {}),
           ...(p.ran ? { ran: p.ran } : {}),

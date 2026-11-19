@@ -37,10 +37,10 @@ import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
 import { mergePauses, pausesOf, proofCard } from "./proof.js";
-import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, testResults, waitFor, type CriteriaInput } from "./contract.js";
+import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
-import { affectedPlan, bailPlan, failureExcerpt, type AffectedPlan, type BailPlan } from "../checks/fast.js";
+import { affectedPlan, bailPlan, failureExcerpt, runnerOf, type AffectedPlan, type BailPlan } from "../checks/fast.js";
 import { confirmedChecks } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
@@ -836,6 +836,22 @@ export class Agent {
     const testCheck = this.#confirmedFor(v).find((c) => c.kind === "test");
     if (named.length > 0 && cwd && testCheck) {
       const files = named.map((c) => (c.proof && "test" in c.proof ? c.proof.test.file : ""));
+      // This round's whole run of the test check already names every test when its runner reports them all (node:test's
+      // TAP): the criteria are read from it, and nothing runs twice. Otherwise only their files run, by name.
+      const whole = this.#wholeTestRun(run, fromSeq, round);
+      const fromWhole = whole && runnerOf(cwd, testCheck.command).runner === "node-test" ? whole : undefined;
+      const seen = fromWhole ? testResults(fromWhole.output) : [];
+      if (fromWhole && named.every((c) => c.proof && "test" in c.proof && resultFor(seen, c.proof.test) !== undefined)) {
+        const turnId = v.openTurn?.turnId ?? null;
+        const checkId = this.#ulid();
+        const stepId = this.#ulid();
+        const r = fromWhole.result.payload;
+        this.#write(run, [
+          { type: "check.started", turnId, stepId, payload: { checkId, kind: "test", command: testCheck.command, round, scope: "criteria", criteria: named.map((c) => c.id), readFrom: r.checkId, ...(fromWhole.started.payload.machine ? { machine: fromWhole.started.payload.machine } : {}) } },
+          { type: "check.result", turnId, stepId, payload: { checkId, ok: r.ok, exitCode: r.exitCode, counts: r.counts, durationMs: r.durationMs, ...(r.unit ? { unit: r.unit } : {}), countsFound: r.countsFound ?? true, ...(r.outputRef ? { outputRef: r.outputRef } : {}), tests: seen.slice(0, 500).map((t) => ({ name: t.name.slice(0, 600), state: t.state })) } },
+        ]);
+        return contractOf(this.#o.opened.events.read(run.sessionId, { fromSeq }))?.criteria;
+      }
       const plan = criteriaPlan(cwd, testCheck.command, files);
       if ("command" in plan) {
         const turnId = v.openTurn?.turnId ?? null;
@@ -881,6 +897,26 @@ export class Agent {
       }
     }
     return contractOf(this.#o.opened.events.read(run.sessionId, { fromSeq }))?.criteria;
+  }
+
+  /** SP2: this round's last whole (or final) run of the test check, with its whole output, when it ran and passed. */
+  #wholeTestRun(run: Run, fromSeq: number, round: number): { started: Extract<StoredEvent, { type: "check.started" }>; result: Extract<StoredEvent, { type: "check.result" }>; output: string } | undefined {
+    const events = this.#o.opened.events.read(run.sessionId, { fromSeq });
+    const started = new Map<string, Extract<StoredEvent, { type: "check.started" }>>();
+    let last: { started: Extract<StoredEvent, { type: "check.started" }>; result: Extract<StoredEvent, { type: "check.result" }> } | undefined;
+    for (const e of events) {
+      if (e.type === "check.started") started.set(e.payload.checkId, e);
+      else if (e.type === "check.result") {
+        const s = started.get(e.payload.checkId);
+        if (s && s.payload.kind === "test" && s.payload.round === round && s.payload.scope !== "affected" && s.payload.scope !== "criteria") last = { started: s, result: e };
+      }
+    }
+    if (!last || !last.result.payload.ok || last.result.payload.notRerun || !last.result.payload.outputRef || !this.#o.backups) return undefined;
+    try {
+      return { ...last, output: Buffer.from(this.#o.backups.get(last.result.payload.outputRef)).toString("utf8") };
+    } catch {
+      return undefined;
+    }
   }
 
   // ─── P8: after the model says it is done ─────────────────────────────────────────────────────────────────────
