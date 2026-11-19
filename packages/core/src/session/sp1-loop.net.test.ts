@@ -78,12 +78,12 @@ describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
     const releaseOther = await kit.heavy.acquire({ sessionId: "01JOTHERSESSION00000000000", title: "Build the docs", command: "pnpm run build", expectedMs: 90_000 }, new AbortController().signal, () => undefined);
     load(calls({ name: "run_command", args: { command: "node -v" } }), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
     const events: StoredEvent[] = [];
-    let releasedAt = 0;
+
     const running = kit.agent.run({ action: "start", title: "Swap", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     // Release the other session's job once this session is seen waiting, 1.5 s later.
     await expect.poll(() => events.some((e) => e.type === "heavy.waiting"), { timeout: 60_000 }).toBe(true);
     await new Promise((r) => setTimeout(r, 1500));
-    releasedAt = events.at(-1)!.seq;
+    const releasedAt = events.at(-1)!.seq;
     releaseOther();
     const run = await running;
     expect(run.outcome.status).toBe("done");
