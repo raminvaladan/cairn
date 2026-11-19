@@ -13,8 +13,9 @@
  * made up for a card: without one, the card says none was taken. Since P13 (D-P13-07) the app takes one itself when the
  * pane shows a page of this machine as the task ends (`proof.screenshot`); the model no longer has to ask.
  */
-import type { CheckKind, EventPayload, Pauses, StoredEvent, WaitReason } from "@cairn/protocol";
+import { claimsOf, claimWhy, type CheckKind, type EventPayload, type Pauses, type StoredEvent, type WaitReason } from "@cairn/protocol";
 import { CHECK_ORDER } from "../checks/detect.js";
+import { conditionsWords, contractOf } from "./contract.js";
 
 export type ProofCard = EventPayload<"proof.card">;
 
@@ -77,7 +78,11 @@ export function proofCard(
 ): ProofCard {
   const task = events.filter((e) => e.seq >= o.fromSeq);
   const started = new Map<string, { kind: CheckKind; command: string }>();
-  const results = new Map<CheckKind, { e: Extract<StoredEvent, { type: "check.result" }>; command: string }>();
+  const results = new Map<CheckKind, { e: Extract<StoredEvent, { type: "check.result" }>; command: string; machine?: EventPayload<"check.started">["machine"] }>();
+  // SP2 (item 22.2): how many times each check ran in the task, and the conditions of each run.
+  const runs = new Map<CheckKind, number>();
+  const machineOf = new Map<string, EventPayload<"check.started">["machine"]>();
+  let lastSaid: string | undefined;
   const files = new Map<string, { first: string | null; last: string; added: number; removed: number }>();
   let done: CheckKind[] | undefined;
   let rounds = 0;
@@ -107,8 +112,16 @@ export function proofCard(
       case "done.defined":
         done = e.payload.checks.map((c) => c.kind);
         break;
+      case "message.model.completed": {
+        const text = (e.payload.content ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
+        if (text.trim()) lastSaid = text;
+        break;
+      }
       case "check.started":
+        // SP2: a run of the criteria's named tests is read by contractOf, not as the project's test check.
+        if (e.payload.scope === "criteria") break;
         started.set(e.payload.checkId, { kind: e.payload.kind, command: e.payload.command });
+        machineOf.set(e.payload.checkId, e.payload.machine);
         if (e.payload.machine?.warning) machineWarning = e.payload.machine.warning;
         if (e.payload.kind === "test" && e.payload.scope) {
           scope.any = true;
@@ -121,7 +134,10 @@ export function proofCard(
         break;
       case "check.result": {
         const s = started.get(e.payload.checkId);
-        if (s) results.set(s.kind, { e, command: s.command });
+        if (s) {
+          results.set(s.kind, { e, command: s.command, machine: machineOf.get(e.payload.checkId) });
+          if (!e.payload.notRerun) runs.set(s.kind, (runs.get(s.kind) ?? 0) + 1);
+        }
         break;
       }
       case "verify.ended":
@@ -138,7 +154,8 @@ export function proofCard(
     const r = results.get(kind);
     if (!r) return { kind, result: "not_run" };
     const p = r.e.payload;
-    const base = { kind, command: r.command, exitCode: p.exitCode, durationMs: p.durationMs, seq: r.e.seq, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true };
+    const conditions = p.notRerun ? undefined : conditionsWords(r.machine);
+    const base = { kind, command: r.command, exitCode: p.exitCode, durationMs: p.durationMs, seq: r.e.seq, ...(p.unit ? { unit: p.unit } : {}), countsFound: p.countsFound ?? true, runs: runs.get(kind) ?? 0, at: r.e.ts, ...(conditions ? { conditions } : {}) };
     if (p.stopped) return { ...base, result: "stopped" };
     // SP1: a failed run that stopped at its first failure counted only what ran before it; the card says so.
     const early = !p.ok && p.stoppedEarly ? { stoppedEarly: p.stoppedEarly } : p.notRerun ? { notRerun: p.notRerun.at } : {};
@@ -152,11 +169,21 @@ export function proofCard(
   let verdict: NonNullable<ProofCard["verdict"]>;
   if (!done || done.length === 0) verdict = "not_verified";
   else verdict = done.every((k) => { const r = line(k).result; return typeof r === "object" && r.ok; }) ? "done" : "failed";
+  // SP2 (item 22.4): the contract is the formal list. A criterion that failed or was not seen makes the task not done; one
+  // with no check keeps it from being "done" green (it reads not verified), whatever the checks say.
+  const contract = contractOf(task);
+  if (contract && verdict !== "failed") {
+    if (contract.criteria.some((c) => c.state === "failed" || c.state === "not_seen" || c.state === "not_run")) verdict = "failed";
+    else if (verdict === "done" && contract.criteria.some((c) => c.state === "no_check")) verdict = "not_verified";
+  }
+  const said = lastSaid ? saidAndSeen(lastSaid, checks) : [];
 
   const fileStats = [...files].map(([path, f]) => ({ path, ...(o.stat?.(path, f.first, f.last) ?? { added: f.added, removed: f.removed }) }));
   const pauses = pausesOf(task);
   return {
     ...(pauses ? { pauses } : {}),
+    ...(contract ? { contract } : {}),
+    ...(said.length > 0 ? { said } : {}),
     files: [...files.keys()],
     checks,
     build,
@@ -169,4 +196,28 @@ export function proofCard(
     ...(shot && shot.seq > lastChange ? { screenshotRef: shot.ref, ...(shot.auto ? { screenshotAuto: true } : {}) } : {}),
     fromSeq: o.fromSeq,
   };
+}
+
+/**
+ * SP2 (items 22.2, 22.4): the model's final report beside what Cairn saw. A claim about tests is compared with the test
+ * check's counts on this card (Cairn's own run); any other number is supported only when it names its sample and, for a
+ * time or a size, its conditions. Nothing here trusts the model's words: they are only compared.
+ */
+export function saidAndSeen(text: string, checks: ProofCard["checks"]): NonNullable<ProofCard["said"]> {
+  const test = checks.find((c) => c.kind === "test");
+  const r = test && typeof test.result === "object" ? test.result : undefined;
+  return claimsOf(text).map((c) => {
+    const base = { text: c.text.slice(0, 400) };
+    if (c.kind === "number") {
+      const why = claimWhy(c);
+      return { ...base, kind: "number" as const, supported: !why, ...(why ? { why } : {}) };
+    }
+    if (!test || !r) return { ...base, kind: "tests" as const, supported: false, why: "No test ran in this task, so Cairn did not see it.", seen: test?.result === "stopped" ? "the test check was stopped" : "no test run" };
+    const seen = `Cairn's run: ${r.passed} passed, ${r.failed} failed (exit ${test.exitCode ?? "?"})`;
+    let supported: boolean;
+    if (c.failing) supported = !r.ok || r.failed > 0;
+    else if (c.passed !== undefined) supported = r.ok && r.failed === 0 && r.passed === c.passed;
+    else supported = r.ok && r.failed === 0;
+    return { ...base, kind: "tests" as const, supported, ...(supported ? {} : { why: "It does not match what Cairn saw." }), seen };
+  });
 }

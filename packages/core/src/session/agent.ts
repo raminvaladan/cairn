@@ -37,6 +37,7 @@ import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
 import { mergePauses, pausesOf, proofCard } from "./proof.js";
+import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
 import { affectedPlan, bailPlan, failureExcerpt, type AffectedPlan, type BailPlan } from "../checks/fast.js";
@@ -163,6 +164,11 @@ export interface AgentLimits {
    * can be measured on the same code, task and fake. Absent or true: SP1 as built.
    */
   waitingSavers?: boolean;
+  /**
+   * SP2's measurement only (never a person's setting): false runs tasks as before SP2, with no contract asked before a
+   * change and no criteria run, so what the contract costs can be measured on the same code, task and fake.
+   */
+  contract?: boolean;
 }
 
 export const DEFAULT_LIMITS: AgentLimits = {
@@ -310,7 +316,7 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.tools ?? [])], {
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, criteriaTool, ...(options.tools ?? [])], {
       dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
     });
     this.#gate = options.gate;
@@ -689,6 +695,39 @@ export class Agent {
     return this.#write(target, [{ type: "done.defined", turnId, payload: { checks, by: "user" } }]);
   }
 
+  /**
+   * SP2: the person adds, removes or edits the task's acceptance criteria (brief: before work starts, or while it goes on).
+   * Each criterion they write or change is theirs (`by: "user"`): the model may later add a test or a check to it, never
+   * change or drop it. `confirm` answers the contract's waiting question. Returns the events written.
+   */
+  setCriteria(sessionId: string, list: readonly { id?: string | undefined; text: string }[], confirm: boolean): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const v = target.view;
+    if (!v.task) throw new Error("This session has no task yet: send a message first. Cairn did nothing.");
+    const texts = list.map((c) => ({ ...c, text: c.text.trim().replace(/\s+/g, " ") })).filter((c) => c.text.length > 0);
+    if (texts.length === 0) throw new Error("A task needs at least one criterion. Cairn kept the list as it was.");
+    if (texts.length > 12) throw new Error("A task can have at most 12 criteria. Cairn kept the list as it was.");
+    if (texts.some((c) => c.text.length > 300)) throw new Error("A criterion can be at most 300 characters. Cairn kept the list as it was.");
+    const prev = new Map((v.task.criteria ?? []).map((c) => [c.id, c]));
+    let next = Math.max(0, ...[...prev.keys()].map((id) => Number(/^c(\d+)$/.exec(id)?.[1] ?? 0))) + 1;
+    const used = new Set<string>();
+    const criteria = texts.map((c) => {
+      const old = c.id ? prev.get(c.id) : undefined;
+      let id = old?.id ?? `c${next++}`;
+      while (used.has(id)) id = `c${next++}`;
+      used.add(id);
+      // Unchanged words keep their author and their proof; changed words are the person's and need a proof again.
+      if (old && old.text === c.text) return old;
+      return { id, text: c.text, by: "user" as const };
+    });
+    const pending = v.pendingCalls().find((c) => c.tool === CRITERIA_TOOL && c.question && !c.question.answered);
+    const turnId = v.openTurn?.turnId ?? null;
+    const changed = criteria.length !== prev.size || criteria.some((c) => prev.get(c.id) !== c);
+    const events = changed || pending ? this.#write(target, [{ type: "criteria.defined", turnId, payload: { criteria, by: "user", ...(pending ? { callId: pending.callId } : {}), ...(confirm ? { confirmed: true } : {}) } }]) : [];
+    if (confirm && pending) this.answer(sessionId, "confirmed");
+    return events;
+  }
+
   /** The architecture gate's own events (P13), written by its service between turns. Nothing else may be written this way. */
   recordArchitecture(sessionId: string, events: NewEvent[]): StoredEvent[] {
     if (events.some((e) => !e.type.startsWith("architecture."))) throw new Error("Only the architecture gate's events can be recorded here.");
@@ -713,6 +752,130 @@ export class Agent {
     const confirmed = environmentId ? confirmedChecks(this.#o.opened, environmentId)?.checks : undefined;
     if (!confirmed || confirmed.length === 0) return [];
     return [{ type: "done.defined", turnId, payload: { checks: confirmed.map((c) => ({ kind: c.kind, command: c.command })), by: "cairn" } }];
+  }
+
+  // ─── SP2: the contract (acceptance criteria before the first change) ────────────────────────────────────────
+
+  /** The checks confirmed for the session's project (a criterion's check must be one; its test runs by the test check). */
+  #confirmedFor(v: SessionView): { kind: CheckKind; command: string }[] {
+    const envId = v.created?.environmentId;
+    return envId ? (confirmedChecks(this.#o.opened, envId)?.checks ?? []).map((c) => ({ kind: c.kind, command: c.command })) : [];
+  }
+
+  /** Why a change is refused before the task has criteria, or undefined (D-SP2-01: only where checks define done). */
+  #contractBlock(run: Run, tool: Tool<unknown>, input: unknown): string | undefined {
+    const v = run.view;
+    if (this.#limits.contract === false || !v.task || v.task.criteria || v.parentSessionId) return undefined;
+    if (tool.kind !== "write" || !v.task.done || v.task.done.length === 0) return undefined;
+    const path = (input as { path?: unknown } | null)?.path;
+    if (typeof path === "string" && isTestPath(path)) return undefined;
+    return (
+      `Cairn did not make this change: this task has no acceptance criteria yet. Before you change anything but a test, call criteria with what "This task is done when…" means here, a short list in plain words from the person's point of view. ` +
+      `Where a test can prove a criterion, write that test first (test files can be written now) and name it in the criterion; tie the others to a check, or leave them unproved. Then make this change again.`
+    );
+  }
+
+  /** The task's first message and where it came from (the queue, or the person at the window). */
+  #taskMessage(run: Run): { text: string; fromQueue: boolean } {
+    const from = run.view.task?.fromSeq ?? 0;
+    const m = this.#o.opened.events.read(run.sessionId, { fromSeq: from }).find((e) => e.type === "message.user");
+    return m?.type === "message.user" ? { text: m.payload.text, fromQueue: m.payload.source === "queue" } : { text: "", fromQueue: false };
+  }
+
+  /** The model's `criteria` call: checked by code, written, shown; waited on only when the rule says so (D-SP2-01). */
+  #criteria(run: Run, call: CallState, input: CriteriaInput): Next {
+    const v = run.view;
+    const { turnId, stepId } = call;
+    const result = (ok: boolean, output: string): NewEvent => ({ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok, output, durationMs: 0 } });
+    if (!v.task) {
+      this.#write(run, [result(false, "There is no task to set criteria for.")]);
+      return "next";
+    }
+    const checked = checkCriteria(input, { folder: v.created?.folders[0], confirmed: this.#confirmedFor(v), previous: v.task.criteria ?? [] });
+    if (!checked.ok) {
+      this.#write(run, [result(false, checked.message)]);
+      return "next";
+    }
+    const message = this.#taskMessage(run);
+    const setting = new SettingsService(this.#o.opened.db).get(CONTRACT_WAIT_KEY) === "always" ? "always" : "auto";
+    // A worker's criteria are its own brief's: it never waits for the person (its leader's task does).
+    const wait = v.parentSessionId || v.task.criteriaConfirmed ? undefined : waitFor({ setting, mode: v.mode, message: message.text, criteria: checked.criteria.length, fromQueue: message.fromQueue });
+    const unproved = checked.criteria.filter((c) => !c.proof).length;
+    this.#write(run, [{ type: "criteria.defined", turnId, stepId, payload: { criteria: checked.criteria, by: "model", callId: call.callId, ...(wait ? { wait: { reason: wait } } : {}) } }]);
+    if (wait) {
+      this.#write(run, [{ type: "question.asked", turnId, stepId, payload: { callId: call.callId, question: `Is this what "done" means for this task? ${wait} Change, add or remove criteria, then start the work.`, options: ["Start work"] } }]);
+      return "next";
+    }
+    this.#write(run, [
+      result(
+        true,
+        `Criteria set. This task is done when:\n${renderCriteria(checked.criteria)}\n` +
+          (unproved > 0 ? `${unproved === 1 ? "1 criterion has" : `${unproved} criteria have`} no check: the task will not be shown as done while that is so. ` : "") +
+          "The person sees these and can change them while you work; Cairn tells you if they do. Go on with the work.",
+      ),
+    ]);
+    return "next";
+  }
+
+  /**
+   * SP2 (item 22.4): after the project's checks passed, the criteria's named tests run once, by their files, and each is
+   * read by name. Nothing runs when no criterion names a test. Returns the contract's lines as the card will show them.
+   */
+  async #runCriteria(run: Run, round: number): Promise<NonNullable<ReturnType<typeof contractOf>>["criteria"] | "cancelled" | undefined> {
+    const v = run.view;
+    const criteria = v.task?.criteria;
+    if (!v.task || !criteria || criteria.length === 0) return undefined;
+    const fromSeq = v.task.fromSeq;
+    const named = criteria.filter((c) => c.proof && "test" in c.proof);
+    const cwd = v.created?.folders[0];
+    const testCheck = this.#confirmedFor(v).find((c) => c.kind === "test");
+    if (named.length > 0 && cwd && testCheck) {
+      const files = named.map((c) => (c.proof && "test" in c.proof ? c.proof.test.file : ""));
+      const plan = criteriaPlan(cwd, testCheck.command, files);
+      if ("command" in plan) {
+        const turnId = v.openTurn?.turnId ?? null;
+        const checkId = this.#ulid();
+        const stepId = this.#ulid();
+        let machine: EventPayload<"check.started">["machine"];
+        try {
+          const m = this.#o.machine ? await this.#o.machine.read() : undefined;
+          if (m) {
+            const warning = machineWarning(m);
+            machine = { onBattery: m.onBattery, cpuPercent: m.cpuPercent, freeMemMiB: m.freeMemMiB, totalMemMiB: m.totalMemMiB, ...(warning ? { warning } : {}) };
+          }
+        } catch (error) {
+          this.#o.log.warn("the machine's state could not be read", { reason: error instanceof Error ? error.message : String(error) });
+        }
+        const vars = this.#servicesFor(run).commandEnv;
+        const masker = new Masker(vars);
+        const env = checkEnvironment();
+        for (const [k, val] of Object.entries(vars)) if (!/^CAIRN_/i.test(k)) env[k] = val;
+        const release = await this.#takeHeavy(run, testCheck.command, undefined, turnId);
+        if (release === "cancelled") return "cancelled";
+        this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: "test", command: testCheck.command, round, ran: plan.command.slice(0, 4200), scope: "criteria", criteria: named.map((c) => c.id), ...(machine ? { machine } : {}) } }]);
+        let r: Awaited<ReturnType<typeof runCheck>>;
+        try {
+          r = await runCheck({ command: plan.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+        } finally {
+          release?.();
+        }
+        const clean = masker.mask(stripAnsi(r.output).replace(/\r\n/g, "\n"));
+        const counts = parseCounts("test", clean, r.exitCode);
+        const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
+        const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
+        const tests = testResults(clean).slice(0, 500).map((t) => ({ name: t.name.slice(0, 600), state: t.state }));
+        this.#write(run, [
+          {
+            type: "check.result",
+            turnId,
+            stepId,
+            payload: { checkId, ok: !r.stopped && r.exitCode === 0, exitCode: r.exitCode, counts: { passed: counts.passed, failed: counts.failed, skipped: counts.skipped }, durationMs: r.durationMs, ...(outputRef ? { outputRef } : {}), ...(counts.unit ? { unit: counts.unit } : {}), countsFound: counts.countsFound, ...(r.stopped ? { stopped: r.stopped } : {}), tail, tests },
+          },
+        ]);
+        if (r.stopped === "cancelled") return "cancelled";
+      }
+    }
+    return contractOf(this.#o.opened.events.read(run.sessionId, { fromSeq }))?.criteria;
   }
 
   // ─── P8: after the model says it is done ─────────────────────────────────────────────────────────────────────
@@ -747,6 +910,35 @@ export class Agent {
         // P9: the first failing check's error text goes to search_lessons; a passing check may be an earlier error's fix.
         if (failed[0]) await this.#knowledgeOnError(run, failed[0].tail, undefined, failed[0].command);
         for (const r of results) if (r.ok && run.view.unsolved.length > 0) this.#draftIfSolved(run, { command: r.command, output: r.tail });
+        // SP2 (item 22.4): the project's checks passed; the contract's named tests run now, each read by name.
+        const contract = failed.length === 0 && this.#limits.contract !== false ? await this.#runCriteria(run, round) : undefined;
+        if (contract === "cancelled") {
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "stopped", failed: [] } }]);
+          this.#writeCard(run, { stopped: "stopped", stuck: `Stopped by you while the criteria's tests of round ${round} ran. Next step: continue to run them again.` });
+          return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
+        }
+        const unmet = contract?.filter((l) => l.state === "failed" || l.state === "not_seen" || (l.state === "not_run" && l.proof !== undefined && "test" in l.proof)) ?? [];
+        if (failed.length === 0 && unmet.length > 0) {
+          // The same contract failing the same way round after round is no progress, as for a check (D-P13-05).
+          const signature = sha256Hex(`criteria\n${unmet.map((l) => `${l.id}:${l.state}:${l.why ?? ""}`).join("\n")}`).slice(0, 16);
+          const repeats = v.task.lastSignature === signature ? v.task.repeats + 1 : 1;
+          const limit = this.#noProgressRounds();
+          if (repeats >= limit) {
+            this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "no_progress", failed: ["test"], signature, repeats } }]);
+            const stuck = `Stuck: the same acceptance criteria stayed unproved ${repeats} rounds in a row (round ${round}): ${unmet.map((l) => `"${l.text}"`).join(", ")}. Next step: continue to let the model try again, change the criteria, or fix it yourself.`;
+            await this.#autoShot(run);
+            this.#writeCard(run, { stopped: "no_progress", stuck });
+            return this.#close(run, "checks_failed", stuck);
+          }
+          this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "fed_back", failed: ["test"], signature, repeats } }]);
+          this.#close(run, "stop");
+          const next = this.#ulid();
+          this.#write(run, [
+            { type: "turn.started", turnId: next, payload: { trigger: "check_failed" } },
+            { type: "message.user", turnId: next, payload: { text: criteriaFeedback(unmet, round), attachments: [], lang: "en", source: "checks" } },
+          ]);
+          return "next";
+        }
         if (failed.length === 0) {
           this.#write(run, [{ type: "verify.ended", turnId, payload: { round, outcome: "passed", failed: [] } }]);
         } else {
@@ -2272,7 +2464,16 @@ export class Agent {
     // P14: the orchestra's two tools are answered by the loop itself (the offer, the standing permission, a child session).
     if (tool.name === SPLIT_TASK) return this.#split(run, call, input as SplitInput);
     if (tool.name === SPAWN_WORKER) return this.#spawn(run, call, input as SpawnInput);
+    // SP2: the acceptance criteria are answered by the loop itself (checked by code, shown, waited on when the rule says).
+    if (tool.name === CRITERIA_TOOL) return this.#criteria(run, call, input as CriteriaInput);
     const mode = run.view.mode as Mode;
+    // SP2 (items 15, 22.1): before the task has acceptance criteria, a change to anything but a test is refused, in every
+    // mode and before any permission question. Only where checks define done (D-SP2-01).
+    const unbound = this.#contractBlock(run, tool, input);
+    if (unbound) {
+      this.#write(run, [result(false, unbound, "denied")]);
+      return "next";
+    }
     // P13, the architecture gate (D-P13-02): in a new, empty project a write waits for the architecture decision. It is
     // turned away before any permission question, in every mode, and recorded as `architecture.required`.
     const gated = this.#architectureBlock(run, tool, input);
@@ -2476,7 +2677,7 @@ export class Agent {
     const started = new Map<string, EventPayload<"check.started">>();
     const last = new Map<CheckKind, { started: EventPayload<"check.started">; ok: boolean; stoppedEarly?: string | undefined }>();
     for (const e of this.#o.opened.events.read(run.sessionId, { fromSeq: v.task.fromSeq })) {
-      if (e.type === "check.started") started.set(e.payload.checkId, e.payload);
+      if (e.type === "check.started" && e.payload.scope !== "criteria") started.set(e.payload.checkId, e.payload);
       else if (e.type === "check.result") {
         const s = started.get(e.payload.checkId);
         if (s) last.set(s.kind, { started: s, ok: e.payload.ok, stoppedEarly: e.payload.stoppedEarly });
@@ -2594,6 +2795,20 @@ export class Agent {
     }
     const turnId = call.turnId;
     const stepId = call.stepId;
+    if (kind === "question" && call.tool === CRITERIA_TOOL) {
+      // SP2: the person confirmed the contract (as it stands now, with their edits), or answered in words.
+      const now = run.view.task?.criteria ?? [];
+      const edited = run.view.task?.criteriaSeq !== undefined && this.#o.opened.events.read(run.sessionId, { fromSeq: run.view.task.criteriaSeq }).some((e) => e.type === "criteria.defined" && e.payload.by === "user");
+      const said = /^\s*(confirmed|start work|start|yes|ok)\s*\.?\s*$/i.test(text) ? "" : `
+They also said: ${text.slice(0, 2000)}`;
+      this.#write(run, [
+        { type: "question.answered", turnId, stepId, payload: { callId: call.callId, text: text.slice(0, 100_000), by: "user" } },
+        { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output: `The person ${edited ? "changed and then confirmed" : "confirmed"} the criteria. This task is done when:
+${renderCriteria(now)}${said}
+Go on with the work. A criterion with no check yet stays unproved: write the test that proves it first, then name it with criteria.`, durationMs: 0 } },
+      ]);
+      return "next";
+    }
     if (kind === "question" && call.tool === SPLIT_TASK) {
       this.#write(run, [{ type: "question.answered", turnId, stepId, payload: { callId: call.callId, text: text.slice(0, 100_000), by: "user" } }]);
       return this.#choose(run, call, parseChoice(text), "user");

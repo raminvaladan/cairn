@@ -53,7 +53,8 @@ export { FILE_TOOLS, FILE_TOOL_NAMES };
 export function relevantToolNames(allNames: readonly string[], context: { tier: "frontier" | "strong" | "fast" | "unknown"; firstMessage: string }): string[] {
   if (context.tier === "frontier" || context.tier === "strong") return [...allNames].sort();
   // M2: find_definition for a lower tier too (the agent removes it when Cairn does not know the project here).
-  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition"]);
+  // SP2: `criteria` for every tier: a change waits for it where checks define done, so a model without it could not work.
+  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition", "criteria"]);
   const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
   if (mentionsWeb) core.add("fetch_url");
   // The pane's tools (P10) only when the task is about a page the model should look at.

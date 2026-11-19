@@ -5,7 +5,7 @@
  * one is shown only when the event carries its hash (P10). Since P13 the app takes it itself (D-P13-07), and a task the
  * verify loop could not finish says where it is stuck (D-P13-05).
  */
-import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, FlaskConical, Gauge, WifiOff } from "lucide-react";
+import { BadgeCheck, BadgeX, CircleHelp, FileDiff as FileDiffIcon, FlaskConical, Gauge, Quote, WifiOff } from "lucide-react";
 import type { EventPayload, Pauses } from "@cairn/protocol";
 import { CHECK_NAMES, clockWords, formatDuration, shortPath, waitedWords } from "../lib/timeline";
 import { useLive } from "../live/store";
@@ -13,6 +13,7 @@ import { useState } from "react";
 import { Button, StateIcon } from "../ui/controls";
 import { cx } from "../ui/presence";
 import { Screenshot } from "./Screenshot";
+import { proofWords } from "./Contract";
 
 type Card = EventPayload<"proof.card">;
 type Line = Card["checks"][number];
@@ -42,6 +43,101 @@ function countWords(l: Line, r: Exclude<Line["result"], "not_run" | "stopped">):
   return r.ok ? "Passed" : "Failed";
 }
 
+/**
+ * SP2 (item 22.2): every number on the card says its sample and its conditions: how many times the check ran in this
+ * task and under what conditions its own run was measured. A time whose conditions were not recorded (an older log, or
+ * no reading) is said to be unsupported.
+ */
+export function sampleWords(l: Line): { words: string; supported: boolean } | undefined {
+  if (typeof l.result !== "object" || l.notRerun) return undefined;
+  const runs = l.runs === undefined ? undefined : l.runs === 1 ? "1 run in this task" : `${l.runs} runs in this task`;
+  const when = l.at ? `the last ended at ${clockWords(l.at)}` : undefined;
+  if (!l.conditions) return { words: [runs, when, "its conditions were not recorded, so its time is unsupported"].filter(Boolean).join(" · "), supported: false };
+  return { words: [runs, when, l.conditions].filter(Boolean).join(" · "), supported: true };
+}
+
+type Contract = NonNullable<Card["contract"]>;
+type ContractLine = Contract["criteria"][number];
+
+const CRITERION_STATE: Record<ContractLine["state"], { icon: "done" | "failed" | "waiting" | "unfinished"; words: string }> = {
+  proved: { icon: "done", words: "Proved" },
+  failed: { icon: "failed", words: "Failed" },
+  not_seen: { icon: "failed", words: "Not seen" },
+  not_run: { icon: "waiting", words: "Not run" },
+  no_check: { icon: "unfinished", words: "No check" },
+};
+
+/** The header's sentence: the checks' verdict, said again when the contract is what decided it. */
+function verdictLine(card: Card, fallback: string): string {
+  const c = card.contract;
+  if (!c) return fallback;
+  const bad = c.criteria.filter((x) => x.state === "failed" || x.state === "not_seen" || x.state === "not_run").length;
+  const yellow = c.criteria.filter((x) => x.state === "no_check").length;
+  if (card.verdict === "done") return `Every criterion was proved by its check, and every check that defines done passed.`;
+  if (bad > 0 && card.verdict === "failed") return `${bad === 1 ? "1 criterion is" : `${bad} criteria are`} not proved.`;
+  if (yellow > 0 && card.verdict === "not_verified") return `Every check passed, but ${yellow === 1 ? "1 criterion has" : `${yellow} criteria have`} no check, so Cairn cannot call the task done.`;
+  return fallback;
+}
+
+function evidenceWords(e: NonNullable<ContractLine["evidence"]>): string {
+  return [e.test ? `"${e.test}"` : undefined, e.command, `exit ${e.exitCode}`, `${e.passed} passed · ${e.failed} failed`, formatDuration(e.durationMs), e.runs === 1 ? "1 run" : `${e.runs} runs`, e.conditions, clockWords(e.at)].filter(Boolean).join(" · ");
+}
+
+function ContractList({ contract }: { contract: Contract }) {
+  return (
+    <div className="border-t px-3.5 py-2.5" data-testid="proof-contract" data-before-change={String(contract.setBeforeChange)}>
+      <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">This task is done when…</p>
+      <ul className="mt-1 flex flex-col">
+        {contract.criteria.map((c) => {
+          const st = CRITERION_STATE[c.state];
+          return (
+            <li key={c.id} className="flex min-w-0 items-start gap-2.5 py-1 text-[12.5px]" data-testid="proof-criterion" data-id={c.id} data-state={c.state}>
+              <StateIcon state={st.icon} className="mt-px" />
+              <div className="min-w-0 flex-1">
+                <p className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-0 flex-1 break-words" dir="auto">
+                    {c.text}
+                  </span>
+                  <span className={cx("shrink-0 text-[12px] font-medium", c.state === "proved" ? "text-success" : c.state === "no_check" ? "text-warning" : c.state === "not_run" ? "text-muted-foreground" : "text-danger")}>{st.words}</span>
+                </p>
+                <p className="mt-0.5 text-[12px] break-words text-muted-foreground" data-testid="proof-criterion-evidence">
+                  {c.evidence && c.state === "proved" ? evidenceWords(c.evidence) : `${proofWords(c)}${c.why ? `. ${c.why}` : ""}`}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {!contract.setBeforeChange && <p className="mt-1 text-[12px] text-warning">These criteria were set after the first change to the code.</p>}
+    </div>
+  );
+}
+
+/** SP2 (item 22.4): what the final report claimed with a number, kept apart from what Cairn saw. */
+function SaidAndSeen({ said }: { said: NonNullable<Card["said"]> }) {
+  return (
+    <div className="border-t px-3.5 py-2.5" data-testid="proof-said">
+      <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Said and seen</p>
+      <ul className="mt-1 flex flex-col">
+        {said.map((x, i) => (
+          <li key={i} className="flex min-w-0 items-start gap-2.5 py-1 text-[12.5px]" data-testid="proof-claim" data-kind={x.kind} data-supported={String(x.supported)}>
+            <Quote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <p className="break-words" dir="auto">
+                <span className="text-muted-foreground">Said: </span>
+                {x.text}
+              </p>
+              <p className={cx("mt-0.5 text-[12px] break-words", x.supported ? "text-muted-foreground" : "text-warning")}>
+                {x.kind === "tests" ? `Seen: ${x.seen ?? "nothing"}${x.supported ? "" : ". It does not match."}` : x.supported ? "Names its sample and conditions." : `Unsupported: it ${x.why ?? "names no sample"}.`}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function lineState(l: Line): "done" | "failed" | "waiting" | "unfinished" {
   if (l.result === "not_run") return "waiting";
   if (l.result === "stopped") return "unfinished";
@@ -60,10 +156,11 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         <div className="min-w-0 flex-1">
           <p className={cx("text-[14px] font-semibold tracking-[-0.01em]", v.tone)}>{v.title}</p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-            {v.line} {card.rounds ? `Checked ${card.rounds === 1 ? "once" : `${card.rounds} times`}${card.ceiling ? ` (at most ${card.ceiling})` : ""}; ${ran === 1 ? "1 check" : `${ran} checks`} ran in the last round.` : ""}
+            {verdictLine(card, v.line)} {card.rounds ? `Checked ${card.rounds === 1 ? "once" : `${card.rounds} times`}${card.ceiling ? ` (at most ${card.ceiling})` : ""}; ${ran === 1 ? "1 check" : `${ran} checks`} ran in the last round.` : ""}
           </p>
         </div>
       </header>
+      {card.contract && <ContractList contract={card.contract} />}
       {card.stuck && (
         // P13: the loop has no ceiling; when it stops before the checks pass, the card says where it is stuck and what is next.
         <p className="mx-3.5 mb-2.5 rounded-lg border border-danger/25 bg-danger-soft px-2.5 py-2 text-[12.5px] break-words" data-testid="proof-stuck" data-stopped={card.stopped}>
@@ -88,6 +185,11 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
                   {l.notRerun && <span className="w-14 shrink-0" />}
                 </div>
                 {/* SP1: what the counts mean when they are not a whole run of now, on a line of its own so it is never cut. */}
+                {sampleWords(l) && (
+                  <p className={cx("pb-1 pl-[30px] text-[12px] break-words", sampleWords(l)!.supported ? "text-muted-foreground" : "text-warning")} data-testid="proof-check-sample" data-supported={String(sampleWords(l)!.supported)}>
+                    {sampleWords(l)!.words}
+                  </p>
+                )}
                 {(l.notRerun || l.stoppedEarly) && (
                   <p className="pb-1 pl-[30px] text-[12px] text-muted-foreground" data-testid="proof-check-note">
                     {l.notRerun ? `Green on this version at ${clockWords(l.notRerun)}, not re-run: these are that run's counts.` : `Stopped at the first failure (${l.stoppedEarly}): the counts are of what ran before it.`}
@@ -98,6 +200,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </ul>
         )}
       </div>
+      {card.said && card.said.length > 0 && <SaidAndSeen said={card.said} />}
       {card.testScope && <ScopeLine scope={card.testScope} />}
       {card.checks.some((l) => l.notRerun) && folders[0] && <NotRerunLine folder={folders[0]} />}
       {card.machineWarning && (

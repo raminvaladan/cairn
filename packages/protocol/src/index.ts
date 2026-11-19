@@ -19,6 +19,7 @@ export * from "./skills.js";
 export * from "./memory.js";
 export * from "./knowing.js";
 export * from "./upfork.js";
+export * from "./claims.js";
 import { GitOpResults, GitOps } from "./git.js";
 import { ArchitectureRecord, SkillOpResults, SkillOps } from "./skills.js";
 import { UpForkOpResults, UpForkOps } from "./upfork.js";
@@ -318,6 +319,8 @@ export const SessionOp = z.discriminatedUnion("op", [
     orchestra: OrchestraSetting.optional(),
     /** P14b: keep the computer awake until the task ends (off by default; mains power only). */
     keepAwake: z.boolean().optional(),
+    /** SP2: wait for the person's confirmation of every task's acceptance criteria (stricter only: never fewer waits). */
+    contractWait: z.boolean().optional(),
   }),
   /** P14 (D-P14-01): take back the standing permission to start this task's workers; running workers go on. */
   z.strictObject({ op: z.literal("orchestra.revoke"), sessionId }),
@@ -330,6 +333,8 @@ export const SessionOp = z.discriminatedUnion("op", [
   /** SP1 (item 21.6): the person's "run it next time": forget which checks passed on which version of this project. */
   z.strictObject({ op: z.literal("checks.forgetGreen"), folder: z.string().min(1).max(4096) }),
   z.strictObject({ op: z.literal("done"), sessionId, kinds: z.array(CheckKind).max(4) }),
+  /** SP2: the person's acceptance criteria for the task in hand (added, removed, edited); `confirm` starts the work. */
+  z.strictObject({ op: z.literal("criteria"), sessionId, criteria: z.array(z.strictObject({ id: z.string().max(16).optional(), text: z.string().max(400) })).max(16), confirm: z.boolean() }),
   z.strictObject({ op: z.literal("queue.add"), sessionId, text: z.string().trim().min(1).max(1_000_000) }),
   z.strictObject({ op: z.literal("queue.remove"), sessionId, queueId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("home"), environmentId: z.string().min(1).max(64) }),
@@ -382,7 +387,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean() }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional() }),
   z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
   z.strictObject({ op: z.literal("revert"), events: eventList }),
@@ -391,6 +396,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("checks.confirm"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.forgetGreen"), forgotten: z.number().int().nonnegative() }),
   z.strictObject({ op: z.literal("done"), events: eventList }),
+  z.strictObject({ op: z.literal("criteria"), events: eventList }),
   z.strictObject({ op: z.literal("queue.add"), events: eventList }),
   z.strictObject({ op: z.literal("queue.remove"), events: eventList }),
   z.strictObject({ op: z.literal("home"), home: HomeView, sessions: z.array(SessionSummary).max(100_000) }),

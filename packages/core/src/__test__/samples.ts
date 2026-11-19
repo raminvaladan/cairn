@@ -147,3 +147,43 @@ export function nextApp(): Sample {
     remove: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
+
+/**
+ * SP2: Ramin's own example of a contract (policy item 15), as a small node --test project. The code applies a discount
+ * code but knows nothing of expiry or of a code used twice; the scripted model writes the three tests first, sets them
+ * as the task's criteria, then changes the code.
+ */
+export interface DiscountSample {
+  dir: string;
+  code: string;
+  testFile: string;
+  /** The code as it starts, half fixed (expiry only), and fixed. */
+  start: string;
+  half: string;
+  fixed: string;
+  /** The three tests the model writes first, and their titles (the criteria's test names). */
+  tests: string;
+  names: [string, string, string];
+  remove(): void;
+}
+
+export function discountSample(): DiscountSample {
+  const dir = tempDir("discount");
+  const start = "function applyCode(cart, code) {\n  return cart.total * (1 - code.percent / 100);\n}\n\nmodule.exports = { applyCode };\n";
+  const half =
+    "function applyCode(cart, code, today = new Date()) {\n  if (code.expires && today > code.expires) throw new Error(\"This code has expired.\");\n  return cart.total * (1 - code.percent / 100);\n}\n\nmodule.exports = { applyCode };\n";
+  const fixed =
+    "function applyCode(cart, code, today = new Date()) {\n  if (code.expires && today > code.expires) throw new Error(\"This code has expired.\");\n  if ((cart.codes ?? []).includes(code.id)) return cart.total;\n  cart.codes = [...(cart.codes ?? []), code.id];\n  cart.total = cart.total * (1 - code.percent / 100);\n  return cart.total;\n}\n\nmodule.exports = { applyCode };\n";
+  const names: [string, string, string] = ["a 10% code on a 200 cart gives 180", "an expired code shows an error", "a code is not applied twice"];
+  const tests =
+    'const test = require("node:test");\nconst assert = require("node:assert");\nconst { applyCode } = require("../src/discount.js");\n\n' +
+    `test("${names[0]}", () => assert.equal(applyCode({ total: 200 }, { id: "TEN", percent: 10 }), 180));\n` +
+    `test("${names[1]}", () => assert.throws(() => applyCode({ total: 200 }, { id: "OLD", percent: 10, expires: new Date("2020-01-01") }), /expired/));\n` +
+    `test("${names[2]}", () => {\n  const cart = { total: 200 };\n  applyCode(cart, { id: "TEN", percent: 10 });\n  applyCode(cart, { id: "TEN", percent: 10 });\n  assert.equal(cart.total, 180);\n});\n`;
+  write(dir, {
+    "package.json": JSON.stringify({ name: "discount", private: true, scripts: { test: "node --test" } }, null, 2),
+    "src/discount.js": start,
+    "test/cart.test.js": 'const test = require("node:test");\nconst assert = require("node:assert");\n\ntest("an empty cart costs nothing", () => assert.equal(0, 0));\n',
+  });
+  return { dir, code: "src/discount.js", testFile: "test/discount.test.js", start, half, fixed, tests, names, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}

@@ -94,6 +94,31 @@ export const Pauses = z.strictObject({
 });
 export type Pauses = z.infer<typeof Pauses>;
 
+/**
+ * SP2 (Ramin's policy items 15 and 22.1, 22.4): what proves one acceptance criterion. `check`: one of the project's
+ * confirmed checks (the type check passes, the project builds). `test`: one named test in a test file, which Cairn runs
+ * and reads by name. A criterion with neither has no check: it is shown yellow and the card is never green because of it.
+ */
+export const CriterionProof = z.union([
+  z.strictObject({ check: CheckKind }),
+  z.strictObject({ test: z.strictObject({ file: z.string().min(1).max(4096), name: z.string().min(1).max(400) }) }),
+]);
+export type CriterionProof = z.infer<typeof CriterionProof>;
+
+/** One acceptance criterion: "This task is done when…", in plain words from the person's point of view (SP2). */
+export const Criterion = z.strictObject({
+  id: z.string().min(1).max(16),
+  text: z.string().min(1).max(400),
+  /** Who wrote these words: the model proposed them, or the person wrote or changed them. */
+  by: z.enum(["model", "user"]),
+  proof: CriterionProof.optional(),
+});
+export type Criterion = z.infer<typeof Criterion>;
+
+/** SP2 (item 22.4): how one criterion stands on the card, read by code from the log. */
+export const CriterionState = z.enum(["proved", "failed", "not_seen", "not_run", "no_check"]);
+export type CriterionState = z.infer<typeof CriterionState>;
+
 export const EventPayloads = {
   "session.created": z.strictObject({
     environmentId: Ulid,
@@ -272,7 +297,9 @@ export const EventPayloads = {
      * SP1 (item 21.2): `affected` runs only the tests the task's changed files can reach (the runner's own filter),
      * `whole` the whole check; `final` is the whole check once at the end, after the affected runs passed.
      */
-    scope: z.enum(["affected", "whole", "final"]).optional(),
+    scope: z.enum(["affected", "whole", "final", "criteria"]).optional(),
+    /** SP2: a `criteria` run runs the named tests of these acceptance criteria (their ids), read by name. */
+    criteria: z.array(z.string().max(16)).max(32).optional(),
     affectedFiles: z.number().int().nonnegative().optional(),
     /** Why a test check ran whole in a round, in plain words (Cairn could not tell what a change affects, ...). */
     scopeWhy: z.string().max(300).optional(),
@@ -313,6 +340,22 @@ export const EventPayloads = {
     notRerun: z.strictObject({ at: z.string().max(40), rule: z.string().max(400) }).optional(),
     /** SP1: the run with that flag failed and reported no failure Cairn could find, so it was run again without it. */
     bailRerun: z.boolean().optional(),
+    /** SP2: each test the runner reported by name in this run (a `criteria` run), as Cairn read it from the output. */
+    tests: z.array(z.strictObject({ name: z.string().max(600), state: z.enum(["passed", "failed", "skipped"]) })).max(500).optional(),
+  }),
+  /**
+   * SP2 (Ramin's policy items 15 and 22.1): the task's acceptance criteria, "This task is done when…", set before the
+   * model changes anything but a test. Written by the model's `criteria` call (`by: "model"`, with its `callId`) and
+   * again each time the person adds, removes or edits one (`by: "user"`); the latest one in the task is the contract.
+   * `wait` says Cairn held the work for the person to confirm it, and why (the rule is code's, D-SP2-01);
+   * `confirmed` that the person confirmed it.
+   */
+  "criteria.defined": z.strictObject({
+    criteria: z.array(Criterion).max(16),
+    by: z.enum(["model", "user"]),
+    callId: z.string().max(64).optional(),
+    wait: z.strictObject({ reason: z.string().max(300) }).optional(),
+    confirmed: z.boolean().optional(),
   }),
   /**
    * The checks that define "done" for a task, written before work starts (brief §5.7, P8): the environment's confirmed
@@ -794,6 +837,11 @@ export const EventPayloads = {
           stoppedEarly: z.string().max(64).optional(),
           /** SP1 (item 21.6): not run again; green on exactly this version at this time (ISO), its counts from then. */
           notRerun: z.string().max(40).optional(),
+          /** SP2 (item 22.2): how many times this check ran in the task, and when the line's own run ended (ISO). */
+          runs: z.number().int().nonnegative().optional(),
+          at: z.string().max(40).optional(),
+          /** SP2 (item 22.2): the conditions of the line's own run, as Cairn read them (mains, CPU, memory). */
+          conditions: z.string().max(200).optional(),
         }),
       )
       .max(64),
@@ -823,6 +871,62 @@ export const EventPayloads = {
     workers: z.array(z.strictObject({ sessionId: Ulid, title: z.string().max(400), verified: z.boolean(), verdict: z.enum(["done", "failed", "not_verified"]) })).max(64).optional(),
     /** P14b: how many times the task waited for the connection (or a sign-in) and for how long. */
     pauses: Pauses.optional(),
+    /**
+     * SP2 (item 22.4): the task's acceptance criteria as the formal list, each ticked by code with the evidence of the
+     * check that proves it (the command, its exit code, the counts, the time, how many runs and under what conditions).
+     * `setBeforeChange`: the contract existed before the task's first change to a file that is not a test.
+     */
+    contract: z
+      .strictObject({
+        criteria: z
+          .array(
+            z.strictObject({
+              id: z.string().max(16),
+              text: z.string().max(400),
+              by: z.enum(["model", "user"]),
+              proof: CriterionProof.optional(),
+              state: CriterionState,
+              /** Why it stands so, in plain words (the test was not in the run, no check is tied to it, ...). */
+              why: z.string().max(400).optional(),
+              evidence: z
+                .strictObject({
+                  command: z.string().max(4200),
+                  exitCode: z.number().int(),
+                  passed: z.number().int().nonnegative(),
+                  failed: z.number().int().nonnegative(),
+                  durationMs: z.number().nonnegative(),
+                  at: z.string().max(40),
+                  runs: z.number().int().nonnegative(),
+                  conditions: z.string().max(200).optional(),
+                  test: z.string().max(600).optional(),
+                  seq: z.number().int().nonnegative(),
+                })
+                .optional(),
+            }),
+          )
+          .max(16),
+        waited: z.boolean(),
+        confirmed: z.boolean(),
+        setBeforeChange: z.boolean(),
+      })
+      .optional(),
+    /**
+     * SP2 (items 22.2, 22.4): what the model's final report claimed with a number, kept apart from what Cairn saw. A
+     * claim about tests is compared with the counts Cairn observed; any other number is `supported` only when it names
+     * its sample (how many runs or samples) and, for a time or a size, its conditions.
+     */
+    said: z
+      .array(
+        z.strictObject({
+          text: z.string().max(400),
+          kind: z.enum(["tests", "number"]),
+          supported: z.boolean(),
+          why: z.string().max(300).optional(),
+          seen: z.string().max(300).optional(),
+        }),
+      )
+      .max(32)
+      .optional(),
   }),
   "error": z.strictObject({
     where: z.enum(["provider", "tool", "core", "db"]),

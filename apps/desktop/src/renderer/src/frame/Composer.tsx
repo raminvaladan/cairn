@@ -86,7 +86,7 @@ export interface ComposerProps {
   onQueue?: ((text: string) => void) | undefined;
   onUnqueue?: ((queueId: string) => void) | undefined;
   /** The checks confirmed for the project and the kinds that define done now (P8). */
-  done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void } | undefined;
+  done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void; contractWait: boolean; onContractWait: (on: boolean) => void } | undefined;
   learning: boolean;
   onLearning: (on: boolean) => void;
   /** P14: before a task that could be split, always ask, automatic, or never (brief §10). */
@@ -111,12 +111,21 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
       align="end"
       triggerClassName="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
       trigger={<Target aria-hidden className="size-3.5" />}
-      items={done.confirmed.map((c) => ({
-        id: c.kind,
-        label: `${CHECK_NAMES[c.kind]}: ${c.command}`,
-        icon: on.has(c.kind) ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
-        onSelect: () => done.onChange(on.has(c.kind) ? done.kinds.filter((k) => k !== c.kind) : done.confirmed.map((x) => x.kind).filter((k) => on.has(k) || k === c.kind)),
-      }))}
+      items={[
+        ...done.confirmed.map((c) => ({
+          id: c.kind,
+          label: `${CHECK_NAMES[c.kind]}: ${c.command}`,
+          icon: on.has(c.kind) ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
+          onSelect: () => done.onChange(on.has(c.kind) ? done.kinds.filter((k) => k !== c.kind) : done.confirmed.map((x) => x.kind).filter((k) => on.has(k) || k === c.kind)),
+        })),
+        // SP2: the person's own rule may only add waits (item 20): on, every task's criteria wait for them.
+        {
+          id: "contract-wait",
+          label: "Wait for me to confirm each task's criteria",
+          icon: done.contractWait ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />,
+          onSelect: () => done.onContractWait(!done.contractWait),
+        },
+      ]}
     />
   );
 }

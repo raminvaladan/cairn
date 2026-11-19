@@ -10,6 +10,7 @@ import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
+import { CONTRACT_WAIT_KEY } from "./contract.js";
 import { checksView, confirmChecks } from "../checks/store.js";
 import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
@@ -105,7 +106,8 @@ export function homeView(opened: OpenedDatabase, environmentId: string): HomeVie
     environmentId,
   );
   const kindOf = new Map<string, string>();
-  for (const r of rows) if (r.type === "check.started") { const p = JSON.parse(r.payload) as { checkId: string; kind: string }; kindOf.set(p.checkId, p.kind); }
+  // SP2: a run of the acceptance criteria's named tests is not the project's test check.
+  for (const r of rows) if (r.type === "check.started") { const p = JSON.parse(r.payload) as { checkId: string; kind: string; scope?: string }; if (p.scope !== "criteria") kindOf.set(p.checkId, p.kind); }
   for (const r of rows) {
     if (r.type !== "check.result") continue;
     const p = JSON.parse(r.payload) as { checkId: string; ok: boolean; stopped?: string; counts: { passed: number; failed: number; skipped: number }; unit?: string; countsFound?: boolean };
@@ -157,13 +159,15 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always" };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
       if (op.notify !== undefined) settings.set(NOTIFY_KEY, op.notify);
       if (op.orchestra !== undefined) settings.set(ORCHESTRA_KEY, op.orchestra);
       if (op.keepAwake !== undefined) settings.set(KEEP_AWAKE_KEY, op.keepAwake);
+      // SP2 (item 20): the person's own rule may only add waits; off returns to Cairn's rule, never to fewer than it.
+      if (op.contractWait !== undefined) settings.set(CONTRACT_WAIT_KEY, op.contractWait ? "always" : "auto");
       return { op: "prefs.set" };
     case "orchestra.revoke":
       return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };
@@ -188,6 +192,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     }
     case "done":
       return { op: "done", events: agent.setDone(op.sessionId, op.kinds) };
+    case "criteria":
+      return { op: "criteria", events: agent.setCriteria(op.sessionId, op.criteria, op.confirm) };
     case "queue.add":
       return { op: "queue.add", events: agent.queueAdd(op.sessionId, op.text) };
     case "queue.remove":

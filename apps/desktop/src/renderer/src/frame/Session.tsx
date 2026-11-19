@@ -287,7 +287,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           loadDiff={loadDiff}
           loadOutput={loadOutput}
           modelName={modelName}
-          waiting={row.kind === "tool" && row.callId === waitingCall && running}
+          waiting={(row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running}
           folders={folders}
           onOpenTab={onOpenTab}
           lessons={lessons}
@@ -366,6 +366,11 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           kinds: doneKinds,
           onChange: (kinds: CheckKind[]) => {
             store.op({ op: "done", sessionId, kinds }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+          },
+          contractWait: store.contractWait,
+          onContractWait: (on: boolean) => {
+            store.setPrefs({ contractWait: on }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+            toast(on ? "Each task's criteria now wait for your confirmation before work starts." : "Criteria wait for you only when Cairn's rule says so (a large task, manual or plan mode).");
           },
         }
       : undefined;

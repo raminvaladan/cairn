@@ -15,6 +15,7 @@ import { blockDirection } from "../lib/bidi";
 import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, clockWords, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
+import { ContractCard } from "./Contract";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
 import { Content } from "../ui/content";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
@@ -72,6 +73,12 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
       return <MemoryRowView row={row} />;
     case "known":
       return <KnownRowView row={row} />;
+    case "contract":
+      return (
+        <div className={cx(COLUMN, "py-1")} data-row="contract">
+          <ContractCard row={row} sessionId={a.sessionId} waiting={a.waiting} />
+        </div>
+      );
     case "result":
       return (
         <div className={cx(COLUMN, "py-1")} data-row="result">
@@ -137,6 +144,9 @@ function CheckFacts({ row }: { row: CheckRow }) {
   if (row.stoppedEarly) facts.push(`Stopped at the first failure (${row.stoppedEarly}): the counts are of what ran before it.`);
   if (row.bailRerun) facts.push("It stopped at its first failure without reporting one, so Cairn ran it again whole.");
   if (row.bailWhy && row.scope !== "final") facts.push(`Not stopped at the first failure: ${row.bailWhy}.`);
+  if (row.scope === "criteria") facts.push(`The tests named by the task's criteria (${(row.criteria ?? []).join(", ")}), each read by name from the runner's report.`);
+  for (const t of (row.tests ?? []).slice(0, 12)) facts.push(`${t.state === "passed" ? "Passed" : t.state === "failed" ? "Failed" : "Skipped"}: ${t.name}`);
+  if ((row.tests?.length ?? 0) > 12) facts.push(`and ${row.tests!.length - 12} more tests.`);
   if (facts.length === 0) return null;
   return (
     <ul className="mb-1.5 flex flex-col gap-0.5 text-[12px] text-muted-foreground" data-testid="check-facts">
@@ -278,6 +288,8 @@ function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff
   const counts = row.files.length > 0 ? ` +${row.files.reduce((n, f) => n + f.added, 0)} −${row.files.reduce((n, f) => n + f.removed, 0)}` : "";
   const asking = waiting && row.permission && row.permission.decision === undefined;
   const questioning = waiting && row.question && row.question.answer === undefined;
+  // SP2: a criteria call that Cairn accepted is shown by the contract's own card; one it refused stays as a step, with why.
+  if (row.tool === "criteria" && row.state !== "failed") return null;
   return (
     <div className={cx(COLUMN, "py-px")} data-row="tool" data-tool={row.tool} data-state={row.refused ? "refused" : row.state} data-call={row.callId}>
       <div className="group flex items-start gap-1">

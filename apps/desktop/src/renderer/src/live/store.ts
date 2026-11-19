@@ -110,6 +110,7 @@ export class LiveStore {
       this.learning = p.learning;
       this.notify = p.notify;
       this.orchestra = p.orchestra;
+      this.contractWait = p.contractWait === true;
     } catch {
       /* the core is not up yet: none */
     }
@@ -123,11 +124,14 @@ export class LiveStore {
   notify = true;
   /** P14: before a task that could be split: always ask (the default), automatic, or never. */
   orchestra: OrchestraSetting = "ask";
+  /** SP2: the person's own rule: wait for their confirmation of every task's acceptance criteria (stricter only). */
+  contractWait = false;
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean }): Promise<void> {
     if (patch.orchestra !== undefined) this.orchestra = patch.orchestra;
+    if (patch.contractWait !== undefined) this.contractWait = patch.contractWait;
     if (patch.learning !== undefined) this.learning = patch.learning;
     if (patch.notify !== undefined) this.notify = patch.notify;
     this.#changed();

@@ -4,9 +4,10 @@
  * events, one at a time, and from nothing else. The loop applies each event right after writing it, and resuming after
  * a crash is reading the log into a fresh view: the same code path, so a resumed session cannot see a different state.
  */
-import type { ContentPart, EventPayload, StoredEvent, ToolCallPart } from "@cairn/protocol";
+import type { ContentPart, Criterion, EventPayload, StoredEvent, ToolCallPart } from "@cairn/protocol";
 import type { TaskItem } from "@cairn/tools";
 import { sha256Hex } from "@cairn/db";
+import { renderCriteria } from "./contract.js";
 
 export interface UserEntry {
   kind: "user";
@@ -109,6 +110,11 @@ export interface TaskState {
   repeats: number;
   /** P14: a worker reported since the last verify round, so the task is judged again (by its workers' checks too). */
   workersMoved?: boolean;
+  /** SP2: the task's acceptance criteria as they stand (the latest `criteria.defined`), and the seq it was written at. */
+  criteria?: Criterion[];
+  criteriaSeq?: number;
+  /** SP2: the person wrote or confirmed the contract in this task, so a later call of the model's never waits again. */
+  criteriaConfirmed?: boolean;
 }
 
 /**
@@ -300,6 +306,19 @@ export class SessionView {
         if (this.task) this.task.workersMoved = true;
         return;
       }
+      case "criteria.defined":
+        if (this.task) {
+          this.task.criteria = e.payload.criteria;
+          this.task.criteriaSeq = e.seq;
+          if (e.payload.by === "user") this.task.criteriaConfirmed = true;
+        }
+        // The person changed the contract outside the model's own call: the model reads it in its next request.
+        if (e.payload.by === "user" && !e.payload.callId) {
+          this.notes.push({ seq: e.seq, text: `[Cairn: the person changed this task's acceptance criteria. This task is done when:
+${renderCriteria(e.payload.criteria)}
+A criterion with no check yet stays unproved: name the test that proves it with the criteria tool (write it first).]` });
+        }
+        return;
       case "done.defined":
         if (this.task) this.task.done = e.payload.checks;
         if (e.payload.by === "user") this.doneByUser = e.payload.checks;

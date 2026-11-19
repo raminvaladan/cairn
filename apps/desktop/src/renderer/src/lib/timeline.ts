@@ -7,7 +7,7 @@
  *
  * Types only from @cairn/protocol: the renderer bundles no schema library for this.
  */
-import type { CheckKind, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
+import type { CheckKind, Criterion, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed";
 export type Risk = "low" | "medium" | "high";
@@ -114,7 +114,10 @@ export interface CheckRow extends RowBase {
   /** SP1: what the check has taken here, how it ran (affected tests, the whole check, the whole suite at the end) and why. */
   expectedMs?: number;
   expectedRuns?: number;
-  scope?: "affected" | "whole" | "final";
+  scope?: "affected" | "whole" | "final" | "criteria";
+  /** SP2: a criteria run: the criteria whose named tests it ran, and each test the runner reported by name. */
+  criteria?: string[];
+  tests?: { name: string; state: "passed" | "failed" | "skipped" }[];
   affectedFiles?: number;
   scopeWhy?: string;
   /** The command as run (with the stop-at-first-failure flag or as a related run), and why no flag was added. */
@@ -130,6 +133,21 @@ export interface CheckRow extends RowBase {
   /** SP1 (item 21.6): not run again: green on exactly this version at `at`; `rule` is what the fingerprint covers. */
   notRerun?: { at: string; rule: string };
   fingerprintWhy?: string;
+}
+
+/**
+ * SP2 (items 15, 22.1): the task's acceptance criteria, "This task is done when…", as they stand (one row per task,
+ * replaced each time the model or the person changes them). `wait` is why Cairn holds the work for the person;
+ * `callId` is the model's call it answers; `closed` once the task's proof card is written (then read only).
+ */
+export interface ContractRow extends RowBase {
+  kind: "contract";
+  criteria: Criterion[];
+  by: "model" | "user";
+  wait?: string;
+  confirmed: boolean;
+  callId?: string;
+  closed: boolean;
 }
 
 /** The failing checks sent back to the model (P8). */
@@ -191,7 +209,7 @@ export interface KnownRow extends RowBase {
   known: EventPayload<"project.known">;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow;
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow | ContractRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -275,6 +293,8 @@ export class Timeline {
   autoSwitch: { to: string; reason: string; seq: number } | undefined;
   /** P8: the session's proof cards, newest last; what defines done now; queued messages; lessons used; the check running now. */
   cards: ProofRow[] = [];
+  /** SP2: the contract of the task in hand (its row), or undefined before one is set. */
+  contract: ContractRow | undefined;
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
   queue: { queueId: string; text: string }[] = [];
   lessons: { lessonNumber: string; seq: number; trigger: string }[] = [];
@@ -348,6 +368,8 @@ export class Timeline {
         return true;
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
+        // A new task (the person's message, a queued one) starts with no contract of its own.
+        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.contract = undefined;
         this.lastTurnEnd = undefined;
         this.pendingComments = 0;
         return true;
@@ -382,6 +404,27 @@ export class Timeline {
         if (e.payload.checks.length > 0)
           this.#notice(e, at, "done", "neutral", doneWords(e.payload.checks.map((c) => c.kind), e.payload.by), e.payload.checks.map((c) => c.command).join("\n"));
         return true;
+      case "criteria.defined": {
+        const p = e.payload;
+        const prev = this.contract;
+        const row: ContractRow = {
+          kind: "contract",
+          id: prev?.id ?? `c:${e.id}`,
+          seq: prev?.seq ?? e.seq,
+          lastSeq: e.seq,
+          at: prev?.at ?? at,
+          criteria: p.criteria,
+          by: p.by,
+          ...(p.wait ? { wait: p.wait.reason } : prev?.wait ? { wait: prev.wait } : {}),
+          confirmed: p.by === "user" || p.confirmed === true || prev?.confirmed === true,
+          ...(p.callId ? { callId: p.callId } : prev?.callId ? { callId: prev.callId } : {}),
+          closed: false,
+        };
+        if (prev) this.#set(row);
+        else this.#push(row);
+        this.contract = row;
+        return true;
+      }
       case "check.started": {
         const p = e.payload;
         const row: CheckRow = {
@@ -397,6 +440,7 @@ export class Timeline {
           state: "running",
           ...(p.expectedMs !== undefined ? { expectedMs: p.expectedMs, expectedRuns: p.expectedRuns ?? 1 } : {}),
           ...(p.scope ? { scope: p.scope } : {}),
+          ...(p.criteria ? { criteria: p.criteria } : {}),
           ...(p.affectedFiles !== undefined ? { affectedFiles: p.affectedFiles } : {}),
           ...(p.scopeWhy ? { scopeWhy: p.scopeWhy } : {}),
           ...(p.ran ? { ran: p.ran } : {}),
@@ -429,6 +473,7 @@ export class Timeline {
             ...(p.excerpt ? { excerpt: p.excerpt } : {}),
             ...(p.bailRerun ? { bailRerun: true } : {}),
             ...(p.notRerun ? { notRerun: p.notRerun } : {}),
+            ...(p.tests ? { tests: p.tests } : {}),
           };
           this.#set(next);
         }
@@ -459,6 +504,11 @@ export class Timeline {
       }
       case "proof.card": {
         const row: ProofRow = { kind: "proof", id: `p:${e.id}`, seq: e.seq, lastSeq: e.seq, at, card: e.payload };
+        // SP2: the task is over: its contract row stays as it was, read only.
+        if (this.contract && !this.contract.closed) {
+          this.contract = { ...this.contract, closed: true, lastSeq: e.seq };
+          this.#set(this.contract);
+        }
         this.#push(row);
         this.cards = [...this.cards, row];
         return true;
@@ -832,6 +882,7 @@ export function listWords(items: readonly string[]): string {
 
 const TOOL_TITLES: Record<string, string> = {
   split_task: "Split the task",
+  criteria: "Set the acceptance criteria",
   spawn_worker: "Start a worker",
   read_file: "Read file",
   list_dir: "List folder",
@@ -932,6 +983,7 @@ export function scopeWords(row: Pick<CheckRow, "scope" | "affectedFiles">): stri
   if (row.scope === "affected") return `affected tests (${row.affectedFiles === 1 ? "1 changed file" : `${row.affectedFiles ?? 0} changed files`})`;
   if (row.scope === "final") return "whole suite, once at the end";
   if (row.scope === "whole") return "whole suite";
+  if (row.scope === "criteria") return "the criteria's tests";
   return undefined;
 }
 
