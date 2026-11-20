@@ -83,7 +83,7 @@ function askMinutes(stored: unknown): number {
 }
 
 /** What the overnight board shows of a session (P8): its queue, its last proof card's verdict, its last turn's length. */
-function boardFacts(opened: OpenedDatabase, sessionId: string): Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs"> {
+function boardFacts(opened: OpenedDatabase, sessionId: string): Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs" | "asking"> {
   const { db } = opened;
   const added = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'queue.added'", sessionId)?.n ?? 0;
   const removed = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'queue.removed'", sessionId)?.n ?? 0;
@@ -91,8 +91,11 @@ function boardFacts(opened: OpenedDatabase, sessionId: string): Pick<SessionSumm
   const verdict = card ? (JSON.parse(card.payload) as { verdict?: unknown }).verdict : undefined;
   const ended = db.get<{ ts: string; turn_id: string | null }>("SELECT ts, turn_id FROM events WHERE session_id = ? AND type = 'turn.ended' ORDER BY seq DESC LIMIT 1", sessionId);
   const began = ended?.turn_id ? db.get<{ ts: string }>("SELECT ts FROM events WHERE session_id = ? AND type = 'turn.started' AND turn_id = ? LIMIT 1", sessionId, ended.turn_id) : undefined;
-  const out: Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs"> = {};
+  const out: Pick<SessionSummary, "queued" | "verdict" | "lastTurnMs" | "asking"> = {};
   if (added - removed > 0) out.queued = added - removed;
+  const asked = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'ask.opened'", sessionId)?.n ?? 0;
+  const answered = asked > 0 ? (db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND type = 'ask.answered'", sessionId)?.n ?? 0) : 0;
+  if (asked - answered > 0) out.asking = asked - answered;
   if (verdict === "done" || verdict === "failed" || verdict === "not_verified") out.verdict = verdict;
   if (ended && began) out.lastTurnMs = Math.max(0, Date.parse(ended.ts) - Date.parse(began.ts));
   return out;

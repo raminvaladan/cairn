@@ -330,6 +330,7 @@ function modelView(m: Model): ModelView {
     vision: p.success ? p.data.vision : false,
     search: p.success ? p.data.builtInSearch : false,
     tier: p.success ? p.data.tier : "unknown",
+    ...(p.success && p.data.working ? { working: p.data.working } : {}),
     contextWindow: p.success ? p.data.contextWindow : 1,
     prices: p.success ? p.data.prices : null,
     inCatalog: p.success ? p.data.source === "catalog" : false,

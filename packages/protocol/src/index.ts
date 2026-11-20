@@ -186,6 +186,8 @@ export const SessionSummary = z.strictObject({
   pinned: z.boolean(),
   /** Messages queued to send when the session's turn ends (P8, principle 6). */
   queued: z.number().int().nonnegative().optional(),
+  /** Q1 (item 32.8): question cards still open (a quiet badge while the work goes on; a notification only when it stopped). */
+  asking: z.number().int().nonnegative().optional(),
   /** The last proof card's verdict, for the overnight board (P8). */
   verdict: z.enum(["done", "failed", "not_verified"]).optional(),
   /** How long the last finished turn took, ms. */
@@ -586,6 +588,8 @@ export const ModelView = z.strictObject({
   vision: z.boolean(),
   search: z.boolean(),
   tier: ModelPassport.shape.tier,
+  /** Q1 (items 32.9, 28.4): how the model works while the person decides (the tier's safe default until Bench measures it). */
+  working: ModelPassport.shape.working,
   contextWindow: z.number().int().positive(),
   prices: ModelPrices.nullable(),
   inCatalog: z.boolean(),

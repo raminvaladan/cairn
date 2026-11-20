@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
-import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
 import { NetworkWatch } from "./network-watch.js";
 import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
@@ -18,7 +18,7 @@ import { isGitHubPage } from "./github-link.js";
 import { SCHEME, callbackFromArgv, isUpForkPage } from "./upfork-link.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
-import { notifyWorkEnded, type NotifyDeps } from "./notify.js";
+import { notifyWaiting, notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 import { BrowserPanes } from "./browser-pane.js";
 import { removePendingPartitions } from "./partition-cleanup.js";
@@ -566,10 +566,17 @@ function registerIpc(core: CoreSupervisor): void {
       win.show();
       win.focus();
     },
-    log: (fields) => log.info("work ended", fields),
+    log: (fields) => log.info(fields["status"] === "waiting" ? "work waiting" : "work ended", fields),
   };
   core.setSessionSink({
-    event: (e) => batcher.event(e),
+    event: (e) => {
+      batcher.event(e);
+      // Q1 (items 32.8, 26.4): the work really stopped for the person: a notification with the question's words.
+      if (e.type === "work.waiting") {
+        const w = EventPayloads["work.waiting"].safeParse(e.payload);
+        if (w.success) void notifyWaiting(notifyDeps, e.sessionId, w.data);
+      }
+    },
     outcome: (id, o) => {
       batcher.outcome(id, o);
       void notifyWorkEnded(notifyDeps, id, o);

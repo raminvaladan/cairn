@@ -293,7 +293,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           loadDiff={loadDiff}
           loadOutput={loadOutput}
           modelName={modelName}
-          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running)}
+          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running) || (row.kind === "assumption" && running)}
           onRunChecks={row.kind === "proof" && !running && row.id === lastCard ? runChecks : undefined}
           folders={folders}
           onOpenTab={onOpenTab}
@@ -467,7 +467,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           onStop={() => sessionId && void store.cancel(sessionId)}
           onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           modelName={modelName}
-          onQueue={sessionId ? (text) => void store.op({ op: "queue.add", sessionId, text }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          onQueue={sessionId ? (text, when) => void store.op({ op: "queue.add", sessionId, text, ...(when !== "after" ? { when } : {}) }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          onQueueChange={sessionId ? (queueId, change) => void store.op({ op: "queue.change", sessionId, queueId, ...change }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           onUnqueue={sessionId ? (queueId) => void store.op({ op: "queue.remove", sessionId, queueId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           done={done}
           learning={store.learning}

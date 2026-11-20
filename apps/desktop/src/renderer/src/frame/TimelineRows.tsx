@@ -16,6 +16,7 @@ import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, clockWords, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
 import { ContractCard } from "./Contract";
+import { AskCard, AssumptionCard } from "./Ask";
 import { HeldCard } from "./Held";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
 import { Content } from "../ui/content";
@@ -86,6 +87,18 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
       return (
         <div className={cx(COLUMN, "py-1")} data-row="contract">
           <ContractCard row={row} sessionId={a.sessionId} waiting={a.waiting} />
+        </div>
+      );
+    case "ask":
+      return (
+        <div className={cx(COLUMN, "py-1")} data-row="ask">
+          <AskCard row={row} sessionId={a.sessionId} />
+        </div>
+      );
+    case "assumption":
+      return (
+        <div className={cx(COLUMN, "py-1")} data-row="assumption">
+          <AssumptionCard row={row} sessionId={a.sessionId} live={a.waiting} />
         </div>
       );
     case "result":
@@ -580,6 +593,7 @@ const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   orchestra: <Network aria-hidden className="size-3.5" />,
   connection: <Wifi aria-hidden className="size-3.5" />,
   queue: <ListOrdered aria-hidden className="size-3.5" />,
+  ask: <MessageCircleQuestion aria-hidden className="size-3.5" />,
 };
 
 const NOTICE_TONE: Record<NoticeRow["tone"], string> = {

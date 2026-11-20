@@ -84,7 +84,7 @@ describe("Q1 item 32.2: the card's shape, enforced by code", () => {
   it("the loop shows no card it refused, and the model is told why; the card puts the recommended option first", async () => {
     const k = await kit();
     load(
-      calls({ name: "ask_user", args: { ...askArgs("Which way?", ["Short", "Long"]), questions: [{ ...(askArgs("Which way?", ["Short", "Long"]).questions as object[])[0], recommended: "Medium" }] } }),
+      calls({ name: "ask_user", args: { ...askArgs("Which way?", ["Short", "Long"]), questions: [{ ...(askArgs("Which way?", ["Short", "Long"])["questions"] as object[])[0], recommended: "Medium" }] } }),
       ask("Which way do you want?", ["Short", "Long"], { recommended: "Long", reason: "It keeps the old API." }),
       say("Done."),
     );

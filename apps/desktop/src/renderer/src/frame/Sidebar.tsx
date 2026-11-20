@@ -69,6 +69,12 @@ function SessionRow({ session, active, onOpen, child = false }: { session: Sessi
         <span className="min-w-0 flex-1 truncate text-left" dir="auto">
           {session.title}
         </span>
+        {(session.asking ?? 0) > 0 && session.state === "running" && (
+          // Q1 (item 32.8): a question waits while the work goes on: a quiet badge, never a notification.
+          <span role="img" aria-label={`${session.asking} open question${session.asking === 1 ? "" : "s"}; the work goes on`} title="A question waits for you; the work goes on meanwhile" data-testid="asking-badge" className="flex h-4 shrink-0 items-center rounded-full bg-info-soft px-1.5 text-[10.5px] font-medium text-info tabular-nums">
+            ?{(session.asking ?? 0) > 1 ? ` ${session.asking}` : ""}
+          </span>
+        )}
         <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground">{when(session.updatedAt)}</span>
       </button>
     </li>

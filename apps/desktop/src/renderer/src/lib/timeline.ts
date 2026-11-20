@@ -7,7 +7,7 @@
  *
  * Types only from @cairn/protocol: the renderer bundles no schema library for this.
  */
-import type { CheckKind, Criterion, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
+import type { AskQuestion, CheckKind, Criterion, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed";
 export type Risk = "low" | "medium" | "high";
@@ -29,6 +29,41 @@ export interface UserRow extends RowBase {
   text: string;
   /** Sent from the queue the person filled earlier, or the "address my comments" request (P8). */
   source?: "queue" | "comments";
+  /** Q1 (item 28): sent while the model worked and read at a safe point ("now"), or after stopping its step ("stop"). */
+  midwork?: "now" | "stop";
+}
+
+/** Q1 (item 32.2): a question card on the timeline, and how it was answered. */
+export interface AskRow extends RowBase {
+  kind: "ask";
+  askId: string;
+  callId: string;
+  title: string;
+  questions: AskQuestion[];
+  going: boolean;
+  blocks: string[];
+  others: number;
+  defaultAt?: string;
+  answered?: { by: "user" | "default" | "cancelled"; answers: { questionId: string; text: string; option?: number | undefined }[]; remember: boolean; remembered: number };
+}
+
+/** Q1 (item 32.3): an assumption the model made, and what the person changed it to. */
+export interface AssumptionRow extends RowBase {
+  kind: "assumption";
+  assumptionId: string;
+  question: string;
+  assumed: string;
+  reason: string;
+  options: string[];
+  changedTo?: string;
+}
+
+/** Q1 (item 28): a message the person queued, and when it is read. */
+export interface QueuedView {
+  queueId: string;
+  text: string;
+  when: "after" | "now" | "stop";
+  held?: string;
 }
 
 export interface AssistantRow extends RowBase {
@@ -180,7 +215,7 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection" | "queue";
+  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection" | "queue" | "ask";
   tone: Tone;
   text: string;
   detail?: string;
@@ -225,7 +260,7 @@ export interface KnownRow extends RowBase {
   known: EventPayload<"project.known">;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow | ContractRow | HeldRow;
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow | ContractRow | HeldRow | AskRow | AssumptionRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -262,7 +297,9 @@ export interface TurnStat {
 }
 
 /** Tools whose calls are not rows: the task list shows under the latest message instead (brief §6.3). */
-const HIDDEN_TOOLS = new Set(["task_list"]);
+const HIDDEN_TOOLS = new Set(["task_list", "ask_user"]);
+/** Q1: events after which the work is moving again (it no longer waits for the person). */
+const MOVES = new Set<string>(["tool.started", "message.model.delta", "thinking.delta", "turn.ended", "permission.answered", "question.answered", "check.released", "check.hold.answered", "midwork.delivered"]);
 /** Most characters of a command's live output kept on screen; the whole output is a click away (read_output). */
 export const OUTPUT_DISPLAY_CHARS = 200_000;
 
@@ -320,7 +357,14 @@ export class Timeline {
   /** SP2: the contract of the task in hand (its row), or undefined before one is set. */
   contract: ContractRow | undefined;
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
-  queue: { queueId: string; text: string }[] = [];
+  queue: QueuedView[] = [];
+  /** Q1: the session's question cards and assumptions (the latest state of each), for the composer, the badge and the away summary. */
+  asks: AskRow[] = [];
+  assumptions: AssumptionRow[] = [];
+  /** Q1 (items 32.8, 26.4): what the work really stopped for, until the work moves again. */
+  stoppedFor: { kind: "question" | "permission" | "hold"; text: string; at: number } | undefined;
+  /** Q1: the texts of queued messages by id (a message read mid-work is shown as the person's own row). */
+  readonly #queued = new Map<string, string>();
   lessons: { lessonNumber: string; seq: number; trigger: string }[] = [];
   /** P9: the session's "knowledge off" mark (its latest task started with UpFork knowledge switched off). */
   knowledgeOff = false;
@@ -380,6 +424,8 @@ export class Timeline {
     this.lastSeq = e.seq;
     this.version++;
     const at = Date.parse(e.ts);
+    // Q1: once the work moves again, it no longer waits for the person.
+    if (MOVES.has(e.type)) this.stoppedFor = undefined;
     switch (e.type) {
       case "session.created":
         this.title = e.payload.title;
@@ -575,10 +621,70 @@ export class Timeline {
         this.#notice(e, at, "revert", "info", e.payload.scope === "file" ? `You reverted ${e.payload.path} to how it was before this session.` : `You reverted one change in ${e.payload.path}.`, undefined);
         return true;
       case "queue.added":
-        this.queue = [...this.queue, { queueId: e.payload.queueId, text: e.payload.text }];
+        this.#queued.set(e.payload.queueId, e.payload.text);
+        this.queue = [...this.queue, { queueId: e.payload.queueId, text: e.payload.text, when: e.payload.when ?? "after", ...(e.payload.held ? { held: e.payload.held } : {}) }];
         return true;
+      case "queue.changed": {
+        const i = this.queue.findIndex((q) => q.queueId === e.payload.queueId);
+        if (i < 0) return true;
+        const was = this.queue[i]!;
+        const now: QueuedView = { queueId: was.queueId, text: e.payload.text ?? was.text, when: e.payload.when ?? was.when };
+        const held = e.payload.when !== undefined ? e.payload.held : was.held;
+        if (held) now.held = held;
+        this.#queued.set(now.queueId, now.text);
+        const rest = this.queue.filter((_, j) => j !== i);
+        const at2 = e.payload.index !== undefined ? Math.min(e.payload.index, rest.length) : i;
+        this.queue = [...rest.slice(0, at2), now, ...rest.slice(at2)];
+        return true;
+      }
       case "queue.removed":
         this.queue = this.queue.filter((q) => q.queueId !== e.payload.queueId);
+        return true;
+      case "ask.opened": {
+        const p = e.payload;
+        const row: AskRow = { kind: "ask", id: `k:${p.askId}`, seq: e.seq, lastSeq: e.seq, at, askId: p.askId, callId: p.callId, title: p.title, questions: p.questions, going: p.going, blocks: p.blocks, others: p.others, ...(p.defaultAt ? { defaultAt: p.defaultAt } : {}) };
+        this.#push(row);
+        this.asks = [...this.asks, row];
+        return true;
+      }
+      case "ask.answered": {
+        const old = this.asks.find((a) => a.askId === e.payload.askId);
+        if (!old) return true;
+        const row: AskRow = { ...old, lastSeq: e.seq, answered: { by: e.payload.by, answers: e.payload.answers, remember: e.payload.remember, remembered: e.payload.memoryIds?.length ?? 0 } };
+        this.asks = this.asks.map((a) => (a.askId === row.askId ? row : a));
+        this.#set(row);
+        this.stoppedFor = undefined;
+        return true;
+      }
+      case "ask.gated":
+        if (e.payload.gate === "answered_before")
+          this.#notice(e, at, "ask", "info", `Not asked: you answered this before${e.payload.answeredOn ? ` (${e.payload.answeredOn})` : ""}. “${e.payload.question}” → ${e.payload.text}`, "Kept in this project's memory; edit or delete it on the Memory page. A remembered answer never gives a permission.");
+        else this.#notice(e, at, "ask", "neutral", `Not asked yet: the project's own files can answer “${e.payload.question}”, so Cairn asked the model to look first.`, e.payload.text);
+        return true;
+      case "assumption.made": {
+        const p = e.payload;
+        const row: AssumptionRow = { kind: "assumption", id: `m:${p.assumptionId}`, seq: e.seq, lastSeq: e.seq, at, assumptionId: p.assumptionId, question: p.question, assumed: p.assumed, reason: p.reason, options: p.options };
+        this.#push(row);
+        this.assumptions = [...this.assumptions, row];
+        return true;
+      }
+      case "assumption.changed": {
+        const old = this.assumptions.find((a) => a.assumptionId === e.payload.assumptionId);
+        if (!old) return true;
+        const row: AssumptionRow = { ...old, lastSeq: e.seq, changedTo: e.payload.to };
+        this.assumptions = this.assumptions.map((a) => (a.assumptionId === row.assumptionId ? row : a));
+        this.#set(row);
+        return true;
+      }
+      case "midwork.delivered":
+        if (e.payload.what === "message") {
+          const text = e.payload.ids.map((id) => this.#queued.get(id) ?? "").filter(Boolean).join("\n\n");
+          this.#push({ kind: "user", id: `u:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: text || "(your message)", midwork: e.payload.stopped ? "stop" : "now" });
+        } else if (e.payload.what === "answer") this.#notice(e, at, "ask", "neutral", "Your answer reached the model between two steps.", undefined);
+        else this.#notice(e, at, "ask", "neutral", "The model was told your change, and redoes only what depended on it.", undefined);
+        return true;
+      case "work.waiting":
+        this.stoppedFor = { kind: e.payload.kind, text: e.payload.text, at };
         return true;
       case "skill.loaded":
         this.#notice(e, at, "skill", "neutral", e.payload.how === "loaded" ? `The model loaded the skill ${e.payload.skillId}.` : `The skill ${e.payload.skillId} was given to the model: it matches the task.`, `From ${e.payload.source}. A skill is text only: it cannot change permissions.`);

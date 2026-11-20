@@ -486,7 +486,9 @@ export class Agent {
 
   /** True while a run waits on the person (a permission or `ask_user` question). */
   isWaiting(sessionId: string): boolean {
-    return this.#active.get(sessionId)?.waiting !== undefined;
+    const run = this.#active.get(sessionId);
+    // Q1: a run whose model went on without an answer and then ran out of other steps waits too (`wake`).
+    return run?.waiting !== undefined || run?.wake !== undefined;
   }
 
   /** Stops the session's run now: whatever it is waiting on (the model, a tool, the person) is abandoned. */

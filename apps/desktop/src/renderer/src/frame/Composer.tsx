@@ -3,14 +3,14 @@
  * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
-import { ArrowUp, Bot, Check, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { CheckKind, CheckSpec, Mode, OrchestraSetting } from "@cairn/protocol";
+import { workingOf, type CheckKind, type CheckSpec, type Mode, type OrchestraSetting, type QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, autoChoice, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
-import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type Timeline } from "../lib/timeline";
-import { Button, ContextMeter, IconButton } from "../ui/controls";
+import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type QueuedView, type Timeline } from "../lib/timeline";
+import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
 import { cx } from "../ui/presence";
@@ -82,9 +82,11 @@ export interface ComposerProps {
   onStop: () => void;
   onContinue?: (() => void) | undefined;
   modelName: (id: string) => string;
-  /** While a turn runs, a message is queued instead of sent (principle 6, P8). */
-  onQueue?: ((text: string) => void) | undefined;
+  /** While a turn runs, a message is queued instead of sent (principle 6, P8), read when the person chose (Q1, item 28). */
+  onQueue?: ((text: string, when: QueueWhen) => void) | undefined;
   onUnqueue?: ((queueId: string) => void) | undefined;
+  /** Q1 (item 28): edit a queued message, move it, or change when it is read. */
+  onQueueChange?: ((queueId: string, change: { text?: string; when?: QueueWhen; index?: number }) => void) | undefined;
   /** The checks confirmed for the project and the kinds that define done now (P8). */
   done?: { confirmed: CheckSpec[]; kinds: CheckKind[]; onChange: (kinds: CheckKind[]) => void; contractWait: boolean; onContractWait: (on: boolean) => void; checkerAlways: boolean; onCheckerAlways: (on: boolean) => void } | undefined;
   learning: boolean;
@@ -145,6 +147,10 @@ export function Composer(p: ComposerProps) {
     setTextState(t);
   };
   const [bypassAsk, setBypassAsk] = useState(false);
+  // Q1 (item 28): when a message sent while the model works is read; "after this task" unless the person chooses.
+  const [when, setWhen] = useState<QueueWhen>("after");
+  const sessionModel = p.timeline ? p.models.find((m) => m.id === p.timeline!.modelId) : undefined;
+  const takesMidWork = sessionModel ? workingOf(sessionModel).midWorkMessages : false;
   const area = useRef<HTMLTextAreaElement>(null);
   const options = useMemo(() => modelOptions(p.models), [p.models]);
   const favs = useMemo(() => new Set(p.favourites), [p.favourites]);
@@ -168,7 +174,8 @@ export function Composer(p: ComposerProps) {
   const canQueue = text.trim() !== "" && p.running && p.onQueue !== undefined;
   const send = () => {
     if (canQueue) {
-      p.onQueue!(text.trim());
+      p.onQueue!(text.trim(), takesMidWork ? when : "after");
+      setWhen("after");
       setText("");
       requestAnimationFrame(grow);
       return;
@@ -202,19 +209,31 @@ export function Composer(p: ComposerProps) {
       {queue.length > 0 && (
         <ol className="mb-1.5 flex flex-col gap-1" aria-label="Queued messages" data-testid="queue">
           {queue.map((q, i) => (
-            <li key={q.queueId} className="flex h-8 min-w-0 items-center gap-2 rounded-xl border bg-card px-3 text-[12.5px]">
-              <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">{i === 0 ? "Next" : `${i + 1}.`}</span>
-              <span className="min-w-0 flex-1 truncate" dir="auto">
-                {q.text}
-              </span>
-              {p.onUnqueue && (
-                <IconButton size="sm" label="Remove from the queue" onClick={() => p.onUnqueue?.(q.queueId)}>
-                  <X aria-hidden className="size-3.5" />
-                </IconButton>
-              )}
-            </li>
+            <QueueItem key={q.queueId} q={q} i={i} count={queue.length} onUnqueue={p.onUnqueue} onChange={p.onQueueChange} />
           ))}
         </ol>
+      )}
+      {p.running && p.onQueue && (
+        <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[12px] text-muted-foreground" data-testid="queue-when">
+          {takesMidWork ? (
+            <>
+              <span className="shrink-0">Read your message:</span>
+              <Segmented<QueueWhen>
+                label="When the model reads your message"
+                testId="queue-when-choice"
+                value={when}
+                onChange={setWhen}
+                options={[
+                  { value: "after", label: "After this task" },
+                  { value: "now", label: "Tell it now" },
+                  { value: "stop", label: "Stop and read this" },
+                ]}
+              />
+            </>
+          ) : (
+            <span data-testid="queue-when-held">This model reads a message when its task ends: it does not take one mid-work (its passport says so until Bench measures it).</span>
+          )}
+        </div>
       )}
       <div className="rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15">
         <label className="visually-hidden" htmlFor="composer">
@@ -401,6 +420,71 @@ function useLiveSpeed(timeline: Timeline | undefined, running: boolean): number 
   return seconds >= 0.5 && s.chars >= 20 ? s.chars / 4 / seconds : undefined;
 }
 
+/** When a queued message is read, in plain words (item 28). */
+export function whenWords(q: Pick<QueuedView, "when" | "held">): string {
+  if (q.held) return "When this task ends (this model takes no message mid-work)";
+  return q.when === "now" ? "At the model's next step" : q.when === "stop" ? "Stops the current step, read at once" : "When this task ends";
+}
+
+/** One queued message: when it is read, edit, move, remove (item 28). */
+function QueueItem({ q, i, count, onUnqueue, onChange }: { q: QueuedView; i: number; count: number; onUnqueue: ComposerProps["onUnqueue"]; onChange: ComposerProps["onQueueChange"] }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(q.text);
+  const save = () => {
+    const t = draft.trim();
+    if (t && t !== q.text) onChange?.(q.queueId, { text: t });
+    setEditing(false);
+  };
+  return (
+    <li className="flex min-h-8 min-w-0 items-center gap-2 rounded-xl border bg-card px-3 py-1 text-[12.5px]" data-testid="queue-item" data-when={q.held ? "held" : q.when}>
+      <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">{i === 0 ? "Next" : `${i + 1}.`}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        {editing ? (
+          <input
+            autoFocus
+            value={draft}
+            dir="auto"
+            aria-label="Edit the queued message"
+            data-testid="queue-edit"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+              else if (e.key === "Escape") {
+                setDraft(q.text);
+                setEditing(false);
+              }
+            }}
+            className="h-7 min-w-0 rounded-md border border-input bg-background px-2 text-[12.5px] outline-none focus:border-ring"
+          />
+        ) : (
+          <button type="button" className="min-w-0 truncate text-left" dir="auto" title="Edit" onClick={() => onChange && setEditing(true)} data-testid="queue-text">
+            {q.text}
+          </button>
+        )}
+        <span className="truncate text-[11px] text-muted-foreground" data-testid="queue-when-words">
+          {whenWords(q)}
+        </span>
+      </span>
+      {onChange && (
+        <>
+          <IconButton size="sm" label="Read earlier" disabled={i === 0} onClick={() => onChange(q.queueId, { index: i - 1 })}>
+            <ChevronUp aria-hidden className="size-3.5" />
+          </IconButton>
+          <IconButton size="sm" label="Read later" disabled={i === count - 1} onClick={() => onChange(q.queueId, { index: i + 1 })}>
+            <ChevronDown aria-hidden className="size-3.5" />
+          </IconButton>
+        </>
+      )}
+      {onUnqueue && (
+        <IconButton size="sm" label="Remove from the queue" onClick={() => onUnqueue(q.queueId)}>
+          <X aria-hidden className="size-3.5" />
+        </IconButton>
+      )}
+    </li>
+  );
+}
+
 function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: PickModel | undefined }) {
   const t = p.timeline;
   const live = useLiveSpeed(t, p.running);
@@ -420,6 +504,13 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   } else if (p.running && t?.waiting) {
     tone = "text-warning";
     parts.push(t.waiting.kind === "permission" ? "Waiting for your answer to the question above." : "The model asked you a question above.");
+  } else if (p.running && t?.stoppedFor) {
+    // Q1: the model went on without the answer, and has now run out of other steps: the work waits for the card.
+    tone = "text-warning";
+    parts.push("The work has stopped: it waits for your answer to the question card above.");
+  } else if (p.running && t?.asks.some((a) => !a.answered && a.going)) {
+    parts.push("A question waits for you above; the work goes on with the other steps meanwhile.");
+    if (cost) parts.push(cost);
   } else if (p.running && t?.connection) {
     // P14b: waiting, not stopped; the banner above says why and what to do.
     tone = "text-warning";
