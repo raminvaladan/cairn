@@ -20,6 +20,15 @@ export interface PickModel extends ModelView {
 
 export const AUTO = "auto";
 
+/**
+ * Q1 (item 28.4): whether the model takes a message while it works: its passport's measured switch, else the tier's safe
+ * default (D-Q1-01, the same rule as the protocol's `workingOf`). Kept here, not imported: a value from `@cairn/protocol`
+ * brings zod into the renderer, whose no-eval CSP then reports violations (LESSONS P9.3).
+ */
+export function takesMidWork(m: Pick<PickModel, "tier" | "working">): boolean {
+  return m.working ? m.working.midWorkMessages : m.tier === "frontier" || m.tier === "strong";
+}
+
 const TIER_RANK: Record<string, number> = { frontier: 0, strong: 1, fast: 2, unknown: 3 };
 export const TIER_NAMES: Record<string, string> = { frontier: "Frontier", strong: "Strong", fast: "Fast", unknown: "Unknown tier" };
 

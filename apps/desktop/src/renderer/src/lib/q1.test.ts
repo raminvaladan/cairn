@@ -10,6 +10,7 @@ import { awaySummary } from "./away";
 import { statusLine, defaultLine } from "../frame/Ask";
 import { queueLabel, whenWords } from "../frame/Composer";
 import { waitingCount } from "../frame/Decisions";
+import { takesMidWork } from "./models";
 
 let seq = 0;
 const SID = "01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -106,6 +107,14 @@ describe("Q1 on screen", () => {
     expect(s.left).toBe("Left: 2 steps of 3 left (now: “Write the README”).");
     expect(s.decision).toBe("Needs you: an answer to “The database”; the work goes on meanwhile.");
     expect(s.needed).toBe(true);
+  });
+
+  it("a model takes a message mid-work by its measured switch, else by tier (strong yes, fast and unknown no)", () => {
+    expect(takesMidWork({ tier: "strong" })).toBe(true);
+    expect(takesMidWork({ tier: "frontier" })).toBe(true);
+    expect(takesMidWork({ tier: "fast" })).toBe(false);
+    expect(takesMidWork({ tier: "unknown" })).toBe(false);
+    expect(takesMidWork({ tier: "fast", working: { openQuestion: true, assumptions: true, midWorkMessages: true, by: "bench" } })).toBe(true);
   });
 
   it("the sidebar counts what waits for the person, never an assumption", () => {

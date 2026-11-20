@@ -5,9 +5,9 @@
  */
 import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { workingOf, type CheckKind, type CheckSpec, type Mode, type OrchestraSetting, type QueueWhen } from "@cairn/protocol";
+import type { CheckKind, CheckSpec, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
-import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, autoChoice, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
+import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, autoChoice, takesMidWork as modelTakesMidWork, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
 import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type QueuedView, type Timeline } from "../lib/timeline";
 import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
@@ -150,7 +150,7 @@ export function Composer(p: ComposerProps) {
   // Q1 (item 28): when a message sent while the model works is read; "after this task" unless the person chooses.
   const [when, setWhen] = useState<QueueWhen>("after");
   const sessionModel = p.timeline ? p.models.find((m) => m.id === p.timeline!.modelId) : undefined;
-  const takesMidWork = sessionModel ? workingOf(sessionModel).midWorkMessages : false;
+  const takesMidWork = sessionModel ? modelTakesMidWork(sessionModel) : false;
   const area = useRef<HTMLTextAreaElement>(null);
   const options = useMemo(() => modelOptions(p.models), [p.models]);
   const favs = useMemo(() => new Set(p.favourites), [p.favourites]);
