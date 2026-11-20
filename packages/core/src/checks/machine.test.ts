@@ -41,7 +41,7 @@ describe("the machine guard", () => {
 
   it("reads once per 30 s however many checks ask", async () => {
     let reads = 0;
-    const g = new MachineGuard({ battery: () => (reads++, Promise.resolve(2)), cpu: () => Promise.resolve(5) });
+    const g = new MachineGuard({ battery: () => (reads++, Promise.resolve(2)), cpu: () => Promise.resolve(5), mem: () => ({ free: 8 * GiB, total: 16 * GiB }) });
     await Promise.all([g.read(), g.read(), g.read()]);
     await g.read();
     expect(reads).toBe(1);

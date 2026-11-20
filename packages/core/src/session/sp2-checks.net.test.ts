@@ -4,6 +4,9 @@
  * shows that run; a check the person marked timing-sensitive is held while the machine guard warns, Cairn asks once
  * (wait for mains and a quiet machine, or run it now), nothing is skipped; the warning is shown only on marked checks,
  * in plain words; a machine with no battery never gets a power warning.
+ *
+ * Every reading the guard takes (battery, CPU, free memory) comes from the stand-ins below, never from the machine the
+ * proof runs on: a laptop with under 1 GiB free once made these proofs see a warning of its own (SP2, supervisor's gate).
  */
 import { spawnSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -20,17 +23,31 @@ let sample: Sample;
 let kit: Kit;
 /** The battery the guard reads, changeable mid-test; no caching, so a held check sees the change at its next look. */
 let battery: number | null = 2;
-const guard = () => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(12) }, 0);
+const MiB = 1048576;
+/** Plenty free (8,000 MiB of 16,000), or little (500 MiB of 16,000): under the guard's 1,024 MiB line. */
+const PLENTY = { free: 8_000 * MiB, total: 16_000 * MiB };
+const LITTLE = { free: 500 * MiB, total: 16_000 * MiB };
+let mem = PLENTY;
+const guard = () => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(12), mem: () => mem }, 0);
+/** Runs started by a test: each is ended before the kit's database closes, so none outlives it (a held one would). */
+const runs: { promise: Promise<unknown>; events: StoredEvent[]; sessionId?: string }[] = [];
 
 beforeAll(() => fake.start(7313));
 afterAll(() => fake.stop());
 beforeEach(async () => {
   resetCallIds();
   battery = 2;
+  mem = PLENTY;
+  runs.length = 0;
   sample = nodeScript();
   kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true, machine: guard(), limits: { holdPollMs: 40 } });
 });
-afterEach(() => {
+afterEach(async () => {
+  for (const r of runs) {
+    const id = r.sessionId ?? r.events[0]?.sessionId;
+    if (id !== undefined) kit.agent.cancel(id);
+  }
+  await Promise.all(runs.map((r) => r.promise));
   kit.close();
   sample.remove();
 });
@@ -58,8 +75,14 @@ async function until<T>(f: () => T | undefined, ms = 60_000): Promise<T> {
   }
 }
 
+function go(action: Parameters<Kit["agent"]["run"]>[0], events: StoredEvent[], onQuestion: "wait" | "stop"): ReturnType<Kit["agent"]["run"]> {
+  const promise = kit.agent.run(action, { onQuestion, onEvent: (e) => events.push(e) });
+  runs.push({ promise, events, ...("sessionId" in action ? { sessionId: action.sessionId } : {}) });
+  return promise;
+}
+
 const start = (events: StoredEvent[], onQuestion: "wait" | "stop" = "wait") =>
-  kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap the operands" }, { onQuestion, onEvent: (e) => events.push(e) });
+  go({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap the operands" }, events, onQuestion);
 
 describe("SP2 (SP1's question 3): the timing-sensitive mark, set only by the person", () => {
   it("is off by default, set and taken off by the person, and kept when the checks are confirmed again", () => {
@@ -117,7 +140,7 @@ describe("SP2 (SP1's question 3): the timing-sensitive mark, set only by the per
     battery = 1;
     load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: sample.good } }), say("Back."));
     const later: StoredEvent[] = [];
-    const headless = kit.agent.run({ action: "send", sessionId, text: "Swap them back" }, { onQuestion: "stop", onEvent: (e) => later.push(e) });
+    const headless = go({ action: "send", sessionId, text: "Swap them back" }, later, "stop");
     await until(() => of(later, "check.held")[0]);
     await new Promise((r) => setTimeout(r, 300));
     expect(of(later, "check.started")).toHaveLength(0);
@@ -141,10 +164,41 @@ describe("SP2 (SP1's question 3): the timing-sensitive mark, set only by the per
     battery = null;
     load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: sample.good } }), say("Back."));
     const b: StoredEvent[] = [];
-    expect((await kit.agent.run({ action: "send", sessionId: a[0]!.sessionId, text: "Back" }, { onQuestion: "stop", onEvent: (e) => b.push(e) })).outcome.status).toBe("done");
+    expect((await go({ action: "send", sessionId: a[0]!.sessionId, text: "Back" }, b, "stop")).outcome.status).toBe("done");
     expect(of(b, "check.held")).toHaveLength(0);
     expect(of(b, "check.started")[0]!.payload.machine).toMatchObject({ onBattery: false });
     expect(of(b, "check.started")[0]!.payload.machine!.warning).toBeUndefined();
+  }, 180_000);
+
+  it("a machine with no battery and little free memory holds a marked check for the memory alone, and never says 'battery'", async () => {
+    confirm(true);
+    battery = null;
+    mem = LITTLE;
+    const words = "Little free memory (500 MiB of 16,000): timings are not trustworthy.";
+    load(contract(), swap(), say("Done."));
+    const events: StoredEvent[] = [];
+    const pending = start(events);
+    const sessionId = await until(() => of(events, "check.held")[0]?.sessionId);
+    expect(of(events, "check.held")[0]!.payload).toMatchObject({ kind: "test", warning: words, asked: true });
+    op({ op: "checks.hold", sessionId, choice: "now" });
+    expect((await pending).outcome.status).toBe("done");
+    const started = of(events, "check.started")[0]!.payload.machine!;
+    expect(started).toMatchObject({ onBattery: false, freeMemMiB: 500 });
+    expect(started.warning).toBe(words);
+    const card = of(events, "proof.card").at(-1)!.payload;
+    expect(card.machineWarning).toBe(words);
+    // No words this task wrote for the person (the rows' and the card's warnings, the card's conditions) name a battery;
+    // only the field names that record it (onBattery: false) do.
+    const texts: string[] = [];
+    const collect = (v: unknown): void => {
+      if (typeof v === "string") texts.push(v);
+      else if (Array.isArray(v)) v.forEach(collect);
+      else if (v && typeof v === "object") Object.values(v).forEach(collect);
+    };
+    for (const e of events) if (e.type.startsWith("check.") || e.type === "proof.card") collect(e.payload);
+    expect(texts).toContain(words);
+    expect(card.checks[0]!.conditions).toBe("on mains, CPU 12 %, 0.5 GiB free");
+    expect(texts.filter((t) => /battery/i.test(t))).toEqual([]);
   }, 180_000);
 });
 
@@ -161,11 +215,11 @@ describe("SP2 (SP1's question 2): Run the checks now", () => {
     // The default stays: a round on exactly this version is not run again (SP1, 21.6).
     load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: "return a + b;" } }), calls({ name: "edit_file", args: { path: sample.file, old: "return a + b;", new: "return b + a;" } }), say("Same."));
     const again: StoredEvent[] = [];
-    await kit.agent.run({ action: "send", sessionId, text: "Try and undo" }, { onQuestion: "stop", onEvent: (e) => again.push(e) });
+    await go({ action: "send", sessionId, text: "Try and undo" }, again, "stop");
     expect(of(again, "check.result")[0]!.payload.notRerun).toBeDefined();
     // Now: it runs, whole, though green on this version, and a new card shows that run.
     const now: StoredEvent[] = [];
-    const ran = await kit.agent.run({ action: "checks", sessionId }, { onQuestion: "stop", onEvent: (e) => now.push(e) });
+    const ran = await go({ action: "checks", sessionId }, now, "stop");
     expect(ran.outcome.status).toBe("done");
     expect(of(now, "turn.started")[0]!.payload.trigger).toBe("checks_now");
     const res = of(now, "check.result");

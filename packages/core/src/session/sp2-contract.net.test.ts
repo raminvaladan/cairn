@@ -18,7 +18,8 @@ import { runSessionOp } from "./ops.js";
 const fake = new FakeProvider({ script: {} });
 let sample: DiscountSample;
 let kit: Kit;
-const mains = () => new MachineGuard({ battery: () => Promise.resolve(2), cpu: () => Promise.resolve(12) });
+/** On mains and quiet, every reading from a stand-in (free memory too), never from the machine running the proof. */
+const mains = () => new MachineGuard({ battery: () => Promise.resolve(2), cpu: () => Promise.resolve(12), mem: () => ({ free: 8_000 * 1048576, total: 16_000 * 1048576 }) });
 
 beforeAll(() => fake.start(7313));
 afterAll(() => fake.stop());
@@ -97,12 +98,12 @@ describe("SP2 items 15 + 22.1: the contract before the first line of code", () =
       ["c3", "proved"],
     ]);
     const ev = card.contract!.criteria[2]!.evidence!;
-    expect(ev).toMatchObject({ command: "npm run test", exitCode: 0, test: sample.names[2], runs: 1, conditions: expect.stringContaining("on mains, CPU 12 %") });
+    expect(ev).toMatchObject({ command: "npm run test", exitCode: 0, test: sample.names[2], runs: 1, conditions: "on mains, CPU 12 %, 7.8 GiB free" });
     expect(ev.passed).toBe(4);
     // Item 22.2: the card's check line names how many runs and under what conditions.
     const line = card.checks.find((c) => c.kind === "test")!;
     expect(line.runs).toBe(2);
-    expect(line.conditions).toContain("on mains, CPU 12 %");
+    expect(line.conditions).toBe("on mains, CPU 12 %, 7.8 GiB free");
     // Item 22.4: said apart from seen. The test claim matches Cairn's run; "2x faster" names no sample.
     expect(card.said).toEqual([
       expect.objectContaining({ kind: "tests", supported: true, seen: "Cairn's run: 4 passed, 0 failed (exit 0)" }),

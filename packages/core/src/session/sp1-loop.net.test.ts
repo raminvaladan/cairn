@@ -185,7 +185,9 @@ describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
 });
 
 describe("SP1 item 21.4: the machine guard on the rows and the card", () => {
-  const stub = (battery: number, cpu: number) => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(cpu) });
+  // Every reading from a stand-in, free memory too (8,000 MiB of 16,000): a time is remembered only when the guard has
+  // no warning, so the real free memory of the machine running the proof must not decide it (SP2, supervisor's gate).
+  const stub = (battery: number, cpu: number) => new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(cpu), mem: () => ({ free: 8_000 * 1048576, total: 16_000 * 1048576 }) });
   const task = async (machine: MachineGuard) => {
     kit.close();
     kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true, machine });
