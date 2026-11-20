@@ -113,6 +113,8 @@ export interface TaskState {
   /** SP2: the task's acceptance criteria as they stand (the latest `criteria.defined`), and the seq it was written at. */
   criteria?: Criterion[];
   criteriaSeq?: number;
+  /** SP2: the person's answer to a held timing-sensitive check in this task (asked once). */
+  holdChoice?: "wait" | "now";
   /** SP2: the person wrote or confirmed the contract in this task, so a later call of the model's never waits again. */
   criteriaConfirmed?: boolean;
 }
@@ -282,7 +284,7 @@ export class SessionView {
         this.openTurn = { turnId: e.turnId ?? e.id, trigger: e.payload.trigger, startedSeq: e.seq, steps: 0 };
         this.turns++;
         this.commentsSinceTurn = 0;
-        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false, repeats: 0 };
+        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") this.task = { fromSeq: e.seq, dirty: false, rounds: 0, done: undefined, card: false, learningAsked: false, repeats: 0 };
         // A new message from the person is a new task: the last task's offer, choice and standing permission end with it.
         if (e.payload.trigger === "user") this.orchestra = undefined;
         return;
@@ -306,6 +308,9 @@ export class SessionView {
         if (this.task) this.task.workersMoved = true;
         return;
       }
+      case "check.hold.answered":
+        if (this.task) this.task.holdChoice = e.payload.choice;
+        return;
       case "criteria.defined":
         if (this.task) {
           this.task.criteria = e.payload.criteria;

@@ -19,10 +19,14 @@ describe("the machine guard", () => {
 
   it("says why timings cannot be trusted, and nothing on a quiet machine on mains", async () => {
     expect(machineWarning(await state(2, 20))).toBeUndefined();
-    expect(machineWarning(await state(1, 20))).toBe("Measured not on mains power (battery status 1): timings not trustworthy.");
-    expect(machineWarning(await state(2, 92))).toBe("Measured the machine is busy (CPU 92 %): timings not trustworthy.");
-    expect(machineWarning(await state(2, 10, 0.5, 16))).toBe("Measured little free memory (512 MiB of 16,384): timings not trustworthy.");
-    expect(machineWarning(await state(undefined, 10))).toBe("Measured the power source could not be read: timings not trustworthy.");
+    // SP2, Ramin's decision: plain words ("running on battery"), no status numbers.
+    expect(machineWarning(await state(1, 20))).toBe("Running on battery: timings are not trustworthy.");
+    expect(machineWarning(await state(2, 92))).toBe("The machine is busy (CPU 92 %): timings are not trustworthy.");
+    expect(machineWarning(await state(2, 10, 0.5, 16))).toBe("Little free memory (512 MiB of 16,384): timings are not trustworthy.");
+    expect(machineWarning(await state(undefined, 10))).toBe("The power source could not be read: timings are not trustworthy.");
+    expect(machineWarning(await state(1, 92))).toBe("Running on battery, the machine is busy (CPU 92 %): timings are not trustworthy.");
+    // A machine with no battery is never "on battery".
+    expect(machineWarning(await state(null, 10))).toBeUndefined();
   });
 
   it("reads this laptop for real: a battery status or none, a CPU percentage, the memory", async () => {

@@ -101,16 +101,20 @@ export async function readMachine(r: MachineReaders = {}): Promise<MachineState>
 }
 
 /**
- * Why timings measured now cannot be trusted, in plain words, or undefined when the machine is on mains and not busy.
- * "not on mains power (battery status 1)", "busy (CPU 92 %)", "little free memory (600 MiB of 16,000)".
+ * Why timings measured now cannot be trusted, in plain words, or undefined when the machine is on mains and not busy:
+ * "Running on battery", "the machine is busy (CPU 92 %)", "little free memory (600 MiB of 16,000)" (Ramin, SP2: plain
+ * words, no status numbers). A machine with no battery is never "on battery". Since SP2 this is shown only on a check
+ * the person marked timing-sensitive; for every other check it only keeps the time out of the command-time memory.
  */
 export function machineWarning(m: MachineState): string | undefined {
   const parts: string[] = [];
-  if (m.onBattery === true) parts.push(`not on mains power (battery status ${m.batteryStatus ?? "unknown"})`);
+  if (m.onBattery === true) parts.push("running on battery");
   if (m.onBattery === null) parts.push("the power source could not be read");
   if (m.cpuPercent >= BUSY_CPU_PERCENT) parts.push(`the machine is busy (CPU ${m.cpuPercent} %)`);
   if (m.freeMemMiB < LOW_MEM_MIB || m.freeMemMiB < m.totalMemMiB * LOW_MEM_SHARE) parts.push(`little free memory (${m.freeMemMiB.toLocaleString("en")} MiB of ${m.totalMemMiB.toLocaleString("en")})`);
-  return parts.length === 0 ? undefined : `Measured ${parts.join(", ")}: timings not trustworthy.`;
+  if (parts.length === 0) return undefined;
+  const text = `${parts.join(", ")}: timings are not trustworthy.`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** One reading per {@link MACHINE_CACHE_MS}: a round of checks costs one. */

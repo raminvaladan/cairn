@@ -172,7 +172,12 @@ export interface AgentLimits {
   contract?: boolean;
   /** SP2 (22.3), tests and measurement only: false never runs the separate checker. */
   checker?: boolean;
+  /** SP2: how often a held timing-sensitive check looks at the machine again (tests shorten it). */
+  holdPollMs?: number;
 }
+
+/** SP2: a held timing-sensitive check looks at the machine again this often (the guard reads at most every 30 s). */
+export const HOLD_POLL_MS = 30_000;
 
 export const DEFAULT_LIMITS: AgentLimits = {
   maxOutputTokens: 8_192,
@@ -289,6 +294,8 @@ interface Run {
   memoryAsked?: string;
   /** M2: the turn whose start the project's map was already made for in this run. */
   knowAsked?: string;
+  /** SP2: resolves a held timing-sensitive check with the person's answer. */
+  hold?: ((choice: "wait" | "now") => void) | undefined;
 }
 
 type Next = "next" | RunOutcome;
@@ -621,7 +628,7 @@ export class Agent {
         const early = this.#begin(run, action);
         if (early) return { sessionId, outcome: early };
       }
-      run.promise = this.#drive(run);
+      run.promise = action.action === "checks" ? this.#checksNow(run) : this.#drive(run);
       return { sessionId, outcome: await run.promise };
     } finally {
       this.#active.delete(sessionId);
@@ -729,6 +736,33 @@ export class Agent {
     const events = changed || pending ? this.#write(target, [{ type: "criteria.defined", turnId, payload: { criteria, by: "user", ...(pending ? { callId: pending.callId } : {}), ...(confirm ? { confirmed: true } : {}) } }]) : [];
     if (confirm && pending) this.answer(sessionId, "confirmed");
     return events;
+  }
+
+  /** SP2: the person answers a held timing-sensitive check (wait for mains and a quiet machine, or run it now). */
+  answerHold(sessionId: string, choice: "wait" | "now"): boolean {
+    const run = this.#active.get(sessionId);
+    if (!run?.hold) return false;
+    run.hold(choice);
+    return true;
+  }
+
+  /**
+   * SP2 (Ramin's answer to SP1's question 2): every confirmed check runs now, whole, on the files as they are, whatever
+   * a green record says; then the criteria's named tests; then the card is written again from the log, marked as a run
+   * the person asked for. Nothing goes back to the model: this is the person's look, not a verify round.
+   */
+  async #checksNow(run: Run): Promise<RunOutcome> {
+    const v = run.view;
+    const checks = this.#confirmedFor(v);
+    const round = (v.task?.rounds ?? 0) + 1;
+    if (checks.length > 0) {
+      const results = await this.#runChecks(run, checks, round, "now");
+      if (results === "cancelled") return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
+      const crit = await this.#runCriteria(run, round);
+      if (crit === "cancelled") return this.#close(run, "cancelled", "Stopped by you while the checks ran.");
+    }
+    this.#writeCard(run, undefined, true);
+    return this.#close(run, "stop");
   }
 
   /** The architecture gate's own events (P13), written by its service between turns. Nothing else may be written this way. */
@@ -860,16 +894,9 @@ export class Agent {
         const turnId = v.openTurn?.turnId ?? null;
         const checkId = this.#ulid();
         const stepId = this.#ulid();
-        let machine: EventPayload<"check.started">["machine"];
-        try {
-          const m = this.#o.machine ? await this.#o.machine.read() : undefined;
-          if (m) {
-            const warning = machineWarning(m);
-            machine = { onBattery: m.onBattery, cpuPercent: m.cpuPercent, freeMemMiB: m.freeMemMiB, totalMemMiB: m.totalMemMiB, ...(warning ? { warning } : {}) };
-          }
-        } catch (error) {
-          this.#o.log.warn("the machine's state could not be read", { reason: error instanceof Error ? error.message : String(error) });
-        }
+        const reading = await this.#machineNow();
+        const markedTest = (v.created?.environmentId ? confirmedChecks(this.#o.opened, v.created.environmentId)?.checks ?? [] : []).some((c) => c.kind === "test" && c.timingSensitive);
+        const machine: EventPayload<"check.started">["machine"] = reading.machine ? { ...reading.machine, ...(markedTest && reading.warning ? { warning: reading.warning } : {}) } : undefined;
         const vars = this.#servicesFor(run).commandEnv;
         const masker = new Masker(vars);
         const env = checkEnvironment();
@@ -978,6 +1005,62 @@ export class Agent {
       return { ...last, output: Buffer.from(this.#o.backups.get(last.result.payload.outputRef)).toString("utf8") };
     } catch {
       return undefined;
+    }
+  }
+
+  /** The machine as SP1's guard reads it now, and its warning in plain words (undefined: on mains and quiet). */
+  async #machineNow(): Promise<{ machine?: NonNullable<EventPayload<"check.started">["machine"]>; warning?: string | undefined }> {
+    try {
+      // One reading per the guard's own cache (30 s): a held check looks again no faster than that.
+      const m = this.#o.machine ? await this.#o.machine.read() : undefined;
+      if (!m) return {};
+      return { machine: { onBattery: m.onBattery, cpuPercent: m.cpuPercent, freeMemMiB: m.freeMemMiB, totalMemMiB: m.totalMemMiB }, warning: machineWarning(m) };
+    } catch (error) {
+      this.#o.log.warn("the machine's state could not be read", { reason: error instanceof Error ? error.message : String(error) });
+      return {};
+    }
+  }
+
+  /**
+   * SP2 (Ramin's answer to SP1's question 3): a check the person marked timing-sensitive is not started while the guard
+   * warns. Cairn asks once per task: wait until the machine is on mains and quiet (it looks again every
+   * {@link HOLD_POLL_MS}), or run it now anyway. Nothing is skipped: the check runs once released. A run with nobody to
+   * ask (headless) waits. The person's Stop ends the wait.
+   */
+  async #hold(run: Run, c: { kind: CheckKind; command: string }, warning: string): Promise<"now" | "cleared" | "cancelled"> {
+    const turnId = run.view.openTurn?.turnId ?? null;
+    const choice = run.view.task?.holdChoice;
+    if (choice === "now") return "now";
+    const started = performance.now();
+    this.#write(run, [{ type: "check.held", turnId, payload: { kind: c.kind, command: c.command.slice(0, 4096), warning: warning.slice(0, 300), asked: choice === undefined } }]);
+    const released = (by: "person" | "machine"): void => {
+      this.#write(run, [{ type: "check.released", turnId, payload: { kind: c.kind, by, waitedMs: Math.round(performance.now() - started) } }]);
+    };
+    for (;;) {
+      const answer = await new Promise<"wait" | "now" | "tick" | "cancelled">((resolve) => {
+        const timer = setTimeout(() => resolve("tick"), this.#limits.holdPollMs ?? HOLD_POLL_MS);
+        const done = (x: "wait" | "now" | "tick" | "cancelled"): void => {
+          clearTimeout(timer);
+          run.hold = undefined;
+          resolve(x);
+        };
+        run.hold = (x) => done(x);
+        run.abort.signal.addEventListener("abort", () => done("cancelled"), { once: true });
+      });
+      if (answer === "cancelled") return "cancelled";
+      if (answer === "now" || answer === "wait") {
+        if (run.view.task?.holdChoice !== answer) this.#write(run, [{ type: "check.hold.answered", turnId, payload: { choice: answer } }]);
+        if (answer === "now") {
+          released("person");
+          return "now";
+        }
+        continue;
+      }
+      const now = await this.#machineNow();
+      if (!now.warning) {
+        released("machine");
+        return "cleared";
+      }
     }
   }
 
@@ -1220,23 +1303,24 @@ export class Agent {
   }
 
   /** Runs each check in order and records it; "cancelled" when the person stopped the run (the rest are not run). */
-  async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number, scope?: { changed: readonly string[] } | "final"): Promise<CheckOutcome[] | "cancelled"> {
+  async #runChecks(run: Run, checks: readonly { kind: CheckKind; command: string }[], round: number, scope?: { changed: readonly string[] } | "final" | "now"): Promise<CheckOutcome[] | "cancelled"> {
     const turnId = run.view.openTurn?.turnId ?? null;
     const cwd = run.view.created?.folders[0] ?? process.cwd();
     const out: CheckOutcome[] = [];
     // SP1 (item 21.4): the machine before this round; a warning goes on the rows and the card. No check is skipped for it.
-    let machine: EventPayload<"check.started">["machine"];
-    try {
-      const m = this.#o.machine ? await this.#o.machine.read() : undefined;
-      if (m) {
-        const warning = machineWarning(m);
-        machine = { onBattery: m.onBattery, cpuPercent: m.cpuPercent, freeMemMiB: m.freeMemMiB, totalMemMiB: m.totalMemMiB, ...(warning ? { warning } : {}) };
-      }
-    } catch (error) {
-      this.#o.log.warn("the machine's state could not be read", { reason: error instanceof Error ? error.message : String(error) });
-    }
+    // SP2 (Ramin): the warning is shown only on a check the person marked timing-sensitive; for every other check the
+    // machine's state is still recorded (the card's conditions, item 22.2) and an untrusted time is silently not kept.
+    let reading = await this.#machineNow();
+    const marked = new Set(this.#confirmedFor(run.view).length > 0 && run.view.created?.environmentId ? (confirmedChecks(this.#o.opened, run.view.created.environmentId)?.checks ?? []).filter((c) => c.timingSensitive).map((c) => c.kind) : []);
     for (const c of checks) {
       if (run.abort.signal.aborted) return "cancelled";
+      // SP2: a marked check is held while the guard warns; Cairn asks once per task (wait, or run it now).
+      if (marked.has(c.kind) && reading.warning) {
+        const held = await this.#hold(run, c, reading.warning);
+        if (held === "cancelled") return "cancelled";
+        if (held === "cleared") reading = await this.#machineNow();
+      }
+      const machine: EventPayload<"check.started">["machine"] = reading.machine ? { ...reading.machine, ...(marked.has(c.kind) && reading.warning ? { warning: reading.warning } : {}) } : undefined;
       const checkId = this.#ulid();
       const stepId = this.#ulid();
       const timing = this.#o.timing && run.view.created?.environmentId ? this.#o.timing.host(run.view.created.environmentId) : undefined;
@@ -1248,7 +1332,8 @@ export class Agent {
       // SP1 (item 21.6): a check that passed on exactly this state of the project is not run again (D-SP1-08).
       const envId = run.view.created?.environmentId;
       const savers = this.#limits.waitingSavers !== false;
-      const before = envId && savers ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
+      // "Run the checks now" (SP2) runs on the files as they are, whatever a green record says.
+      const before = envId && savers && scope !== "now" ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
       const green = envId && before && "fp" in before ? greenFor(this.#o.opened, envId, c.command) : undefined;
       if (green && before && "fp" in before && green.fp === before.fp) {
         this.#write(run, [
@@ -1264,18 +1349,18 @@ export class Agent {
       if (release === "cancelled") return "cancelled";
       // SP1 (item 21.3): a verify round stops a test run at its first failure where the runner has a known flag.
       // The whole suite at the end runs without it, so the card's counts are whole.
-      const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : !savers ? { why: "measured without SP1", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
+      const plan: BailPlan = scope === "final" ? { why: "the whole suite at the end runs to its end", runner: "unknown" } : scope === "now" ? { why: "you asked to run the checks now: each runs whole", runner: "unknown" } : !savers ? { why: "measured without SP1", runner: "unknown" } : bailPlan(c.kind, cwd, c.command);
       // SP1 (item 21.2): a round runs only the tests the task's changes can reach, where the runner can tell.
-      const affected: AffectedPlan | undefined = scope && scope !== "final" ? affectedPlan(c.kind, cwd, c.command, scope.changed) : undefined;
+      const affected: AffectedPlan | undefined = scope && scope !== "final" && scope !== "now" ? affectedPlan(c.kind, cwd, c.command, scope.changed) : undefined;
       const useAffected = affected && "command" in affected ? affected : undefined;
       const ranCommand = useAffected ? useAffected.command : "command" in plan ? plan.command : c.command;
       const scopeFields =
-        c.kind !== "test" ? {} : scope === "final" ? { scope: "final" as const } : useAffected ? { scope: "affected" as const, affectedFiles: useAffected.files } : { scope: "whole" as const, ...(affected && "why" in affected ? { scopeWhy: affected.why.slice(0, 300) } : {}) };
+        c.kind !== "test" ? {} : scope === "final" ? { scope: "final" as const } : scope === "now" ? { scope: "whole" as const, scopeWhy: "you asked to run the checks now" } : useAffected ? { scope: "affected" as const, affectedFiles: useAffected.files } : { scope: "whole" as const, ...(affected && "why" in affected ? { scopeWhy: affected.why.slice(0, 300) } : {}) };
       const bailFields = useAffected
         ? { ran: useAffected.command.slice(0, 4200), bail: "--bail=1" }
         : "command" in plan
           ? { ran: plan.command.slice(0, 4200), bail: plan.flag }
-          : c.kind === "test" && scope !== "final"
+          : c.kind === "test" && scope !== "final" && scope !== "now"
             ? { bailWhy: plan.why.slice(0, 300) }
             : {};
       this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields, ...fingerprintWhy, ...(machine ? { machine } : {}) } }]);
@@ -1298,7 +1383,7 @@ export class Agent {
       release?.();
       // An affected run is not a measurement of the check itself.
       // Nor is a run on battery or on a busy machine: its time would mislead the next expectation.
-      if (!r.stopped && !useAffected && !machine?.warning) {
+      if (!r.stopped && !useAffected && !reading.warning) {
         try {
           timing?.record({ command: c.command, ms: r.durationMs, exitCode: r.exitCode, kind: "check" });
         } catch (error) {
@@ -1333,9 +1418,9 @@ export class Agent {
   }
 
   /** Writes the task's proof card, built from the log alone (`proof.ts`). Once per task. */
-  #writeCard(run: Run, why?: { stopped: "no_progress" | "quota" | "stopped" | "error" | "limit"; stuck?: string | undefined }): void {
+  #writeCard(run: Run, why?: { stopped: "no_progress" | "quota" | "stopped" | "error" | "limit"; stuck?: string | undefined }, ranNow = false): void {
     const v = run.view;
-    if (!v.task || v.task.card) return;
+    if (!v.task || (v.task.card && !ranNow)) return;
     const events = this.#o.opened.events.read(run.sessionId);
     const envId = v.created?.environmentId;
     const confirmed = envId ? (confirmedChecks(this.#o.opened, envId)?.checks ?? []).map((c) => c.kind) : [];
@@ -1360,7 +1445,7 @@ export class Agent {
     const workers = reported.map((w) => ({ sessionId: w.childSessionId, title: w.title.slice(0, 400), verified: w.report!.verified, verdict: w.report!.verdict ?? "not_verified" }));
     const result = this.#orchestraResult(run);
     this.#write(run, [
-      { type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(verdict ? { verdict } : {}), ...(workers.length > 0 ? { workers: workers.slice(0, 64) } : {}), ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}) } },
+      { type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(verdict ? { verdict } : {}), ...(workers.length > 0 ? { workers: workers.slice(0, 64) } : {}), ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}), ...(ranNow ? { ranNow: true } : {}) } },
       ...(result ? [result] : []),
     ]);
   }
@@ -1859,6 +1944,13 @@ export class Agent {
       }
     };
     switch (action.action) {
+      case "checks": {
+        // SP2: the person runs every check now. A turn of its own that stays in the task (its card is replaced).
+        if (open) throw new Error("This session is working: run the checks when its turn ends. Cairn did nothing.");
+        if (!v.task) throw new Error("This session has no task yet: there is nothing to check. Cairn did nothing.");
+        this.#write(run, [{ type: "turn.started", turnId: this.#ulid(), payload: { trigger: "checks_now" } }]);
+        return undefined;
+      }
       case "resume":
         if (!open) return { status: "done", reason: "nothing_open", steps: 0, ...(v.lastText ? { lastText: v.lastText } : {}) };
         resumed();

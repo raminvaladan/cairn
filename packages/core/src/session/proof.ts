@@ -61,7 +61,7 @@ export function mergePauses(lists: readonly (Pauses | Pauses["byReason"] | undef
 export function taskStartSeq(events: readonly StoredEvent[]): number {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
-    if (e.type === "turn.started" && e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") return e.seq;
+    if (e.type === "turn.started" && e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") return e.seq;
   }
   return 0;
 }

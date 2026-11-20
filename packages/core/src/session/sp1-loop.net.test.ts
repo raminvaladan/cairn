@@ -199,12 +199,16 @@ describe("SP1 item 21.4: the machine guard on the rows and the card", () => {
     return { run, started, card, recorded: kit.timing.runs(env, "npm run test").length };
   };
 
-  it("on battery: the check still runs and passes, the row and the card say the timings cannot be trusted, and the time is not remembered", async () => {
+  // The rule changed by Ramin's decision (SP2, his answer to SP1's question 3): an ordinary check run on battery gets no
+  // power warning on its row or its card (Cairn must not push people to keep a laptop plugged in); only a check the person
+  // marked timing-sensitive does (sp2-checks.net.test.ts). The time is still kept out of the command-time memory.
+  it("on battery, an ordinary check: it runs and passes, no warning on its row or the card, and the time is silently not remembered", async () => {
     const t = await task(stub(1, 30));
     expect(t.run.outcome.status).toBe("done");
     expect(t.card.verdict).toBe("done");
-    expect(t.started.payload.machine).toMatchObject({ onBattery: true, cpuPercent: 30, warning: "Measured not on mains power (battery status 1): timings not trustworthy." });
-    expect(t.card.machineWarning).toBe("Measured not on mains power (battery status 1): timings not trustworthy.");
+    expect(t.started.payload.machine).toMatchObject({ onBattery: true, cpuPercent: 30 });
+    expect(t.started.payload.machine!.warning).toBeUndefined();
+    expect(t.card.machineWarning).toBeUndefined();
     expect(t.recorded).toBe(0);
   }, 120_000);
 

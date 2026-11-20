@@ -22,10 +22,30 @@ export function confirmedChecks(opened: OpenedDatabase, environmentId: string): 
 }
 
 export function confirmChecks(opened: OpenedDatabase, environmentId: string, checks: readonly CheckSpec[]): Confirmed {
+  // SP2: a timing-sensitive mark the person set stays when the same check is confirmed again without saying otherwise.
+  const before = confirmedChecks(opened, environmentId)?.checks ?? [];
+  const kept = checks.map((c) => {
+    const old = before.find((b) => b.kind === c.kind && b.command === c.command);
+    return c.timingSensitive === undefined && old?.timingSensitive ? { ...c, timingSensitive: true } : c;
+  });
   // One per kind, in run order: a second "test" would be ambiguous on the card.
-  const byKind = new Map(checks.map((c) => [c.kind, c]));
+  const byKind = new Map(kept.map((c) => [c.kind, c]));
   const ordered = CHECK_ORDER.flatMap((k) => (byKind.has(k) ? [byKind.get(k)!] : []));
   const value: Confirmed = { checks: ordered, confirmedAt: new Date().toISOString() };
+  new SettingsService(opened.db).set(key(environmentId), value);
+  return value;
+}
+
+/** SP2: the person marks a confirmed check timing-sensitive, or takes the mark off (only theirs to set). */
+export function markCheck(opened: OpenedDatabase, environmentId: string, kind: CheckSpec["kind"], timingSensitive: boolean): Confirmed {
+  const c = confirmedChecks(opened, environmentId);
+  if (!c || !c.checks.some((x) => x.kind === kind)) throw new Error("Only a confirmed check can be marked. Confirm the project's checks first. Cairn did nothing.");
+  const checks = c.checks.map((x): CheckSpec => {
+    if (x.kind !== kind) return x;
+    const { kind: k, command, source } = x;
+    return { kind: k, command, source, ...(timingSensitive ? { timingSensitive: true } : {}) };
+  });
+  const value: Confirmed = { checks, confirmedAt: c.confirmedAt };
   new SettingsService(opened.db).set(key(environmentId), value);
   return value;
 }

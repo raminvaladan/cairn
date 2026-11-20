@@ -11,7 +11,7 @@ import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, typ
 import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
 import { CHECKER_KEY, CONTRACT_WAIT_KEY } from "./contract.js";
-import { checksView, confirmChecks } from "../checks/store.js";
+import { checksView, confirmChecks, markCheck } from "../checks/store.js";
 import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
 
@@ -188,6 +188,14 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       confirmChecks(opened, env.id, op.checks);
       return { op: "checks.confirm", checks: checksView(opened, env.id, op.folder) };
     }
+    case "checks.mark": {
+      const env = agent.environmentForFolder(op.folder, false);
+      if (!env) throw new Error("This folder has no confirmed checks yet. Cairn did nothing.");
+      markCheck(opened, env.id, op.kind, op.timingSensitive);
+      return { op: "checks.mark", checks: checksView(opened, env.id, op.folder) };
+    }
+    case "checks.hold":
+      return { op: "checks.hold", answered: agent.answerHold(op.sessionId, op.choice) };
     case "checks.forgetGreen": {
       const env = agent.environmentForFolder(op.folder, false);
       return { op: "checks.forgetGreen", forgotten: env ? forgetGreen(opened, env.id) : 0 };

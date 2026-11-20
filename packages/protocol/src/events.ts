@@ -159,7 +159,7 @@ export const EventPayloads = {
   }),
   "turn.started": z.strictObject({
     /** `continue`: the person asked to go on (after a limit, a failure or a model switch) with no new message (P5). */
-    trigger: z.enum(["user", "check_failed", "resume", "worker_result", "continue"]),
+    trigger: z.enum(["user", "check_failed", "resume", "worker_result", "continue", "checks_now"]),
   }),
   "turn.ended": z.strictObject({
     /** `context_full`: the pinned items alone no longer fit the budget (P5). */
@@ -370,6 +370,16 @@ export const EventPayloads = {
    * `wait` says Cairn held the work for the person to confirm it, and why (the rule is code's, D-SP2-01);
    * `confirmed` that the person confirmed it.
    */
+  /**
+   * SP2 (Ramin's answer to SP1's question 3): a check the person marked timing-sensitive was not started, because the
+   * machine guard warned (`warning`, in plain words). Cairn asks once per task; `asked` is false when the person had
+   * already chosen to wait in this task. Nothing is skipped: `check.released` follows before it runs.
+   */
+  "check.held": z.strictObject({ kind: CheckKind, command: z.string().max(4096), warning: z.string().max(300), asked: z.boolean() }),
+  /** SP2: the person's answer to a held check, for the rest of the task: wait for mains and a quiet machine, or run now. */
+  "check.hold.answered": z.strictObject({ choice: z.enum(["wait", "now"]) }),
+  /** SP2: the held check starts: the person said run it now, or the machine is on mains and quiet again. */
+  "check.released": z.strictObject({ kind: CheckKind, by: z.enum(["person", "machine"]), waitedMs: z.number().nonnegative() }),
   /** SP2 (item 22.3): the separate checker's verdict on each criterion (or why it could not judge). */
   "checker.reported": CheckerReport,
   "criteria.defined": z.strictObject({
@@ -932,6 +942,8 @@ export const EventPayloads = {
         setBeforeChange: z.boolean(),
       })
       .optional(),
+    /** SP2 (Ramin's answer to SP1's question 2): this card is of a run the person asked for, on the files as they were. */
+    ranNow: z.boolean().optional(),
     /** SP2 (item 22.3): the separate checker's last report in the task, when one ran. */
     checker: CheckerReport.optional(),
     /**

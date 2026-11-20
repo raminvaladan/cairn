@@ -143,6 +143,8 @@ export const SessionAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("continue"), sessionId, switchTo: modelRef.optional(), reason: z.string().max(2000).optional() }),
   z.strictObject({ action: z.literal("answer"), sessionId, text: z.string().max(100_000) }),
   z.strictObject({ action: z.literal("resume"), sessionId }),
+  /** SP2 (Ramin's answer to SP1's question 2): run every confirmed check now, whole, on the current files; a new card. */
+  z.strictObject({ action: z.literal("checks"), sessionId }),
 ]);
 export type SessionAction = z.infer<typeof SessionAction>;
 
@@ -226,6 +228,12 @@ export const CheckSpec = z.strictObject({
   command: z.string().min(1).max(4096),
   /** Where it came from, in words: `package.json script "test"`, `tsconfig.json`. */
   source: z.string().max(400),
+  /**
+   * SP2 (Ramin's answer to SP1's question 3): the person marked this check timing-sensitive (a time or a budget it
+   * asserts would mislead on battery or a busy machine). Off by default, set only by the person: Cairn never guesses.
+   * A marked check is held when the machine guard warns, and Cairn asks once; an unmarked one always runs.
+   */
+  timingSensitive: z.boolean().optional(),
 });
 export type CheckSpec = z.infer<typeof CheckSpec>;
 
@@ -334,6 +342,10 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("checks.confirm"), folder: z.string().min(1).max(4096), checks: z.array(CheckSpec).max(16) }),
   /** SP1 (item 21.6): the person's "run it next time": forget which checks passed on which version of this project. */
   z.strictObject({ op: z.literal("checks.forgetGreen"), folder: z.string().min(1).max(4096) }),
+  /** SP2: the person marks a confirmed check timing-sensitive, or takes the mark off. */
+  z.strictObject({ op: z.literal("checks.mark"), folder: z.string().min(1).max(4096), kind: CheckKind, timingSensitive: z.boolean() }),
+  /** SP2: the person's answer to a held timing-sensitive check: wait for mains and a quiet machine, or run it now. */
+  z.strictObject({ op: z.literal("checks.hold"), sessionId, choice: z.enum(["wait", "now"]) }),
   z.strictObject({ op: z.literal("done"), sessionId, kinds: z.array(CheckKind).max(4) }),
   /** SP2: the person's acceptance criteria for the task in hand (added, removed, edited); `confirm` starts the work. */
   z.strictObject({ op: z.literal("criteria"), sessionId, criteria: z.array(z.strictObject({ id: z.string().max(16).optional(), text: z.string().max(400) })).max(16), confirm: z.boolean() }),
@@ -397,6 +409,8 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("checks"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.confirm"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.forgetGreen"), forgotten: z.number().int().nonnegative() }),
+  z.strictObject({ op: z.literal("checks.mark"), checks: ChecksView }),
+  z.strictObject({ op: z.literal("checks.hold"), answered: z.boolean() }),
   z.strictObject({ op: z.literal("done"), events: eventList }),
   z.strictObject({ op: z.literal("criteria"), events: eventList }),
   z.strictObject({ op: z.literal("queue.add"), events: eventList }),
