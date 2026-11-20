@@ -5451,9 +5451,21 @@ the second run of the suite was the cost, found by this measurement and removed 
 own files run once more, with the verbose reporter. What it says: in time the contract is nearly free on a small task;
 in tokens it is one more model turn, which a real model can halve by sending the test and the criteria in one reply.
 
-### Checks
+### Checks (final code `54ed8e3`; on mains, BatteryStatus 2 and the CPU load read before every timed run)
 
-(Filled in at the end of the phase, from the gate's own runs.)
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors (2026-11-20 08:54) |
+| `pnpm lint` | 0 problems (the same) |
+| `pnpm test` (here) | **885 passed, 15 skipped, 0 failed (900)**, 84 files passed, 4 skipped, 08:54–09:03 local, mains, CPU 29 % before. New in SP2: `claims.test.ts` 3, `contract.test.ts` 4, `sp2-contract.net.test.ts` 13, `sp2-checks.net.test.ts` 6, renderer `sp2.test.ts` 6, `sp2-measure.net.test.ts` (skipped unless asked: the 15th skip). The run on 2026-11-19 before the night was not recorded (its output was lost with the power cut): not counted |
+| `pnpm test:narsis` (NARSIS's unit twin, 2026-11-19 on `9a31062`) | 873 / 893 passed, 5 failed: all NARSIS's environment, each file 23 / 23 here on the same commit: its PowerShell policy lets the "refused" script run (`b1-shell`), its pnpm store lacks Next.js offline (`ERR_PNPM_NO_OFFLINE_META`, `samples`), two grep tests at their 20 s limit with an EBUSY on cleanup (`confine`, `l1-tools`); that suite has never been green there (B1: 777 / 804); not of record |
+| `pnpm package` | ok (09:01–09:10 local, `54ed8e3`) |
+| `tests/e2e/sp2.spec.ts` and every spec SP2 touched, on that package | **8 / 8**: sp2, sp1, p8, session (2), p13, p14 (2), 09:10–09:18 local; the screenshots of `artifacts/sp2/` (22, light and dark) and `artifacts/sp1/*-04-on-battery-no-warning` looked at |
+| Whole e2e on NARSIS, the runs of record (`54ed8e3`, `pnpm test:e2e:narsis 2`) | run 1 **70 / 71** (34.6 min, CPU 2 % before), run 2 **71 / 71** (35.0 min, CPU 22 % before), BatteryStatus 2 before both, no leftovers. The one failure is `session.spec.ts:207` (B1's open `:196`, moved by added lines): below and Known gaps. Then `session.spec.ts` alone on NARSIS × 5 on the same commit: **5 / 5** (10 / 10 tests). Results: `artifacts/b1/narsis/2026-11-20T05-25-04/`, `…/2026-11-20T06-41-12/` |
+| NARSIS's first pair (`9a31062`, 2026-11-19) | 70 / 71 × 2, `session.spec.ts:82` both times: found and fixed (above) |
+| Mutations | 14, each caught (`artifacts/sp2/mutations.txt`) |
+| The measurement | above (`artifacts/sp2/measure.json`) |
+| No key in the tree | `git diff f2f13b4..HEAD` holds only the tests' made-up values; the numes key file was never read |
 
 ### Departures
 
@@ -5477,6 +5489,12 @@ in tokens it is one more model turn, which a real model can halve by sending the
   it); cut at 40,000 characters, with a note.
 - The large-task numbers (4 criteria, 80 words, 5 files) are chosen, not measured (open question 1).
 - A held check waits through the guard's own 30 s cache; it looks no faster than that.
+- **`session.spec.ts:207`** (B1's open `:196`: the typed text lost across the folder swap, cause still not found) failed
+  once in four whole runs on NARSIS today and yesterday's pair (1 of 4; run 1 of the runs of record, CPU 2 % before),
+  with B1's trace: the view went from the draft to the folder's, the focus to BODY, the value empty. SP2 changes nothing
+  on that path (the done-when menu it extended is not drawn in a project with no checks; the draft and the folder swap are
+  untouched: `git diff f2f13b4..HEAD` on the composer and the session). The same file then passed 5 / 5 alone there.
+  Not skipped, not loosened; still B1's to find.
 - The mark is set on the home page only (not in the session's done-when menu).
 - The token cost is the scripted model's (one more turn); a real model's was not measured in this phase (no live run).
 
@@ -5546,4 +5564,5 @@ description in every request pushed a 3,000-token budget proof to 3,029; offer i
 | 2026-11-20, resumed after the night's power cut: `session.spec.ts:82` found and fixed (below) | 08:25 | 08:35 (`10d77fd`) |
 | Ramin's answers: run now, the mark, the hold, the warning rule (core, proofs 6/6) | 08:35 | 08:45 (`e606fdc`) |
 | The window: the card's button, the held card, the home page switch; SP1's spec to the new rule; specs, screenshots looked at and fixed | 08:45 | 08:53 (`d07d36a`, `54ed8e3`) |
-| The gate on the final code | 08:53 | |
+| The gate on the final code: typecheck, lint, `pnpm test`, package, 8 specs here; NARSIS 70 / 71 and 71 / 71; `session.spec.ts` × 5 there | 08:53 | 10:20 |
+| PROGRESS, commit, push, the final message | 10:20 | 10:25 |
