@@ -242,7 +242,9 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await page.getByTestId("send-button").click();
   const held = page.getByTestId("held-check").last();
   await expect(held).toBeVisible({ timeout: 60_000 });
-  await expect(held.getByTestId("held-warning")).toHaveText("Running on battery: timings are not trustworthy.");
+  // The warning names everything the guard read (this laptop may also be short of memory under the run): plain words,
+  // the battery first, never a status number.
+  await expect(held.getByTestId("held-warning")).toHaveText(/^Running on battery(, .+)?: timings are not trustworthy\.$/);
   await expect(held.getByTestId("held-status")).toHaveText("Held until you choose. It is not skipped.");
   await toTop(page, held);
   await both("09-held-asks");
@@ -252,7 +254,7 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await expect(held).toHaveAttribute("data-released", "person");
   const proof3 = page.getByTestId("proof-card").filter({ hasText: "An expired code still shows an error" }).last();
   await revealInTranscript(page, proof3);
-  await expect(proof3.getByTestId("proof-machine")).toHaveText("Running on battery: timings are not trustworthy.");
+  await expect(proof3.getByTestId("proof-machine")).toHaveText(/^Running on battery(, .+)?: timings are not trustworthy\.$/);
   await toTop(page, held);
   await both("10-held-ran-now");
   writeFileSync(battery, "2");

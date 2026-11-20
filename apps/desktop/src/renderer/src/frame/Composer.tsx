@@ -413,7 +413,11 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   let action: { label: string; run: () => void } | undefined;
 
   const left = p.running && t ? timeRemaining({ tasks: t.tasks, turns: t.turns, queued: t.queue.length, now: Date.now() }) : undefined;
-  if (p.running && t?.waiting) {
+  if (p.running && t?.heldOpen) {
+    // SP2: a timing-sensitive check held for the person's choice, or for mains and a quiet machine.
+    tone = "text-warning";
+    parts.push(t.heldOpen === "ask" ? "A timing-sensitive check is held: choose above whether to wait or run it now." : "Waiting for mains power and a quiet machine to run a timing-sensitive check; Stop ends the wait.");
+  } else if (p.running && t?.waiting) {
     tone = "text-warning";
     parts.push(t.waiting.kind === "permission" ? "Waiting for your answer to the question above." : "The model asked you a question above.");
   } else if (p.running && t?.connection) {

@@ -182,7 +182,7 @@ export function Frame() {
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
-  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
+  const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined || timeline?.heldOpen !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
   const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");

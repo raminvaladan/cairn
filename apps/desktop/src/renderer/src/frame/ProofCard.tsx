@@ -198,7 +198,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId,
         <div className="min-w-0 flex-1">
           <p className={cx("text-[14px] font-semibold tracking-[-0.01em]", v.tone)}>{v.title}</p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-            {verdictLine(card, v.line)} {card.rounds ? `Checked ${card.rounds === 1 ? "once" : `${card.rounds} times`}${card.ceiling ? ` (at most ${card.ceiling})` : ""}; ${ran === 1 ? "1 check" : `${ran} checks`} ran in the last round.` : ""}
+            {verdictLine(card, v.line)} {card.rounds && !card.ranNow ? `Checked ${card.rounds === 1 ? "once" : `${card.rounds} times`}${card.ceiling ? ` (at most ${card.ceiling})` : ""}; ${ran === 1 ? "1 check" : `${ran} checks`} ran in the last round.` : ""}
           </p>
         </div>
       </header>

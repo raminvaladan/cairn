@@ -311,6 +311,12 @@ export class Timeline {
   cards: ProofRow[] = [];
   /** SP2: the latest held timing-sensitive check (its row). */
   held: HeldRow | undefined;
+  /** SP2: a check is held now: waiting for the person's choice (`ask`), or for mains and a quiet machine (`wait`). */
+  get heldOpen(): "ask" | "wait" | undefined {
+    const h = this.held;
+    if (!this.openTurn || !h || h.released || h.choice === "now") return undefined;
+    return h.choice === "wait" || !h.asked ? "wait" : "ask";
+  }
   /** SP2: the contract of the task in hand (its row), or undefined before one is set. */
   contract: ContractRow | undefined;
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
