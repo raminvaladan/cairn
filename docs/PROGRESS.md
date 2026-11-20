@@ -2582,6 +2582,20 @@ the window's bundle from the start. A second `budgets` run was not made (Time ru
 Changes; "Github pr open" → step names for the git tools; "Drafted by 01M7AAB…" (an internal id) → the model's name; a
 "03 sign-in done" shot that in fact showed the closed dialog → removed.)
 
+### `session.spec.ts:82` in NARSIS's first pair: what happened
+
+- Both NARSIS runs on `9a31062` (70 / 71 each) failed at line 151: `[data-row=notice][data-notice=rewind]` not found
+  after the rewind was confirmed. Not the rewind (the file's bytes came back; the next assertion was not reached).
+- **What SP2 added:** the scripted reply says "the tests pass", and this session runs no test check (its command is
+  `echo tests-passed`). Since SP2 its proof card keeps that claim apart from what Cairn saw ("Said and seen": said, the
+  tests pass; seen, no test run), about three lines taller. Confirmed with the built package's `claimsOf` on that exact
+  reply: one tests claim.
+- **Why the row was missing:** the hover that opens the rewind button scrolls the virtualised transcript to its top, and
+  the notice is added at its end, past the rows the list keeps mounted: SP1's finding for the model switch's notice two
+  lines below (`session.spec.ts:82` in SP1). A person scrolled up sees it when they scroll down; nothing is lost.
+- **Fix:** the test reveals the row with `revealInTranscript` before the same assertion. After: `session.spec.ts` here 2 / 2
+  (1.7 min), and in the final runs below.
+
 ### Departures
 
 - **G3 changed** by Ramin's decision (D-P12-01): a rewritten-history push is asked, not refused; the brief's §5.6 and
@@ -5333,12 +5347,15 @@ install; Electron's binary lost), SP1.5 (`npx vitest related` slower than the wh
 | NARSIS's runs of record on `276fd1b` (install, package, 2 whole runs, leftovers) | 18:39 | 19:55 |
 | PROGRESS, commit, push, the final message | 19:55 | 20:05 |
 
-## SP2 — Proof as contract (2026-11-19)
+## SP2 — Proof as contract (2026-11-19 → 2026-11-20)
 
-Ramin's policy items 22 (22.1, 22.2, 22.4, then 22.3) and 15. Started from `origin/main` = `f2f13b4` (SP1, verified by
-the supervisor: 854 passed / 14 skipped, whole e2e 70/70), tree clean, 2026-11-19 ~20:55 local. Everything below is
-decided by code in the app: the model is told, never trusted to be careful. Not built, as the brief said: 22.5, 22.6,
-22.7; and SP1's two held questions ("Run the checks now", the "timing-sensitive" mark): room is left on the card.
+Ramin's policy items 22 (22.1, 22.2, 22.4, then 22.3) and 15, and, from the night on, his answers to SP1's open
+questions 2 and 3 ("Run the checks now"; the timing-sensitive mark, with the machine's warning shown only on marked
+checks). Started from `origin/main` = `f2f13b4` (SP1, verified by the supervisor: 854 passed / 14 skipped, whole e2e
+70/70), tree clean, 2026-11-19 ~20:55 local. The session was cut off (ECONNRESET) after 23:06 and this laptop lost power
+in the night; resumed 2026-11-20 08:25 from `9a31062` (clean; nothing uncommitted had survived, and none was owed).
+Everything below is decided by code in the app: the model is told, never trusted to be careful. Not built, as the
+brief said: 22.5, 22.6, 22.7.
 
 ### Built
 
@@ -5384,6 +5401,21 @@ decided by code in the app: the model is told, never trusted to be careful. Not 
 - Existing scripted tasks that edit code in a project with confirmed checks now set one criterion first (`contract()`
   in the unit kit and the e2e helper): samples, verify, p13-loop, p14-orchestra (the leader's own changes; workers are
   exempt), sp1-loop, sp1-affected, and the e2e specs p8, p13, sp1. No assertion was loosened.
+- **Run the checks now (Ramin's answer to SP1's question 2, D-SP2-11).** A button on the session's latest card while it
+  is not working; a session action, so its rows stream live: every confirmed check whole on the files as they are,
+  whatever a green record says, then the criteria's named tests, then a new card that says it is such a run. Nothing goes
+  to the model. The default stays: a green check on exactly this version is not run again in a round; "Run every check
+  next time" stays.
+- **The timing-sensitive mark (Ramin's answer to SP1's question 3, D-SP2-12).** A switch per confirmed check on the
+  project's home page, off by default, only the person's. A marked check is held while the machine guard warns; Cairn
+  asks once per task, "Wait for mains and a quiet machine" or "Run it now anyway", on a card on the timeline (the header
+  reads "Waiting for you"); waiting, it looks again every 30 s and runs when the warning clears; with nobody to ask it
+  waits; Stop ends it; nothing is skipped. **The rule changed by Ramin's decision** (not a loosened test): the warning
+  is shown only on marked checks, in plain words ("Running on battery: timings are not trustworthy."); an ordinary check
+  on battery, a busy CPU or low memory gets no warning on its row or its card, and its time is still silently kept out
+  of the command-time memory; a machine with no battery never gets one. SP1's `sp1-loop` 21.4 test, `machine.test.ts`
+  and `sp1.spec.ts` task 3 (screenshot `04-on-battery-no-warning`, which replaces `04-machine-warning`) assert the new
+  rule.
 
 ### Proofs (each fails without its change: `artifacts/sp2/mutations.txt`, 14 mutations, each caught)
 
@@ -5397,6 +5429,8 @@ decided by code in the app: the model is told, never trusted to be careful. Not 
 | 22.2 | check line runs and conditions; said vs seen ("All 5 tests pass" against 4 seen: marked); `claims.test.ts`; renderer `sp2.test.ts` (an old line's time unsupported) | `*-03`, `*-04` |
 | 22.3 | 4 loop proofs: disagreement sent back then agreement; the builder holding its ground ends Not done; an unreadable answer neither; small tasks not checked unless "always"; the checker's request holds the criteria and the diff and not the builder's own phrase | task 1: the checker agreed on 4, its section on the card (`*-04`) |
 | old logs | a P8-era card and check events parse; the card is built with no contract | |
+| Run now | `sp2-checks.net.test.ts`: green on this version is not re-run in a round, yet "run now" runs it whole (no `notRerun`), the card is of that run (`ranNow`, its check line's seq), nothing goes to the model; an unknown session refused | task 4: the latest card's button, the new card (`*-11`) |
+| Timing-sensitive | the same: the mark off by default, set, kept on re-confirm, taken off; on battery a marked check held and asked once, "now" runs it with the plain warning on rows and card, a later round of the task not asked again; "wait" holds until mains then runs with no warning; headless waits; an unmarked check runs on battery with no warning; no battery never warned; `machine.test.ts` (the plain words, no battery); renderer `sp2.test.ts` (the held row) | the home page switch (`*-08`), the held card asking (`*-09`), run now (`*-10`); `sp1.spec.ts` task 3 (`04-on-battery-no-warning`) |
 
 ### What the contract costs (the brief's before/after)
 
@@ -5442,7 +5476,8 @@ in tokens it is one more model turn, which a real model can halve by sending the
 - The checker's diff covers the task's files from the session's start (an earlier task's change to the same file is in
   it); cut at 40,000 characters, with a note.
 - The large-task numbers (4 criteria, 80 words, 5 files) are chosen, not measured (open question 1).
-- "Run the checks now" and the timing-sensitive mark are not built (held for Ramin's answers).
+- A held check waits through the guard's own 30 s cache; it looks no faster than that.
+- The mark is set on the home page only (not in the session's done-when menu).
 - The token cost is the scripted model's (one more turn); a real model's was not measured in this phase (no live run).
 
 ### Open questions for Ramin
@@ -5463,6 +5498,10 @@ in tokens it is one more model turn, which a real model can halve by sending the
    by default for large tasks only (a check costs one more model call with the diff).
 4. **Is "large" right?** 4 criteria, 80 words, 5 changed files. *Recommendation:* keep them until Bench (P21) can count
    how often a small task was built wrong.
+5. **The card's conditions beside a time still name the battery, in neutral words.** Example: an ordinary check run on
+   battery gets no warning, but its card line reads "1 run in this task · the last ended at 08:50 · on battery, CPU 27 %,
+   0.7 GiB free" (item 22.2: every number says its conditions). *Recommendation:* keep it: it is the measurement's sample,
+   muted, not a warning, and without it the time on the line would be unsupported by your own rule 22.2.
 
 ### Lessons used
 
@@ -5488,8 +5527,9 @@ description in every request pushed a 3,000-token budget proof to 3,029; offer i
   "criteria"`, `criteria`, `readFrom`; `check.result.tests`; `proof.card.contract`, `said`, `checker`, and each line's
   `runs`, `at`, `conditions`. Old logs read as before.
 - A scripted task that edits code in a project with confirmed checks needs `contract()` first (kit and e2e helper).
-- "Run the checks now" belongs on the card's footer beside "Review changes"; the timing-sensitive mark on the checks
-  card: both wait for Ramin.
+- Run now is the session action `checks` (`Agent.#checksNow`, turn trigger `checks_now`, which stays in the task); the
+  hold is `Agent.#hold` with events `check.held`, `check.hold.answered`, `check.released`, answered by op `checks.hold`;
+  the mark is `CheckSpec.timingSensitive`, set by op `checks.mark` (`markCheck` in `checks/store.ts`).
 - Measure again: `CAIRN_SP2_MEASURE=1 npx vitest run packages/core/src/session/sp2-measure.net.test.ts` (on mains).
 
 ### Stage times (local)
@@ -5502,4 +5542,8 @@ description in every request pushed a 3,000-token budget proof to 3,029; offer i
 | The measurement (2.1 → 4.7 s), reading from the whole run, measured again (2.09 → 2.31 s); the Vitest proof | 21:53 | 21:59 (`364599f`) |
 | Package; the SP2 spec (the virtualised rows), screenshots looked at and fixed; p8, p13, sp1 specs 4/4 | 21:59 | 22:40 (`dd8f62d`) |
 | 22.3 the checker, its proofs, 14 mutations (one weak proof found and tightened) | 22:20 | 22:52 (`a32c584`) |
-| The gate: package, five specs here, NARSIS's runs | 22:52 | |
+| The gate's first pass: package, five specs here 6/6; NARSIS 70/71 × 2 (`session.spec.ts:82`); cut off after 23:06 | 22:52 | 23:06 (`9a31062`) |
+| 2026-11-20, resumed after the night's power cut: `session.spec.ts:82` found and fixed (below) | 08:25 | 08:35 (`10d77fd`) |
+| Ramin's answers: run now, the mark, the hold, the warning rule (core, proofs 6/6) | 08:35 | 08:45 (`e606fdc`) |
+| The window: the card's button, the held card, the home page switch; SP1's spec to the new rule; specs, screenshots looked at and fixed | 08:45 | 08:53 (`d07d36a`, `54ed8e3`) |
+| The gate on the final code | 08:53 | |

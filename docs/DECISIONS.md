@@ -1448,3 +1448,26 @@ decide. The checker's opinion never ticks a criterion: a criterion with no check
 answer Cairn cannot read, a provider failure or a stop is said on the card and never counted as agreement or as a
 failure. On by default only for a large task; the person can ask for every task ("Check every task separately",
 stricter only, item 20). `checker: false` exists for tests and measurement only.
+
+**D-SP2-11. "Run the checks now" (Ramin's answer to SP1's question 2).** A button on the session's latest proof card,
+there only while the session is not working. It is a session action (`checks`), so its rows stream live like any round:
+a turn of its own (`checks_now`) that stays in the task, every confirmed check run whole on the files as they are (no
+stop flag, no affected-only run, no green record consulted: "you asked to run the checks now"), then the criteria's
+named tests, then the card written again from the log (`ranNow`), which says so. Nothing goes to the model, whatever the
+result: it is the person's look, not a verify round. The default is unchanged: a check green on exactly this version is
+not run again in a round, and "Run every check next time" stays.
+
+**D-SP2-12. The timing-sensitive mark and where the machine's warning is shown (Ramin's answer to SP1's question 3,
+which changes D-SP1-04).** Each confirmed check can carry `timingSensitive`, off by default, set and taken off only by
+the person (the home page's checks, a switch per check), kept when the checks are confirmed again; Cairn never guesses
+it. A marked check is not started while the guard warns (`check.held`); Cairn asks once per task, "Wait for mains and a
+quiet machine" or "Run it now anyway" (`check.hold.answered`), and the answer holds for the rest of the task. Waiting,
+it looks at the machine again every 30 s (the guard's own cache) and runs it when the warning clears
+(`check.released` by the machine); "now" runs it with the warning on its row and the card. A run with nobody to ask
+(headless) waits; the person's Stop ends any wait. Nothing is skipped. Unmarked checks always run. **The warning is
+shown only on a marked check**: an ordinary check on battery, on a busy machine or short of memory gets none on its row
+or its card (Cairn must not push people to keep a laptop plugged in); its time is still silently kept out of the
+command-time memory (21.1). Busy CPU and low memory follow the same rule as the battery: nothing found that would
+justify showing them on ordinary checks. A machine with no battery is never "on battery". The words are plain:
+"Running on battery: timings are not trustworthy." The card's conditions beside a time (item 22.2) still say "on
+battery, CPU 27 %, 0.7 GiB free" in neutral words: that is the measurement's sample, not a warning (open question 5).

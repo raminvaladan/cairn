@@ -516,7 +516,8 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] 21.6 No re-run of a check green on exactly this version of the project; the card says when it was green; "Run every check next time"
 - [x] UI in both themes (`artifacts/sp1/`), `tests/e2e/sp1.spec.ts`
 - [x] The before/after measurement of the waiting saved (`sp1-measure.net.test.ts`, `artifacts/sp1/measure.json`)
-- [ ] 21.4's rest: wait or ask before a timing-sensitive check when the guard warns (which checks are timing-sensitive is a mark the person sets; not built); the busy thresholds measured, not chosen
+- [x] 21.4's rest: wait or ask before a timing-sensitive check when the guard warns (built in SP2)
+- [ ] The busy thresholds measured, not chosen
 - [ ] 21.2's rest: M2's index for runners without a filter of their own (node --test, Jest)
 - [ ] 21.7 Keeping a dev server, a database and installs warm: not built
 - [ ] The CLI's heavy jobs share the app's queue (separate processes today)
@@ -530,6 +531,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] 22.4 One check per criterion: the card's formal list, each criterion ticked with its evidence (command, exit code, counts, time, runs, conditions); a criterion with no check is yellow and the card not "Done"; said kept apart from seen
 - [x] 22.3 A checker separate from the builder: a fresh child session on the same model, in plan mode, given the criteria, the diff and the check results, never the conversation; on by default for a large task, "Check every task separately" for every task
 - [x] UI in both themes (`artifacts/sp2/`), `tests/e2e/sp2.spec.ts`; the cost on a small task measured (`artifacts/sp2/measure.json`)
-- [ ] "Run the checks now" on the card; a per-environment "timing-sensitive" mark on a confirmed check (SP1's open questions, held for Ramin's answers)
+- [x] "Run the checks now" on the card (Ramin's answer to SP1's question 2)
+- [x] The timing-sensitive mark set by the person; a marked check held and asked once when the guard warns; the machine's warning only on marked checks, in plain words (Ramin's answer to SP1's question 3; SP1's specs updated to the new rule)
 - [ ] The contract where the project has no confirmed checks (Ramin's question); run_command's writes gated by the contract
 - [ ] 22.5, 22.6, 22.7 (not this phase)
