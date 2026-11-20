@@ -1565,3 +1565,74 @@ while following is taken back to the end, and a scroll event that lands where th
 (within a pixel) never unpins it; every other scroll (the person, a row brought into view, a script) is judged by the gap
 as before. Not "only the person's input unpins": that would snap a script's or the focus's scroll back to the end and
 break `design.spec.ts`'s measured scroll and Playwright's `scrollIntoViewIfNeeded`.
+
+## ST1 — The settings page and old sessions (2026-11-20 → 2026-11-21)
+
+**D-ST1-01. Every setting is read and written through the operation that already owned it.** The settings window is a
+list (`renderer/lib/settings.ts`: id, section, label, one line, general or per project) and a control per row that calls
+the op each phase built: `prefs` / `prefs.set`, the theme's own channel, `memory.switch`, `knowing.switch`,
+`knowledge.set`, `knowledge.project`, `knowledge.lessons.project`, `upfork.sharing`, the network channel, the power
+channel, the providers' channels. No setting moved its storage, its key or its meaning; a second copy of a rule was not
+written. The pages with more to them (Memory, Skills, MCP servers, Project knowledge) keep their place; their row says
+what is there and opens them. Why: Ramin's test for each setting is a real capability behind it, and the code that has
+the capability is the one place that should decide what a value means.
+
+**D-ST1-02. Settings is a large window, not a page.** The brief allowed either ("a large window/page"). A dialog of
+`max-w-5xl` by up to 46 rem keeps the session behind it, closes on Escape and the scrim, and keeps the shortcut
+(Ctrl+,), the palette's command and the existing dialog behaviour (design.spec, p12.spec, brand.spec unchanged). The
+sections are listed at its side (hidden under 768 px, where the search and the sections' headings remain, so nothing
+scrolls sideways); the search covers names, lines, section titles and a few keywords; an empty section is not shown.
+
+**D-ST1-03. Delete for ever goes through the append-only rule, not around it.** D-P3-12 refused deleting a session that
+has events (the trigger on `events`). Item 31.4 asks for a deletion; migration 9 replaces the delete trigger with one
+that lets an event go only when its session is in `session_deletions`, written in the same transaction as the delete.
+So a bug or a stray SQL statement still cannot remove a recorded event, only the deletion the person confirmed; the row
+stays as the record that a session was deleted, holding its id and when, no content. The update trigger is unchanged.
+Refused while the session runs. Memories have no foreign key to a session (M1), so none goes with it (item 31.5).
+
+**D-ST1-04. What the automatic archive counts and what it never takes.** Untouched = the later of the session's last
+event and the person's last restore (`restored_at`), so a session brought back is not taken again the same day. Never
+taken: a session running, waiting for the person, pinned, with an open question card or a queued message. Default 30
+days; 7, 14, 30, 60, 90 or never in Settings. It runs when the session list is read (one indexed query per session, as
+the list already does).
+
+**D-ST1-05. A clock the test controls.** `CAIRN_E2E_CLOCK_FILE` names a file holding an ISO date, read at each use, as
+"now" for the automatic archive only (as `CAIRN_E2E_BATTERY_FILE` stands in for the battery, D-SP1-06). The loop proofs
+give the clock as an argument and compute it from the data's own timestamps, never from this laptop's time.
+
+**D-ST1-06. The settings file is an allowlist checked twice.** Only the choices in `settings/transfer.ts` travel: never
+an account, a key, a token, a sign-in, an MCP server (its headers can hold a token), a pinned session or anything Cairn
+keeps for itself. The file is scanned by the secret guard before it is given out (and the settings table refuses a
+secret-shaped value anyway). On the way in each value is checked against the bounds the window's own controls have, so
+a file can never loosen a rule (item 20): SP2's numbers above Cairn's, a negative minute count, a project switched on,
+an unknown key: each refused with its reason, the rest applied. A project's choices are filed under its folder's path
+and applied to the project here with that folder. Main shows the save and open dialogs; the core builds and reads.
+
+**D-ST1-07. The server's card and map sizes are data: invalid means absent.** UpFork's docs/cairn-api.md §2 (read
+2026-11-21 at its `89a492e`) says Cairn should treat an absent or invalid value as absent and use its bundled numbers.
+The brief said to clamp; clamping a value UpFork itself calls invalid would turn a broken setting into a silently
+different one, so it is not clamped: exactly four tiers, whole numbers inside UpFork's bounds (card 100–10,000, map
+200–20,000), no lower tier above a higher one; anything else is Cairn's 2,000 / 1,600 / 600 / 400 and 4,000 / 3,200 /
+1,200 / 800. The sane range that does clamp is Cairn's own: the 7 % of the model's context window still caps either.
+Read from the cached `/config` at each card or map, so a new value applies at the next read. The person's own size
+setting UpFork's rule puts first is not built (open question 3).
+
+**D-ST1-08. Publish asks first and says UpFork's words.** The button is on a waiting row only; a confirmation says it
+goes on UpFork in the person's name; `409 publishing_off` shows UpFork's sentence under the row and leaves it waiting; a
+retry's `replayed: true` reads "Already published as …"; a 404 reads the list again. Nothing is sent before the click.
+
+**D-ST1-09. SP2's three numbers as settings that can only be lowered.** A task counts as large from 4 criteria, 80
+words or 5 changed files (D-SP2-05); the person may choose 1–4, 20–80 and 2–5. The window offers no higher number, the
+schema refuses one, and a stored one above Cairn's reads as Cairn's. Lower numbers mean more tasks wait for the
+criteria and get the separate checker: stricter only.
+
+**D-ST1-10. Locked rows are real rules, shown so the person knows why.** "Always ask before deleting, publishing,
+paying or sending" (Q1's 32.6), "When a task counts as large" (no higher numbers), memory and the project map while
+secure storage is locked, UpFork knowledge when the remote copy or the plan turns it off, the sharing deal before
+signing in. Nothing was invented to be locked.
+
+**D-ST1-11. Adding a key in Settings.** No window page added a key before (PLAN P4: "the add-a-key dialog itself stays
+the P2 shell until wired"). The Models and keys section lists each account with its models, tests its connection,
+removes it (asked first) and adds a key: OpenAI, Anthropic or another OpenAI-compatible provider with its address; Cairn
+checks the key, discovers the models and adds them all (§4.3's recommendation). The picker of models by tier and price
+before adding (§4.3's last step) is not built here (Not built).

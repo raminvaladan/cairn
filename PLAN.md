@@ -553,4 +553,19 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] The supervisor's gate on `870e40b`: the transcript keeps following its end when the composer grows under it (`p8.spec.ts:205`, D-Q1-11); `b1-shell.test.ts` no longer reads the machine's execution policy
 - [ ] 26.3 All permissions once before the start, from the plan (not this phase)
 - [ ] Bench measuring the three switches per model (Bench's job)
-- [ ] The asking settings on the settings page (item 30, next phase)
+- [x] The asking settings on the settings page (item 30: ST1; the page keeps a link)
+
+## ST1 — The settings page and old sessions (Ramin's items 30 and 31, the Cairn side of U1d)
+
+- [x] 30 The settings window: sections at the side, a search over names and lines, one plain line per setting, locked rows with their reason (item 20), a project's own values and which one wins; every setting through the op that owns it (D-ST1-01)
+- [x] 30 Every setting the earlier phases left, gathered (the inventory in PROGRESS ST1); SP2's three numbers as lower-only settings; the no-progress rounds; the auto-archive days
+- [x] 30 Provider keys in Settings: list, test, remove (asked), add a key (models discovered and added)
+- [x] 30 Export and import of the settings as a file: an allowlist, no key, token or account (a test); each value checked on the way in, nothing looser than Cairn's rule
+- [x] 31 Archive and restore by right-click and the row's menu; archived sessions out of the sidebar, found by search, marked
+- [x] 31 The automatic archive after N untouched days (30; 7–90 or never), never running, waiting or pinned; a clock the test controls
+- [x] 31 Pin from the row; delete for ever, asked with its consequence, through the append-only rule (migration 9, D-ST1-03); memory untouched (a test)
+- [x] U1d Publish a waiting lesson (UpFork's words on refusal); the card and map sizes from `/config` by tier, an invalid value treated as absent
+- [x] UI in both themes (`artifacts/st1/`), `tests/e2e/st1.spec.ts`; loop proofs `st1.net.test.ts`, `p9b-lessons.net.test.ts` (ST1); renderer `lib/st1.test.ts`; mutations (`artifacts/st1/mutations.txt`)
+- [ ] The person's own memory card and map size (UpFork's rule puts it first; open question 3)
+- [ ] Choosing models by tier and price before adding a key (§4.3's last step)
+- [ ] Start with Windows, the data folder's place, an update channel, fonts, Git's branch prefix and signing: no capability behind them yet

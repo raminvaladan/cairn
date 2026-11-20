@@ -156,7 +156,7 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
   await expect(row(page, ids.login).getByTestId("archived-mark")).toHaveText("Archived");
   await both("01-archived-found-by-search");
   await row(page, ids.login).click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Restore to the sidebar" }).click();
+  await page.getByRole("menu", { name: "Actions for Fix the login page focus" }).getByRole("menuitem", { name: "Restore to the sidebar" }).click();
   await expect(row(page, ids.login).getByTestId("archived-mark")).toHaveCount(0);
   await page.getByTestId("session-search").fill("");
   await expect(page.getByTestId("archived-count")).toHaveCount(0);
@@ -164,12 +164,12 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
   // ── 31.3: pin from the row's menu button (keyboard and mouse reach it as well as a right-click) ──
   await row(page, ids.notes).hover();
   await row(page, ids.notes).locator("xpath=..").getByTestId("session-row-menu").click();
-  await page.getByRole("menu").getByRole("menuitem", { name: "Pin to the top" }).click();
+  await page.getByRole("menu", { name: "Actions for Write the release notes" }).getByRole("menuitem", { name: "Pin to the top" }).click();
   await expect(page.getByTestId("pinned-list").getByTestId("session-row")).toHaveCount(2);
 
   // ── 31.4: delete for ever, with the question that says what it does; the memory is untouched (the loop proof) ──
   await row(page, ids.trial).click({ button: "right" });
-  await page.getByRole("menu").getByRole("menuitem", { name: "Delete for ever…" }).click();
+  await page.getByRole("menu", { name: "Actions for Try a canvas renderer" }).getByRole("menuitem", { name: "Delete for ever…" }).click();
   const del = page.getByTestId("delete-session-dialog");
   await expect(del).toContainText("cannot be brought back");
   await expect(del).toContainText("what Cairn learned from it stays in Memory");

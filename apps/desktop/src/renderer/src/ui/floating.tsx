@@ -81,7 +81,7 @@ export function FloatingPanel({
         if (event.target === event.currentTarget) onAnimationEnd?.();
       }}
       className={cx(
-        "fixed z-50 flex origin-top flex-col overflow-hidden rounded-xl border bg-card text-foreground shadow-pop",
+        "fixed z-[65] flex origin-top flex-col overflow-hidden rounded-xl border bg-card text-foreground shadow-pop",
         className,
       )}
       {...rest}
