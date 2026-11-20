@@ -1551,6 +1551,7 @@ row opens its session. The core reads only sessions with an open card or an open
 event-type index).
 
 **D-Q1-10. Where the new settings live until item 30.** The three asking settings (`ask.defaultMinutes`,
-`ask.noAssumptions`, `ask.stopsWork`) are in the composer's toolbar menu beside the done-when menu, where SP2 put its
-stricter-only switches; the queue's timing is chosen in the composer itself while the model works. PROGRESS lists them
-for the settings phase.
+`ask.noAssumptions`, `ask.stopsWork`) are on the "Waiting for you" page, above the decisions they shape. A first draft
+put them in a composer toolbar menu beside the done-when menu; its icon pushed the mode picker's label into truncation
+("Bypa…") at the default window width, so it was moved (the composer is as SP2 left it). The queue's timing is chosen in
+the composer itself while the model works. PROGRESS lists them for the settings phase.

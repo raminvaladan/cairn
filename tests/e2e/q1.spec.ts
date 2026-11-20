@@ -32,8 +32,8 @@ const DB = { question: "Which database should the app use?", options: [opt("SQLi
 const DOCS = { question: "Should the README list the steps to publish a release?", options: [opt("Yes", "The README gets a short release section."), opt("No", "Releases stay out of the README.")], recommended: "No", reason: "Releasing is not set up yet.", reversible: true };
 const PORT = { question: "Which port should the dev server use?", options: [opt("3000", "The usual port for this kind of app."), opt("8080", "Free if 3000 is taken.")], recommended: "3000", reason: "Nothing else here uses it.", reversible: true };
 /** A command that takes a few seconds, so the window can be seen while the work goes on. */
-const SLOW = 'node -e "setTimeout(() => console.log(\\"README checked\\"), 6000)"';
-const SLOWER = 'node -e "setTimeout(() => console.log(\\"footer checked\\"), 12000)"';
+const SLOW = "node -e \"setTimeout(() => console.log('README checked'), 15000)\"";
+const SLOWER = "node -e \"setTimeout(() => console.log('footer checked'), 12000)\"";
 
 function makeSample(): string {
   const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-q1-"));
@@ -168,12 +168,17 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await expect(page.getByTestId("asking-badge")).toBeVisible({ timeout: 20_000 });
   await toTop(page, card);
   await both("01-card-work-goes-on");
-  // The person leaves for the "Waiting for you" page while the work goes on.
+  // The person leaves for the "Waiting for you" page while the work goes on (the README's command still runs).
+  await expect(page.getByTestId("ask-card").last()).toHaveAttribute("data-state", "open-going");
+  await focusWindow(app, page);
   await page.getByTestId("decisions-button").click();
   const stopped = page.getByTestId("decisions-stopped");
   await expect(stopped.getByTestId("decision-row")).toHaveCount(1, { timeout: 60_000 });
   await expect(page.getByTestId("decisions-going").getByTestId("decision-row")).toHaveCount(1);
   await expect(page.getByTestId("decisions-count")).toHaveText("1");
+  // How Cairn asks: the default time and the two stricter choices, beside the decisions they shape.
+  await expect(page.getByTestId("ask-default-minutes").getByRole("radio", { name: "15 min" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("ask-no-assume")).toHaveAttribute("aria-checked", "false");
   await both("02-waiting-for-you-page");
   // Back to the session: three lines on what happened, what is left, what is needed.
   await stopped.getByTestId("decision-row").click();

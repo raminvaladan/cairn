@@ -1903,3 +1903,24 @@ new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.r
 // after
 new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(12), mem: () => mem }, 0);
 ```
+
+## Q1.1 — A nested zod schema's `.describe()` notes in an always-offered tool cost ~200 tokens a request: a 3,000 budget broke
+- kind: my-mistake
+- rule: If a tool every request carries gets a nested schema, count its JSON Schema: each `.describe()` on a nested field is sent every time; keep notes only where the field name cannot say it.
+- applies_to: zod@>=4 <5 (z.toJSONSchema of tool inputs), other: any agent loop that sends every tool's schema in every request
+- packages: zod@4.6.7, vitest@5.1.0
+- assumed: Changing `ask_user` from `{question, options[]}` to a card (title; 1–4 questions; 2–4 options each with label and consequence; recommended; reason; reversible) costs little: SP2.3 was about a whole new tool, this was one tool's input.
+- happened: P5's proof "60 turns, each with a large tool result, in a 3,000-token budget" stopped: "this step needs about 3211 tokens and the budget for this model is 3000" at turn 3 (first request 2,019 estimated tokens). After cutting the description to two sentences: 3,010. After also dropping six field notes ("The option, in a few words.", "2 to 4 options, each with its consequence." …) and shortening three: passed.
+- why: The tool definitions are sent whole in every request; a nested array of objects repeats its property names and every description in the JSON Schema, so the notes cost more than the description itself.
+- fix: Notes kept only on `question` ("One sentence."), `consequence` ("What follows if picked."), `reversible` ("Undoable cheaply?") and `blocks`; the description says the shape once in two sentences; `checkAsk` refuses a wrong card in plain words, so the model still learns the rules where it breaks them.
+- check: `npx vitest run packages/core/src/session/proofs.net.test.ts` → 4 passed (it failed 3,211 and then 3,010 of 3,000 before).
+- evidence: first request at the failing run 2,019 → 1,836 estimated tokens after the first cut; commit dca051d.
+- snippet:
+```ts
+// before: every field described
+label: z.string().min(1).max(120).describe("The option, in a few words."),
+options: z.array(AskOptionInput).min(2).max(4).describe("2 to 4 options, each with its consequence."),
+// after: the names say it; min/max say the counts; checkAsk says the rest when it is broken
+label: z.string().min(1).max(120),
+options: z.array(AskOptionInput).min(2).max(4),
+```

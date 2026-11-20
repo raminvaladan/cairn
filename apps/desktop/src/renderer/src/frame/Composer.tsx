@@ -3,7 +3,7 @@
  * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
-import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, MessageCircleQuestion, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { workingOf, type CheckKind, type CheckSpec, type Mode, type OrchestraSetting, type QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
@@ -14,7 +14,7 @@ import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
 import { cx } from "../ui/presence";
-import { useLive, type ContextSnapshot } from "../live/store";
+import type { ContextSnapshot } from "../live/store";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
 import { KeepAwakeToggle } from "./KeepAwake";
@@ -101,38 +101,6 @@ export interface ComposerProps {
  * new session's view, which made a fresh composer and lost what was typed before the folder dialog answered.
  */
 let draftText = "";
-
-/**
- * Q1 (items 32.5, 32.9, 20): how Cairn asks. The minutes before a card that can be undone goes on with its recommended
- * answer (or never), and two stricter choices: never an assumption card, and every question stops the work. Kept where
- * the other working settings are until the settings page (item 30) gathers them.
- */
-function AskMenu() {
-  const store = useLive();
-  const set = (patch: Parameters<typeof store.setPrefs>[0]) => void store.setPrefs(patch).catch(() => undefined);
-  const tick = (on: boolean) => (on ? <Check aria-hidden className="size-3.5" /> : <span aria-hidden className="size-3.5" />);
-  const minutes = store.askDefaultMinutes;
-  return (
-    <Menu
-      label={`How Cairn asks: ${minutes === 0 ? "an unanswered question waits for you" : `goes on with the recommended answer after ${minutes} min`}${store.askNoAssumptions ? ", never assumes" : ""}${store.askStopsWork ? ", every question stops the work" : ""}`}
-      width={330}
-      align="end"
-      triggerClassName="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-      trigger={<MessageCircleQuestion aria-hidden className="size-3.5" data-testid="ask-settings" />}
-      items={[
-        ...[0, 5, 15, 30, 60].map((m) => ({
-          id: `ask-default-${m}`,
-          label: m === 0 ? "An unanswered question that can be undone waits for me" : `Go on with the recommended answer after ${m} min`,
-          icon: tick(minutes === m),
-          onSelect: () => set({ askDefaultMinutes: m }),
-        })),
-        "separator" as const,
-        { id: "ask-no-assume", label: "Never assume: ask me every question", icon: tick(store.askNoAssumptions), onSelect: () => set({ askNoAssumptions: !store.askNoAssumptions }) },
-        { id: "ask-stops", label: "Every question stops the work", icon: tick(store.askStopsWork), onSelect: () => set({ askStopsWork: !store.askStopsWork }) },
-      ]}
-    />
-  );
-}
 
 /** "Done when" (brief §5.7): which confirmed checks must pass for a task to be done; a themed menu, one tick per check. */
 function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
@@ -351,7 +319,6 @@ export function Composer(p: ComposerProps) {
           >
             <GraduationCap aria-hidden className="size-3.5" />
           </IconButton>
-          <AskMenu />
           <KeepAwakeToggle />
           {p.context && (
             <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`Context: ${used} of ${p.context.budget} tokens. Open the context panel`} data-testid="context-meter">
