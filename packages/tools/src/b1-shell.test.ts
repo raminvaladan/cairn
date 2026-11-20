@@ -22,13 +22,33 @@ function shells(): ShellInfo[] {
   return [all, v51].filter((s, i, a) => (s.kind === "pwsh" || s.kind === "powershell") && a.findIndex((x) => x.path === s.path) === i);
 }
 
+/**
+ * The child's environment: this process's, without any execution policy it inherited, plus `env`. Windows names are
+ * case-insensitive, but a copy of the environment is not: inside a vitest worker the inherited name can arrive as
+ * `PSEXECUTIONPOLICYPREFERENCE`, and `{ ...process.env, PSExecutionPolicyPreference: "Restricted" }` then holds both,
+ * and the child got the inherited one (`Bypass`, from a PowerShell started with `-ExecutionPolicy Bypass`) and ran the
+ * script this proof says is refused (LESSONS SP2.4: a proof must not read the machine). Every spelling of a name `env`
+ * sets is dropped first.
+ */
+function cleanEnv(extra: Record<string, string>, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const drop = new Set(["psexecutionpolicypreference", ...Object.keys(extra).map((k) => k.toLowerCase())]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(source)) if (v !== undefined && !drop.has(k.toLowerCase())) out[k] = v;
+  return { ...out, ...extra };
+}
+
 const run = (shell: ShellInfo, command: string, env: Record<string, string> = {}) =>
-  spawnSync(shell.path, shell.commandArgs(command), { cwd: dir, encoding: "utf8", env: { ...process.env, ...env }, windowsHide: true, timeout: 60_000 });
+  spawnSync(shell.path, shell.commandArgs(command), { cwd: dir, encoding: "utf8", env: cleanEnv(env), windowsHide: true, timeout: 60_000 });
 
 describe.runIf(process.platform === "win32")("B1 PowerShell's exit code tells the truth", () => {
   const found = shells();
   it(`finds a PowerShell to test (${found.map((s) => s.name).join(", ")})`, () => {
     expect(found.length).toBeGreaterThan(0);
+  });
+  it("the child's environment holds one spelling of the policy, the one the proof sets, whatever this process inherited", () => {
+    const env = cleanEnv({ PSExecutionPolicyPreference: "Restricted" }, { PSEXECUTIONPOLICYPREFERENCE: "Bypass", PATH: "x" });
+    expect(Object.entries(env).filter(([k]) => /^psexecutionpolicypreference$/i.test(k))).toEqual([["PSExecutionPolicyPreference", "Restricted"]]);
+    expect(cleanEnv({}, { psExecutionPolicyPreference: "Bypass", PATH: "x" })).toEqual({ PATH: "x" });
   });
   for (const shell of found) {
     it(`${shell.name}: a script the execution policy refuses exits 1, not 0`, () => {
