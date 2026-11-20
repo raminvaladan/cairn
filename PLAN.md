@@ -550,6 +550,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] 26.7 The "Waiting for you" page: every session's open decisions, with the sidebar's count
 - [x] 32.9 + 28.4 The per-model switches on the passport with safe defaults by tier (Bench measures them later)
 - [x] UI in both themes (`artifacts/q1/`), `tests/e2e/q1.spec.ts`; loop proofs `q1-ask.net.test.ts`; renderer `lib/q1.test.ts`; the mutation list (`artifacts/q1/mutations.txt`)
+- [x] The supervisor's gate on `870e40b`: the transcript keeps following its end when the composer grows under it (`p8.spec.ts:205`, D-Q1-11); `b1-shell.test.ts` no longer reads the machine's execution policy
 - [ ] 26.3 All permissions once before the start, from the plan (not this phase)
 - [ ] Bench measuring the three switches per model (Bench's job)
 - [ ] The asking settings on the settings page (item 30, next phase)

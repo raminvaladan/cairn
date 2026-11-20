@@ -5711,6 +5711,7 @@ the order the brief gave. Started from `origin/main` = `1cb3781` (SP2, verified 
 | `p8.spec.ts` alone × 10 here | before Q1 **10 / 10**, Q1 `870e40b` **4 / 10**, the fix `f5b108b` **10 / 10** (the gate section below) |
 | Specs the transcript fix touches, here (`f5b108b`) | `design.spec.ts`, `budgets.spec.ts`, `p10.spec.ts`, `q1.spec.ts` **13 / 13** (16.1 min, 19:22–19:38 local); the 5,000-event transcript scroll: median frame 16.7 ms, p95 17.1 ms, 0 dropped, at most 38 rows in the page |
 | Mutations | 25, each caught: 1–3 of the 28 Q1 proofs fail for each (`artifacts/q1/mutations.txt`; the runner is `artifacts/q1/mutations.mjs`) |
+| Whole e2e on NARSIS after the gate's fixes (`f5b108b`, `pnpm test:e2e:narsis 2`) | run 1 **72 / 72** (35.8 min, 15:46–16:22 UTC, BatteryStatus 2, CPU 7 % before), run 2 **72 / 72** (35.8 min, 16:22–16:58 UTC, CPU 44 % before); no leftovers (processes, install, shortcuts, tasks, listeners: none). `p8.spec.ts` and `session.spec.ts:207` passed in both. Results: `artifacts/b1/narsis/2026-11-20T15-41-24/` |
 | Mutations for the gate's fixes | 2, each caught (`artifacts/q1/mutations-gate.txt`): the old follow rule, 1 of 13 fails; the old environment spread with Bypass inherited, 2 of 8 fail |
 | No key in the tree | the numes key file was never read; the diff holds only the tests' made-up values |
 
@@ -5755,7 +5756,8 @@ passed, 2 failed (`b1-shell.test.ts`). Both are found and fixed.
   old rule 1 fails, `artifacts/q1/mutations-gate.txt`). The core's half has its own loop proof now
   (`verify.net.test.ts`, "a message queued while the checks run"): queued between `check.started` and `check.result`,
   then the card, then learning mode's explanation, then the message, sent once, the queue empty after.
-- `p8.spec.ts` is unchanged: not loosened, no timeout raised.
+- `p8.spec.ts` is unchanged: not loosened, no timeout raised. With the fix: `p8.spec.ts` alone 10 / 10 here; the whole
+  suite on NARSIS 72 / 72 twice (`f5b108b`, Checks).
 
 **2. `b1-shell.test.ts` read this machine (SP2.4 again): test only, fixed.** Inside a vitest worker the inherited variable
 arrives as `PSEXECUTIONPOLICYPREFERENCE`; `{ ...process.env, PSExecutionPolicyPreference: "Restricted" }` then held both
