@@ -28,16 +28,17 @@ export function defaultLine(row: Pick<AskRow, "defaultAt" | "questions">): strin
 }
 
 /** The card's status line, in plain words. */
-export function statusLine(row: Pick<AskRow, "going" | "others" | "answered">): string {
+export function statusLine(row: Pick<AskRow, "going" | "others" | "answered">, stopped = false): string {
   if (row.answered?.by === "user") return row.answered.remember ? "You answered. Cairn remembers it for this project (Memory page)." : "You answered.";
   if (row.answered?.by === "default") return "Nobody answered in time, so the work went on with the recommended answer. It is marked on the proof card.";
   if (row.answered?.by === "cancelled") return "Closed with the task: it was not answered.";
+  if (row.going && stopped) return "The work has stopped: the steps that did not need this are done, and it waits for your answer.";
   return row.going ? `The work goes on meanwhile: ${row.others === 1 ? "1 other step" : `${row.others} other steps`} in progress, the ones that need this wait.` : "The work has stopped: it waits for your answer.";
 }
 
 type Pick1 = { option?: number; text: string };
 
-export function AskCard({ row, sessionId }: { row: AskRow; sessionId: string }) {
+export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: string; stopped: boolean }) {
   const store = useLive();
   const toast = useToast();
   const [picks, setPicks] = useState<Record<string, Pick1>>({});
@@ -84,8 +85,8 @@ export function AskCard({ row, sessionId }: { row: AskRow; sessionId: string }) 
     <section
       aria-label={`Question: ${row.title}`}
       data-testid="ask-card"
-      data-state={row.answered?.by ?? (row.going ? "open-going" : "open-stopped")}
-      className={cx("rounded-xl border bg-card shadow-xs animate-pop-in motion-reduce:animate-none", open && !row.going ? "border-info/40" : "")}
+      data-state={row.answered?.by ?? (row.going && !stopped ? "open-going" : "open-stopped")}
+      className={cx("rounded-xl border bg-card shadow-xs animate-pop-in motion-reduce:animate-none", open && (!row.going || stopped) ? "border-info/40" : "")}
     >
       <header className="flex items-start gap-2.5 px-3.5 pt-3 pb-2">
         <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-info-soft text-info">
@@ -95,8 +96,8 @@ export function AskCard({ row, sessionId }: { row: AskRow; sessionId: string }) 
           <p className="pt-0.5 text-[13.5px] font-medium" dir="auto">
             {row.title}
           </p>
-          <p className={cx("mt-0.5 text-[12.5px]", open && !row.going ? "text-info" : "text-muted-foreground")} data-testid="ask-status">
-            {statusLine(row)}
+          <p className={cx("mt-0.5 text-[12.5px]", open && (!row.going || stopped) ? "text-info" : "text-muted-foreground")} data-testid="ask-status">
+            {statusLine(row, stopped)}
           </p>
           {open && defaultLine(row) && (
             <p className="mt-0.5 text-[12px] text-muted-foreground" data-testid="ask-default">

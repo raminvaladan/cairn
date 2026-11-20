@@ -296,7 +296,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           loadDiff={loadDiff}
           loadOutput={loadOutput}
           modelName={modelName}
-          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running) || (row.kind === "assumption" && running)}
+          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running) || (row.kind === "assumption" && running) || (row.kind === "ask" && running && !!timeline?.stoppedFor)}
           onRunChecks={row.kind === "proof" && !running && row.id === lastCard ? runChecks : undefined}
           folders={folders}
           onOpenTab={onOpenTab}

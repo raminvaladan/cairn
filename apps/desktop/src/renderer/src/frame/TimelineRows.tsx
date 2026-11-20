@@ -92,7 +92,7 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "ask":
       return (
         <div className={cx(COLUMN, "py-1")} data-row="ask">
-          <AskCard row={row} sessionId={a.sessionId} />
+          <AskCard row={row} sessionId={a.sessionId} stopped={a.waiting} />
         </div>
       );
     case "assumption":
@@ -225,10 +225,17 @@ function RewindButton({ onRewind, what }: { onRewind?: (() => void) | undefined;
 function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) | undefined }) {
   const dir = blockDirection(row.text);
   return (
-    <div className={cx(COLUMN, "group flex items-start gap-1 pt-5 pb-2", dir === "rtl" ? "flex-row-reverse" : "")} dir="ltr" data-row="user" data-source={row.source}>
+    <div className={cx(COLUMN, "group flex items-start gap-1 pt-5 pb-2", dir === "rtl" ? "flex-row-reverse" : "")} dir="ltr" data-row="user" data-source={row.source} data-midwork={row.midwork}>
       <span className="flex-1" />
       <RewindButton onRewind={onRewind} what="just after this message" />
       <div className="flex max-w-[85%] flex-col items-end gap-1">
+        {row.midwork && (
+          // Q1 (item 28): sent while the model worked, read between two steps (or after stopping its step).
+          <span className="flex items-center gap-1 px-1 text-[11.5px] text-muted-foreground" data-testid="midwork-label">
+            <ListOrdered aria-hidden className="size-3" />
+            {row.midwork === "stop" ? "You stopped the step to say this; read at once" : "Sent while it worked; read at its next step"}
+          </span>
+        )}
         {row.source && (
           <span className="flex items-center gap-1 px-1 text-[11.5px] text-muted-foreground">
             {row.source === "queue" ? <ListOrdered aria-hidden className="size-3" /> : <MessageSquareText aria-hidden className="size-3" />}
