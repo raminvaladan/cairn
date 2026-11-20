@@ -36,7 +36,7 @@ const POINTS = [
   { name: "tool call requested", at: "tool.call.requested", delayMs: 0, turns: (f) => [call("mark", { file: f, tag: "A", ms: 3_000 }, "c1"), say("Done after the restart.")] },
   { name: "inside the tool", at: "tool.started", delayMs: 300, turns: (f) => [call("mark", { file: f, tag: "A", ms: 3_000 }, "c1"), say("Done after the restart.")] },
   { name: "after the result, next model call in flight", at: "tool.result", delayMs: 150, turns: (f) => [call("mark", { file: f, tag: "A", ms: 0 }, "c1"), say("never seen", { headersDelayMs: 4_000 }), say("Done after the restart.")] },
-  { name: "waiting for the person", at: "question.asked", delayMs: 100, turns: () => [call("ask_user", { question: "Go ahead?" }, "q1"), say("Went ahead.")] },
+  { name: "waiting for the person", at: "question.asked", delayMs: 100, turns: () => [call("ask_user", { title: "Go ahead", questions: [{ question: "Go ahead?", options: [{ label: "Yes", consequence: "The work goes on." }, { label: "No", consequence: "The work stops here." }], recommended: "Yes", reason: "Nothing is lost either way.", reversible: false }] }, "q1"), say("Went ahead.")] },
   // P14b: the path to the model is closed (the fake stops listening) and the session waits; the core is killed then.
   // After the restart the session waits again, and goes on by itself when the path opens.
   { name: "waiting for the connection", at: "connection.waiting", delayMs: 300, cut: true, turns: () => [say("never seen", { headersDelayMs: 4_000 }), say("Answered after the cut and the restart.")] },

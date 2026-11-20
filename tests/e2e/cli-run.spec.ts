@@ -78,7 +78,9 @@ test("done (0): --json prints every event and the outcome, one JSON object per l
 });
 
 test("needs the user (4), then --answer finishes it (0); the answer is printed for a person", async () => {
-  load([call("ask_user", { question: "Use the short way?", options: ["yes", "no"] }, "q1"), say("Used the short way.")]);
+  // Q1: ask_user takes the card shape the app enforces (one sentence, options with consequences, a recommendation).
+  const card = { title: "The fix", questions: [{ question: "Use the short way?", options: [{ label: "yes", consequence: "A two-line fix." }, { label: "no", consequence: "The longer, safer fix." }], recommended: "yes", reason: "It is enough here.", reversible: false }] };
+  load([call("ask_user", card, "q1"), say("Used the short way.")]);
   const first = await cairn(["Fix it", ...provider()]);
   expect(first.code, first.stderr).toBe(4);
   expect(first.stderr).toContain("The question: Use the short way?");

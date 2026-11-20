@@ -566,7 +566,8 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
     "Add a guest on the form at 127.0.0.1:7311 once I have typed my name.",
     [
       calls({ name: "browser_open", args: { url: form } }),
-      calls({ name: "ask_user", args: { question: "Type your name in the form, then press Done.", options: ["Done"] } }),
+      // Q1: ask_user takes the card shape the app enforces; a model of unknown capability stops for it.
+      calls({ name: "ask_user", args: { title: "Your name in the form", questions: [{ question: "Have you typed your name in the form?", options: [{ label: "Done", consequence: "The model reads the form and goes on." }, { label: "Not yet", consequence: "The model keeps waiting." }], recommended: "Done", reason: "The model goes on only once your name is there.", reversible: false }] } }),
       calls({ name: "browser_read", args: {} }),
       calls({ name: "browser_click", args: { ref: 3 } }),
       calls({ name: "browser_type", args: { ref: 2, text: "from the model", submit: false } }),
@@ -575,7 +576,7 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
     ],
     true,
   );
-  const question = page.getByTestId("question");
+  const question = page.getByTestId("ask-card");
   await expect(question).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
 
@@ -588,7 +589,8 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
     await settle(page);
     await capture(app, page, `${theme}-08-person-typed-model-waits.png`);
   }
-  await question.getByRole("button", { name: "Done" }).click();
+  // One question on the card: one click answers it (item 26.5).
+  await question.getByTestId("ask-option").filter({ hasText: "Done" }).click();
   await expect(page.locator("[data-row=assistant]").last()).toContainText("your name is as you typed it", { timeout: 60_000 });
 
   // From outside the page: the model's click and text landed, and the person's text is intact.
