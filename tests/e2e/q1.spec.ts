@@ -230,6 +230,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await expect(page.getByTestId("queue-item").nth(1)).toHaveAttribute("data-when", "now");
   await expect(page.getByTestId("queue-item").nth(1).getByTestId("queue-when-words")).toHaveText("At the model's next step");
   await expect(page.getByTestId("queue-item").nth(0).getByTestId("queue-when-words")).toHaveText("When this task ends");
+  await expect(page.getByTestId("queue-label")).toHaveText(["Next", "Soon"]);
   await both("06-queue-while-working");
   // The "now" message is read at the first safe point (after the command's result): shown as the person's row.
   const midwork = page.locator("[data-row=user][data-midwork=now]");
@@ -245,7 +246,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   load([calls({ name: "ask_user", args: { title: "The database", questions: [{ ...DB, question: "Which database should the new app use?" }] } }), say("Using SQLite, as you answered before.")]);
   await page.locator("#composer").fill("Add a second app beside this one.");
   await page.getByTestId("send-button").click();
-  const gated = page.locator("[data-row=notice][data-notice=ask]").last();
+  const gated = page.locator("[data-row=notice][data-notice=ask]", { hasText: "Not asked: you answered this before" });
   await expect(gated).toContainText("Not asked: you answered this before", { timeout: 60_000 });
   await expect(gated).toContainText("→ SQLite");
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 60_000 });

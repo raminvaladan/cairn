@@ -8,7 +8,7 @@ import type { StoredEvent } from "@cairn/protocol";
 import { Timeline, type AskRow, type AssumptionRow } from "./timeline";
 import { awaySummary } from "./away";
 import { statusLine, defaultLine } from "../frame/Ask";
-import { whenWords } from "../frame/Composer";
+import { queueLabel, whenWords } from "../frame/Composer";
 import { waitingCount } from "../frame/Decisions";
 
 let seq = 0;
@@ -79,6 +79,9 @@ describe("Q1 on screen", () => {
     expect(whenWords(t.queue[1]!)).toBe("Stops the current step, read at once");
     expect(whenWords({ when: "after" })).toBe("When this task ends");
     expect(whenWords({ when: "now" })).toBe("At the model's next step");
+    // A "Tell it now" message is read first: it says "Soon"; the ones read when the task ends are numbered among themselves.
+    const q = [{ when: "after" as const }, { when: "now" as const }, { when: "after" as const }];
+    expect(q.map((_, i) => queueLabel(q, i))).toEqual(["Next", "Soon", "2."]);
   });
 
   it("coming back: what happened, what is left, what is needed; nothing new, no summary", () => {

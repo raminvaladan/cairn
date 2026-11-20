@@ -209,7 +209,7 @@ export function Composer(p: ComposerProps) {
       {queue.length > 0 && (
         <ol className="mb-1.5 flex flex-col gap-1" aria-label="Queued messages" data-testid="queue">
           {queue.map((q, i) => (
-            <QueueItem key={q.queueId} q={q} i={i} count={queue.length} onUnqueue={p.onUnqueue} onChange={p.onQueueChange} />
+            <QueueItem key={q.queueId} q={q} i={i} label={queueLabel(queue, i)} count={queue.length} onUnqueue={p.onUnqueue} onChange={p.onQueueChange} />
           ))}
         </ol>
       )}
@@ -426,8 +426,19 @@ export function whenWords(q: Pick<QueuedView, "when" | "held">): string {
   return q.when === "now" ? "At the model's next step" : q.when === "stop" ? "Stops the current step, read at once" : "When this task ends";
 }
 
+/**
+ * A queued message's place in plain words: one read mid-work says "Soon" (its line says when); the messages read when the
+ * task ends are numbered among themselves, the first "Next" (a "Tell it now" message is read before any of them).
+ */
+export function queueLabel(queue: readonly Pick<QueuedView, "when" | "held">[], i: number): string {
+  const q = queue[i]!;
+  if (q.when !== "after" && !q.held) return "Soon";
+  const n = queue.slice(0, i).filter((x) => x.when === "after" || x.held).length;
+  return n === 0 ? "Next" : `${n + 1}.`;
+}
+
 /** One queued message: when it is read, edit, move, remove (item 28). */
-function QueueItem({ q, i, count, onUnqueue, onChange }: { q: QueuedView; i: number; count: number; onUnqueue: ComposerProps["onUnqueue"]; onChange: ComposerProps["onQueueChange"] }) {
+function QueueItem({ q, i, label, count, onUnqueue, onChange }: { q: QueuedView; i: number; label: string; count: number; onUnqueue: ComposerProps["onUnqueue"]; onChange: ComposerProps["onQueueChange"] }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(q.text);
   const save = () => {
@@ -437,7 +448,9 @@ function QueueItem({ q, i, count, onUnqueue, onChange }: { q: QueuedView; i: num
   };
   return (
     <li className="flex min-h-8 min-w-0 items-center gap-2 rounded-xl border bg-card px-3 py-1 text-[12.5px]" data-testid="queue-item" data-when={q.held ? "held" : q.when}>
-      <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">{i === 0 ? "Next" : `${i + 1}.`}</span>
+      <span className="w-8 shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums" data-testid="queue-label">
+        {label}
+      </span>
       <span className="flex min-w-0 flex-1 flex-col">
         {editing ? (
           <input
