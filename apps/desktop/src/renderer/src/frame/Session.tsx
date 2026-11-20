@@ -271,6 +271,12 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const lessonList = timeline?.lessons;
   const lessons = useMemo(() => [...new Set((lessonList ?? []).map((l) => l.lessonNumber))], [lessonList]);
 
+  // SP2: "Run the checks now" on the session's latest card, when it is not working.
+  const lastCard = timeline?.cards.at(-1)?.id;
+  const runChecks = useCallback(() => {
+    if (!sessionId) return;
+    store.run({ action: "checks", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }));
+  }, [store, sessionId, toast]);
   const renderRow = useCallback(
     (i: number) => {
       const row = rows[i]!;
@@ -287,7 +293,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           loadDiff={loadDiff}
           loadOutput={loadOutput}
           modelName={modelName}
-          waiting={(row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running}
+          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running)}
+          onRunChecks={row.kind === "proof" && !running && row.id === lastCard ? runChecks : undefined}
           folders={folders}
           onOpenTab={onOpenTab}
           lessons={lessons}
@@ -295,7 +302,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         />
       );
     },
-    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted],
+    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted, lastCard, runChecks],
   );
   const rowKey = useCallback((i: number) => rows[i]!.id, [rows]);
 

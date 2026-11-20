@@ -152,6 +152,20 @@ export interface ContractRow extends RowBase {
   closed: boolean;
 }
 
+/**
+ * SP2 (Ramin's answer to SP1's question 3): a check the person marked timing-sensitive, held while the machine guard
+ * warns: the warning, whether Cairn asked, the person's answer, and how it was released (by them, or by the machine).
+ */
+export interface HeldRow extends RowBase {
+  kind: "held";
+  check: CheckKind;
+  command: string;
+  warning: string;
+  asked: boolean;
+  choice?: "wait" | "now";
+  released?: { by: "person" | "machine"; waitedMs: number };
+}
+
 /** The failing checks sent back to the model (P8). */
 export interface FeedbackRow extends RowBase {
   kind: "feedback";
@@ -211,7 +225,7 @@ export interface KnownRow extends RowBase {
   known: EventPayload<"project.known">;
 }
 
-export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow | ContractRow;
+export type Row = UserRow | AssistantRow | ThinkingRow | ToolRow | NoticeRow | CheckRow | FeedbackRow | ProofRow | ResultRow | KnowledgeRow | MemoryRow | KnownRow | ContractRow | HeldRow;
 
 /** A task as the list shows it: one in progress when its turn is no longer running never finished (P8, defect b). */
 export function taskState(task: Pick<TaskView, "state">, running: boolean): "waiting" | "running" | "done" | "unfinished" {
@@ -295,6 +309,8 @@ export class Timeline {
   autoSwitch: { to: string; reason: string; seq: number } | undefined;
   /** P8: the session's proof cards, newest last; what defines done now; queued messages; lessons used; the check running now. */
   cards: ProofRow[] = [];
+  /** SP2: the latest held timing-sensitive check (its row). */
+  held: HeldRow | undefined;
   /** SP2: the contract of the task in hand (its row), or undefined before one is set. */
   contract: ContractRow | undefined;
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
@@ -371,7 +387,7 @@ export class Timeline {
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
         // A new task (the person's message, a queued one) starts with no contract of its own.
-        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume") this.contract = undefined;
+        if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") this.contract = undefined;
         this.lastTurnEnd = undefined;
         this.pendingComments = 0;
         return true;
@@ -492,6 +508,25 @@ export class Timeline {
       }
       case "heavy.acquired":
         this.#notice(e, at, "queue", "neutral", `Waited ${formatDuration(e.payload.waitedMs)} for another session’s heavy job; ${e.payload.command} runs now.`, undefined);
+        return true;
+      case "check.held": {
+        const p = e.payload;
+        const row: HeldRow = { kind: "held", id: `h:${e.id}`, seq: e.seq, lastSeq: e.seq, at, check: p.kind, command: p.command, warning: p.warning, asked: p.asked };
+        this.#push(row);
+        this.held = row;
+        return true;
+      }
+      case "check.hold.answered":
+        if (this.held && !this.held.released) {
+          this.held = { ...this.held, choice: e.payload.choice, lastSeq: e.seq };
+          this.#set(this.held);
+        }
+        return true;
+      case "check.released":
+        if (this.held && !this.held.released) {
+          this.held = { ...this.held, released: { by: e.payload.by, waitedMs: e.payload.waitedMs }, lastSeq: e.seq };
+          this.#set(this.held);
+        }
         return true;
       case "checker.reported": {
         // SP2 (22.3): the separate checker's verdict, in plain words; its own session holds what it read.

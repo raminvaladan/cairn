@@ -84,6 +84,22 @@ describe("SP2 on screen", () => {
     ]);
   });
 
+  it("a held timing-sensitive check is one row: held and asked, answered, released by the person or the machine", () => {
+    seq = 0;
+    const t = Timeline.from([
+      created(),
+      ev("turn.started", { trigger: "user" }),
+      ev("check.held", { kind: "test", command: "npm run test", warning: "Running on battery: timings are not trustworthy.", asked: true }),
+      ev("check.hold.answered", { choice: "wait" }),
+      ev("check.released", { kind: "test", by: "machine", waitedMs: 61_000 }),
+      ev("turn.ended", { reason: "stop", steps: 1 }),
+      ev("turn.started", { trigger: "checks_now" }),
+    ]);
+    const held = t.rows.filter((r) => r.kind === "held");
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({ check: "test", warning: "Running on battery: timings are not trustworthy.", asked: true, choice: "wait", released: { by: "machine", waitedMs: 61_000 } });
+  });
+
   it("the card's words: each criterion's proof, a number with its sample and conditions, and an unrecorded one marked unsupported", () => {
     expect(proofWords(c1 as never)).toBe('Proved by the test "a 10% code on a 200 cart gives 180"');
     expect(proofWords({ proof: { check: "build" } })).toBe("Proved by the build check");

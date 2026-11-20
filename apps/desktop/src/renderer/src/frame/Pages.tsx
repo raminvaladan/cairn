@@ -3,13 +3,14 @@
  * and the overnight board (principle 6: everything working, waiting, queued and finished, in one place, with the
  * work-ended notification's switch). Both are read from the core; rows open their session wherever they are clicked.
  */
-import { Activity, BadgeCheck, BadgeX, Bell, BellOff, CircleHelp, CirclePause, FolderGit2, GitBranch, ListChecks, Plus } from "lucide-react";
+import { Activity, BadgeCheck, BadgeX, Bell, BellOff, CircleHelp, CirclePause, FolderGit2, Gauge, GitBranch, ListChecks, Plus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { HomeView, SessionState, SessionSummary } from "@cairn/protocol";
 import { CHECK_NAMES, formatDuration } from "../lib/timeline";
 import { useLive } from "../live/store";
 import { Badge, Button, StateIcon } from "../ui/controls";
 import { useToast } from "../ui/dialog";
+import { cx } from "../ui/presence";
 import { ChecksCard } from "./ChecksCard";
 import { when } from "./Sidebar";
 import { HomeGit } from "./Git";
@@ -145,6 +146,21 @@ export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmen
                       {c.command}
                     </span>
                     <span className="shrink-0 text-muted-foreground">{!r ? "Not run yet" : r.stopped ? "Stopped" : `${r.ok ? "Passed" : "Failed"} ${when(r.at)}`}</span>
+                    {/* SP2: the person's own mark: held when the machine is not ready for it, asked once. Off by default. */}
+                    {folder && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={c.timingSensitive === true}
+                        title={c.timingSensitive ? "Timing-sensitive: on battery or a busy machine Cairn holds it and asks you first. Turn off" : "Mark timing-sensitive: on battery or a busy machine Cairn holds it and asks you first"}
+                        data-testid={`timing-${c.kind}`}
+                        onClick={() => store.markCheck(folder, c.kind, !c.timingSensitive).catch(() => undefined)}
+                        className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11.5px] transition-colors", c.timingSensitive ? "border-warning/40 bg-warning-soft text-warning" : "border-input text-muted-foreground hover:bg-accent")}
+                      >
+                        <Gauge aria-hidden className="size-3" />
+                        Timing-sensitive
+                      </button>
+                    )}
                   </li>
                 );
               })}

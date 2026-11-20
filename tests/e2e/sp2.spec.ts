@@ -20,6 +20,8 @@ const OUT = "artifacts/sp2";
 const fake = new FakeProvider({ script: {} });
 let current: Launched | undefined;
 let project: string;
+// SP2: the e2e stand-in for the battery (D-SP1-06): mains until task 3 says otherwise.
+const battery = join(mkdtempSync(join(tmpdir(), "cairn-e2e-sp2-power-")), "battery.txt");
 
 const NAMES = ["a 10% code on a 200 cart gives 180", "an expired code shows an error", "a code is not applied twice"] as const;
 const START = "function applyCode(cart, code) {\n  return cart.total * (1 - code.percent / 100);\n}\n\nmodule.exports = { applyCode };\n";
@@ -47,11 +49,13 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await fake.stop();
+  rmSync(join(battery, ".."), { recursive: true, force: true });
 });
 test.afterEach(async () => {
   if (current) await closeApp(current.app);
   current = undefined;
   rmSync(project, { recursive: true, force: true });
+  delete process.env["CAIRN_E2E_BATTERY_FILE"];
   await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
 });
 
@@ -95,6 +99,8 @@ const criterion = (text: string, i?: 0 | 1 | 2) => ({ text, ...(i !== undefined 
 test("SP2 in the packaged app: the contract before the code, waited on for a large task, the person's edit, each criterion ticked with its evidence, said apart from seen", async () => {
   test.setTimeout(420_000);
   project = makeSample();
+  writeFileSync(battery, "2");
+  process.env["CAIRN_E2E_BATTERY_FILE"] = battery;
   current = await launch();
   const { app, page } = current;
   const both = async (name: string, ms = 450) => {
@@ -216,6 +222,52 @@ test("SP2 in the packaged app: the contract before the code, waited on for a lar
   await both("05-refused-before-criteria");
   await toTop(page, proof2);
   await both("06-card-done");
+
+  // ─── Task 3 (Ramin's answer to SP1's question 3): the person marks the test check timing-sensitive on the home page;
+  // on battery it is held and Cairn asks once; "Run it now anyway" runs it, warned in plain words ───
+  await page.getByTestId("home-button").first().click();
+  const mark = page.getByTestId("timing-test");
+  await expect(mark).toHaveAttribute("aria-checked", "false");
+  await mark.click();
+  await expect(mark).toHaveAttribute("aria-checked", "true");
+  await both("08-home-timing-sensitive");
+  await page.getByTestId("session-row").filter({ hasText: "Discount codes" }).first().click();
+  writeFileSync(battery, "1");
+  load(fake, [
+    calls({ name: "criteria", args: { criteria: [criterion("An expired code still shows an error", 1)] } }),
+    calls({ name: "edit_file", args: { path: "src/discount.js", old: "// Applies one discount code to a cart.", new: "// Applies one discount code to a cart; an expired code throws." } }),
+    say("Noted the expiry rule."),
+  ]);
+  await page.locator("#composer").fill("Note the expiry rule in the comment");
+  await page.getByTestId("send-button").click();
+  const held = page.getByTestId("held-check").last();
+  await expect(held).toBeVisible({ timeout: 60_000 });
+  await expect(held.getByTestId("held-warning")).toHaveText("Running on battery: timings are not trustworthy.");
+  await expect(held.getByTestId("held-status")).toHaveText("Held until you choose. It is not skipped.");
+  await toTop(page, held);
+  await both("09-held-asks");
+  await held.getByTestId("held-now").click();
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
+  await revealInTranscript(page, held);
+  await expect(held).toHaveAttribute("data-released", "person");
+  const proof3 = page.getByTestId("proof-card").filter({ hasText: "An expired code still shows an error" }).last();
+  await revealInTranscript(page, proof3);
+  await expect(proof3.getByTestId("proof-machine")).toHaveText("Running on battery: timings are not trustworthy.");
+  await toTop(page, held);
+  await both("10-held-ran-now");
+  writeFileSync(battery, "2");
+
+  // ─── Task 4 (Ramin's answer to SP1's question 2): Run the checks now, from the latest card ───
+  const latest = page.getByTestId("proof-run-now");
+  await revealInTranscript(page, latest);
+  await latest.click();
+  const ranNow = page.getByTestId("proof-ran-now");
+  await revealInTranscript(page, ranNow, 120_000);
+  await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
+  const ranCard = page.getByTestId("proof-card").filter({ has: page.getByTestId("proof-ran-now") }).last();
+  await expect(ranCard.locator("[data-testid=proof-check][data-kind=test]")).toContainText("4 passed · 0 failed");
+  await toTop(page, ranCard);
+  await both("11-ran-now");
 
   // ─── The person's own rule, stricter only: in the done-when menu ───
   await page.getByRole("button", { name: /Checks that define done/ }).click();

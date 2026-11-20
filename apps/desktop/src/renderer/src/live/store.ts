@@ -7,7 +7,7 @@
  * is already one per frame), so a fast stream costs one render per frame at most.
  */
 import { useSyncExternalStore } from "react";
-import type { AccountView, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import type { AccountView, CheckKind, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
@@ -140,6 +140,13 @@ export class LiveStore {
     if (patch.notify !== undefined) this.notify = patch.notify;
     this.#changed();
     await this.op({ op: "prefs.set", ...patch });
+  }
+
+  /** SP2: the person marks a confirmed check timing-sensitive (or takes the mark off). */
+  async markCheck(folder: string, kind: CheckKind, timingSensitive: boolean): Promise<void> {
+    const c = (await this.op({ op: "checks.mark", folder, kind, timingSensitive })).checks;
+    this.checks.set(folder, c);
+    this.#changed();
   }
 
   async loadChecks(folder: string): Promise<ChecksView> {

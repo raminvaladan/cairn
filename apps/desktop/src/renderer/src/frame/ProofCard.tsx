@@ -186,7 +186,7 @@ function lineState(l: Line): "done" | "failed" | "waiting" | "unfinished" {
   return l.result.ok ? "done" : "failed";
 }
 
-export function ProofCard({ card, folders, onReview, compact = false, sessionId }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean; sessionId?: string | undefined }) {
+export function ProofCard({ card, folders, onReview, compact = false, sessionId, onRunChecks }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean; sessionId?: string | undefined; onRunChecks?: (() => void) | undefined }) {
   const v = VERDICT[card.verdict ?? "not_verified"];
   const Icon = v.icon;
   const stats = card.fileStats ?? card.files.map((path) => ({ path, added: 0, removed: 0 }));
@@ -202,6 +202,12 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
           </p>
         </div>
       </header>
+      {card.ranNow && (
+        // SP2 (Ramin's answer to SP1's question 2): this card is of a run the person asked for.
+        <p className="mx-3.5 mb-2.5 rounded-lg border bg-muted px-2.5 py-2 text-[12.5px] text-muted-foreground" data-testid="proof-ran-now">
+          You ran the checks now: each ran whole on the files as they were, whatever an earlier green said. Nothing went to the model.
+        </p>
+      )}
       {card.contract && <ContractList contract={card.contract} />}
       {card.stuck && (
         // P13: the loop has no ceiling; when it stops before the checks pass, the card says where it is stuck and what is next.
@@ -299,6 +305,11 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId 
         <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
           {card.screenshotRef ? (card.screenshotAuto ? "Screenshot taken by Cairn Code after the last change, from the browser pane." : "Screenshot from the browser pane, taken after the last change.") : "No screenshot of the result was taken."} Built from the session's log, not from the model's words.
         </p>
+        {onRunChecks && (
+          <Button size="sm" variant="ghost" onClick={onRunChecks} data-testid="proof-run-now">
+            Run the checks now
+          </Button>
+        )}
         {onReview && (
           <Button size="sm" onClick={onReview} data-testid="proof-review">
             Review changes

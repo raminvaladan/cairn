@@ -3,8 +3,9 @@
  * and checks, every model reply from the scripted fake on 7313. Task 1: the rounds run only the affected tests
  * (the test files that import the changed file, by Cairn's own scan), the failing round gives the first failure, and the whole suite runs once at the end; the proof
  * card says which was which. Task 2: a command Cairn has timed before shows "… of about N s" while it runs. Task 3: on
- * "battery" (the e2e stand-in, D-SP1-06) the check rows and the card say the timings cannot be trusted, and the check
- * still runs. Every state is captured light then dark (artifacts/sp1/).
+ * "battery" (the e2e stand-in, D-SP1-06) an ordinary check runs and passes with no power warning on its row or the card:
+ * the rule changed by Ramin's decision in SP2 (only a check the person marked timing-sensitive is warned about and held;
+ * tests/e2e/sp2.spec.ts). Every state is captured light then dark (artifacts/sp1/).
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -157,7 +158,8 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await both("03-command-expected-time", 300);
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 60_000 });
 
-  // ─── Task 3: not on mains: the check still runs and passes; its row and the card say timings are not trustworthy ───
+  // ─── Task 3: on battery, an ordinary check: it runs and passes, and no power warning is shown (Ramin, SP2: Cairn must not
+  // push people to keep a laptop plugged in; only a check marked timing-sensitive is warned about, in sp2.spec.ts) ───
   writeFileSync(battery, "1");
   load(fake, [contract("Cents round with care and the tests pass"), calls({ name: "edit_file", args: { path: "src/money.ts", old: "return Math.round(n * 100);", new: "return Math.round(n * 100 + Number.EPSILON);" } }), say("Rounded with care.")]);
   await page.locator("#composer").fill("Round cents with care");
@@ -165,10 +167,13 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 120_000 });
   const last = page.getByTestId("proof-card").last();
   await expect(last).toHaveAttribute("data-verdict", "done");
-  await expect(last.getByTestId("proof-machine")).toHaveText("Measured not on mains power (battery status 1): timings not trustworthy.");
-  await expect(page.locator("[data-row=check]").last().getByTestId("machine-warning")).toBeVisible();
+  await expect(last.getByTestId("proof-machine")).toHaveCount(0);
+  await expect(page.locator("[data-row=check]").last()).toHaveAttribute("data-state", "done");
+  await expect(page.locator("[data-row=check]").last().getByTestId("machine-warning")).toHaveCount(0);
+  // The conditions are still said beside the time (item 22.2), in plain words and not as a warning.
+  await expect(last.getByTestId("proof-check-sample").first()).toContainText("on battery");
   await last.scrollIntoViewIfNeeded();
-  await both("04-machine-warning");
+  await both("04-on-battery-no-warning");
 
   // ─── Task 4: changed and changed back: exactly the version the last whole run passed on. Not run again. ───
   writeFileSync(battery, "2");
