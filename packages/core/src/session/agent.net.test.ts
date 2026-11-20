@@ -13,7 +13,7 @@ import { POLICY_DRAFT } from "../prompt/policy.draft.js";
 import { buildMessages, currentState } from "../context/manager.js";
 import { SessionView } from "./view.js";
 import { createCoreServer } from "../server.js";
-import { allValid, assertValidConversation, bodies, calls, makeKit, resetCallIds, say, types, type Kit } from "../__test__/kit.js";
+import { allValid, ask, assertValidConversation, bodies, calls, makeKit, resetCallIds, say, types, type Kit } from "../__test__/kit.js";
 
 const fake = new FakeProvider({ script: {} });
 beforeAll(() => fake.start(7313));
@@ -126,7 +126,7 @@ describe("the loop", () => {
 
   it("ask_user: waits for the answer in the same run", async () => {
     const k = await kit();
-    fake.load({ turns: [calls({ name: "ask_user", args: { question: "Which colour?", options: ["red", "blue"] } }), say("Blue it is.")] });
+    fake.load({ turns: [ask("Which colour?", ["red", "blue"], { recommended: "blue" }), say("Blue it is.")] });
     const asked = new Promise<string>((resolve) => {
       void start(k, "Paint it", {
         onQuestion: "wait",
@@ -142,12 +142,14 @@ describe("the loop", () => {
     await waitFor(() => !k.agent.isRunning(sessionId));
     const v = consistent(k, sessionId);
     expect(v.lastText).toBe("Blue it is.");
-    expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("The person answered: blue");
+    // Q1: the answer is said per question on the card ("The person answered:" then the question and the answer).
+    const sent = bodies(fake)[1]?.messages.find((m) => m.role === "tool");
+    expect(sent?.content).toContain('The person answered:\n- "Which colour?" → blue');
   });
 
   it("ask_user headless: stops with needs_user, and a later answer finishes the turn", async () => {
     const k = await kit();
-    fake.load({ turns: [calls({ name: "ask_user", args: { question: "Proceed?" } }), say("Proceeding.")] });
+    fake.load({ turns: [ask("Proceed?"), say("Proceeding.")] });
     const first = await start(k, "Do it");
     expect(first.outcome).toMatchObject({ status: "needs_user", reason: "question", question: { question: "Proceed?" } });
     expect(SessionView.from(k.opened.events.read(first.sessionId)).openTurn).toBeDefined();
@@ -266,7 +268,7 @@ describe("cancellation is immediate and leaves the log consistent", () => {
 
   it("while waiting for the person", async () => {
     const k = await kit();
-    fake.load({ turns: [calls({ name: "ask_user", args: { question: "Now?" } }), say("never")] });
+    fake.load({ turns: [ask("Now?"), say("never")] });
     const r = await cancelWhen(k, "Ask", (e) => e.type === "question.asked", "wait");
     expect(r.outcome.status).toBe("cancelled");
     expect(r.ms).toBeLessThan(500);

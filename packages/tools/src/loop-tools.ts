@@ -76,9 +76,8 @@ export const taskListTool = defineTool({
 export const askUserTool = defineTool({
   name: "ask_user",
   description:
-    "Ask the person to decide something only they can decide. Look in the project first: Cairn refuses a question its files answer, and answers one the person already answered. " +
-    "Send a card: a short title and 1 to 4 questions, each one sentence with 2 to 4 options, each option with one line of what happens if picked; name the option you recommend and why, and say whether the choice can be undone. " +
-    "A choice that can be undone may become an assumption you go on with. Cairn tells you whether to wait or which step to work on meanwhile; the answer reaches you as a message.",
+    "Ask what only the person can decide; look in the project first. A title and 1-4 one-sentence questions, each with 2-4 options and what follows from each, " +
+    "the label you recommend and why, and whether it is undoable. Cairn says whether to wait or what to do meanwhile.",
   input: AskInput,
   kind: "loop",
   origin: "app",

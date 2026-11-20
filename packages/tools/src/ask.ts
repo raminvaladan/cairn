@@ -10,26 +10,26 @@ import { z } from "zod";
 export const MAX_ASK_QUESTIONS = 4;
 
 const AskOptionInput = z.strictObject({
-  label: z.string().min(1).max(120).describe("The option, in a few words."),
-  consequence: z.string().min(1).max(240).describe("One line: what happens if the person picks it."),
+  label: z.string().min(1).max(120),
+  consequence: z.string().min(1).max(240).describe("What follows if picked."),
 });
 
 export const AskQuestionInput = z.strictObject({
-  question: z.string().min(1).max(400).describe("One sentence, ending with a question mark."),
-  options: z.array(AskOptionInput).min(2).max(4).describe("2 to 4 options, each with its consequence."),
-  recommended: z.string().min(1).max(120).describe("The label of the option you recommend (it is shown first)."),
-  reason: z.string().min(1).max(300).describe("Why you recommend it, in one line."),
-  reversible: z.boolean().describe("True if the choice can be undone later at small cost; false for anything that deletes, publishes, pays or sends."),
+  question: z.string().min(1).max(400).describe("One sentence."),
+  options: z.array(AskOptionInput).min(2).max(4),
+  recommended: z.string().min(1).max(120),
+  reason: z.string().min(1).max(300),
+  reversible: z.boolean().describe("Undoable cheaply?"),
 });
 
 export const AskInput = z.strictObject({
-  title: z.string().min(1).max(120).describe("A few words naming the decision."),
-  questions: z.array(AskQuestionInput).min(1).max(MAX_ASK_QUESTIONS).describe(`1 to ${MAX_ASK_QUESTIONS} questions on one card.`),
+  title: z.string().min(1).max(120),
+  questions: z.array(AskQuestionInput).min(1).max(MAX_ASK_QUESTIONS),
   blocks: z
     .array(z.string().min(1).max(64))
     .max(64)
     .optional()
-    .describe("Ids of your task-list steps that need the answer. Left out: the step in progress. Other steps go on meanwhile."),
+    .describe("Task-list step ids that need the answer (default: the one in progress)."),
 });
 export type AskInput = z.infer<typeof AskInput>;
 

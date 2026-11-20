@@ -250,6 +250,27 @@ export const resetCallIds = (): void => {
   callNo = 0;
 };
 
+/**
+ * Q1: `ask_user`'s arguments in the card shape the app enforces (item 32.2): one sentence, 2 to 4 options each with its
+ * consequence, the recommended one (the first by default) with a reason. `reversible: false` by default, so the card
+ * stops the work as a question did before Q1 (a choice that can be undone would become an assumption).
+ */
+export function askArgs(question: string, labels: readonly string[] = ["Yes", "No"], o: { title?: string; recommended?: string; reason?: string; reversible?: boolean; blocks?: string[]; more?: { question: string; labels: readonly string[]; reversible?: boolean }[] } = {}): Record<string, unknown> {
+  const q = (text: string, ls: readonly string[], reversible: boolean, rec?: string) => ({
+    question: text,
+    options: ls.map((label) => ({ label, consequence: `Cairn goes on with ${label.toLowerCase()}.` })),
+    recommended: rec ?? ls[0]!,
+    reason: o.reason ?? "It is the smaller change.",
+    reversible,
+  });
+  return {
+    title: o.title ?? "A decision",
+    questions: [q(question, labels, o.reversible ?? false, o.recommended), ...(o.more ?? []).map((m) => q(m.question, m.labels, m.reversible ?? false))],
+    ...(o.blocks ? { blocks: o.blocks } : {}),
+  };
+}
+export const ask = (question: string, labels?: readonly string[], o?: Parameters<typeof askArgs>[2], id?: string): Turn => calls({ name: "ask_user", args: askArgs(question, labels, o), ...(id ? { id } : {}) });
+
 /** The chat request bodies the fake received since its last load, parsed (OpenAI format). */
 export function bodies(fake: FakeProvider): { model: string; messages: { role: string; content: unknown; tool_calls?: unknown; tool_call_id?: string }[] }[] {
   return fake.requests.filter((r) => r.path.endsWith("/chat/completions")).map((r) => JSON.parse(r.body) as never);

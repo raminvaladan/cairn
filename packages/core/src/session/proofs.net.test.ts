@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FakeProvider } from "@cairn/providers/fake";
 import type { StoredEvent } from "@cairn/protocol";
 import { SessionView } from "./view.js";
-import { bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { ask, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
 
 const fake = new FakeProvider({ script: {} });
 beforeAll(() => fake.start(7313));
@@ -53,7 +53,7 @@ async function scriptedSession(): Promise<{ kit: Kit; sessionId: string }> {
     calls({ name: "echo", args: { text: "a" } }, { name: "big", args: { chars: 3_000, tag: "first" } }),
     calls({ name: "read_output", args: { callId: "call_3", offset: 300, limit: 200 } }),
     say("Looked at it; one question next."),
-    calls({ name: "ask_user", args: { question: "Fix it the short way?", options: ["yes", "no"] } }),
+    ask("Fix it the short way?", ["yes", "no"]),
     say("باشه، با روش کوتاه درستش کردم."),
     ...[1, 2, 3, 4, 5, 6].map((n) => calls({ name: "big", args: { chars: 1_200, tag: `later${n}` } })),
     say("All done."),
