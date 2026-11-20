@@ -129,7 +129,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Resume after a crash from the event log
 - [x] Origin marking of tool output in context (U1)
 - [x] Tool: `task_list` (exactly one in progress; re-injected for lower tiers)
-- [x] Tool: `ask_user`
+- [x] Tool: `ask_user` (Q1: the card shape, the gates, going on)
 - [x] `cairn run` headless with exit codes
 - [x] Persian system-prompt paragraph when the user writes Persian; internal work stays English (§6.6)
 - [x] Proof: scripted sessions replay identically
@@ -535,3 +535,21 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] The timing-sensitive mark set by the person; a marked check held and asked once when the guard warns; the machine's warning only on marked checks, in plain words (Ramin's answer to SP1's question 3; SP1's specs updated to the new rule)
 - [ ] The contract where the project has no confirmed checks (Ramin's question); run_command's writes gated by the contract
 - [ ] 22.5, 22.6, 22.7 (not this phase)
+
+## Q1 — Asking without stopping the work (Ramin's policy items 32, 26 and 28)
+
+- [x] 32.1 + 32.7 The three gates before a card, in code and in order: answered before (project memory, as data, never a permission; a question that deletes, publishes, pays or sends always asked again), look first (a project file not read, a fact on the project's map, the code asked about before any look), can be undone (an assumption card); "Remember for this project" files the answer (source, date; edited and deleted on the Memory page)
+- [x] 32.2 + 26.5 The card's fixed shape, enforced: title, 1–4 one-sentence questions, 2–4 options each with its consequence, the recommended one first with its reason, a free answer, the status line; refused in plain words otherwise; one click on a one-question card
+- [x] 32.3 The assumption card ("I assumed … because …", "Change it"); the work never stops for it; a change reaches the model at a safe point and only its dependent steps are given back; every assumption on the proof card
+- [x] 32.4 + 26.2 The work goes on while a card is open: the card's steps held, the work moved to a free step by the app, a held step refused when started or ticked off; no free step or no list: the work stops for it
+- [x] 32.5 + 26.1 A card that can be undone goes on with its recommended answers after its time (15 min by default, adjustable, 0 off), marked on the proof card
+- [x] 32.6 Never assumed or defaulted: delete, publish, pay, send a message, send a lesson (English and Persian words), and every permission question
+- [x] 32.8 + 26.4 A Windows notification only when the work really stopped (`work.waiting`: question with its words, permission, held check; done and stuck as P8); a quiet badge on the session otherwise
+- [x] 28 Messages while the model works: "After this task", "Tell it now" (at the first safe point), "Stop and read this" (the step in flight stopped, the half reply dropped, a running tool finishes); merged, labelled, with the current step, a row in the task list; the queue above the composer with edit, remove, move and when it is read; a model that takes none keeps them for the end and says why
+- [x] 26.6 Three lines on coming back (what happened, what is left, what is needed)
+- [x] 26.7 The "Waiting for you" page: every session's open decisions, with the sidebar's count
+- [x] 32.9 + 28.4 The per-model switches on the passport with safe defaults by tier (Bench measures them later)
+- [x] UI in both themes (`artifacts/q1/`), `tests/e2e/q1.spec.ts`; loop proofs `q1-ask.net.test.ts`; renderer `lib/q1.test.ts`; the mutation list (`artifacts/q1/mutations.txt`)
+- [ ] 26.3 All permissions once before the start, from the plan (not this phase)
+- [ ] Bench measuring the three switches per model (Bench's job)
+- [ ] The asking settings on the settings page (item 30, next phase)

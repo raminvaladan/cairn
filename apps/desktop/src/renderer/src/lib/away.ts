@@ -18,9 +18,11 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 /** The three lines, or undefined when nothing happened after `seenSeq` that the person did not see. */
 export function awaySummary(t: Pick<Timeline, "rows" | "tasks" | "queue" | "asks" | "waiting" | "stoppedFor" | "held" | "openTurn">, seenSeq: number): AwaySummary | undefined {
   const fresh = t.rows.filter((r) => r.seq > seenSeq);
-  if (fresh.length === 0) return undefined;
-  const steps = fresh.filter((r) => r.kind === "tool").length;
-  const files = new Set(fresh.flatMap((r) => (r.kind === "tool" ? r.files.map((f) => f.path) : [])));
+  // A step that started before the person left and ended after counts as what happened while they were away.
+  const moved = t.rows.filter((r) => r.lastSeq > seenSeq);
+  if (moved.length === 0) return undefined;
+  const steps = moved.filter((r) => r.kind === "tool" && (r.state === "done" || r.state === "failed")).length;
+  const files = new Set(moved.flatMap((r) => (r.kind === "tool" ? r.files.map((f) => f.path) : [])));
   const card = [...fresh].reverse().find((r) => r.kind === "proof");
   const assumed = fresh.filter((r) => r.kind === "assumption").length;
   const bits: string[] = [];

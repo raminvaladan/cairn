@@ -1471,3 +1471,86 @@ command-time memory (21.1). Busy CPU and low memory follow the same rule as the 
 justify showing them on ordinary checks. A machine with no battery is never "on battery". The words are plain:
 "Running on battery: timings are not trustworthy." The card's conditions beside a time (item 22.2) still say "on
 battery, CPU 27 %, 0.7 GiB free" in neutral words: that is the measurement's sample, not a warning (open question 5).
+
+## Q1 — Asking without stopping the work (2026-11-20)
+
+**D-Q1-01. The per-model switches and their safe defaults.** The passport has an optional `working` field
+(`openQuestion`, `assumptions`, `midWorkMessages`, `by: default | bench`), shown to the window in the model list. Until
+Bench measures a model (items 32.9 and 28.4 make that Bench's job), `workingOf` gives it by tier: frontier and strong
+on, fast and unknown off. "Off" is the safe reading for every switch: the card stops the work, a choice that can be
+undone is asked rather than assumed, and a message waits for the end of the task with one line saying why. A custom
+model nobody has classified is "unknown", so it gets the safe behaviour. The person's settings can only make it
+stricter (item 20): "Never assume: ask me every question" and "Every question stops the work".
+
+**D-Q1-02. The three gates, in Ramin's order, all in code.** (1) *Answered before*: the project's memory holds an
+`answer` memory (filed only by the person's "Remember for this project" tick) whose question shares at least 60 % of
+its words with this one (`ANSWER_MATCH`, Jaccard over M1's stemmed terms): the question is not shown, the model is told
+the answer as data ("it opens no permission"), and a timeline row says "Not asked: you answered this before". A question
+that deletes, publishes, pays or sends is never answered from memory (always asked again). (2) *Look first*: refused,
+with the reason, when the question names a file or folder that is in the project and the model has not read it in this
+task; when it asks a fact the project's map (M2) states (package manager, runner, frameworks, versions, scripts); or when
+it asks about the project's code ("where is", "which file", "is there a") before the model looked at anything in this
+task. A preference question ("blue or green?") passes. Code cannot know everything the files answer, so this is the
+part it can know: the model is never trusted to have looked. (3) *Can it be undone*: an assumption card (D-Q1-05).
+
+**D-Q1-03. The card's shape is the app's.** `ask_user` takes a title and 1–4 questions; each is one sentence (no line
+break, no second sentence starting after a full stop), with 2–4 options each carrying one line of consequence, the label
+of the recommended option and a reason, and whether the choice can be undone. The schema states it (the model is shown
+it); `checkAsk` refuses in plain words what a schema cannot say (two sentences, a recommendation that is not an option,
+an empty consequence or reason, two options with one label). The app puts the recommended option first, always offers a
+free answer, and shows the status line. The old shape (a question and up to 5 bare options) is refused: the product rule
+changed, so the existing scripted tests that asked were moved to the new shape (PROGRESS says which; none was loosened).
+The tool's description and field notes were cut to fit the 3,000-token budget proof (LESSONS Q1.1).
+
+**D-Q1-04. What is never assumed or defaulted (item 32.6), read by code.** Whatever the model says, a question is not
+reversible when its words or its options' words delete, remove, overwrite or uninstall; publish, push, merge, release or
+deploy; pay, buy, charge or subscribe; send, e-mail, post or message; or speak of a lesson (English and Persian). This
+reads wider than strictly needed ("Remove the unused helper?" is asked, not assumed): the wrong side of the line is a
+question too many, never an assumption too many. A permission question never has a default and never becomes a card.
+The default time is 15 minutes (`ask.defaultMinutes`, 0 turns it off); it applies only to a card whose every question
+can be undone, which with a strong model means assumptions are off (the person's choice or the model's switch).
+
+**D-Q1-05. Assumptions and their change.** A choice that can be undone becomes `assumption.made` with the recommended
+option, its reason, the options, and the steps that depend on it (the card's `blocks`, else the step in progress). The
+work never stops for it. "Change it" writes `assumption.changed`; at the next safe point the model is told what changed
+and that only the steps that depended on it are redone, and the app sets those steps back to pending if they were done.
+Every assumption, and every answer given by a default, is on the proof card ("Decided without your answer").
+
+**D-Q1-06. Going on with an open card (item 32.4), by code from the task list.** A card goes on only in a live run (a
+headless CLI run has nobody to answer later, so it stops as before), with the model's switch on and the person's
+"every question stops the work" off, and when the task list has a step that is neither done nor held. The held steps are
+the card's `blocks` (ids of the list), else the step in progress. The app moves the work to the first free step itself
+(it writes the task list), refuses any task list that starts or ticks off a held step, and when the model stops with the
+card still open, the turn waits for the answer (`work.waiting`). The answer reaches the model as a note at the next safe
+point. No task list, or nothing free: the call waits for the answer, as a question did before Q1.
+
+**D-Q1-07. The safe point (item 28).** A safe point is the loop's own moment after every call of the model's message has
+its result and before the next model call; nothing is put into the conversation anywhere else (a note between a call and
+its result would break the conversation for Anthropic-format providers). "Tell it now" messages, a going card's answer
+and a changed assumption are delivered there as `midwork.delivered`, several messages merged into one with a clear label,
+"part of the same task unless it says so", and the step the model was on; the message also becomes a pending row in the
+task list ("Act on the person's message: …"), which the weaker tiers are given again at the end of every request (P5).
+"Stop and read this" aborts the model call in flight only (its own signal; the run goes on), drops the half reply
+(`abandoned: interrupted`), lets a running tool finish (killing a command half way can leave half-done work), and gives
+the rest of that message's calls "Not run: the person stopped your work to tell you something" before the message.
+
+**D-Q1-08. Notifications and the badge (items 32.8, 26.4).** The loop writes `work.waiting` only when the work really
+stopped: a card the model cannot go on without, a going card with nothing left to do, a permission question, a held
+check's question; once per thing waited on, in a live run. Main shows one Windows notification for it when no Cairn
+window is in front, with the question's own words, under the same "Notify me" switch as the work-ended one (done and
+stuck stay as P8 made them); the log records the kind, never the title or the question. A card open while the work goes
+on writes no `work.waiting`: the session gets a quiet "?" badge in the sidebar instead.
+
+**D-Q1-09. Coming back (item 26.6) and one page of decisions (26.7).** "Looking" is the session shown in a visible,
+focused window; the last row seen is kept per session for the window's life. On coming back to a session that moved,
+three lines from the rows since then, the task list and the open cards (no model asked): what happened (steps, files,
+the card's verdict, assumptions made), what is left (steps and queued messages), what is needed (an open card, a
+permission, a held check, or nothing). The "Waiting for you" page lists every session's open cards, waiting questions,
+permissions, held checks and the assumptions of tasks still running, split by whether the work stopped for them; each
+row opens its session. The core reads only sessions with an open card or an open turn (one grouped pass over the
+event-type index).
+
+**D-Q1-10. Where the new settings live until item 30.** The three asking settings (`ask.defaultMinutes`,
+`ask.noAssumptions`, `ask.stopsWork`) are in the composer's toolbar menu beside the done-when menu, where SP2 put its
+stricter-only switches; the queue's timing is chosen in the composer itself while the model works. PROGRESS lists them
+for the settings phase.

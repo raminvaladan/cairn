@@ -1156,9 +1156,11 @@ export class Agent {
         out.push({ sessionId, sessionTitle: title, ...d });
       };
       const asked = new Set<string>();
+      // A going card stopped the work too once the model ran out of other steps (its run waits).
+      const waits = this.isWaiting(sessionId);
       for (const a of v.openAsks()) {
         asked.add(a.callId);
-        add({ kind: "question", id: a.askId, text: `${a.title}: ${a.questions[0]!.text}`.slice(0, 400), stopped: !a.going, at: this.#tsOf(sessionId, a.seq) });
+        add({ kind: "question", id: a.askId, text: `${a.title}: ${a.questions[0]!.text}`.slice(0, 400), stopped: !a.going || waits, at: this.#tsOf(sessionId, a.seq) });
       }
       if (!v.openTurn) continue;
       for (const c of v.pendingCalls()) {

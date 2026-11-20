@@ -23,7 +23,7 @@ export interface ContextSnapshot {
 type Listener = () => void;
 
 /** Events that change what the sidebar shows: the list is read again (throttled) when one arrives. */
-const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched", "proof.card", "queue.added", "queue.removed"]);
+const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched", "proof.card", "queue.added", "queue.removed", "ask.opened", "ask.answered", "work.waiting", "assumption.made", "question.asked", "question.answered", "permission.asked", "permission.answered"]);
 
 export class LiveStore {
   version = 0;

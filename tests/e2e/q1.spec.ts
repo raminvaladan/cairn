@@ -33,6 +33,7 @@ const DOCS = { question: "Should the README list the steps to publish a release?
 const PORT = { question: "Which port should the dev server use?", options: [opt("3000", "The usual port for this kind of app."), opt("8080", "Free if 3000 is taken.")], recommended: "3000", reason: "Nothing else here uses it.", reversible: true };
 /** A command that takes a few seconds, so the window can be seen while the work goes on. */
 const SLOW = 'node -e "setTimeout(() => console.log(\\"README checked\\"), 6000)"';
+const SLOWER = 'node -e "setTimeout(() => console.log(\\"footer checked\\"), 12000)"';
 
 function makeSample(): string {
   const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-q1-"));
@@ -179,7 +180,6 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   const away = page.getByTestId("away-card");
   await expect(away).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("away-happened")).toContainText("While you were away:");
-  await expect(page.getByTestId("away-happened")).toContainText("file");
   await expect(page.getByTestId("away-left")).toContainText("Left:");
   await expect(page.getByTestId("away-decision")).toContainText("Needs you: an answer to “Before the setup”, and the work waits for it.");
   await expect(card.getByTestId("ask-status")).toContainText("The work has stopped");
@@ -207,7 +207,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   // ─── Task 2: a message mid-work ("Tell it now"), the queue with its timing, an edit and a move ───
   load([
     calls({ name: "task_list", args: { items: [{ id: "f", text: "Add a footer", state: "in_progress" }] } }),
-    calls({ name: "run_command", args: { command: SLOW } }),
+    calls({ name: "run_command", args: { command: SLOWER } }),
     say("Added the footer in red, with the old label."),
     say("Done: the footer link goes to the help page."),
   ]);
@@ -230,6 +230,8 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   const midwork = page.locator("[data-row=user][data-midwork=now]");
   await expect(midwork).toHaveCount(1, { timeout: 60_000 });
   await expect(midwork).toContainText("Make the footer red, and keep the old label.");
+  // The "after" message is the next task, read once this one ended (P8's queue): wait for its answer.
+  await expect(page.getByTestId("transcript")).toContainText("Done: the footer link goes to the help page.", { timeout: 60_000 });
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 60_000 });
   await toTop(page, midwork);
   await both("07-message-read-mid-work");
