@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { RowHeights, computeWindow, isAtBottom } from "../lib/virtual";
+import { RowHeights, computeWindow, followsBottom, isAtBottom } from "../lib/virtual";
 import { cx } from "./presence";
 
 const OVERSCAN_PX = 600;
@@ -41,16 +41,26 @@ export function Transcript({
   const [, setVersion] = useState(0);
   const pinned = useRef(stickToBottom);
   const frame = useRef(0);
+  // Q1: where this list last put scrollTop to follow the end. A scroll event that lands there is the list's own, and
+  // never stops the view following (followsBottom), even when the page changed size in between.
+  const ownTop = useRef<number | undefined>(undefined);
+  const toEnd = useCallback((el: HTMLDivElement) => {
+    el.scrollTop = el.scrollHeight;
+    ownTop.current = el.scrollTop;
+  }, []);
 
-  // Viewport size.
+  // Viewport size. While following the end, a viewport that shrinks (the composer grew below it) stays at the end.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setView({ top: el.scrollTop, height: el.clientHeight }));
+    const ro = new ResizeObserver(() => {
+      if (pinned.current) toEnd(el);
+      setView({ top: el.scrollTop, height: el.clientHeight });
+    });
     ro.observe(el);
     setView({ top: el.scrollTop, height: el.clientHeight });
     return () => ro.disconnect();
-  }, []);
+  }, [toEnd]);
 
   // Row heights, measured once per change; a change above the view moves the scroll position with it.
   const measure = useMemo(
@@ -69,14 +79,14 @@ export function Transcript({
         if (!changed) return;
         if (inner.current) inner.current.style.height = `${rows.total()}px`;
         if (pinned.current) {
-          el.scrollTop = el.scrollHeight;
+          toEnd(el);
         } else {
           const shift = rows.offset(firstVisible) - before;
           if (shift !== 0) el.scrollTop += shift;
         }
         setVersion((v) => v + 1);
       }),
-    [rows],
+    [rows, toEnd],
   );
   useEffect(() => () => measure.disconnect(), [measure]);
 
@@ -86,17 +96,20 @@ export function Transcript({
       frame.current = 0;
       const el = scroller.current;
       if (!el) return;
-      pinned.current = stickToBottom && isAtBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
+      pinned.current = stickToBottom && followsBottom(pinned.current, ownTop.current, el.scrollTop, el.clientHeight, el.scrollHeight);
+      // The list's own scroll, and the page moved the end away meanwhile (the viewport shrank): back to the end.
+      const own = ownTop.current !== undefined && Math.abs(el.scrollTop - ownTop.current) <= 1;
+      if (pinned.current && own && !isAtBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 1)) toEnd(el);
       setView({ top: el.scrollTop, height: el.clientHeight });
     });
-  }, [stickToBottom]);
+  }, [stickToBottom, toEnd]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   // Start at the bottom, and stay there as rows arrive while pinned.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [count]);
+    if (el && pinned.current) toEnd(el);
+  }, [count, toEnd]);
 
   const { start, end, totalHeight } = computeWindow(rows, view.top, view.height || 800, OVERSCAN_PX);
   const items: ReactNode[] = [];

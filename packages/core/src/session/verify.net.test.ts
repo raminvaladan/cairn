@@ -256,6 +256,47 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     expect(events.some((e) => e.type === "queue.removed")).toBe(true);
     expect(bodies(fake).at(-1)!.messages.some((m) => JSON.stringify(m.content).includes("Now say hello."))).toBe(true);
   });
+
+  // Q1 (the supervisor's gate on 870e40b, p8.spec.ts:205): the message is queued while the checks run, as in the app.
+  // The app's page then showed neither the explanation nor the message; the core's log had both (the transcript had
+  // stopped following its end, fixed in ui/transcript.tsx). This holds the core's half: never lost, in this order.
+  it("a message queued while the checks run: the card, then learning mode's explanation, then the message, sent once", async () => {
+    confirm();
+    op({ op: "prefs.set", learning: true });
+    load(contract(), edit("return a + b;", "return b + a;"), say("Done."), say("I swapped the operands of sum in src/sum.js; the test check passed."), say("You are welcome."));
+    const events: StoredEvent[] = [];
+    let sessionId = "";
+    let queued: Promise<void> | undefined;
+    const result = await kit.agent.run(
+      { action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap" },
+      {
+        onQuestion: "stop",
+        onAccepted: (id) => (sessionId = id),
+        onEvent: (e) => {
+          events.push(e);
+          // From outside the loop, as the app's queue button does, while `npm run test` runs.
+          if (e.type === "check.started" && !queued) queued = new Promise((r) => setTimeout(r, 50)).then(() => void op({ op: "queue.add", sessionId, text: "Thanks, that is all." }));
+        },
+      },
+    );
+    await queued;
+    expect(result.outcome.status).toBe("done");
+    const at = (pred: (e: StoredEvent) => boolean) => events.findIndex(pred);
+    const added = at((e) => e.type === "queue.added");
+    const checkEnd = at((e) => e.type === "check.result");
+    expect(added).toBeGreaterThan(at((e) => e.type === "check.started"));
+    expect(added).toBeLessThan(checkEnd);
+    const cardAt = at((e) => e.type === "proof.card");
+    const learning = at((e) => e.type === "message.user" && e.payload.source === "learning");
+    const sent = events.filter((e) => e.type === "message.user" && e.payload.source === "queue");
+    expect(cardAt).toBeGreaterThan(checkEnd);
+    expect(learning).toBeGreaterThan(cardAt);
+    expect(sent).toHaveLength(1);
+    expect((sent[0]!.payload as { text: string }).text).toBe("Thanks, that is all.");
+    expect(events.indexOf(sent[0]!)).toBeGreaterThan(learning);
+    expect(events.filter((e) => e.type === "queue.removed")).toHaveLength(1);
+    expect(kit.agent.view(sessionId).queue).toEqual([]);
+  });
 });
 
 describe("defect c: a refused read in the Context tab", () => {

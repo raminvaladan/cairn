@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RowHeights, computeWindow, isAtBottom } from "./virtual";
+import { RowHeights, computeWindow, followsBottom, isAtBottom } from "./virtual";
 
 describe("RowHeights", () => {
   it("starts every row at the estimate", () => {
@@ -79,5 +79,28 @@ describe("isAtBottom", () => {
   it("is true within the slack of the end", () => {
     expect(isAtBottom(1000, 500, 1510)).toBe(true);
     expect(isAtBottom(1000, 500, 1600)).toBe(false);
+  });
+});
+
+// Q1 (the supervisor's gate on 870e40b, p8.spec.ts:205): the numbers are the transcript's own, read in the packaged app
+// at the moment a message was queued while the checks ran: following the end at scrollTop 999 in a 544 px viewport of a
+// 1,543 px list, the queue appeared above the composer and the viewport became 493 px with scrollTop unchanged, 51 px
+// from the end. A scroll event read then (the list's own scroll to the end, 999) unpinned the view, and every row after
+// it stayed out of the DOM.
+describe("followsBottom", () => {
+  it("the list's own scroll keeps a following view following when the viewport shrank meanwhile (the composer grew)", () => {
+    expect(isAtBottom(999, 493, 1543)).toBe(false);
+    expect(followsBottom(true, 999, 999, 493, 1543)).toBe(true);
+    expect(followsBottom(true, 999, 999.6, 493, 1543)).toBe(true);
+  });
+  it("any other scroll off the end stops it (the person, a row brought into view, a script), as before; the end starts it", () => {
+    expect(followsBottom(true, 999, 900, 544, 1543)).toBe(false);
+    expect(followsBottom(true, 999, 0, 544, 1543)).toBe(false);
+    expect(followsBottom(true, undefined, 999, 493, 1543)).toBe(false);
+    // Not following: the list's own position does not start it; reaching the end does.
+    expect(followsBottom(false, 999, 999, 493, 1543)).toBe(false);
+    expect(followsBottom(false, undefined, 999, 544, 1543)).toBe(true);
+    // Within the slack of the end, as before.
+    expect(followsBottom(false, undefined, 1000, 500, 1510)).toBe(true);
   });
 });

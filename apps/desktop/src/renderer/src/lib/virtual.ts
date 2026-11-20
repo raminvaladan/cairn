@@ -126,3 +126,21 @@ export function anchorShift(beforeOffset: number, afterOffset: number): number {
 export function isAtBottom(scrollTop: number, viewport: number, totalHeight: number, slack = 24): boolean {
   return totalHeight - (scrollTop + viewport) <= slack;
 }
+
+/**
+ * Whether the transcript still follows its end after a scroll event. At the end it does. Away from it, a view that was
+ * following keeps following when the event is the list's own (`ownTop`: where the list last put scrollTop to follow
+ * the end, within a pixel): what moved it off the end was the page changing size, not a scroll. Any other scroll (the
+ * person's wheel, keys or scroll bar, a row brought into view, a script) is judged by the gap alone, as before.
+ *
+ * Why (Q1, the supervisor's gate on 870e40b, p8.spec.ts:205): a message queued while the checks ran made the queue
+ * appear above the composer; the transcript's viewport shrank from 544 to 493 px with scrollTop unchanged, 51 px from
+ * the end, past the 24 px slack. A scroll event read in that moment (the list's own scroll to the end, as rows are
+ * measured) unpinned the view by the gap alone. The rows that came next (learning mode's explanation, the queued
+ * message and its answer) were drawn below the window, the virtual list kept them out of the DOM, and the person saw
+ * the work stop at the proof card with the queue gone, though the core had sent the message and the model answered it.
+ */
+export function followsBottom(was: boolean, ownTop: number | undefined, scrollTop: number, viewport: number, totalHeight: number, slack = 24): boolean {
+  if (isAtBottom(scrollTop, viewport, totalHeight, slack)) return true;
+  return was && ownTop !== undefined && Math.abs(scrollTop - ownTop) <= 1;
+}
