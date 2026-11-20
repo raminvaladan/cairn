@@ -40,7 +40,7 @@ import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
 import { mergePauses, pausesOf, proofCard } from "./proof.js";
-import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts } from "./contract.js";
+import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts, largeLimits, type LargeLimits } from "./contract.js";
 import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
@@ -1234,7 +1234,7 @@ export class Agent {
     const message = this.#taskMessage(run);
     const setting = new SettingsService(this.#o.opened.db).get(CONTRACT_WAIT_KEY) === "always" ? "always" : "auto";
     // A worker's criteria are its own brief's: it never waits for the person (its leader's task does).
-    const wait = v.parentSessionId || v.task.criteriaConfirmed ? undefined : waitFor({ setting, mode: v.mode, message: message.text, criteria: checked.criteria.length, fromQueue: message.fromQueue });
+    const wait = v.parentSessionId || v.task.criteriaConfirmed ? undefined : waitFor({ setting, mode: v.mode, message: message.text, criteria: checked.criteria.length, fromQueue: message.fromQueue }, this.#large());
     const unproved = checked.criteria.filter((c) => !c.proof).length;
     this.#write(run, [{ type: "criteria.defined", turnId, stepId, payload: { criteria: checked.criteria, by: "model", callId: call.callId, ...(wait ? { wait: { reason: wait } } : {}) } }]);
     if (wait) {
@@ -1336,7 +1336,7 @@ export class Agent {
     const message = this.#taskMessage(run);
     const changed = this.#changedFiles(run);
     const setting = new SettingsService(this.#o.opened.db).get(CHECKER_KEY) === "always" ? "always" : "large";
-    const why = checkerWhy({ setting, message: message.text, criteria: lines.length, filesChanged: changed.length });
+    const why = checkerWhy({ setting, message: message.text, criteria: lines.length, filesChanged: changed.length }, this.#large());
     if (!why) return undefined;
     let diff = "";
     try {
@@ -1619,6 +1619,12 @@ export class Agent {
       return "next";
     }
     return outcome;
+  }
+
+  /** ST1: the person's numbers for a large task (only ever lower than SP2's), read at each use. */
+  #large(): LargeLimits {
+    const settings = new SettingsService(this.#o.opened.db);
+    return largeLimits((key) => settings.get(key));
   }
 
   #learningOn(): boolean {

@@ -29,6 +29,27 @@ export const LARGE_CRITERIA = 4;
 export const LARGE_WORDS = 80;
 export const LARGE_FILES = 5;
 
+/**
+ * ST1 (SP2's numbers in settings, item 20): the person may set lower numbers, never higher, so more tasks count as
+ * large (their criteria wait, a separate checker runs). Stored under these keys; anything else falls back to Cairn's.
+ */
+export const LARGE_KEYS = { criteria: "contract.large.criteria", words: "contract.large.words", files: "contract.large.files" } as const;
+export interface LargeLimits {
+  criteria: number;
+  words: number;
+  files: number;
+}
+export const CAIRN_LARGE: LargeLimits = { criteria: LARGE_CRITERIA, words: LARGE_WORDS, files: LARGE_FILES };
+
+/** The person's numbers, each kept between 1 and Cairn's own (a higher stored value is Cairn's, never looser). */
+export function largeLimits(get: (key: string) => unknown): LargeLimits {
+  const one = (key: string, cairn: number): number => {
+    const v = get(key);
+    return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= cairn ? v : cairn;
+  };
+  return { criteria: one(LARGE_KEYS.criteria, LARGE_CRITERIA), words: one(LARGE_KEYS.words, LARGE_WORDS), files: one(LARGE_KEYS.files, LARGE_FILES) };
+}
+
 const CriterionInput = z.strictObject({
   id: z.string().trim().min(1).max(16).optional().describe("Keep an existing criterion's id."),
   text: z.string().trim().min(1).max(300).describe("What the person will see or can do, in plain words."),
@@ -226,13 +247,13 @@ export function wordsIn(text: string): number {
 }
 
 /** Why the contract waits for the person's confirmation, or undefined: shown, and the work goes on. */
-export function waitFor(f: WaitFacts): string | undefined {
+export function waitFor(f: WaitFacts, large: LargeLimits = CAIRN_LARGE): string | undefined {
   if (f.setting === "always") return "You asked Cairn to wait for your confirmation of every task's criteria.";
   if (f.fromQueue) return undefined;
   if (f.mode === "plan") return "Plan mode: nothing changes before you agree, so the criteria wait for you first.";
-  if (f.criteria >= LARGE_CRITERIA) return `This task has ${f.criteria} criteria (${LARGE_CRITERIA} or more), so it waits for your confirmation before work starts.`;
+  if (f.criteria >= large.criteria) return `This task has ${f.criteria} criteria (${large.criteria} or more), so it waits for your confirmation before work starts.`;
   const words = wordsIn(f.message);
-  if (words >= LARGE_WORDS) return `Your request is ${words} words long (${LARGE_WORDS} or more), so its criteria wait for your confirmation before work starts.`;
+  if (words >= large.words) return `Your request is ${words} words long (${large.words} or more), so its criteria wait for your confirmation before work starts.`;
   return undefined;
 }
 
@@ -240,10 +261,10 @@ export function waitFor(f: WaitFacts): string | undefined {
 export const CHECKER_KEY = "checker.mode";
 
 /** Why the separate checker runs for this task (D-SP2-10), or undefined: a large task by default, or the person's rule. */
-export function checkerWhy(f: { setting: "large" | "always"; message: string; criteria: number; filesChanged: number }): string | undefined {
+export function checkerWhy(f: { setting: "large" | "always"; message: string; criteria: number; filesChanged: number }, large: LargeLimits = CAIRN_LARGE): string | undefined {
   if (f.setting === "always") return "You asked for a separate check of every task.";
-  if (!isLarge(f)) return undefined;
-  const why = f.criteria >= LARGE_CRITERIA ? `${f.criteria} criteria` : wordsIn(f.message) >= LARGE_WORDS ? `a ${wordsIn(f.message)}-word request` : `${f.filesChanged} changed files`;
+  if (!isLarge(f, large)) return undefined;
+  const why = f.criteria >= large.criteria ? `${f.criteria} criteria` : wordsIn(f.message) >= large.words ? `a ${wordsIn(f.message)}-word request` : `${f.filesChanged} changed files`;
   return `A large task (${why}): checked separately by default.`;
 }
 
@@ -300,8 +321,8 @@ export function checkerFeedback(disagreed: readonly { id: string; reason: string
 }
 
 /** D-SP2-05: a large task (the checker is on by default for it). */
-export function isLarge(f: { message: string; criteria: number; filesChanged: number }): boolean {
-  return f.criteria >= LARGE_CRITERIA || wordsIn(f.message) >= LARGE_WORDS || f.filesChanged >= LARGE_FILES;
+export function isLarge(f: { message: string; criteria: number; filesChanged: number }, large: LargeLimits = CAIRN_LARGE): boolean {
+  return f.criteria >= large.criteria || wordsIn(f.message) >= large.words || f.filesChanged >= large.files;
 }
 
 /** The contract as the model reads it, one line per criterion with how it is proved. */

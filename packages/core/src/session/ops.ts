@@ -8,10 +8,12 @@
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
-import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, DEFAULT_NO_PROGRESS_ROUNDS, KEEP_AWAKE_KEY, LEARNING_KEY, NO_PROGRESS_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { DEFAULT_ASK_MINUTES } from "./ask.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
-import { CHECKER_KEY, CONTRACT_WAIT_KEY } from "./contract.js";
+import { CHECKER_KEY, CONTRACT_WAIT_KEY, LARGE_KEYS, largeLimits } from "./contract.js";
+import { AUTO_ARCHIVE_KEY, autoArchive, autoArchiveDays, cairnNow, deleteSession } from "./archive.js";
+import { exportSettings, importSettings } from "../settings/transfer.js";
 import { checksView, confirmChecks, markCheck } from "../checks/store.js";
 import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
@@ -72,9 +74,24 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
       pinned: pinned.has(s.id),
       ...boardFacts(opened, s.id),
       ...(s.parentSessionId ? { parentSessionId: s.parentSessionId } : {}),
+      ...(s.archivedAt ? { archived: { at: s.archivedAt, by: s.archivedBy ?? "person" } } : {}),
     });
   }
   return out;
+}
+
+/** ST1: the settings this phase gathered into the prefs (each as the code that uses it reads it). */
+function prefsST1(settings: SettingsService): { autoArchiveDays: number; largeCriteria: number; largeWords: number; largeFiles: number; noProgressRounds: number } {
+  const get = (k: string): unknown => settings.get(k);
+  const large = largeLimits(get);
+  const rounds = get(NO_PROGRESS_KEY);
+  return {
+    autoArchiveDays: autoArchiveDays(get),
+    largeCriteria: large.criteria,
+    largeWords: large.words,
+    largeFiles: large.files,
+    noProgressRounds: typeof rounds === "number" ? Math.min(20, Math.max(2, Math.round(rounds))) : DEFAULT_NO_PROGRESS_ROUNDS,
+  };
 }
 
 /** Q1: the stored minutes before a card's default, or the default (15) when none or not a number. */
@@ -131,11 +148,25 @@ export function homeView(opened: OpenedDatabase, environmentId: string): HomeVie
 }
 
 /** Runs one window operation. Throws with plain words when it cannot be done; the server sends them back. */
-export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp): SessionOpResult {
+export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp, now: () => number = cairnNow): SessionOpResult {
   const settings = new SettingsService(opened.db);
   switch (op.op) {
     case "list":
+      // ST1 (item 31.2): the automatic archive runs as the list is read (one query per session, as the list does).
+      autoArchive(opened, agent, now());
       return { op: "list", sessions: listSessions(opened, agent) };
+    case "archive":
+      if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing.");
+      if (op.archived) opened.repos.sessions.archive(op.sessionId, "person");
+      else opened.repos.sessions.restore(op.sessionId);
+      return { op: "archive", archived: op.archived };
+    case "delete":
+      deleteSession(opened, agent, op.sessionId);
+      return { op: "delete" };
+    case "settings.export":
+      return { op: "settings.export", file: exportSettings(opened) };
+    case "settings.import":
+      return { op: "settings.import", ...importSettings(opened, op.file) };
     case "read":
       if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
       return { op: "read", events: opened.events.read(op.sessionId) };
@@ -168,7 +199,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true, ...prefsST1(settings) };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
@@ -184,6 +215,12 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       // Q1 (item 20): only stricter: never an assumption card; every question stops the work.
       if (op.askNoAssumptions !== undefined) settings.set(ASK_NO_ASSUME_KEY, op.askNoAssumptions);
       if (op.askStopsWork !== undefined) settings.set(ASK_STOPS_KEY, op.askStopsWork);
+      // ST1: the schema keeps each within its bounds (the three numbers never above SP2's: item 20).
+      if (op.autoArchiveDays !== undefined) settings.set(AUTO_ARCHIVE_KEY, op.autoArchiveDays);
+      if (op.largeCriteria !== undefined) settings.set(LARGE_KEYS.criteria, op.largeCriteria);
+      if (op.largeWords !== undefined) settings.set(LARGE_KEYS.words, op.largeWords);
+      if (op.largeFiles !== undefined) settings.set(LARGE_KEYS.files, op.largeFiles);
+      if (op.noProgressRounds !== undefined) settings.set(NO_PROGRESS_KEY, op.noProgressRounds);
       return { op: "prefs.set" };
     case "orchestra.revoke":
       return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };

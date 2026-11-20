@@ -129,6 +129,8 @@ describe("structural no-secret guard (brief §5.8)", () => {
       environment_variables: () => repos.environments.upsertVariable({ environmentId: "e", name: KEY, secretRef: "env:e:var:X" }),
       worktrees: () => repos.environments.addWorktree({ environmentId: "e", sessionId: "s", sourcePath: "C:/r", path: "C:/w", branch: KEY, baseCommit: "a" }),
       settings: () => settings.set("some-key", KEY),
+      // ST1: the record that a session was deleted for ever goes through the same guarded write.
+      session_deletions: () => repos.sessions.delete(KEY),
     };
 
     for (const [table, write] of Object.entries(writes)) {

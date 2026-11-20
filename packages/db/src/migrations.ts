@@ -461,5 +461,35 @@ const commandTimesSP1: Migration = {
   },
 };
 
+/**
+ * Migration 9 (ST1, Ramin's item 31): old sessions. A session can be archived (by the person, or by Cairn after it was
+ * untouched for the days the person set) and restored; `restored_at` keeps a restored session from being archived again
+ * at once. And it can be deleted for ever, which D-P3-12 had refused: the append-only trigger stays for every event,
+ * except those of a session the person asked to delete, written first into `session_deletions` (D-ST1-03). So a bug or
+ * a stray SQL statement still cannot remove a recorded event; only the deletion the person confirmed can. Additive:
+ * existing sessions are not archived. Memories keep no foreign key to a session (M1), so none goes with it.
+ */
+const sessionsST1: Migration = {
+  version: 9,
+  name: "archive and delete sessions",
+  up(db) {
+    db.exec(`
+      ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+      ALTER TABLE sessions ADD COLUMN archived_by TEXT;
+      ALTER TABLE sessions ADD COLUMN restored_at TEXT;
+      CREATE TABLE session_deletions (
+        session_id  TEXT PRIMARY KEY,
+        asked_at    TEXT NOT NULL
+      );
+      DROP TRIGGER events_no_delete;
+      CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+        WHEN NOT EXISTS (SELECT 1 FROM session_deletions d WHERE d.session_id = OLD.session_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'events is append-only: DELETE is refused');
+      END;
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1];

@@ -229,6 +229,11 @@ export interface Session {
   modelId: string;
   createdAt: string;
   updatedAt: string;
+  /** ST1 (item 31): when the session was archived, and by whom; null when it is in the sidebar. */
+  archivedAt?: string | null;
+  archivedBy?: "person" | "auto" | null;
+  /** ST1: the last time the person restored it (the automatic archive counts from then). */
+  restoredAt?: string | null;
 }
 
 class SessionsRepo {
@@ -311,6 +316,31 @@ class SessionsRepo {
     params.push(id);
     this.c.write(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`, ...params);
   }
+
+  /**
+   * ST1 (item 31): archive a session (`by` the person or Cairn's automatic archive) or restore it. Not `updated_at`:
+   * archiving is not activity. A restore records when, so the automatic archive counts from then.
+   */
+  archive(id: string, by: "person" | "auto"): void {
+    this.c.write("UPDATE sessions SET archived_at = ?, archived_by = ? WHERE id = ?", this.c.now(), by, id);
+  }
+
+  restore(id: string): void {
+    this.c.write("UPDATE sessions SET archived_at = NULL, archived_by = NULL, restored_at = ? WHERE id = ?", this.c.now(), id);
+  }
+
+  /**
+   * ST1 (item 31.4): delete a session for ever: its events, the rows that cascade with it, and the session. The
+   * deletion is written first (`session_deletions`), the only thing the append-only trigger lets through (migration 9);
+   * it stays as the record that this session was deleted, with no content. Children are kept (their parent becomes
+   * null, as the schema says).
+   */
+  delete(id: string): void {
+    this.c.db.transaction(() => {
+      this.c.write("INSERT OR REPLACE INTO session_deletions (session_id, asked_at) VALUES (?, ?)", id, this.c.now());
+      this.c.write("DELETE FROM sessions WHERE id = ?", id);
+    });
+  }
 }
 
 const mapSession = (r: Row): Session => ({
@@ -324,6 +354,9 @@ const mapSession = (r: Row): Session => ({
   modelId: str(r["model_id"]),
   createdAt: str(r["created_at"]),
   updatedAt: str(r["updated_at"]),
+  archivedAt: nstr(r["archived_at"]),
+  archivedBy: r["archived_by"] === "auto" ? "auto" : r["archived_by"] === "person" ? "person" : null,
+  restoredAt: nstr(r["restored_at"]),
 });
 
 // ─── Providers and models (no secrets) ─────────────────────────────────────────────────────────────────────────

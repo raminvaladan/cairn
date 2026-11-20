@@ -194,8 +194,25 @@ export const SessionSummary = z.strictObject({
   lastTurnMs: z.number().nonnegative().optional(),
   /** P14: the leader's session when this one is a worker (a child session). */
   parentSessionId: z.string().max(64).optional(),
+  /** ST1 (item 31): archived, when and by whom (the person, or Cairn after the days the person set); not in the sidebar, found by search. */
+  archived: z.strictObject({ at: z.string().max(40), by: z.enum(["person", "auto"]) }).optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
+
+/**
+ * ST1 (item 30): the settings a person exports to a file and imports on another computer. Never a key, a token, a
+ * password, a sign-in or an account: only the choices listed in the core's settings list (each checked on import).
+ * A project's choices are filed under its folder's path, since its id differs from one computer to the next.
+ */
+export const SETTINGS_FILE_KIND = "cairn-settings";
+export const SettingsFile = z.strictObject({
+  kind: z.literal(SETTINGS_FILE_KIND),
+  version: z.literal(1),
+  exportedAt: z.string().max(40),
+  general: z.record(z.string().max(100), z.unknown()),
+  projects: z.array(z.strictObject({ folder: z.string().max(4096), name: z.string().max(200), settings: z.record(z.string().max(100), z.unknown()) })).max(1000),
+});
+export type SettingsFile = z.infer<typeof SettingsFile>;
 
 /** A context item as a chip shows it (brief §6.2 principle 2): what it is, its size, and whether it is in. */
 export const ContextItemView = z.strictObject({
@@ -334,6 +351,12 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("diff"), sessionId, callId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("pin"), sessionId, pinned: z.boolean() }),
   z.strictObject({ op: z.literal("rename"), sessionId, title: z.string().min(1).max(400) }),
+  /** ST1 (item 31): archive or restore a session; delete one for ever (refused while it runs). */
+  z.strictObject({ op: z.literal("archive"), sessionId, archived: z.boolean() }),
+  z.strictObject({ op: z.literal("delete"), sessionId }),
+  /** ST1 (item 30): the settings file (no secret), and reading one back (each value checked; what was refused, and why). */
+  z.strictObject({ op: z.literal("settings.export") }),
+  z.strictObject({ op: z.literal("settings.import"), file: z.unknown() }),
   z.strictObject({ op: z.literal("prefs") }),
   z.strictObject({
     op: z.literal("prefs.set"),
@@ -356,6 +379,14 @@ export const SessionOp = z.discriminatedUnion("op", [
     askNoAssumptions: z.boolean().optional(),
     /** Q1: stop the work whenever the model asks a question (stricter only). */
     askStopsWork: z.boolean().optional(),
+    /** ST1 (item 31.2): archive a session untouched this many days (30); 0 is off. */
+    autoArchiveDays: z.number().int().min(0).max(3650).optional(),
+    /** ST1 (SP2's numbers, item 20): a task is large from this many criteria, words or changed files; only ever lower than Cairn's 4, 80, 5. */
+    largeCriteria: z.number().int().min(1).max(4).optional(),
+    largeWords: z.number().int().min(1).max(80).optional(),
+    largeFiles: z.number().int().min(1).max(5).optional(),
+    /** P13's no-progress rounds (D-P13-05): the verify loop stops after the same failure this many rounds in a row (2–20). */
+    noProgressRounds: z.number().int().min(2).max(20).optional(),
   }),
   /** P14 (D-P14-01): take back the standing permission to start this task's workers; running workers go on. */
   z.strictObject({ op: z.literal("orchestra.revoke"), sessionId }),
@@ -419,6 +450,10 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("touch"), events: eventList }),
   z.strictObject({ op: z.literal("pin") }),
   z.strictObject({ op: z.literal("rename") }),
+  z.strictObject({ op: z.literal("archive"), archived: z.boolean() }),
+  z.strictObject({ op: z.literal("delete") }),
+  z.strictObject({ op: z.literal("settings.export"), file: SettingsFile }),
+  z.strictObject({ op: z.literal("settings.import"), applied: z.array(z.string().max(200)).max(1000), refused: z.array(z.strictObject({ key: z.string().max(200), why: z.string().max(500) })).max(1000) }),
   z.strictObject({ op: z.literal("prefs.set") }),
   z.strictObject({
     op: z.literal("rewind"),
@@ -440,7 +475,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional(), checkerAlways: z.boolean().optional(), askDefaultMinutes: z.number().int().min(0).max(1440).optional(), askNoAssumptions: z.boolean().optional(), askStopsWork: z.boolean().optional() }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional(), checkerAlways: z.boolean().optional(), askDefaultMinutes: z.number().int().min(0).max(1440).optional(), askNoAssumptions: z.boolean().optional(), askStopsWork: z.boolean().optional(), autoArchiveDays: z.number().int().min(0).max(3650).optional(), largeCriteria: z.number().int().min(1).max(4).optional(), largeWords: z.number().int().min(1).max(80).optional(), largeFiles: z.number().int().min(1).max(5).optional(), noProgressRounds: z.number().int().min(2).max(20).optional() }),
   z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
   z.strictObject({ op: z.literal("revert"), events: eventList }),
