@@ -5706,7 +5706,7 @@ the order the brief gave. Started from `origin/main` = `1cb3781` (SP2, verified 
 | `tests/e2e/q1.spec.ts` | **1 / 1** (1.6 min) on `29bbc95`, and again with `design.spec.ts` on `b2cccab`; 16 screenshots in `artifacts/q1/` looked at |
 | Touched specs here | `cli-run.spec.ts` and `p10.spec.ts` **8 / 8** (3.6 min, `81ea079`); `design.spec.ts` + `q1.spec.ts` **7 / 7** (3.2 min, `b2cccab`, after the CSP fix) |
 | Whole e2e on NARSIS, first pair (`81ea079`) | **69 / 72** × 2 (35.7 min; BatteryStatus 2, CPU 3 % and 34 % before): the same three `design.spec.ts` tests both runs, each "no CSP violation: expected 0, received 2" (:187, :377, :532). Cause: the composer imported a value (`workingOf`) from `@cairn/protocol`, which brings zod into the renderer (LESSONS P9.3); fixed in `b2cccab`. Results: `artifacts/b1/narsis/2026-11-20T10-29-57/` |
-| Whole e2e on NARSIS, runs of record (`b2cccab`, `pnpm test:e2e:narsis 2`) | run 1 **71 / 72** (35.1 min, BatteryStatus 2, CPU 3 % before), run 2 **71 / 72** (35.6 min, BatteryStatus 2, CPU 32 % before), no leftovers. The one failure both times is `session.spec.ts:207` (B1's open gap, below and Known gaps); every Q1 spec and `design.spec.ts` passed in both. Then `session.spec.ts` alone on NARSIS × 5 on the same commit: **3 / 5** (runs 3 and 5 failed `:207` with the same trace; `artifacts/b1/narsis/2026-11-20T13-05-09/`). Results: `artifacts/b1/narsis/2026-11-20T11-46-52/` | |
+| Whole e2e on NARSIS, runs of record (`b2cccab`, `pnpm test:e2e:narsis 2`) | run 1 **71 / 72** (35.1 min, BatteryStatus 2, CPU 3 % before), run 2 **71 / 72** (35.6 min, BatteryStatus 2, CPU 32 % before), no leftovers. The one failure both times is `session.spec.ts:207` (B1's open gap, below and Known gaps); every Q1 spec and `design.spec.ts` passed in both. Then `session.spec.ts` alone on NARSIS × 5 on the same commit: **3 / 5**; then × 10 each on the pre-Q1 commit and on Q1's, back to back: 3 and 4 failures, so not Q1's (Known gaps). Results: `artifacts/b1/narsis/2026-11-20T11-46-52/` | |
 | Mutations | 25, each caught: 1–3 of the 28 Q1 proofs fail for each (`artifacts/q1/mutations.txt`; the runner is `artifacts/q1/mutations.mjs`) |
 | No key in the tree | the numes key file was never read; the diff holds only the tests' made-up values |
 
@@ -5738,18 +5738,25 @@ tool was made to fit it (LESSONS Q1.1).
   different questions sharing most words could match (the row shows the answer used; the Memory page deletes it).
 - **The away summary's "seen" lives in the window's memory**: after an app restart the first visit to a session shows no
   summary. The away card has no e2e for a window that lost focus (the spec leaves the session for another page).
-- **`session.spec.ts:207`** (B1's open `:196`: the typed text lost across the folder swap) failed in both runs of record
-  on `b2cccab` (light pass kept the text, dark pass lost it in run 2; the light pass lost it in run 1) and passed in both
-  runs of the first pair on `81ea079`; alone on `b2cccab` it failed 2 of 5 (SP2: 0 of 5); in the eight NARSIS whole runs of SP2 and Q1 it failed 3 times. Q1 did not touch that path
-  (`git diff 1cb3781..HEAD` on the composer and the session: nothing on the draft text, its key or the folder swap; the
-  only change between `81ea079` and `b2cccab` is one import in the composer, which took zod out of the renderer's bundle;
-  a lighter renderer swapping the view sooner is the likeliest reason it now fails more often, not shown). B1's trace says more now: in every pass the
-  folder had opened by the probe after `fill`; when the text survived, the focus was still in `#composer`; when it was
-  lost, the focus was on BODY and the value empty. That fits P14.2's re-key: the draft view is keyed by its folder, so
-  the composer is replaced as the folder arrives, and a `fill` that lands in that moment goes to the replaced textarea
-  (and a person's caret leaves the composer then too). Not fixed here (B1's to close; it is outside Q1): the follow-up
-  is to keep the composer mounted across the folder swap, or move the focus back to it, and then to wait in the test
-  for the folder before typing. Not skipped, not loosened.
+- **`session.spec.ts:207`** (B1's open `:196`: the typed text lost across the folder swap). **Not Q1's: it fails as often
+  without Q1.** At the supervisor's request (could Q1 have made it more frequent? 1 of 2 whole runs in SP2, 2 of 2 in
+  Q1's runs of record), the spec alone, ten times in a row, on NARSIS, the two commits back to back the same afternoon:
+  | Commit | Where | Runs | `:207` failed | Record |
+  |---|---|---|---|---|
+  | `1cb3781` (SP2, before Q1) | NARSIS, 13:17–13:34 UTC | 10 | **3** (runs 6, 7, 9) | `artifacts/q1/session-207/narsis-1cb3781-x10.txt` |
+  | `e18522c` (Q1; product code `b2cccab`) | NARSIS, 13:35–13:51 UTC | 10 | **4** (runs 1, 2, 5, 8) | `…/narsis-e18522c-x10.txt`, `artifacts/b1/narsis/2026-11-20T13-35-21/` |
+  | `b2cccab` | NARSIS, earlier (13:05 UTC) | 5 | 2 | `artifacts/b1/narsis/2026-11-20T13-05-09/` |
+  | `b2cccab` | this laptop, 13:17–13:33 UTC | 10 | **0** | `…/laptop-b2cccab-x10.txt` |
+  Before Q1 3 of 10, with Q1 6 of 15: the same rate within what 10 and 15 runs can tell; SP2's 0 of 5 alone and the
+  first pair's 0 of 2 were the lucky end of it. It has never failed on this laptop. Every failure has B1's trace: the
+  folder's view arrives during `fill`, the focus falls to BODY and the value is empty; in a pass the value survives
+  (sometimes with the focus on BODY too). Reading of it (not proved): the draft Session is keyed by its folder, so the
+  composer is replaced when the folder arrives; a `fill` that resolved the old textarea just before that commit types into
+  the detached one, which never reaches the module-level `draftText` the new composer starts from. Q1 does not touch the
+  draft text, its key or the folder swap (`git diff 1cb3781..HEAD` on the composer and the session). A gap for P18:
+  keep the composer mounted across the folder swap (or give the new one the focus and the text), then let the test wait
+  for the folder before typing. Not skipped, not loosened. (The record of the pre-Q1 runs is the runner's own report: its
+  results folder was in a temporary worktree, removed too early.)
 - **"Stop and read this" in the packaged app** is proved by the loop proofs only; the spec shows "Tell it now".
 - **A card's default timer in a live run uses the system clock** (the agent's `now` stands in for it in the proofs).
 
@@ -5812,3 +5819,4 @@ tool was made to fit it (LESSONS Q1.1).
 | Touched specs 8 / 8; mutations 25 / 25 | 13:56 | 14:10 (`81ea079`) |
 | `pnpm test` (P8's queue test found and fixed); NARSIS's first pair, the CSP failures found and fixed; package, design and Q1 specs, `pnpm test` again | 14:10 | 15:17 (`dd2709f`, `b2cccab`) |
 | NARSIS runs of record on `b2cccab`; PROGRESS, PLAN, DECISIONS, LESSONS | 15:17 | 16:25 |
+| The supervisor's question on `:207`: the spec alone × 10 on NARSIS before Q1 and with it, × 10 here; PROGRESS | 16:30 | 17:25 |
