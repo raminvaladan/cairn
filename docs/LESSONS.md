@@ -1924,3 +1924,41 @@ options: z.array(AskOptionInput).min(2).max(4).describe("2 to 4 options, each wi
 label: z.string().min(1).max(120),
 options: z.array(AskOptionInput).min(2).max(4),
 ```
+
+## Q1.2 — "The queued message was lost" was a virtual list that stopped following its end: read the core's log before the page
+- kind: my-mistake
+- rule: When an e2e says rows or state vanished from a virtualised list, first read the session's own log (the data folder's database) and the page's settled state; a row not in the DOM is not a row not received. A list that follows its end must not decide "the person scrolled away" from the gap alone while the page around it changes size.
+- applies_to: react@>=19 <20 (a hand-written virtual list with ResizeObserver), other: any virtualised chat transcript that pins to the bottom
+- packages: react@19.3.1, @playwright/test@1.65.0, electron@45.3.1
+- assumed: The page at the failure (the proof card, then nothing; no queue above the composer; Send disabled) meant the end-of-task path dropped the queued message and never asked for learning mode's explanation, since Q1 had rewritten the queue (the supervisor's reading too).
+- happened: The run's database had every event: the card (seq 75), learning mode's prompt (76), its answer (82), `turn.ended`, `queue.removed` and the message sent (86, 87), its answer (91), all within 5 s. The page offered "Rewind files…" on the user rows, which it does only with no open turn: the screen had the events too. The transcript draws only rows in view (plus 600 px); traced in the packaged app, the queue appearing shrank the transcript from 544 to 493 px with scrollTop unchanged, 51 px from the end, past the 24 px slack, and a scroll event read then unpinned it. p8.spec.ts alone: 6 of 10 failed on Q1 (870e40b), 0 of 10 before Q1 (1cb3781), 0 of 10 with the fix.
+- why: The pin was recomputed at each scroll event from the gap alone. Q1's composer changes size while a task runs (a 42 px line when it starts and ends, a 51 px queue row instead of 38 px), so the gap was over the slack exactly when the list's own scroll-to-end events were read.
+- fix: `followsBottom(was, ownTop, …)`: at the end it follows; away from it, a following view stays following when the event lands where the list itself last scrolled to (within 1 px), and is taken back to the end; the viewport's ResizeObserver takes a following view back to the end. Every other scroll is judged by the gap as before.
+- check: `npx vitest run apps/desktop/src/renderer/src/lib/virtual.test.ts` → 13 passed (1 failed with the old rule); `p8.spec.ts --repeat-each=10` green.
+- evidence: artifacts/q1/p8/head-870e40b/table.md (6 failed), artifacts/q1/p8/pre-q1-1cb3781/ (0), artifacts/q1/p8/fix/ (0); the trace in artifacts/q1/p8-diag.out.
+- snippet:
+```ts
+// before: any scroll event read while the composer had just grown unpinned the view
+pinned.current = stickToBottom && isAtBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
+// after: the list's own scroll never unpins; the gap judges every other scroll
+pinned.current = stickToBottom && followsBottom(pinned.current, ownTop.current, el.scrollTop, el.clientHeight, el.scrollHeight);
+```
+
+## Q1.3 — In a vitest worker an inherited Windows variable can arrive upper-cased: `{ ...process.env, Name: v }` then holds two spellings
+- kind: my-mistake
+- rule: A test that sets an environment variable for a child on Windows drops every spelling of that name from its copy of the environment first; never `{ ...process.env, Name: value }`.
+- applies_to: node@>=22 <25 (child_process env on win32), vitest@>=5 <6 (worker environment copy), other: PowerShell's PSExecutionPolicyPreference
+- packages: vitest@5.1.0, node 22.23.1
+- assumed: `{ ...process.env, PSExecutionPolicyPreference: "Restricted" }` gives the child Restricted (B1's proof was written so, and passed from Git Bash).
+- happened: Started from a PowerShell launched with `-ExecutionPolicy Bypass`, `pnpm test` gave 2 failed in b1-shell.test.ts: the refused script ran ("hello from a script"). Inside the worker `Object.keys(process.env)` showed `PSEXECUTIONPOLICYPREFERENCE`; the spread then held both it (Bypass) and `PSExecutionPolicyPreference` (Restricted), and the child got Bypass (`Get-ExecutionPolicy -List`: Process=Bypass). The same spread in plain node, outside vitest, gave Restricted.
+- why: Windows names are case-insensitive, but a copied environment object is not; which duplicate the child gets is not the one the test wrote.
+- fix: `cleanEnv(extra)` drops every spelling (case-insensitively) of the policy and of each name it sets, then adds them; the product's `childEnvironment` already builds a fresh object with one key.
+- check: `$env:PSExecutionPolicyPreference='Bypass'; npx vitest run packages/tools/src/b1-shell.test.ts` → 8 passed (2 failed before); without the variable 8 passed.
+- evidence: commit c72f6ca.
+- snippet:
+```ts
+// before
+env: { ...process.env, ...env }
+// after: one spelling, the one the proof sets
+env: cleanEnv(env)
+```

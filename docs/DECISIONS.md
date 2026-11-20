@@ -1555,3 +1555,13 @@ event-type index).
 put them in a composer toolbar menu beside the done-when menu; its icon pushed the mode picker's label into truncation
 ("Bypa…") at the default window width, so it was moved (the composer is as SP2 left it). The queue's timing is chosen in
 the composer itself while the model works. PROGRESS lists them for the settings phase.
+
+**D-Q1-11. The transcript follows its end until a scroll that is not its own moves it away (the supervisor's gate on
+`870e40b`).** The virtual transcript used to decide at every scroll event, by the gap alone (24 px slack), whether it
+still follows the end. Q1 made the composer below it change size while a task runs (the "Read your message" line, 42 px,
+and a taller queue row, 51 px), so a scroll event read just after such a change unpinned it, and the rows that came next
+were kept out of the DOM: the person saw the work stop at the proof card with the queue gone. Now a viewport that shrinks
+while following is taken back to the end, and a scroll event that lands where the list itself last scrolled to follow
+(within a pixel) never unpins it; every other scroll (the person, a row brought into view, a script) is judged by the gap
+as before. Not "only the person's input unpins": that would snap a script's or the focus's scroll back to the end and
+break `design.spec.ts`'s measured scroll and Playwright's `scrollIntoViewIfNeeded`.

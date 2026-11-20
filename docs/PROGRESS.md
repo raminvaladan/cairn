@@ -5707,8 +5707,63 @@ the order the brief gave. Started from `origin/main` = `1cb3781` (SP2, verified 
 | Touched specs here | `cli-run.spec.ts` and `p10.spec.ts` **8 / 8** (3.6 min, `81ea079`); `design.spec.ts` + `q1.spec.ts` **7 / 7** (3.2 min, `b2cccab`, after the CSP fix) |
 | Whole e2e on NARSIS, first pair (`81ea079`) | **69 / 72** × 2 (35.7 min; BatteryStatus 2, CPU 3 % and 34 % before): the same three `design.spec.ts` tests both runs, each "no CSP violation: expected 0, received 2" (:187, :377, :532). Cause: the composer imported a value (`workingOf`) from `@cairn/protocol`, which brings zod into the renderer (LESSONS P9.3); fixed in `b2cccab`. Results: `artifacts/b1/narsis/2026-11-20T10-29-57/` |
 | Whole e2e on NARSIS, runs of record (`b2cccab`, `pnpm test:e2e:narsis 2`) | run 1 **71 / 72** (35.1 min, BatteryStatus 2, CPU 3 % before), run 2 **71 / 72** (35.6 min, BatteryStatus 2, CPU 32 % before), no leftovers. The one failure both times is `session.spec.ts:207` (B1's open gap, below and Known gaps); every Q1 spec and `design.spec.ts` passed in both. Then `session.spec.ts` alone on NARSIS × 5 on the same commit: **3 / 5**; then × 10 each on the pre-Q1 commit and on Q1's, back to back: 3 and 4 failures, so not Q1's (Known gaps). Results: `artifacts/b1/narsis/2026-11-20T11-46-52/` | |
+| `pnpm test` after the gate's fixes (`f5b108b`) | **921 passed, 15 skipped, 0 failed (936)**, 19:12–19:21 local; mains (BatteryStatus 2), CPU 20 %, **1,969 MiB free before** (`artifacts/q1/pnpm-test-gate.txt`). New: `virtual.test.ts` +2, `verify.net.test.ts` +1, `b1-shell.test.ts` +1 |
+| `p8.spec.ts` alone × 10 here | before Q1 **10 / 10**, Q1 `870e40b` **4 / 10**, the fix `f5b108b` **10 / 10** (the gate section below) |
+| Specs the transcript fix touches, here (`f5b108b`) | `design.spec.ts`, `budgets.spec.ts`, `p10.spec.ts`, `q1.spec.ts` **13 / 13** (16.1 min, 19:22–19:38 local); the 5,000-event transcript scroll: median frame 16.7 ms, p95 17.1 ms, 0 dropped, at most 38 rows in the page |
 | Mutations | 25, each caught: 1–3 of the 28 Q1 proofs fail for each (`artifacts/q1/mutations.txt`; the runner is `artifacts/q1/mutations.mjs`) |
+| Mutations for the gate's fixes | 2, each caught (`artifacts/q1/mutations-gate.txt`): the old follow rule, 1 of 13 fails; the old environment spread with Bypass inherited, 2 of 8 fail |
 | No key in the tree | the numes key file was never read; the diff holds only the tests' made-up values |
+
+### The supervisor's gate on `870e40b`: what it found, and the fixes
+
+The gate (this laptop, mains): typecheck 0, lint 0, package ok; whole e2e **71 / 72** (43.4 min); `p8.spec.ts` alone × 5:
+4 / 5. Both times `p8.spec.ts:205`: after task 2's proof card ("Done"), no learning explanation within 60 s, no queue above
+the composer, no row from the queue. And `pnpm test` from a PowerShell started with `-ExecutionPolicy Bypass`: 915
+passed, 2 failed (`b1-shell.test.ts`). Both are found and fixed.
+
+**1. `p8.spec.ts:205`: no message was lost; the transcript stopped following its end. Q1's, fixed in the renderer.**
+
+- **The core did everything, in order.** A failed run's database (its data folder outlives the test): the card (seq 75),
+  learning mode's prompt (76), its answer (82), `turn.ended` (83), the queued message sent (`queue.removed` 86,
+  `message.user` source queue 87), its answer "You are welcome." (91), the turn ended (92), all between 15:00:23.9 and
+  15:00:25.3 UTC. The screen had them too: its user rows offered "Rewind files…", which the session shows only with no
+  open turn, and the queue was empty because `queue.removed` had arrived.
+- **Why the page showed none of it.** The transcript is virtual (`ui/transcript.tsx`): only the rows in view, plus
+  600 px either side, are in the DOM. It follows its end while it is "pinned", and it decided that at every scroll event
+  from the gap alone (24 px slack). A probe in the packaged app (the spec with a scroll and resize recorder, not
+  committed; `artifacts/q1/p8-diag.out`): when the message was queued the transcript's viewport shrank from 544 to
+  493 px with scrollTop unchanged, **51 px from the end**, in every run; one scroll event read in that moment (the list's
+  own scroll to the end as rows are measured) unpins it, and every row after it stays below the window, out of the DOM,
+  so the locator finds nothing.
+- **Why Q1.** Q1's composer changes size while a task runs: the line "This model reads a message when its task ends…"
+  (42 px, shown while the model works: at the start and the end of every task) and a queue row with its timing words
+  (51 px with its margin, before Q1 a 32 px row and 6 px margin). Before Q1 the only change was the smaller row, once.
+- **Before Q1 or not, measured here** (`p8.spec.ts` alone, `--repeat-each=10`, on mains):
+
+  | Commit | Runs | Failed at `:205` | When (local) | Record |
+  |---|---|---|---|---|
+  | `870e40b` (Q1) | 10 | **6** (runs 1, 2, 3, 6, 8, 10) | 18:29–18:41, CPU 13 % before | `artifacts/q1/p8/head-870e40b/` |
+  | `1cb3781` (before Q1, its own worktree and package) | 10 | **0** | 18:50–18:59, CPU 15 % before; a package build ran during runs 9–10 | `artifacts/q1/p8/pre-q1-1cb3781/` |
+  | the fix (`f5b108b`, packaged) | 10 | **0** | 19:03–19:10, CPU 14 % before | `artifacts/q1/p8/fix/` |
+
+- **The fix** (`lib/virtual.ts` `followsBottom`, `ui/transcript.tsx`, D-Q1-11): a viewport that shrinks while the view
+  follows the end takes it back to the end; a scroll event that lands where the list itself last scrolled to follow
+  (within a pixel) never unpins it and, if the page moved the end meanwhile, takes it back there; every other scroll (the
+  person, a row brought into view, a script) is judged by the gap, as before. Not "only the person's input unpins": that
+  would snap a script's and the focus's scroll back to the end (`design.spec.ts:570`, `budgets.spec.ts:234`, Playwright's
+  `scrollIntoViewIfNeeded`). Proof: `virtual.test.ts` "followsBottom" with the numbers the probe read (13 / 13; with the
+  old rule 1 fails, `artifacts/q1/mutations-gate.txt`). The core's half has its own loop proof now
+  (`verify.net.test.ts`, "a message queued while the checks run"): queued between `check.started` and `check.result`,
+  then the card, then learning mode's explanation, then the message, sent once, the queue empty after.
+- `p8.spec.ts` is unchanged: not loosened, no timeout raised.
+
+**2. `b1-shell.test.ts` read this machine (SP2.4 again): test only, fixed.** Inside a vitest worker the inherited variable
+arrives as `PSEXECUTIONPOLICYPREFERENCE`; `{ ...process.env, PSExecutionPolicyPreference: "Restricted" }` then held both
+spellings and the child got the inherited `Bypass` (its `Get-ExecutionPolicy -List`: Process=Bypass), so the script the
+proof says is refused ran. The test now builds the child's environment with every spelling of the name dropped first
+(`cleanEnv`, with its own unit check). The product needs nothing: `childEnvironment` builds a fresh object with one key,
+and passing the person's own policy is B1's rule. With Bypass inherited 8 / 8 (2 failed before), without it 8 / 8
+(`c72f6ca`; LESSONS Q1.3).
 
 ### Existing tests changed, and why (no assertion loosened)
 
@@ -5787,12 +5842,18 @@ tool was made to fit it (LESSONS Q1.1).
 - **P9.3 (a value imported from `@cairn/protocol` into the renderer brings zod in; the no-eval CSP reports it): missed.**
   The composer imported `workingOf`; NARSIS's first run of record failed `design.spec.ts`'s three CSP checks (2 violations
   each). Fixed in `b2cccab` with a renderer-local helper; the lesson held once read.
+- **SP2.4 (a proof must not read this machine): missed again, in B1's test.** `b1-shell.test.ts` read the policy this
+  process inherited; the supervisor's `pnpm test` from a PowerShell started with `-ExecutionPolicy Bypass` found it (Q1.3).
+- Brief §7.6 (the transcript is virtual; no lesson held it): not thought of before suspecting the loop; the page's "nothing after the card"
+  was rows out of the DOM (Q1.2).
 - P14.3 / B1.6 (escapes through the Bash tool): writing files through heredocs failed twice here on text with
   apostrophes and backticks ("unexpected EOF while looking for matching `'`"); files were written with the Write tool.
 
 ### Lessons recorded
 
 - Q1.1 — A nested zod schema's `.describe()` notes in an always-offered tool cost ~200 tokens a request.
+- Q1.2 — "The queued message was lost" was a virtual list that stopped following its end: read the core's log before the page.
+- Q1.3 — In a vitest worker an inherited Windows variable can arrive upper-cased: `{ ...process.env, Name: v }` holds two spellings.
 
 ### Handover (for the settings phase, item 30)
 
