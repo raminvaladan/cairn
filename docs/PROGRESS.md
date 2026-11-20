@@ -5608,3 +5608,207 @@ test stood in for the battery and CPU but read the real free memory; and a held 
 | The gate on the final code: typecheck, lint, `pnpm test`, package, 8 specs here; NARSIS 70 / 71 and 71 / 71; `session.spec.ts` × 5 there | 08:53 | 10:20 |
 | PROGRESS, commit, push, the final message | 10:20 | 10:25 |
 | The supervisor's gate (`6314a6f`): the free-memory dependence found, reproduced, fixed; the unit files 3 × in a row, `pnpm test` | 11:50 | 12:20 (`df9f7db`) |
+
+## Q1 — Asking without stopping the work (2026-11-20)
+
+Ramin's policy items 32, 26 and 28 (his own words in the supervisor's notebook, "مورد ۳۲", "مورد ۲۶", "مورد ۲۸"), built in
+the order the brief gave. Started from `origin/main` = `1cb3781` (SP2, verified by the supervisor), tree clean, 2026-11-20
+~12:35 local. Everything below is decided by code in the app: the model is told, never trusted to be careful.
+
+### Built
+
+- **The card's shape, enforced (32.2, 26.5).** `ask_user` takes a card: a title and 1–4 questions, each one sentence with
+  2–4 options carrying one line of what follows from each, the recommended option's label with a reason, and whether the
+  choice can be undone. The schema states it; `checkAsk` refuses in plain words what a schema cannot (two sentences, a
+  recommendation that is not an option, an empty consequence or reason, two options with one label). The window shows
+  the recommended option first with a "Recommended" mark and "Recommended because …", always a free answer, a status
+  line ("The work goes on meanwhile: 1 other step in progress…" / "The work has stopped: it waits for your answer."),
+  "Remember for this project", and ends in its button; a one-question card answers with one click. New events
+  `ask.opened` / `ask.answered`; the `ask_user` step itself is not drawn (the card is).
+- **The three gates, in order (32.1).** (1) The project's memory holds the person's answer: not asked; the model is told
+  "as the person answered before (date) … it opens no permission"; a row "Not asked: you answered this before". A question
+  that deletes, publishes, pays or sends is always asked again. (2) The project's files can answer it: refused until the
+  model looks (a file in the project it has not read, a fact on M2's map, the code asked about before any look). (3) It
+  can be undone: an assumption card. `ask.gated` records each.
+- **"Remember for this project" (32.7).** Files each answer as a project memory of the new type `answer` (origin the
+  person, the question as its detail, strength 2, never a secret), shown, edited and deleted on the Memory page ("Your
+  answer to a question"); a newer answer to the same question archives the older one.
+- **The assumption card (32.3).** "I assumed … because …" with "Change it" (the other options, or the person's words).
+  The work never stops for it. A change reaches the model at its next safe point with what changed and that only the
+  dependent steps are redone; the app sets those steps back to pending. Every assumption, and every answer given by a
+  default, is on the proof card under "Decided without your answer".
+- **The work goes on while a card is open (32.4, 26.2).** From the task list, by code: the card's steps wait (`blocks`,
+  else the step in progress), the app moves the work to the first free step itself, and a task list that starts or ticks
+  off a waiting step is refused. When the model runs out of free steps the turn waits for the answer; the answer reaches
+  the model between two steps. No task list, nothing free, a headless CLI run, the model's switch off, or the person's
+  "every question stops the work": the card stops the work, as a question did before.
+- **The default after a time (32.5, 26.1).** A card whose every question can be undone goes on with its recommended
+  answers after 15 minutes (adjustable, 0 turns it off), at a safe point or while the call waits; marked on the card, the
+  proof card and the model's note ("Nobody answered in time…").
+- **Never assumed or defaulted (32.6).** Delete, remove, overwrite; publish, push, merge, deploy; pay, buy, charge; send,
+  e-mail, post, message; lesson (English and Persian): never reversible whatever the model says, and the card says
+  "Always asked, never assumed: it publishes something." A permission question never becomes a card or a default.
+- **The notification only when the work really stopped (32.8, 26.4).** `work.waiting` is written when the work stops for
+  the person (a card with nothing else to do, a permission, a held check); main shows "Cairn Code: a question for you"
+  with the question's own words when no Cairn window is in front (the log records the kind only). Done and stuck stay as
+  P8 made them. A card open while the work goes on: a quiet "?" badge on the session in the sidebar. The header says
+  "Waiting for you" when the work stopped for a card.
+- **Messages while the model works (28).** Beside the composer while it works: "After this task" (the default, P8's
+  queue), "Tell it now" (read at the first safe point: after a tool's result, before the next model call), "Stop and read
+  this" (the model call in flight is stopped, its half reply dropped, a running command finishes, the rest of that
+  message's calls are not run, the message is read at once). Several waiting messages are merged into one, labelled as
+  the person's, "part of the same task unless it says so", with the step the model was on; each becomes a row in the
+  task list ("Act on the person's message: …"). The queue above the composer shows when each is read ("Soon" / "Next",
+  "At the model's next step" / "When this task ends"), with edit (click the text), move up and down, and remove. A model
+  that takes no message mid-work keeps them for the end and says why. Events `queue.changed`, `midwork.delivered`; the
+  shown message is the person's own row, marked "Sent while it worked; read at its next step".
+- **Coming back (26.6).** Three lines when the person returns to a session that moved while they were not looking: what
+  happened, what is left, what is needed ("Needs you: an answer to “Before the setup”, and the work waits for it."). From
+  the timeline's rows, the task list and the open cards; no model is asked.
+- **One page of decisions (26.7).** "Waiting for you" in the sidebar (with a count): every session's open cards, waiting
+  questions, permissions, held checks, and the assumptions of tasks still running, split into "The work stopped for these"
+  and "The work goes on meanwhile"; each row opens its session. It also holds "How Cairn asks" (below).
+- **The per-model switches (32.9, 28.4).** The passport's optional `working` field (`openQuestion`, `assumptions`,
+  `midWorkMessages`, `by`), safe defaults by tier until Bench measures them: frontier and strong on, fast and unknown off
+  (D-Q1-01). Shown to the window in the model list.
+
+### Not built
+
+- **Item 26.3** (all permissions once before the start, from the plan): not this phase, as the brief said.
+- **Bench measuring the three switches** per model: Bench's job; the fields and their defaults are here.
+- **The settings page** (item 30): the new settings are listed in the Handover.
+- Answering a card from the "Waiting for you" page itself: its rows open the session, where the card is answered.
+
+### Proofs (each fails without its change: `artifacts/q1/mutations.txt`, 25 mutations, each caught)
+
+| Item | Loop proofs (`q1-ask.net.test.ts`, the scripted fake) and unit | Packaged app (`tests/e2e/q1.spec.ts`, both themes) |
+|---|---|---|
+| 32.2 shape | `checkAsk` refuses two sentences, a recommendation not among the options, an empty consequence or reason; the schema refuses one option, no recommendation, five questions; the loop shows no refused card and tells the model why; the recommended option first | the card (`*-01`): 2 questions, SQLite first, "Recommended because …" |
+| 32.6 | the word list in English and Persian; a "reversible" card that removes files is asked, has no default time, waits | "Always asked, never assumed: it publishes something." |
+| 32.3 | a strong model: no card, an assumption with its reason, the model told to go on; a fast model or "never assume": the card; the change delivered after the running tool's result, only the dependent step given back, the next request carries it | the assumption card, the proof card's line (`*-05`) |
+| 32.4 | a strong model with a list: the card's step waits, the work moves, a held step refused, `work.waiting` only after the model stopped, the answer arrives as a note; no list / fast model / "every question stops the work": the card stops the work; `goOn` | the card going on (`*-01`), then stopped (`*-03`) |
+| 32.5 | after its time with the recommended answers, marked; 0 turns it off; a going card's default at a safe point | the setting on the page (`*-02`) |
+| 32.1, 32.7 | remembered answer filed (type, layer, origin), the same question worded differently not asked and told as data; a deleting question asked again despite memory; a remembered "yes" never answers a permission; look first (a project file not read refused, then asked after reading); `lookFirst` (map fact, code before any look, a preference passes) | task 3: "Not asked: you answered this before … → SQLite" (`*-08`) |
+| 32.8, 26.4 | `work.waiting` written only when stopped (the 32.4 proof); `notify.test.ts`: the words, no title or question in the log, not with a window in front or when off | the "?" badge while it goes on (`*-01`), "Waiting for you" in the header (`*-03`) |
+| 28 | "Tell it now" read after the tool's result, two merged, the step named, the task-list row, the queue sent; "Stop and read this" stops the model call (well under 2.5 s; the half reply `interrupted`); while a tool runs, the rest of the calls not run; a fast model keeps it for the end and says why; edit, move, change when | the queue with its words (`*-06`), the message read mid-work as the person's row (`*-07`) |
+| 26.6 | renderer `q1.test.ts`: the three lines; nothing new, nothing shown | coming back (`*-03`) |
+| 26.7 | the open card listed (stopped), answered then gone | the page (`*-02`): 1 stopped, 1 going, the sidebar count 1 |
+| the screen | `q1.test.ts`: the card's row (and no step for `ask_user`), the gate rows, the assumption and its change, the person's mid-work row, the queue's order, labels and words, the status words, the sidebar count | 16 screenshots, light and dark, looked at |
+
+### Checks
+
+| Check | Result |
+|---|---|
+| `pnpm typecheck` | 0 errors |
+| `pnpm lint` | 0 problems |
+| `pnpm test` (here, final) | **917 passed, 15 skipped, 0 failed (932)**, 86 files passed, 4 skipped, 14:54–15:03 local on `b2cccab`; mains (BatteryStatus 2), CPU 8 %, **1,885 MiB of 7,858 free before**. New in Q1: `q1-ask.net.test.ts` 23, renderer `q1.test.ts` 6, `notify.test.ts` +2. The run before it (14:21–14:31, `dd2709f`): 916 / 931 passed; the one before that (14:10, mains, CPU 29 %, 1,673 MiB free) found `p8.test.ts` (fixed, below) |
+| `pnpm package` | ok (the last at 14:38–14:46 local, on `b2cccab`) |
+| `tests/e2e/q1.spec.ts` | **1 / 1** (1.6 min) on `29bbc95`, and again with `design.spec.ts` on `b2cccab`; 16 screenshots in `artifacts/q1/` looked at |
+| Touched specs here | `cli-run.spec.ts` and `p10.spec.ts` **8 / 8** (3.6 min, `81ea079`); `design.spec.ts` + `q1.spec.ts` **7 / 7** (3.2 min, `b2cccab`, after the CSP fix) |
+| Whole e2e on NARSIS, first pair (`81ea079`) | **69 / 72** × 2 (35.7 min; BatteryStatus 2, CPU 3 % and 34 % before): the same three `design.spec.ts` tests both runs, each "no CSP violation: expected 0, received 2" (:187, :377, :532). Cause: the composer imported a value (`workingOf`) from `@cairn/protocol`, which brings zod into the renderer (LESSONS P9.3); fixed in `b2cccab`. Results: `artifacts/b1/narsis/2026-11-20T10-29-57/` |
+| Whole e2e on NARSIS, runs of record (`b2cccab`, `pnpm test:e2e:narsis 2`) | run 1 **71 / 72** (35.1 min, BatteryStatus 2, CPU 3 % before), run 2 **71 / 72** (35.6 min, BatteryStatus 2, CPU 32 % before), no leftovers. The one failure both times is `session.spec.ts:207` (B1's open gap, below and Known gaps); every Q1 spec and `design.spec.ts` passed in both. Then `session.spec.ts` alone on NARSIS × 5 on the same commit: **3 / 5** (runs 3 and 5 failed `:207` with the same trace; `artifacts/b1/narsis/2026-11-20T13-05-09/`). Results: `artifacts/b1/narsis/2026-11-20T11-46-52/` | |
+| Mutations | 25, each caught: 1–3 of the 28 Q1 proofs fail for each (`artifacts/q1/mutations.txt`; the runner is `artifacts/q1/mutations.mjs`) |
+| No key in the tree | the numes key file was never read; the diff holds only the tests' made-up values |
+
+### Existing tests changed, and why (no assertion loosened)
+
+The product's rule changed: `ask_user`'s old shape (a question and bare options) is refused now. The scripted calls that
+asked were moved to the card shape, keeping what each asserted: `agent.net.test.ts` (3: the answer now reads "The person
+answered:\n- "Which colour?" → blue", asserted exactly), `proofs.net.test.ts` (the replay proof; its assertions unchanged), `cli-run.spec.ts`, `p10.spec.ts` (the card's option instead of the old question's button), and
+`resume-proof.mjs`. `ops.net.test.ts` and `p8.test.ts` list the preferences and the queue items exactly: they now include
+the three asking settings and each item's `when`. The 3,000-token budget proof (`proofs.net.test.ts`) was not touched: the
+tool was made to fit it (LESSONS Q1.1).
+
+### Departures
+
+- **The asking settings live on the "Waiting for you" page**, not in a composer menu: a first draft's toolbar icon pushed
+  the mode picker's label into truncation ("Bypa…", screenshot looked at); the composer is as SP2 left it (D-Q1-10).
+- **"Stop and read this" lets a running command finish** rather than killing it (half-done work is worse than a few
+  seconds); the model call in flight is stopped at once (D-Q1-07).
+- **A going card shows "The work has stopped"** once the model has run out of other steps, and the decisions page lists it
+  under "stopped" then; the brief's status line has the two states, this is the moment one becomes the other.
+- **Item 28.2's "re-given each step"**: the message's row is in the task list, which P5 already gives again at the end of
+  every request to the fast and unknown tiers; a strong model reads the list from its own calls.
+
+### Known gaps
+
+- **Look first is the part code can know.** A question the files answer, worded without a path, a map fact or a
+  "where/which file/is there" phrase, passes. Measuring how often real models ask such questions is Bench's.
+- **"The same question" is 60 % of the words.** A paraphrase with different words is asked again (the safe side); two
+  different questions sharing most words could match (the row shows the answer used; the Memory page deletes it).
+- **The away summary's "seen" lives in the window's memory**: after an app restart the first visit to a session shows no
+  summary. The away card has no e2e for a window that lost focus (the spec leaves the session for another page).
+- **`session.spec.ts:207`** (B1's open `:196`: the typed text lost across the folder swap) failed in both runs of record
+  on `b2cccab` (light pass kept the text, dark pass lost it in run 2; the light pass lost it in run 1) and passed in both
+  runs of the first pair on `81ea079`; alone on `b2cccab` it failed 2 of 5 (SP2: 0 of 5); in the eight NARSIS whole runs of SP2 and Q1 it failed 3 times. Q1 did not touch that path
+  (`git diff 1cb3781..HEAD` on the composer and the session: nothing on the draft text, its key or the folder swap; the
+  only change between `81ea079` and `b2cccab` is one import in the composer, which took zod out of the renderer's bundle;
+  a lighter renderer swapping the view sooner is the likeliest reason it now fails more often, not shown). B1's trace says more now: in every pass the
+  folder had opened by the probe after `fill`; when the text survived, the focus was still in `#composer`; when it was
+  lost, the focus was on BODY and the value empty. That fits P14.2's re-key: the draft view is keyed by its folder, so
+  the composer is replaced as the folder arrives, and a `fill` that lands in that moment goes to the replaced textarea
+  (and a person's caret leaves the composer then too). Not fixed here (B1's to close; it is outside Q1): the follow-up
+  is to keep the composer mounted across the folder swap, or move the focus back to it, and then to wait in the test
+  for the folder before typing. Not skipped, not loosened.
+- **"Stop and read this" in the packaged app** is proved by the loop proofs only; the spec shows "Tell it now".
+- **A card's default timer in a live run uses the system clock** (the agent's `now` stands in for it in the proofs).
+
+### Open questions for Ramin
+
+1. **The per-model defaults.** Until Bench measures each model, a strong or frontier model goes on with an open
+   question, makes assumption cards and takes a message mid-work; a fast model or one Cairn does not know does none of
+   it (it asks and stops; messages wait for the end of the task). Example: with Claude Haiku, "Tabs or spaces?" stops the
+   work with a card; with Sonnet it is an assumption you can change. Recommendation: keep this until Bench's numbers.
+2. **How wide "never assumed" reads.** "Remove the unused helper file?" is asked, not assumed, because it removes
+   something, though git could bring it back. Recommendation: keep it wide (a question too many is cheap; a wrong
+   assumption about deleting is not).
+3. **The default time.** 15 minutes before an unanswered card that can be undone goes on with its recommended answer.
+   Example: you step away for coffee; after 15 minutes "Tabs or spaces?" goes on with spaces, marked on the proof card.
+   Recommendation: 15 minutes, with 5 / 15 / 30 / 60 / never on the page.
+4. **"Stop and read this" and a running command.** Today the command finishes (a test run of 2 minutes finishes first).
+   Should it also stop the command? Recommendation: keep it as built, and add "Stop" (the existing button) for the rare
+   case the command itself is the problem.
+
+### Lessons used
+
+- preflight (2026-11-20): L-VPZW (Vitest's 20 s timeout under load) held, already the config; the rest were about other
+  packages or patterns not used here.
+- SP2.3 (a tool's description in every request breaks the 3,000-token proof): held exactly; it came back with a nested
+  schema (Q1.1).
+- SP2.4 (no reading from this machine in a proof): held: the Q1 proofs read no guard; the default timer's clock is the
+  agent's own, shortened by `askDefaultMs`.
+- **P9.3 (a value imported from `@cairn/protocol` into the renderer brings zod in; the no-eval CSP reports it): missed.**
+  The composer imported `workingOf`; NARSIS's first run of record failed `design.spec.ts`'s three CSP checks (2 violations
+  each). Fixed in `b2cccab` with a renderer-local helper; the lesson held once read.
+- P14.3 / B1.6 (escapes through the Bash tool): writing files through heredocs failed twice here on text with
+  apostrophes and backticks ("unexpected EOF while looking for matching `'`"); files were written with the Write tool.
+
+### Lessons recorded
+
+- Q1.1 — A nested zod schema's `.describe()` notes in an always-offered tool cost ~200 tokens a request.
+
+### Handover (for the settings phase, item 30)
+
+- **New settings** (the settings page should gather them, each with its one plain line):
+  `ask.defaultMinutes` (number, 15; 0 = never; "Go on with the recommended answer after"), `ask.noAssumptions` (boolean,
+  false; "Never assume: ask me every question"; stricter only), `ask.stopsWork` (boolean, false; "Every question stops
+  the work"; stricter only). Today on the "Waiting for you" page (`frame/Decisions.tsx`, `AskSettings`), read and written
+  through `prefs` / `prefs.set`. The Windows notification for a question uses P8's `notify.workEnded` switch.
+- **Per model**: the passport's `working` field; Bench writes it with `by: "bench"`; until then `workingOf()` (protocol).
+- **For item 33's inbox**: `decisions` (core) returns `OpenDecision` rows of four kinds; an agent's drafts can be a fifth.
+- Code map: `packages/tools/src/ask.ts` (the input and `checkAsk`, `neverReversible`), `packages/core/src/session/ask.ts`
+  (gates, `goOn`, the notes), `agent.ts` (`#ask`, `#deliver`, `#waitGoing`, `answerAsk`, `changeAssumption`, `queueChange`,
+  `decisions`), renderer `frame/Ask.tsx`, `frame/Away.tsx`, `frame/Decisions.tsx`, `lib/away.ts`.
+
+### Stage times (local)
+
+| Stage | Start | End |
+|---|---|---|
+| Rules, brief, PROGRESS (P5, P7, SP2), Ramin's items 32, 26, 28; preflight; the loop's code read | 12:35 | 12:40 |
+| Protocol, the tool's input and checks, the core (gates, card, going on, defaults, delivery, Stop and read, memory) | 12:40 | 12:52 (`cc5eb20`) |
+| Loop proofs 23 / 23; old scripts to the card shape; the budget proof (Q1.1) | 12:52 | 13:00 (`dca051d`) |
+| The window: cards, composer, queue, badge, notification, away card, decisions page, proof card | 13:00 | 13:20 (`561bbb9`, `77bee1a`, `413ac46`) |
+| Package and the Q1 spec, four rounds: the list not read again, the quoting, the toolbar truncation, the queue's labels; screenshots looked at | 13:20 | 13:56 (`dd3619e`, `4567228`, `29bbc95`) |
+| Touched specs 8 / 8; mutations 25 / 25 | 13:56 | 14:10 (`81ea079`) |
+| `pnpm test` (P8's queue test found and fixed); NARSIS's first pair, the CSP failures found and fixed; package, design and Q1 specs, `pnpm test` again | 14:10 | 15:17 (`dd2709f`, `b2cccab`) |
+| NARSIS runs of record on `b2cccab`; PROGRESS, PLAN, DECISIONS, LESSONS | 15:17 | 16:25 |
