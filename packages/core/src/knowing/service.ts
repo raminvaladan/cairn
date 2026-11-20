@@ -21,6 +21,7 @@ import { redactString } from "@cairn/logging";
 import type { KnowIndexState, KnowOff, KnowOverview, ModelPassport, NewEvent, NoteKind } from "@cairn/protocol";
 import { REPLACEMENT_CHAR, UNSAFE_CHARS, type KnowHost } from "@cairn/tools";
 import type { MemoryService } from "../memory/service.js";
+import { MAP_KEY, serverSizes } from "../upfork/sizes.js";
 import { gitNow, sha256OfSync, whatChanged } from "./changes.js";
 import { AutoIndexer, type Indexer } from "./indexer.js";
 import { buildMap, mapCeiling, readManifests, renderMap, structureKey, type MapData, type MapTier } from "./map.js";
@@ -180,7 +181,7 @@ export class KnowingService {
     void building.catch(() => undefined);
     if (!o.first && !rebuilt && o.lastStructure === structureMac && o.lastTier === o.passport.tier) return undefined;
     const after = store.project(o.projectId);
-    const ceiling = mapCeiling(o.passport);
+    const ceiling = mapCeiling(o.passport, serverSizes(this.#o.opened, MAP_KEY));
     const text = renderMap(map, o.passport.tier, ceiling, { files: after?.files ?? 0, symbols: after?.symbols ?? 0, building: !after?.indexedAt });
     return { map: text, tier: o.passport.tier, chars: text.length, ceiling, files: map.files, symbols: after?.symbols ?? 0, rebuilt, ...(!after?.indexedAt ? { building: true } : {}), notes: this.noteIds(o.projectId), ...(changed ? { changed } : {}), structureMac };
   }

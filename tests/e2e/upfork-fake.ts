@@ -111,6 +111,12 @@ export class UpForkFake {
   sharingRule = true;
   /** `cairn.mcp_locks` in `/config` → settings (U1c §5). */
   mcpLocks: unknown = {};
+  /**
+   * ST1 (U1d §2): `cairn.memory_card_chars` and `cairn.project_map_chars` in `/config` → settings; undefined leaves
+   * the key out, as a server before U1d does. Any value is served as it is, so a test can serve an invalid one.
+   */
+  cardChars: unknown = undefined;
+  mapChars: unknown = undefined;
   /** The scope each token was given (from the consent's request). */
   readonly #scopes = new Map<string, string>();
   #server: Server | undefined;
@@ -222,12 +228,12 @@ export class UpForkFake {
     const signedIn = token !== undefined && (this.#access.get(token) ?? 0) > Date.now();
 
     if (url.pathname === "/api/cairn/v1/config") {
-      const version = `fake-config-${createHash("sha256").update(JSON.stringify(this.mcpLocks)).digest("hex").slice(0, 8)}`;
+      const version = `fake-config-${createHash("sha256").update(JSON.stringify([this.mcpLocks, this.cardChars ?? null, this.mapChars ?? null])).digest("hex").slice(0, 8)}`;
       if (req.headers["if-none-match"] === `"${version}"`) {
         res.writeHead(304, { etag: `"${version}"` }).end();
         return;
       }
-      json(200, { version, refreshSeconds: 3600, app: { minVersion: "0.0.0", latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: { "cairn.mcp_locks": this.mcpLocks, "cairn.sharing_unlimited": this.sharingRule } }, { etag: `"${version}"` });
+      json(200, { version, refreshSeconds: 3600, app: { minVersion: "0.0.0", latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: { "cairn.mcp_locks": this.mcpLocks, "cairn.sharing_unlimited": this.sharingRule, ...(this.cardChars !== undefined ? { "cairn.memory_card_chars": this.cardChars } : {}), ...(this.mapChars !== undefined ? { "cairn.project_map_chars": this.mapChars } : {}) } }, { etag: `"${version}"` });
       return;
     }
     if (url.pathname === "/oauth/token" && req.method === "POST") {
@@ -280,6 +286,18 @@ export class UpForkFake {
         return json(200, {
           lessons: [...this.intake].reverse().map((l) => ({ id: l.id, state: l.state, number: l.number, title: l.title, topic: l.topic, appVersion: String(l.body["appVersion"] ?? ""), model: String(l.body["model"] ?? ""), createdAt: "2026-11-14T12:00:00Z", decidedAt: null, takenOffAt: l.takenOffAt })),
         });
+      }
+      // ST1 (U1d §1, as UpFork's docs/cairn-api.md says at 89a492e): the author's own Publish of a waiting lesson.
+      const pub = /^\/api\/cairn\/v1\/lessons\/([0-9a-f-]+)\/publish$/.exec(url.pathname);
+      if (pub && req.method === "POST") {
+        const l = this.intake.find((x) => x.id === pub[1]);
+        if (!l) return json(404, { error: "not_found", error_description: "That lesson isn't one Cairn sent from this account." });
+        if (l.state === "published") return json(200, { id: l.id, state: l.state, number: l.number, page: `/lessons/${l.number}`, title: l.title, topic: l.topic, warnings: [], duplicate: null, replayed: true, notPublished: null, draftsUrl: "/account/lessons", createdAt: "2026-11-14T12:00:00Z" });
+        if (l.state === "dropped") return json(409, { error: "conflict", error_description: "You dropped that lesson, so it can't be published. Send it again from Cairn if you want it." });
+        if (!this.intakePublish) return json(409, { error: "publishing_off", error_description: "UpFork isn't publishing lessons from Cairn right now, so it was saved as a draft: publish it yourself at upfork.dev/account/lessons, where it waits." });
+        l.state = "published";
+        l.number = `L-ST${String.fromCharCode(65 + (this.intake.indexOf(l) % 26))}A`;
+        return json(200, { id: l.id, state: l.state, number: l.number, page: `/lessons/${l.number}`, title: l.title, topic: l.topic, warnings: [], duplicate: null, replayed: false, notPublished: null, draftsUrl: "/account/lessons", createdAt: "2026-11-14T12:00:00Z" });
       }
       const del = /^\/api\/cairn\/v1\/lessons\/([0-9a-f-]+)$/.exec(url.pathname);
       if (del && req.method === "DELETE") {

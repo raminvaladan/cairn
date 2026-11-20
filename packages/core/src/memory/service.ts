@@ -27,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import { fileWindow, type Candidate } from "./filing.js";
 import { MemoryStore, type MemoryRecord } from "./store.js";
 import { cut, overlap } from "./text.js";
+import { CARD_KEY, serverSizes } from "../upfork/sizes.js";
 
 const ENABLED_KEY = "memory.enabled";
 const PROJECTS_KEY = "memory.projects";
@@ -45,8 +46,9 @@ export const CARD_CEILING: Record<MemoryTier, number> = { frontier: 2_000, stron
 export const RECALL_LIMITS: Record<MemoryTier, { count: number; chars: number }> = { frontier: { count: 5, chars: 300 }, strong: { count: 5, chars: 300 }, fast: { count: 2, chars: 140 }, unknown: { count: 2, chars: 120 } };
 const lowTier = (t: MemoryTier) => t === "fast" || t === "unknown";
 
-export function cardCeiling(passport: Pick<ModelPassport, "tier" | "contextWindow">): number {
-  return Math.min(CARD_CEILING[passport.tier], Math.max(300, Math.floor(passport.contextWindow * 0.07)));
+/** ST1 (U1d): the server's sizes (`cairn.memory_card_chars`, checked) in place of the bundled ones when given. */
+export function cardCeiling(passport: Pick<ModelPassport, "tier" | "contextWindow">, sizes?: Record<MemoryTier, number>): number {
+  return Math.min((sizes ?? CARD_CEILING)[passport.tier], Math.max(300, Math.floor(passport.contextWindow * 0.07)));
 }
 
 export interface MemoryItem {
@@ -197,7 +199,7 @@ export class MemoryService {
    * the request's prefix stays the same and the provider's cache holds.
    */
   card(o: { projectId: string | undefined; folder: string | undefined; passport: Pick<ModelPassport, "tier" | "contextWindow"> }): { items: MemoryItem[]; stale: number } {
-    const ceiling = cardCeiling(o.passport);
+    const ceiling = cardCeiling(o.passport, serverSizes(this.#o.opened, CARD_KEY));
     const per = lowTier(o.passport.tier) ? 110 : 200;
     const store = this.store();
     const pool = [

@@ -19,8 +19,9 @@ export type MapTier = ModelPassport["tier"];
 /** The map's ceiling in characters by tier (and never above 7 % of the context window, as M1's card). */
 export const MAP_CEILING: Record<MapTier, number> = { frontier: 4_000, strong: 3_200, fast: 1_200, unknown: 800 };
 
-export function mapCeiling(passport: Pick<ModelPassport, "tier" | "contextWindow">): number {
-  return Math.min(MAP_CEILING[passport.tier], Math.max(400, Math.floor(passport.contextWindow * 0.07)));
+/** ST1 (U1d): the server's sizes (`cairn.project_map_chars`, checked) in place of the bundled ones when given. */
+export function mapCeiling(passport: Pick<ModelPassport, "tier" | "contextWindow">, sizes?: Record<MapTier, number>): number {
+  return Math.min((sizes ?? MAP_CEILING)[passport.tier], Math.max(400, Math.floor(passport.contextWindow * 0.07)));
 }
 
 const lowTier = (t: MapTier): boolean => t === "fast" || t === "unknown";

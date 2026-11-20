@@ -304,6 +304,9 @@ export function Frame() {
         setSidebarDrawer(false);
       }}
       onSettings={() => openSettings()}
+      onDeleted={(id) => {
+        if (activeSession === id) newSession();
+      }}
       onSkills={() => {
         setPage({ kind: "skills" });
         setSidebarDrawer(false);

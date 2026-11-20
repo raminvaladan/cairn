@@ -229,6 +229,10 @@ export class UpForkService {
         const r = await this.lessons.remove(op.id);
         return { op: "upfork.lessons.remove", lessons: r.lessons, words: r.words };
       }
+      case "upfork.lessons.publish": {
+        const r = await this.lessons.publish(op.id);
+        return { op: "upfork.lessons.publish", lessons: r.lessons, words: r.words, ...(r.refused ? { refused: r.refused } : {}) };
+      }
       case "upfork.sharing": {
         const r = await this.lessons.setSharing(op.enabled);
         if (r.ok) {

@@ -18,6 +18,9 @@ import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../
 import { LessonIntake } from "./lessons.js";
 import { UPFORK_SERVER } from "./mcp.js";
 import { localContext, scrubFields } from "./scrub.js";
+import { CARD_KEY, MAP_KEY, serverSizes } from "./sizes.js";
+import { cardCeiling } from "../memory/service.js";
+import { mapCeiling } from "../knowing/map.js";
 import type { KnowledgeRecorder } from "./service.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -44,6 +47,8 @@ beforeEach(() => {
   upfork.sharing = { enabled: false, changedAt: null };
   upfork.sharingRule = true;
   upfork.mcpLocks = {};
+  upfork.cardChars = undefined;
+  upfork.mapChars = undefined;
   upfork.quotaUsed = 0;
   upfork.quotaLimit = 50;
   folder = mkdtempSync(join(tmpdir(), "cairn-p9b-"));
@@ -211,6 +216,60 @@ describe("P9b: the draft dialog's two buttons, through UpFork's lesson intake", 
     expect(dropped.words).toContain("Dropped");
     expect(dropped.lessons[1]!.state).toBe("dropped");
   }, 90_000);
+
+  it("ST1 (U1d): Publish a waiting lesson on the author's click: the kill switch's own sentence and still waiting; then published with its number; a retry is the same success; an unknown one is said and the list read again", async () => {
+    await setup();
+    await signIn();
+    const a = await solvedSession();
+    await op({ op: "lesson.draft.send", sessionId: a.r.sessionId, draftId: a.drafted!.draftId, fields: edited(a.drafted!.fields), publish: false });
+    const waiting = ((await op({ op: "upfork.lessons" })) as { lessons: { id: string; state: string }[] }).lessons[0]!;
+    expect(waiting.state).toBe("waiting");
+    upfork.intakePublish = false;
+    const off = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { lessons: { state: string }[]; words: string; refused?: string };
+    expect(off.refused).toBe("publishing_off");
+    expect(off.words).toBe("UpFork isn't publishing lessons from Cairn right now, so it was saved as a draft: publish it yourself at upfork.dev/account/lessons, where it waits.");
+    expect(off.lessons[0]!.state).toBe("waiting");
+    upfork.intakePublish = true;
+    const on = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { lessons: { state: string; number: string | null }[]; words: string; refused?: string };
+    expect(on.refused).toBeUndefined();
+    expect(on.lessons[0]).toMatchObject({ state: "published", number: "L-STAA" });
+    expect(on.words).toBe("Published as L-STAA.");
+    const again = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { words: string; refused?: string };
+    expect(again).toMatchObject({ words: "Already published as L-STAA." });
+    expect(again.refused).toBeUndefined();
+    // Sent only on the person's click, with the app's version as UpFork asks.
+    const posts = upfork.log.filter((r) => r.path.endsWith("/publish") && r.method === "POST");
+    expect(posts).toHaveLength(3);
+    expect(posts[0]!.json).toEqual({ appVersion: "0.1.0" });
+    const gone = (await op({ op: "upfork.lessons.publish", id: "00000000-0000-4000-8000-0000000000ff" })) as { words: string; refused?: string };
+    expect(gone).toMatchObject({ refused: "not_found", words: "That lesson isn't one Cairn sent from this account any more. The list was read again." });
+  }, 90_000);
+
+  it("ST1 (U1d): the card and map sizes from /config by tier name, in any key order; an invalid or absent value is Cairn's own; the 7 % cap still holds", async () => {
+    await setup();
+    const u = kit.upfork!;
+    const strong = { tier: "strong" as const, contextWindow: 200_000 };
+    // Absent (a server before U1d): the bundled numbers.
+    await u.config.refresh();
+    expect(serverSizes(kit.opened, CARD_KEY)).toBeUndefined();
+    expect(cardCeiling(strong, serverSizes(kit.opened, CARD_KEY))).toBe(1_600);
+    // Served in the database's own key order: read by name.
+    upfork.cardChars = { fast: 700, strong: 2_400, unknown: 450, frontier: 3_000 };
+    upfork.mapChars = { frontier: 5_000, strong: 4_000, fast: 1_500, unknown: 900 };
+    await u.config.refresh();
+    expect(serverSizes(kit.opened, CARD_KEY)).toEqual({ frontier: 3_000, strong: 2_400, fast: 700, unknown: 450 });
+    expect(cardCeiling(strong, serverSizes(kit.opened, CARD_KEY))).toBe(2_400);
+    expect(mapCeiling(strong, serverSizes(kit.opened, MAP_KEY))).toBe(4_000);
+    // A small window still caps it (7 % of 20,000 = 1,400).
+    expect(cardCeiling({ tier: "strong", contextWindow: 20_000 }, serverSizes(kit.opened, CARD_KEY))).toBe(1_400);
+    // Invalid values are absent: a lower tier above a higher one, a tier missing, out of bounds, not a whole number.
+    for (const bad of [{ frontier: 2_000, strong: 2_400, fast: 600, unknown: 400 }, { frontier: 2_000, strong: 1_600, fast: 600 }, { frontier: 20_000, strong: 1_600, fast: 600, unknown: 400 }, { frontier: 2_000, strong: 1_600.5, fast: 600, unknown: 400 }, "2000", [2_000]]) {
+      upfork.cardChars = bad;
+      await u.config.refresh();
+      expect(serverSizes(kit.opened, CARD_KEY), JSON.stringify(bad)).toBeUndefined();
+      expect(cardCeiling(strong, serverSizes(kit.opened, CARD_KEY))).toBe(1_600);
+    }
+  }, 60_000);
 
   it("the sharing deal: on lifts the quota (“unlimited while you share”), off restores it; sharing on sends no lesson by itself", async () => {
     await setup();

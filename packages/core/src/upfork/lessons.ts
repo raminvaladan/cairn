@@ -229,6 +229,46 @@ export class LessonIntake {
     return { lessons: after.lessons, words };
   }
 
+  /**
+   * ST1 (the Cairn side of U1d): the author's own "Publish" of a lesson Cairn sent from their account that still waits
+   * as a draft (`POST /lessons/{id}/publish`, UpFork's docs/cairn-api.md §1, read 2026-11-21 at 89a492e). Only on the
+   * person's click; idempotent on UpFork's side (`replayed: true` is the same success). A refusal is said in UpFork's
+   * own sentence; `409 publishing_off` keeps the row waiting; a 404 reads the list again.
+   */
+  async publish(id: string): Promise<{ lessons: SentLesson[]; words: string; refused?: string }> {
+    let words: string;
+    let refused: string | undefined;
+    try {
+      const res = await this.#api("POST", `/lessons/${encodeURIComponent(id)}/publish`, { appVersion: this.#o.appVersion });
+      if (!res) {
+        words = "UpFork ended this sign-in, so nothing was published. Sign in again, then try.";
+        refused = "signed_out";
+      } else {
+        const json = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+        const said = typeof json["error_description"] === "string" ? json["error_description"].slice(0, 600) : undefined;
+        if (res.status === 200) {
+          const number = typeof json["number"] === "string" ? json["number"].slice(0, 16) : undefined;
+          words = json["replayed"] === true ? `Already published${number ? ` as ${number}` : ""}.` : `Published${number ? ` as ${number}` : ""}.`;
+        } else {
+          refused = typeof json["error"] === "string" ? json["error"].slice(0, 40) : String(res.status);
+          words =
+            refused === "publishing_off"
+              ? (said ?? "UpFork isn't publishing lessons from Cairn right now. It keeps waiting on your account.")
+              : res.status === 403
+                ? "This sign-in cannot publish lessons. Sign in to UpFork again, then try."
+                : res.status === 404
+                  ? "That lesson isn't one Cairn sent from this account any more. The list was read again."
+                  : (said ?? `UpFork did not publish it (${res.status}). Nothing changed.`);
+        }
+      }
+    } catch (error) {
+      words = `${(upforkCause(error)?.message ?? "UpFork could not be reached").replace(/\.$/, "")}. Nothing was published; try again when the connection is back.`;
+      refused = "unreachable";
+    }
+    const after = await this.list();
+    return { lessons: after.lessons, words, ...(refused ? { refused } : {}) };
+  }
+
   /** The sharing deal: the person's choice (`PUT /sharing`), read back from UpFork's answer. */
   async setSharing(enabled: boolean): Promise<{ ok: boolean; sharing?: { enabled: boolean; unlimited: boolean; ruleOn: boolean; changedAt: string | null }; words: string }> {
     if (!this.#o.auth.signedIn) return { ok: false, words: "Sign in to UpFork first: the choice is kept on your UpFork account." };

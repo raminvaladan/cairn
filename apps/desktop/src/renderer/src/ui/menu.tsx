@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search, Star } from "lucide-react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { FloatingPanel } from "./floating";
 import { cx, useLayer, usePresence } from "./presence";
 
@@ -39,6 +39,8 @@ export function Menu({
   align = "start",
   width = 220,
   triggerClassName,
+  openRef,
+  triggerTestId,
 }: {
   /** What the menu is, for assistive technology ("Session actions"). */
   label: string;
@@ -47,6 +49,9 @@ export function Menu({
   align?: "start" | "end";
   width?: number;
   triggerClassName?: string;
+  /** ST1: set to a function that opens the menu, for a right-click on the row the menu belongs to. */
+  openRef?: MutableRefObject<(() => void) | null>;
+  triggerTestId?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -84,6 +89,17 @@ export function Menu({
     close();
     item.onSelect();
   };
+
+  useLayoutEffect(() => {
+    if (!openRef) return;
+    openRef.current = () => {
+      button.current?.focus();
+      openAt(step(-1, 1, actionable.length, isDisabled));
+    };
+    return () => {
+      openRef.current = null;
+    };
+  });
 
   const onTriggerKey = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
@@ -130,6 +146,7 @@ export function Menu({
         onClick={() => (open ? close() : openAt(-1))}
         onKeyDown={onTriggerKey}
         className={triggerClassName}
+        data-testid={triggerTestId}
       >
         {trigger}
       </button>

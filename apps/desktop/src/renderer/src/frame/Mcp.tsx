@@ -449,6 +449,26 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
       setBusy(false);
     }
   };
+  // ST1 (U1d): the author's own Publish of a waiting lesson, asked first; UpFork's own words when it refuses.
+  const [publishing, setPublishing] = useState<SentLesson | undefined>(undefined);
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const publish = async (l: SentLesson) => {
+    setBusy(true);
+    try {
+      const r = await store.op({ op: "upfork.lessons.publish", id: l.id });
+      setList({ lessons: r.lessons, words: r.words });
+      if (r.refused) setRefusals((x) => ({ ...x, [l.id]: r.words }));
+      else {
+        setRefusals((x) => Object.fromEntries(Object.entries(x).filter(([id]) => id !== l.id)));
+        toast(r.words, { tone: "success" });
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    } finally {
+      setBusy(false);
+      setPublishing(undefined);
+    }
+  };
   return (
     <div className="@container h-full overflow-y-auto" data-testid="sent-lessons-page">
       <div className="mx-auto flex w-full max-w-[52rem] flex-col gap-4 px-6 py-6">
@@ -501,6 +521,11 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
                       <p className="mt-0.5 text-[12px] text-muted-foreground">
                         {[l.topic, l.model, l.appVersion ? `Cairn ${l.appVersion}` : "", l.createdAt ? new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""].filter(Boolean).join(" · ")}
                       </p>
+                      {refusals[l.id] && l.state === "waiting" && (
+                        <p className="mt-1 text-[12.5px] text-pretty text-warning" data-testid="sent-lesson-refused">
+                          {refusals[l.id]}
+                        </p>
+                      )}
                     </div>
                     {page && (
                       <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(page))} data-testid="sent-lesson-open">
@@ -511,6 +536,11 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
                     {l.state === "waiting" && (
                       <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">
                         Drop
+                      </Button>
+                    )}
+                    {l.state === "waiting" && (
+                      <Button size="sm" variant="primary" disabled={busy} onClick={(e) => (e.stopPropagation(), setPublishing(l))} data-testid="sent-lesson-publish">
+                        Publish
                       </Button>
                     )}
                     {live(l) && (
@@ -525,6 +555,22 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
           )}
         </section>
       </div>
+      <Dialog
+        open={publishing !== undefined}
+        onClose={() => setPublishing(undefined)}
+        title="Publish this lesson?"
+        description="It goes on UpFork in your name, after UpFork's own checks, for others to find. You can take it off the site later; its number stays yours."
+        width="sm"
+        testId="sent-lesson-publish-confirm"
+        actions={
+          <>
+            <Button onClick={() => setPublishing(undefined)}>Cancel</Button>
+            <Button variant="primary" data-primary disabled={busy} onClick={() => publishing && void publish(publishing)} data-testid="sent-lesson-publish-yes">
+              Publish
+            </Button>
+          </>
+        }
+      />
       <Dialog
         open={asking !== undefined}
         onClose={() => setAsking(undefined)}
