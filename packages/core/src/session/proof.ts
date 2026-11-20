@@ -184,7 +184,23 @@ export function proofCard(
 
   const fileStats = [...files].map(([path, f]) => ({ path, ...(o.stat?.(path, f.first, f.last) ?? { added: f.added, removed: f.removed }) }));
   const pauses = pausesOf(task);
+  // Q1: decisions taken in the task without the person's answer (assumptions, and questions that went on by default).
+  const decisions: NonNullable<ProofCard["decisions"]> = [];
+  const asks = new Map<string, Extract<StoredEvent, { type: "ask.opened" }>["payload"]>();
+  for (const e of task) {
+    if (e.type === "assumption.made") decisions.push({ kind: "assumption", question: e.payload.question, answer: e.payload.assumed });
+    else if (e.type === "assumption.changed") {
+      const a = task.find((x) => x.type === "assumption.made" && x.payload.assumptionId === e.payload.assumptionId);
+      const d = a?.type === "assumption.made" ? decisions.find((x) => x.kind === "assumption" && x.question === a.payload.question && x.answer === a.payload.assumed) : undefined;
+      if (d) d.changedTo = e.payload.to;
+    } else if (e.type === "ask.opened") asks.set(e.payload.askId, e.payload);
+    else if (e.type === "ask.answered" && e.payload.by === "default") {
+      const a = asks.get(e.payload.askId);
+      for (const ans of e.payload.answers) decisions.push({ kind: "default", question: a?.questions.find((q) => q.id === ans.questionId)?.text ?? ans.questionId, answer: ans.text });
+    }
+  }
   return {
+    ...(decisions.length > 0 ? { decisions: decisions.slice(0, 64) } : {}),
     ...(pauses ? { pauses } : {}),
     ...(contract ? { contract } : {}),
     ...(checker ? { checker } : {}),

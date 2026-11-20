@@ -82,7 +82,7 @@ export interface ToolRow extends RowBase {
   code?: string;
   permission?: PermissionView;
   refused?: { guard: "confinement" | "destructive" | "mcp_blocked"; reason: string };
-  question?: { question: string; options: string[]; answer?: string; by?: "user" | "cancelled" };
+  question?: { question: string; options: string[]; answer?: string; by?: "user" | "cancelled" | "default" };
   files: { path: string; added: number; removed: number }[];
   /** P14: a `split_task` call carries the three-way offer and the choice. */
   offer?: { offered: EventPayload<"orchestra.offered">; chosen?: EventPayload<"orchestra.chosen"> };

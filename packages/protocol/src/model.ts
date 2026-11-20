@@ -208,6 +208,13 @@ export const ModelPassport = z.strictObject({
       streamUsage: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * Q1 (items 32.9, 28.4): how this model works while the person decides. `openQuestion`: it goes on with other steps
+   * while a question is open; `assumptions`: a decision that can be undone becomes an assumption card instead of a
+   * question; `midWorkMessages`: it takes a message while it works ("Tell it now", "Stop and read this"). Measured by
+   * Bench later (`by: "bench"`); absent, the tier's safe default ({@link workingOf}).
+   */
+  working: z.strictObject({ openQuestion: z.boolean(), assumptions: z.boolean(), midWorkMessages: z.boolean(), by: z.enum(["default", "bench"]) }).optional(),
   /** `catalog` (from the snapshot), `conservative` (unknown model, safe defaults), `probed` (after the probe). */
   source: z.enum(["catalog", "conservative", "probed"]),
   /** True for the labelled example entries shipped until Ramin chooses the defaults (brief §2.4). */
@@ -217,6 +224,17 @@ export const ModelPassport = z.strictObject({
   readOn: z.string().max(10).optional(),
 });
 export type ModelPassport = z.infer<typeof ModelPassport>;
+
+/**
+ * Q1 (D-Q1-01): a model's working switches. Until Bench measures a model, the safe default is by tier: a frontier or
+ * strong model goes on with an open question, makes assumption cards and takes a message mid-work; a fast model or one
+ * of unknown capability does none of it (it asks and stops, and every message waits for the end of the task).
+ */
+export function workingOf(p: Pick<ModelPassport, "tier" | "working">): { openQuestion: boolean; assumptions: boolean; midWorkMessages: boolean; by: "default" | "bench" } {
+  if (p.working) return p.working;
+  const on = p.tier === "frontier" || p.tier === "strong";
+  return { openQuestion: on, assumptions: on, midWorkMessages: on, by: "default" };
+}
 
 // ─── Network settings (brief §7.2) ─────────────────────────────────────────────────────────────────────────────
 

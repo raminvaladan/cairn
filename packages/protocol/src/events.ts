@@ -134,6 +134,27 @@ export type CheckerReport = z.infer<typeof CheckerReport>;
 export const CriterionState = z.enum(["proved", "failed", "not_seen", "not_run", "no_check"]);
 export type CriterionState = z.infer<typeof CriterionState>;
 
+/** Q1 (item 28): when a message the person sends while the model works is read. */
+export const QueueWhen = z.enum(["after", "now", "stop"]);
+export type QueueWhen = z.infer<typeof QueueWhen>;
+
+/**
+ * Q1 (item 32.2): one question on a question card. Options are in the card's order, the recommended one first
+ * (`recommended` is always 0 once the app has put it there). `reversible` is the app's reading, never looser than the
+ * model's: deleting, publishing, paying, sending a message or a lesson, and anything the permission guard asks are
+ * never reversible (item 32.6), and `fixed` says which of those the app saw.
+ */
+export const AskQuestion = z.strictObject({
+  id: z.string().min(1).max(16),
+  text: z.string().min(1).max(400),
+  options: z.array(z.strictObject({ label: z.string().min(1).max(120), consequence: z.string().min(1).max(240) })).min(2).max(4),
+  recommended: z.number().int().nonnegative(),
+  reason: z.string().min(1).max(300),
+  reversible: z.boolean(),
+  fixed: z.string().max(200).optional(),
+});
+export type AskQuestion = z.infer<typeof AskQuestion>;
+
 export const EventPayloads = {
   "session.created": z.strictObject({
     environmentId: Ulid,
@@ -199,9 +220,10 @@ export const EventPayloads = {
     messageId: Ulid,
     /**
      * `restart`: the provider call was retried from the start; `crash`: the core stopped mid-stream; `failed`: the call
-     * failed; `connection` (P14b): the path closed under it, so the half reply is discarded and the session waits.
+     * failed; `connection` (P14b): the path closed under it, so the half reply is discarded and the session waits;
+     * `interrupted` (Q1, item 28): the person's "Stop and read this" stopped it, and their message is read next.
      */
-    reason: z.enum(["restart", "crash", "failed", "connection"]),
+    reason: z.enum(["restart", "crash", "failed", "connection", "interrupted"]),
     attempt: z.number().int().positive().optional(),
   }),
   "thinking.delta": z.strictObject({
@@ -279,7 +301,7 @@ export const EventPayloads = {
   "question.answered": z.strictObject({
     callId: z.string().min(1).max(64),
     text: z.string().max(100_000),
-    by: z.enum(["user", "cancelled"]),
+    by: z.enum(["user", "cancelled", "default"]),
   }),
   "file.backup.taken": z.strictObject({
     path: z.string().max(4096),
@@ -451,10 +473,109 @@ export const EventPayloads = {
   "queue.added": z.strictObject({
     queueId: z.string().min(1).max(64),
     text: z.string().min(1).max(1_000_000),
+    /**
+     * Q1 (item 28): when it is read. `after` (absent: the same) when this task ends, P8's queue; `now` at the first safe
+     * point (between two steps: after a tool result, before the next model call); `stop` the model's current step is
+     * stopped and the message read at once. A model whose passport says it does not take a message mid-work keeps every
+     * message `after`, and `held` says why in plain words.
+     */
+    when: QueueWhen.optional(),
+    held: z.string().max(300).optional(),
+  }),
+  /** Q1 (item 28): the person edited a queued message, changed when it is read, or moved it in the queue. */
+  "queue.changed": z.strictObject({
+    queueId: z.string().min(1).max(64),
+    text: z.string().min(1).max(1_000_000).optional(),
+    when: QueueWhen.optional(),
+    held: z.string().max(300).optional(),
+    /** Its new place in the queue (0 is read first). */
+    index: z.number().int().nonnegative().optional(),
   }),
   "queue.removed": z.strictObject({
     queueId: z.string().min(1).max(64),
     reason: z.enum(["sent", "removed"]),
+  }),
+  /**
+   * Q1 (item 32.2): the question card. The shape is the app's, checked by code before it is shown: a title, 1 to 4
+   * questions, each one sentence with 2 to 4 options (each with one line of what follows from it), the recommended
+   * option first with its reason, and always room for a free answer. `going`: the work goes on while it is open (the
+   * app allows only the steps in `blocks`'s complement, item 32.4); otherwise the work stopped for it. `defaultAt`: when
+   * an unanswered card goes on with its recommended options (only when every question on it can be undone, item 32.5).
+   */
+  "ask.opened": z.strictObject({
+    askId: z.string().min(1).max(64),
+    callId: z.string().min(1).max(64),
+    title: z.string().min(1).max(120),
+    questions: z.array(AskQuestion).min(1).max(4),
+    going: z.boolean(),
+    /** The task-list steps that wait for the answer (by id), and how many other steps go on meanwhile. */
+    blocks: z.array(z.string().max(64)).max(64),
+    others: z.number().int().nonnegative(),
+    defaultAt: IsoUtc.optional(),
+  }),
+  /**
+   * Q1: the card was answered: by the person (one click on an option, or their own words), by its default after its
+   * time (`default`, marked on the proof card), or closed with the turn (`cancelled`). `remember`: the person ticked
+   * "Remember for this project" and the answers were filed in the project's memory (`memoryIds`).
+   */
+  "ask.answered": z.strictObject({
+    askId: z.string().min(1).max(64),
+    answers: z.array(z.strictObject({ questionId: z.string().max(16), text: z.string().max(4000), option: z.number().int().nonnegative().optional() })).max(4),
+    by: z.enum(["user", "default", "cancelled"]),
+    remember: z.boolean(),
+    memoryIds: z.array(z.string().max(64)).max(4).optional(),
+  }),
+  /**
+   * Q1 (item 32.1): a gate stopped a question before it was asked. `answered_before`: the project's memory holds the
+   * person's answer (the model is told it as data; it never opens a permission). `look_first`: the project's own files
+   * can answer it, and the tool refused until the model looked.
+   */
+  "ask.gated": z.strictObject({
+    callId: z.string().min(1).max(64),
+    gate: z.enum(["answered_before", "look_first"]),
+    question: z.string().max(400),
+    text: z.string().max(2000),
+    memoryId: z.string().max(64).optional(),
+    answeredOn: z.string().max(40).optional(),
+  }),
+  /**
+   * Q1 (item 32.3): a decision that can be undone, made by the model without stopping the work: "I assumed … because …".
+   * `tasks`: the steps that depend on it (redone if the person changes it). Every assumption is on the proof card.
+   */
+  "assumption.made": z.strictObject({
+    assumptionId: z.string().min(1).max(64),
+    callId: z.string().min(1).max(64),
+    question: z.string().max(400),
+    assumed: z.string().max(400),
+    reason: z.string().max(400),
+    options: z.array(z.string().max(120)).max(4),
+    tasks: z.array(z.string().max(64)).max(64),
+  }),
+  /** Q1: the person changed an assumption; the dependent steps are given back as pending, with what to redo. */
+  "assumption.changed": z.strictObject({
+    assumptionId: z.string().min(1).max(64),
+    to: z.string().min(1).max(400),
+  }),
+  /**
+   * Q1 (items 28, 32.4): what reached the model at a safe point while it worked (between two steps, after a tool
+   * result and before the next model call): the person's messages (merged when several were waiting), an answer to an
+   * open question, or a changed assumption. The model reads `text` there; the ids say what it carried.
+   */
+  "midwork.delivered": z.strictObject({
+    what: z.enum(["message", "answer", "assumption"]),
+    ids: z.array(z.string().max(64)).min(1).max(64),
+    text: z.string().max(200_000),
+    /** `stop`: a message that stopped the model's step to be read (item 28's "Stop and read this"). */
+    stopped: z.boolean().optional(),
+  }),
+  /**
+   * Q1 (items 32.8, 26.4): the work really stopped for the person (a question with no other step to go on with, a
+   * permission question, a held check). What the Windows notification says comes from here; a question open while the
+   * work goes on writes no such event (a quiet badge on the session instead).
+   */
+  "work.waiting": z.strictObject({
+    kind: z.enum(["question", "permission", "hold"]),
+    text: z.string().max(400),
   }),
   "tasklist.changed": z.strictObject({
     items: z.array(TaskItem).max(64),
@@ -895,6 +1016,15 @@ export const EventPayloads = {
     screenshotAuto: z.boolean().optional(),
     /** The first event of the task the card is about. */
     fromSeq: z.number().int().nonnegative().optional(),
+    /**
+     * Q1 (items 32.3, 32.5): every decision taken in the task without the person's own answer: each assumption the model
+     * made (and what the person changed it to), and each question that went on with its recommended answer because
+     * nobody answered in time.
+     */
+    decisions: z
+      .array(z.strictObject({ kind: z.enum(["assumption", "default"]), question: z.string().max(400), answer: z.string().max(400), changedTo: z.string().max(400).optional() }))
+      .max(64)
+      .optional(),
     /** SP1 (item 21.4): why the timings on this card cannot be trusted (on battery, a busy machine), when so. */
     machineWarning: z.string().max(300).optional(),
     /** SP1 (item 21.2): how the tests ran: only the affected ones in the rounds, the whole suite once at the end. */

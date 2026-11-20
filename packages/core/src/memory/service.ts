@@ -69,13 +69,16 @@ export interface MemoryServiceOptions {
   isBusy?: () => boolean;
 }
 
-const TYPE_WORD: Record<MemoryType, string> = { correction: "correction", preference: "preference", decision: "decision", forbidden: "not to do", command: "command", location: "where", lesson: "lesson", task: "past task", note: "note", note_decision: "project note: decision", note_forbidden: "project note: never", note_reason: "project note: why" };
+const TYPE_WORD: Record<MemoryType, string> = { correction: "correction", preference: "preference", decision: "decision", forbidden: "not to do", command: "command", location: "where", lesson: "lesson", task: "past task", note: "note", note_decision: "project note: decision", note_forbidden: "project note: never", note_reason: "project note: why", answer: "your answer to a question" };
 
 function sourceWord(m: MemoryRecord): string {
   if (m.layer === "history") return "a past task";
   const from = m.origin === "person" ? "from you" : m.origin === "tool" ? "from a command's result" : m.origin === "mcp" ? "from UpFork" : m.origin === "model" ? "proposed by the model" : `from ${m.origin}`;
   return `${m.layer === "person" ? "you" : "this project"}, ${TYPE_WORD[m.type]}, ${from}`;
 }
+
+/** Q1: the share of words a question must have with a remembered one to be "the same question" (D-Q1-03). */
+export const ANSWER_MATCH = 0.6;
 
 export class MemoryService {
   readonly #o: MemoryServiceOptions;
@@ -335,6 +338,50 @@ export class MemoryService {
       if (m && m.state === "active" && m.strength <= 0) store.setState(id, "archived", "Shown and then corrected too often, so Cairn stopped using it");
     }
     return { filed, confirmed, replaced, skippedSecret, ...(strengthened ? { strengthened } : {}), ...(weakened ? { weakened } : {}) };
+  }
+
+  /**
+   * Q1 (item 32.7): the person ticked "Remember for this project" on a question card. Each answer is filed in the
+   * project layer as their own words (origin person, type answer, strength 2), with the question as its detail (what a
+   * later question is matched against); an older answer to the same question is archived by it. Never a secret. The
+   * Memory page edits and deletes it like any other memory. Returns the ids filed.
+   */
+  fileAnswers(o: { sessionId: string; projectId: string | undefined; sourceEventId: string | null; items: readonly { question: string; answer: string }[] }): string[] {
+    if (!o.projectId || this.off(o.projectId)) return [];
+    const store = this.store();
+    const ids: string[] = [];
+    for (const it of o.items) {
+      const fact = cut(`Answer to "${it.question.trim()}": ${it.answer.trim()}`, 1000);
+      if (redactString(`${fact}\n${it.question}`) !== `${fact}\n${it.question}`) continue;
+      const older = store
+        .getMany(store.search({ text: it.question, projectId: o.projectId, layers: ["project"], types: ["answer"], limit: 8 }).map((h) => h.id))
+        .filter((m) => m.state === "active" && m.projectId === o.projectId && overlap(m.detail ?? "", it.question) >= ANSWER_MATCH);
+      const rec = store.insert({ layer: "project", type: "answer", origin: "person", projectId: o.projectId, strength: 2, fact, detail: cut(it.question.trim(), 400), links: [], sourceSessionId: o.sessionId, sourceEventId: o.sourceEventId, how: "you ticked “Remember for this project” on a question card" });
+      for (const m of older) store.setState(m.id, "archived", "A newer answer to the same question replaced it", rec.id);
+      ids.push(rec.id);
+    }
+    return ids;
+  }
+
+  /**
+   * Q1 (item 32.1, the first gate): the person's remembered answer to this question in this project, if there is one:
+   * an active answer memory whose question shares at least {@link ANSWER_MATCH} of its words. Text only: the caller
+   * gives it to the model as data and it never opens a permission.
+   */
+  answerFor(o: { projectId: string | undefined; question: string }): { memoryId: string; answer: string; on: string } | undefined {
+    if (!o.projectId || this.off(o.projectId)) return undefined;
+    const store = this.store();
+    const hits = store.getMany(store.search({ text: o.question, projectId: o.projectId, layers: ["project"], types: ["answer"], limit: 8 }).map((h) => h.id));
+    let best: { m: MemoryRecord; score: number } | undefined;
+    for (const m of hits) {
+      if (m.state !== "active" || m.projectId !== o.projectId || m.type !== "answer") continue;
+      const score = overlap(m.detail ?? m.fact, o.question);
+      if (score >= ANSWER_MATCH && (!best || score > best.score)) best = { m, score };
+    }
+    if (!best) return undefined;
+    const parsed = /^Answer to "[\s\S]*?": ([\s\S]*)$/.exec(best.m.fact);
+    store.touch([best.m.id], { used: true });
+    return { memoryId: best.m.id, answer: (parsed?.[1] ?? best.m.fact).trim(), on: (best.m.confirmedAt ?? best.m.createdAt).slice(0, 10) };
   }
 
   #fileOne(store: MemoryStore, c: Candidate, sessionId: string, projectId: string | undefined, startedAt: string | undefined): "secret" | "confirmed" | "skipped" | (MemoryRecord & { replaced: boolean }) {

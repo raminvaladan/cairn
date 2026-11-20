@@ -1,6 +1,7 @@
 /** `@cairn/tools`: the tools the model calls, and the three guards and the permission engine (brief §5.4–§5.8). Node only. */
 export * from "./tool.js";
 export * from "./loop-tools.js";
+export * from "./ask.js";
 export * from "./shell.js";
 export * from "./confine.js";
 export * from "./fs-tools.js";

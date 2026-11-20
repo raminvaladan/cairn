@@ -8,7 +8,8 @@
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
-import { KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, KEEP_AWAKE_KEY, LEARNING_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
+import { DEFAULT_ASK_MINUTES } from "./ask.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
 import { CHECKER_KEY, CONTRACT_WAIT_KEY } from "./contract.js";
 import { checksView, confirmChecks, markCheck } from "../checks/store.js";
@@ -74,6 +75,11 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
     });
   }
   return out;
+}
+
+/** Q1: the stored minutes before a card's default, or the default (15) when none or not a number. */
+function askMinutes(stored: unknown): number {
+  return typeof stored === "number" && Number.isInteger(stored) && stored >= 0 && stored <= 1440 ? stored : DEFAULT_ASK_MINUTES;
 }
 
 /** What the overnight board shows of a session (P8): its queue, its last proof card's verdict, its last turn's length. */
@@ -159,7 +165,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always" };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true };
     case "prefs.set":
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
@@ -170,6 +176,11 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       if (op.contractWait !== undefined) settings.set(CONTRACT_WAIT_KEY, op.contractWait ? "always" : "auto");
       // SP2 (22.3, item 20): the person's rule may only add checks; off returns to Cairn's rule (large tasks).
       if (op.checkerAlways !== undefined) settings.set(CHECKER_KEY, op.checkerAlways ? "always" : "large");
+      // Q1 (item 32.5): the minutes before a card that can be undone goes on with its default; 0 turns it off.
+      if (op.askDefaultMinutes !== undefined) settings.set(ASK_DEFAULT_KEY, op.askDefaultMinutes);
+      // Q1 (item 20): only stricter: never an assumption card; every question stops the work.
+      if (op.askNoAssumptions !== undefined) settings.set(ASK_NO_ASSUME_KEY, op.askNoAssumptions);
+      if (op.askStopsWork !== undefined) settings.set(ASK_STOPS_KEY, op.askStopsWork);
       return { op: "prefs.set" };
     case "orchestra.revoke":
       return { op: "orchestra.revoke", events: agent.revokeStanding(op.sessionId) };
@@ -205,9 +216,17 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "criteria":
       return { op: "criteria", events: agent.setCriteria(op.sessionId, op.criteria, op.confirm) };
     case "queue.add":
-      return { op: "queue.add", events: agent.queueAdd(op.sessionId, op.text) };
+      return { op: "queue.add", events: agent.queueAdd(op.sessionId, op.text, op.when) };
     case "queue.remove":
       return { op: "queue.remove", events: agent.queueRemove(op.sessionId, op.queueId) };
+    case "queue.change":
+      return { op: "queue.change", events: agent.queueChange(op.sessionId, op.queueId, { text: op.text, when: op.when, index: op.index }) };
+    case "ask.answer":
+      return { op: "ask.answer", events: agent.answerAsk(op.sessionId, op.askId, op.answers, op.remember) };
+    case "assumption.change":
+      return { op: "assumption.change", events: agent.changeAssumption(op.sessionId, op.assumptionId, op.to) };
+    case "decisions":
+      return { op: "decisions", decisions: agent.decisions() };
     case "home":
       return { op: "home", home: homeView(opened, op.environmentId), sessions: listSessions(opened, agent).filter((s) => s.environmentId === op.environmentId) };
     case "environments":

@@ -29,10 +29,13 @@ import { buildMessages, contextItems, currentState, planCompaction, type Context
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
 import { estimateRequest, estimateTokens } from "../context/tokens.js";
 import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
-import { SessionView, errorKey, toolCalls, type CallState } from "./view.js";
+import { SessionView, errorKey, toolCalls, type AskState, type CallState } from "./view.js";
+import { workingOf } from "@cairn/protocol";
+import { applyTaskList, checkAsk, type AskInput } from "@cairn/tools";
+import { DEFAULT_ASK_MINUTES, LOOK_TOOLS, answerNote, answerText, answersWords, assumptionNote, buildQuestions, goOn, lookFirst, messageRow, messagesNote, moveTo } from "./ask.js";
 import type { KnowledgeAnswer } from "../upfork/knowledge.js";
 import { localContext, scrubFields } from "../upfork/scrub.js";
-import type { LessonHit, ProductHit } from "@cairn/protocol";
+import type { LessonHit, OpenDecision, ProductHit } from "@cairn/protocol";
 import { unifiedDiff } from "./diff.js";
 import { rewindToSeq, type RewindResult } from "./rewind.js";
 import { changedFiles, fileChange, fileState, revertTarget } from "./changes.js";
@@ -80,12 +83,23 @@ import {
   type Priced,
 } from "./orchestra.js";
 
+/** Q1: what the default timer answers a waiting card with (never a text a person could type). */
+const DEFAULT_ANSWER = "\u0000default";
+
 /** The settings key of learning mode (brief §6.2 principle 8): on unless the person turns it off (Ramin, 2026-11-13, D-P13-06; was off, D-P8-06). */
 export const LEARNING_KEY = "learning.mode";
 /** The settings key of the "work ended" notification (principle 6): on unless the person turns it off (D-P8-08). */
 export const NOTIFY_KEY = "notify.workEnded";
 /** P14b: keep the computer awake until the task ends (main reads it; off by default). */
 export const KEEP_AWAKE_KEY = "power.keepAwake";
+/** Q1 (item 32.5): minutes before an unanswered card that can be undone goes on with its recommended answers; 0 is off. */
+export const ASK_DEFAULT_KEY = "ask.defaultMinutes";
+/** Q1: the person's stricter choices (item 20): never an assumption card; every question stops the work. */
+export const ASK_NO_ASSUME_KEY = "ask.noAssumptions";
+export const ASK_STOPS_KEY = "ask.stopsWork";
+/** Q1 (item 28.4): why a message waits for the end of the task though the person asked for sooner. */
+export const HELD_MESSAGE =
+  "This model does not take a message while it works (its passport says so until Bench measures it), so this is read when the task ends.";
 
 /** What learning mode asks of the model after a task's proof card (P8). The lessons used are read from the log, not from this reply. */
 export const LEARNING_PROMPT =
@@ -127,7 +141,7 @@ export interface AgentKnowledge {
  * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
-export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file">;
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor">;
 
 /**
  * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
@@ -174,6 +188,8 @@ export interface AgentLimits {
   checker?: boolean;
   /** SP2: how often a held timing-sensitive check looks at the machine again (tests shorten it). */
   holdPollMs?: number;
+  /** Q1, tests only: how long an unanswered card that can be undone waits before its default (replaces the minutes). */
+  askDefaultMs?: number;
 }
 
 /** SP2: a held timing-sensitive check looks at the machine again this often (the guard reads at most every 30 s). */
@@ -252,6 +268,8 @@ export interface AgentOptions {
   heavy?: HeavyQueue;
   /** SP1: reads mains power, CPU load and free memory before a round of checks (item 21.4). Absent: not read. */
   machine?: Pick<MachineGuard, "read">;
+  /** Q1: the clock a card's default time is set by (tests stand in for it). Absent: the system clock. */
+  now?: () => number;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
   onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
 }
@@ -296,6 +314,16 @@ interface Run {
   knowAsked?: string;
   /** SP2: resolves a held timing-sensitive check with the person's answer. */
   hold?: ((choice: "wait" | "now") => void) | undefined;
+  /** Q1: wakes a run that waits for an open card's answer, a changed assumption or a mid-work message. */
+  wake?: (() => void) | undefined;
+  /** Q1 (item 28): the model step in flight, which "Stop and read this" stops (the run goes on). */
+  step?: AbortController | undefined;
+  /** Q1: the step in flight was stopped for the person's message (not the person's Stop). */
+  interrupted?: boolean;
+  /** Q1: something reached the model at a safe point, so it is asked again even if it had stopped. */
+  mustCall?: boolean;
+  /** Q1: what `work.waiting` was already written for in this run. */
+  waitNoted?: Set<string>;
 }
 
 type Next = "next" | RunOutcome;
@@ -771,10 +799,28 @@ export class Agent {
     return this.#write(this.#target(sessionId), events.map((e) => ({ ...e, turnId: null })));
   }
 
-  /** Queue a message to send when the session's turn ends (principle 6). */
-  queueAdd(sessionId: string, text: string): StoredEvent[] {
+  /**
+   * Queue a message the person sends while the session works (principle 6; Q1, item 28): read when the task ends
+   * (`after`, the default), at the first safe point (`now`), or at once, stopping the model's step (`stop`). A model that
+   * does not take a message mid-work keeps it for the end of the task, and the queue says why.
+   */
+  queueAdd(sessionId: string, text: string, when: "after" | "now" | "stop" = "after"): StoredEvent[] {
     const target = this.#target(sessionId);
-    return this.#write(target, [{ type: "queue.added", payload: { queueId: this.#ulid(), text } }]);
+    const held = when !== "after" && !this.#working(target.view).messages ? HELD_MESSAGE : undefined;
+    const written = this.#write(target, [{ type: "queue.added", payload: { queueId: this.#ulid(), text, ...(when !== "after" ? { when } : {}), ...(held ? { held } : {}) } }]);
+    if (!held) this.#nudge(sessionId, when);
+    return written;
+  }
+
+  /** Q1 (item 28): edit a queued message, change when it is read, or move it in the queue. */
+  queueChange(sessionId: string, queueId: string, change: { text?: string | undefined; when?: "after" | "now" | "stop" | undefined; index?: number | undefined }): StoredEvent[] {
+    const target = this.#target(sessionId);
+    if (!target.view.queue.some((q) => q.queueId === queueId)) throw new Error("That message is no longer in the queue: it was read or removed. Cairn did nothing.");
+    const held = change.when !== undefined && change.when !== "after" && !this.#working(target.view).messages ? HELD_MESSAGE : undefined;
+    const payload = { queueId, ...(change.text !== undefined ? { text: change.text } : {}), ...(change.when !== undefined ? { when: change.when } : {}), ...(held ? { held } : {}), ...(change.index !== undefined ? { index: change.index } : {}) };
+    const written = this.#write(target, [{ type: "queue.changed", payload }]);
+    if (change.when && !held) this.#nudge(sessionId, change.when);
+    return written;
   }
 
   queueRemove(sessionId: string, queueId: string): StoredEvent[] {
@@ -789,6 +835,347 @@ export class Agent {
     const confirmed = environmentId ? confirmedChecks(this.#o.opened, environmentId)?.checks : undefined;
     if (!confirmed || confirmed.length === 0) return [];
     return [{ type: "done.defined", turnId, payload: { checks: confirmed.map((c) => ({ kind: c.kind, command: c.command })), by: "cairn" } }];
+  }
+
+
+  // ─── Q1: asking without stopping the work (items 32, 26, 28) ───────────────────────────────────────────────
+
+  #now(): number {
+    return this.#o.now?.() ?? Date.now();
+  }
+
+  /** Q1 (item 32.5): how long an unanswered card that can be undone waits before its default; 0 is off. */
+  #askDefaultMs(): number {
+    if (this.#limits.askDefaultMs !== undefined) return this.#limits.askDefaultMs;
+    const stored = new SettingsService(this.#o.opened.db).get(ASK_DEFAULT_KEY);
+    const minutes = typeof stored === "number" && stored >= 0 ? stored : DEFAULT_ASK_MINUTES;
+    return Math.round(minutes * 60_000);
+  }
+
+  /** Q1: the model's working switches, with the person's stricter choices applied (item 20: only stricter). */
+  #working(v: SessionView): { goOn: boolean; assume: boolean; messages: boolean } {
+    const settings = new SettingsService(this.#o.opened.db);
+    let w: ReturnType<typeof workingOf>;
+    try {
+      w = workingOf(this.#o.providers.modelById(v.modelId).passport);
+    } catch {
+      w = workingOf({ tier: "unknown" });
+    }
+    return { goOn: w.openQuestion && settings.get(ASK_STOPS_KEY) !== true, assume: w.assumptions && settings.get(ASK_NO_ASSUME_KEY) !== true, messages: w.midWorkMessages };
+  }
+
+  /**
+   * The model's `ask_user` (item 32): the card's shape checked by code; then the three gates in order (the project's
+   * memory holds the answer; the project's files hold it; it can be undone, so an assumption); then the card, which
+   * either lets the work go on with an independent step (item 32.4) or stops it.
+   */
+  #ask(run: Run, call: CallState, input: AskInput): Next {
+    const { turnId, stepId } = call;
+    const v = run.view;
+    const done = (ok: boolean, output: string, code?: "denied" | "invalid_input"): Next => {
+      this.#write(run, [{ type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok, output, durationMs: 0, ...(code ? { code } : {}) } }]);
+      return "next";
+    };
+    const shape = checkAsk(input);
+    if (shape) return done(false, shape, "invalid_input");
+    let questions = buildQuestions(input);
+    const env = v.created?.environmentId;
+    const events: NewEvent[] = [];
+    const said: string[] = [];
+    // Gate 1: the person already answered it in this project (memory is data: it never opens a permission, and a
+    // question that deletes, publishes, pays or sends is always asked again).
+    if (this.#o.memory && !v.parentSessionId) {
+      const kept: typeof questions = [];
+      for (const q of questions) {
+        let hit: ReturnType<NonNullable<AgentOptions["memory"]>["answerFor"]>;
+        try {
+          hit = q.fixed ? undefined : this.#o.memory.answerFor({ projectId: env, question: q.text });
+        } catch (error) {
+          this.#o.log.warn("memory answer lookup failed", { error: error instanceof Error ? error.message : String(error) });
+        }
+        if (!hit) {
+          kept.push(q);
+          continue;
+        }
+        events.push({ type: "ask.gated", turnId, stepId, payload: { callId: call.callId, gate: "answered_before", question: q.text, text: hit.answer.slice(0, 2000), memoryId: hit.memoryId, answeredOn: hit.on } });
+        said.push(`As the person answered before (${hit.on}), "${q.text}" → ${hit.answer}. This is their earlier answer, kept in this project's memory as data: go on with it; it opens no permission.`);
+      }
+      questions = kept;
+    }
+    // Gate 2: the project's own files can answer it. Refused (nothing else of the card is shown) until the model looks.
+    const task = this.#o.opened.events.read(run.sessionId, { fromSeq: v.task?.fromSeq ?? 0 });
+    let looks = 0;
+    const read = new Set<string>();
+    for (const e of task) {
+      if (e.type !== "tool.call.requested" || !LOOK_TOOLS.has(e.payload.tool)) continue;
+      looks++;
+      const p = (e.payload.input as { path?: unknown } | null)?.path;
+      if (typeof p === "string") read.add(p.replace(/\\/g, "/").replace(/\/$/, "").replace(/^\.\//, "").toLowerCase());
+    }
+    for (const q of questions) {
+      const refused = lookFirst(q.text, { looks, read, roots: v.created?.folders ?? [], map: v.known?.map });
+      if (refused) {
+        this.#write(run, [...events, { type: "ask.gated", turnId, stepId, payload: { callId: call.callId, gate: "look_first", question: q.text, text: refused.slice(0, 2000) } }]);
+        return done(false, [...said, refused].join("\n"), "denied");
+      }
+    }
+    // Gate 3: a choice that can be undone becomes an assumption, and the work does not stop (item 32.3).
+    const working = this.#working(v);
+    const blocksOf = (): string[] => {
+      const known = new Set(v.taskList.map((t) => t.id));
+      const named = (input.blocks ?? []).filter((id) => known.has(id));
+      const now = v.taskList.find((t) => t.state === "in_progress");
+      return named.length > 0 ? named : now ? [now.id] : [];
+    };
+    if (working.assume) {
+      const kept: typeof questions = [];
+      for (const q of questions) {
+        if (!q.reversible) {
+          kept.push(q);
+          continue;
+        }
+        const assumed = q.options[0]!.label;
+        events.push({ type: "assumption.made", turnId, stepId, payload: { assumptionId: this.#ulid(), callId: call.callId, question: q.text, assumed, reason: q.reason, options: q.options.map((o) => o.label), tasks: blocksOf() } });
+        said.push(`Cairn did not ask "${q.text}": the choice can be undone, so go on with "${assumed}" (${q.reason}). The person sees it as your assumption and can change it; if they do, Cairn tells you exactly what to redo.`);
+      }
+      questions = kept;
+    }
+    if (questions.length === 0) {
+      this.#write(run, events);
+      return done(true, [...said, "Nothing waits for the person: go on with the work."].join("\n"));
+    }
+    // The card. The work goes on with an independent step when the model can and the task list has one (item 32.4).
+    const askId = this.#ulid();
+    // A headless run (the CLI) has nobody to answer a card later, so it stops for it, as before Q1.
+    const plan = working.goOn && run.opts.onQuestion === "wait" ? goOn(v.taskList, input.blocks, v.blockedSteps()) : undefined;
+    const wait = this.#askDefaultMs();
+    const defaultAt = wait > 0 && questions.every((q) => q.reversible) ? new Date(this.#now() + wait).toISOString() : undefined;
+    const title = input.title.trim().slice(0, 120);
+    if (plan) {
+      const blocked = new Set([...v.blockedSteps(), ...plan.blocks]);
+      const names = v.taskList.filter((t) => plan.blocks.includes(t.id)).map((t) => `"${t.text}"`).join(", ");
+      const items = moveTo(v.taskList, blocked, plan.next.id);
+      this.#write(run, [
+        ...events,
+        { type: "ask.opened", turnId, stepId, payload: { askId, callId: call.callId, title, questions, going: true, blocks: plan.blocks, others: plan.others, ...(defaultAt ? { defaultAt } : {}) } },
+        { type: "tasklist.changed", turnId, stepId, payload: { items, inProgressId: plan.next.id } },
+      ]);
+      said.push(
+        `Your question card "${title}" is on the person's screen. Do not wait for it: the steps that need the answer (${names}) wait, and the work goes on with "${plan.next.text}" (Cairn set it in progress). ` +
+          `The answer reaches you as a message between two steps. Until then Cairn refuses to start or tick off a waiting step.`,
+      );
+      return done(true, said.join("\n"));
+    }
+    // The work stops for it: the call waits for the answer (or its default), as a question did before Q1.
+    const single = questions.length === 1 ? questions[0]! : undefined;
+    this.#write(run, [
+      ...events,
+      { type: "ask.opened", turnId, stepId, payload: { askId, callId: call.callId, title, questions, going: false, blocks: [], others: 0, ...(defaultAt ? { defaultAt } : {}) } },
+      { type: "question.asked", turnId, stepId, payload: { callId: call.callId, question: (single ? single.text : `${title}: ${questions.map((q) => q.text).join(" ")}`).slice(0, 4000), options: single ? single.options.map((o) => o.label) : [] } },
+    ]);
+    return "next";
+  }
+
+  /** Item 32.4: a task list that starts or ticks off a step an open card holds back is refused, in plain words. */
+  #heldSteps(run: Run, input: unknown): string | undefined {
+    const blocked = run.view.blockedSteps();
+    if (blocked.size === 0) return undefined;
+    const items = (input as { items?: Parameters<typeof applyTaskList>[0] } | null)?.items;
+    if (!items) return undefined;
+    const applied = applyTaskList(items);
+    if (!applied.ok) return undefined;
+    const card = (id: string): string => run.view.openAsks().find((a) => a.blocks.includes(id))?.title ?? "your question";
+    for (const t of applied.items) {
+      if (!blocked.has(t.id) || t.state === "pending") continue;
+      const before = run.view.taskList.find((x) => x.id === t.id);
+      if (before?.state === t.state) continue;
+      return `Cairn did not change the task list: "${t.text}" waits for the person's answer to "${card(t.id)}", so it cannot be ${t.state === "completed" ? "ticked off" : "started"} yet. Keep it pending and go on with another step; the answer reaches you as a message.`;
+    }
+    return undefined;
+  }
+
+  /** Q1 (item 28): a "Stop and read this" message waits, and this model takes messages mid-work. */
+  #stopWaits(run: Run): boolean {
+    return run.view.queue.some((q) => q.when === "stop" && !q.held) && this.#working(run.view).messages;
+  }
+
+  /** A card past its time goes on with its recommended answers (item 32.5), marked "default" (on the proof card). */
+  #writeDefault(run: Run, ask: AskState): void {
+    const answers = ask.questions.map((q) => ({ questionId: q.id, text: q.options[0]!.label, option: 0 }));
+    this.#write(run, [{ type: "ask.answered", turnId: run.view.openTurn?.turnId ?? null, payload: { askId: ask.askId, answers, by: "default", remember: false } }]);
+  }
+
+  /**
+   * Q1: at a safe point, everything that arrived while the model worked: a going card's answer, a changed assumption
+   * (its dependent steps back to pending), the person's "now" and "stop" messages (merged into one, a row in the task
+   * list). Also a card past its time goes on with its default here. True when something reached the model.
+   */
+  #deliver(run: Run): boolean {
+    const v = run.view;
+    const turnId = v.openTurn?.turnId ?? null;
+    if (!turnId) return false;
+    let wrote = false;
+    const now = this.#now();
+    for (const a of v.openAsks()) if (a.defaultAt && Date.parse(a.defaultAt) <= now && a.questions.every((q) => q.reversible)) this.#writeDefault(run, a);
+    for (const a of v.asks.values()) {
+      if (!a.going || !a.answered || a.answered.by === "cancelled" || a.delivered) continue;
+      this.#write(run, [{ type: "midwork.delivered", turnId, payload: { what: "answer", ids: [a.askId], text: answerNote(a, a.answered.by === "default" ? "default" : "user").slice(0, 200_000) } }]);
+      wrote = true;
+    }
+    for (const a of v.assumptions.values()) {
+      if (!a.changedTo || a.delivered) continue;
+      const steps = v.taskList.filter((t) => a.tasks.includes(t.id));
+      const events: NewEvent[] = [];
+      if (steps.some((t) => t.state === "completed")) {
+        const items = v.taskList.map((t) => (a.tasks.includes(t.id) && t.state === "completed" ? { ...t, state: "pending" as const } : t));
+        events.push({ type: "tasklist.changed", turnId, payload: { items, inProgressId: items.find((t) => t.state === "in_progress")?.id ?? null } });
+      }
+      events.push({ type: "midwork.delivered", turnId, payload: { what: "assumption", ids: [a.assumptionId], text: assumptionNote(a, steps).slice(0, 200_000) } });
+      this.#write(run, events);
+      wrote = true;
+    }
+    const messages = v.queue.filter((q) => q.when !== "after" && !q.held);
+    if (messages.length > 0 && this.#working(v).messages) {
+      const stopped = messages.some((q) => q.when === "stop");
+      const current = v.taskList.find((t) => t.state === "in_progress");
+      const events: NewEvent[] = messages.map((q) => ({ type: "queue.removed" as const, turnId, payload: { queueId: q.queueId, reason: "sent" as const } }));
+      if (v.taskList.length > 0) {
+        const at = current ? v.taskList.indexOf(current) + 1 : v.taskList.length;
+        const row = { id: `msg-${messages[0]!.queueId.slice(-6).toLowerCase()}`, text: messageRow(messages).slice(0, 500), state: "pending" as const };
+        const items = [...v.taskList.slice(0, at), row, ...v.taskList.slice(at)].slice(0, 64);
+        events.push({ type: "tasklist.changed", turnId, payload: { items, inProgressId: current?.id ?? null } });
+      }
+      events.push({ type: "midwork.delivered", turnId, payload: { what: "message", ids: messages.map((q) => q.queueId), text: messagesNote(messages, current, stopped).slice(0, 200_000), ...(stopped ? { stopped: true } : {}) } });
+      this.#write(run, events);
+      wrote = true;
+    }
+    if (wrote) run.mustCall = true;
+    return wrote;
+  }
+
+  /** Q1 (items 32.8, 26.4): the work really stopped for the person. Written once per thing waited on, in a live run only. */
+  #noteWaiting(run: Run, key: string, kind: "question" | "permission" | "hold", text: string): void {
+    if (run.opts.onQuestion !== "wait") return;
+    run.waitNoted ??= new Set();
+    if (run.waitNoted.has(key)) return;
+    run.waitNoted.add(key);
+    this.#write(run, [{ type: "work.waiting", turnId: run.view.openTurn?.turnId ?? null, payload: { kind, text: text.slice(0, 400) } }]);
+  }
+
+  /** The model stopped with a going card open: wait for its answer, a message, a changed assumption or its default time. */
+  async #waitGoing(run: Run): Promise<"woke" | "cancelled"> {
+    const open = run.view.openAsks().filter((a) => a.going);
+    const first = open[0]!;
+    this.#noteWaiting(run, `ask:${first.askId}`, "question", first.questions[0]!.text);
+    const due = open.map((a) => (a.defaultAt && a.questions.every((q) => q.reversible) ? Date.parse(a.defaultAt) : Number.NaN)).filter((n) => !Number.isNaN(n));
+    const at = due.length > 0 ? Math.min(...due) : undefined;
+    return new Promise((resolve) => {
+      const timer = at !== undefined ? setTimeout(() => done("woke"), Math.max(0, at - this.#now())) : undefined;
+      const done = (x: "woke" | "cancelled"): void => {
+        if (timer) clearTimeout(timer);
+        run.wake = undefined;
+        resolve(x);
+      };
+      run.wake = () => done("woke");
+      if (run.abort.signal.aborted) done("cancelled");
+      run.abort.signal.addEventListener("abort", () => done("cancelled"), { once: true });
+    });
+  }
+
+  /** Q1 (items 32.2, 26.5): the person's answer to a card, one per question (an option, or their own words). */
+  answerAsk(sessionId: string, askId: string, answers: readonly { questionId: string; option?: number | undefined; text?: string | undefined }[], remember: boolean): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const ask = target.view.asks.get(askId);
+    if (!ask) throw new Error("There is no such question card in this session. Cairn did nothing.");
+    if (ask.answered) throw new Error(ask.answered.by === "default" ? "This card already went on with its recommended answers (nobody answered in time). Cairn did nothing." : "This question card was already answered. Cairn did nothing.");
+    const texts = ask.questions.map((q) => {
+      const a = answers.find((x) => x.questionId === q.id);
+      const text = a ? answerText(q, a).slice(0, 4000) : "";
+      return { questionId: q.id, text, ...(a?.option !== undefined && q.options[a.option] && !a.text?.trim() ? { option: a.option } : {}) };
+    });
+    if (texts.some((t) => !t.text)) throw new Error("Answer every question on the card: pick an option or write your own answer. Cairn did nothing.");
+    let memoryIds: string[] = [];
+    if (remember && this.#o.memory) {
+      try {
+        memoryIds = this.#o.memory.fileAnswers({ sessionId, projectId: target.view.created?.environmentId, sourceEventId: null, items: ask.questions.map((q, i) => ({ question: q.text, answer: texts[i]!.text })) });
+      } catch (error) {
+        this.#o.log.warn("filing an answer failed", { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    const written = this.#write(target, [{ type: "ask.answered", turnId: ask.turnId, payload: { askId, answers: texts, by: "user", remember, ...(memoryIds.length > 0 ? { memoryIds } : {}) } }]);
+    const run = this.#active.get(sessionId);
+    if (run) {
+      if (!ask.going && run.waiting) this.answer(sessionId, answersWords(ask, texts, "user"));
+      else run.wake?.();
+    }
+    return written;
+  }
+
+  /** Q1 (item 32.3): the person changes an assumption; the model is told at its next safe point what to redo. */
+  changeAssumption(sessionId: string, assumptionId: string, to: string): StoredEvent[] {
+    const target = this.#target(sessionId);
+    const a = target.view.assumptions.get(assumptionId);
+    if (!a) throw new Error("There is no such assumption in this session. Cairn did nothing.");
+    if (to.trim() === (a.changedTo ?? a.assumed)) throw new Error("That is already the assumption. Cairn did nothing.");
+    const written = this.#write(target, [{ type: "assumption.changed", turnId: target.view.openTurn?.turnId ?? null, payload: { assumptionId, to: to.trim().slice(0, 400) } }]);
+    this.#active.get(sessionId)?.wake?.();
+    return written;
+  }
+
+  /** Q1 (item 28): wake a waiting run, or stop the model's step in flight for a "Stop and read this" message. */
+  #nudge(sessionId: string, when: "after" | "now" | "stop"): void {
+    const run = this.#active.get(sessionId);
+    if (!run || when === "after") return;
+    if (when === "stop" && run.step && !run.abort.signal.aborted) {
+      run.interrupted = true;
+      run.step.abort();
+    }
+    run.wake?.();
+  }
+
+  /** Q1 (item 26.7): every session's open decisions: open cards, waiting questions and permissions, held checks, assumptions. */
+  decisions(): OpenDecision[] {
+    const db = this.#o.opened.db;
+    const rows = db.all<{ session_id: string }>(
+      "SELECT DISTINCT session_id FROM events WHERE type IN ('ask.opened', 'question.asked', 'permission.asked', 'check.held', 'assumption.made')",
+    );
+    const out: OpenDecision[] = [];
+    for (const { session_id: sessionId } of rows) {
+      let v: SessionView;
+      try {
+        v = this.view(sessionId);
+      } catch {
+        continue;
+      }
+      const title = (this.#o.opened.repos.sessions.get(sessionId)?.title ?? v.created?.title ?? "A session").slice(0, 400);
+      const add = (d: Omit<OpenDecision, "sessionId" | "sessionTitle">): void => {
+        out.push({ sessionId, sessionTitle: title, ...d });
+      };
+      const asked = new Set<string>();
+      for (const a of v.openAsks()) {
+        asked.add(a.callId);
+        add({ kind: "question", id: a.askId, text: `${a.title}: ${a.questions[0]!.text}`.slice(0, 400), stopped: !a.going, at: this.#tsOf(sessionId, a.seq) });
+      }
+      if (!v.openTurn) continue;
+      for (const c of v.pendingCalls()) {
+        if (c.question && !c.question.answered && !asked.has(c.callId)) add({ kind: "question", id: c.callId, text: c.question.question.slice(0, 400), stopped: true, at: "" });
+        if (c.permission?.asked && c.permission.decision === undefined) add({ kind: "permission", id: c.callId, text: `Permission to run ${c.tool}`.slice(0, 400), stopped: true, at: "" });
+      }
+      const log = this.#o.opened.events.read(sessionId, { fromSeq: v.task?.fromSeq ?? 0 });
+      const held = log.findLast((e) => e.type === "check.held");
+      if (held?.type === "check.held" && held.payload.asked && v.task?.holdChoice === undefined && !log.some((e) => e.seq > held.seq && e.type === "check.released")) {
+        add({ kind: "hold", id: String(held.seq), text: `${held.payload.kind} is held: ${held.payload.warning}`.slice(0, 400), stopped: true, at: held.ts });
+      }
+      for (const a of v.assumptions.values()) {
+        if (a.seq < (v.task?.fromSeq ?? 0)) continue;
+        add({ kind: "assumption", id: a.assumptionId, text: `Assumed "${a.changedTo ?? a.assumed}" for "${a.question}"`.slice(0, 400), stopped: false, at: this.#tsOf(sessionId, a.seq) });
+      }
+    }
+    return out.slice(0, 10_000);
+  }
+
+  #tsOf(sessionId: string, seq: number): string {
+    return this.#o.opened.events.read(sessionId, { fromSeq: seq }).at(0)?.ts ?? "";
   }
 
   // ─── SP2: the contract (acceptance criteria before the first change) ────────────────────────────────────────
@@ -1033,6 +1420,7 @@ export class Agent {
     if (choice === "now") return "now";
     const started = performance.now();
     this.#write(run, [{ type: "check.held", turnId, payload: { kind: c.kind, command: c.command.slice(0, 4096), warning: warning.slice(0, 300), asked: choice === undefined } }]);
+    if (choice === undefined) this.#noteWaiting(run, `hold:${c.kind}:${run.view.lastSeq}`, "hold", `${c.kind} is held: ${warning}`);
     const released = (by: "person" | "machine"): void => {
       this.#write(run, [{ type: "check.released", turnId, payload: { kind: c.kind, by, waitedMs: Math.round(performance.now() - started) } }]);
     };
@@ -2045,6 +2433,15 @@ export class Agent {
         continue;
       }
       const pending = v.pendingCalls()[0];
+      if (pending && this.#stopWaits(run)) {
+        // Q1 (item 28, "Stop and read this"): the calls of the model's message that have not started are not run; the
+        // person's message is read at once, before the model goes on.
+        const left = v.pendingCalls().filter((c) => !c.started && !c.question && !c.permission?.asked);
+        if (left.length > 0) {
+          this.#write(run, left.map((c) => ({ type: "tool.result" as const, turnId: c.turnId, stepId: c.stepId, payload: { callId: c.callId, ok: false, output: "Not run: the person stopped your work to tell you something (their message follows). Call it again if it still applies after reading it.", durationMs: 0, code: "cancelled" as const } })));
+          continue;
+        }
+      }
       if (pending) {
         const next = await this.#handleCall(run, pending);
         if (next !== "next") return next;
@@ -2055,8 +2452,17 @@ export class Agent {
         }
         continue;
       }
+      // Q1 (items 28, 32.4, 32.5): a safe point (every call has its result; the next model call is not made yet). What
+      // arrived while the model worked reaches it here; an open card past its time goes on with its default.
+      if (this.#deliver(run)) continue;
       const last = v.lastEntryOfOpenTurn();
-      if (last?.kind === "assistant" && toolCalls(last).length === 0) {
+      if (last?.kind === "assistant" && toolCalls(last).length === 0 && !run.mustCall) {
+        // Q1: the model stopped while a card it went on without is still open: the work has really stopped, and waits.
+        if (v.openAsks().some((a) => a.going)) {
+          if (run.opts.onQuestion === "stop") return { status: "needs_user", reason: "question", detail: "A question card is open and nothing else is left to do; open the session in the app to answer it.", steps: v.openTurn?.steps ?? 0 };
+          if ((await this.#waitGoing(run)) === "cancelled") return this.#close(run, "cancelled", "Cancelled by the person.");
+          continue;
+        }
         // The model says it is done: the verify loop, the proof card, learning mode and the queue decide what follows.
         const after = await this.#afterStop(run);
         if (after === "next") continue;
@@ -2095,6 +2501,7 @@ export class Agent {
         await this.#knowledgeAtStart(run);
         continue;
       }
+      run.mustCall = false;
       const outcome = await this.#modelStep(run, model);
       if (outcome) return outcome;
     }
@@ -2454,7 +2861,14 @@ export class Agent {
     };
 
     const conn = this.#o.connectivity;
-    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: run.abort.signal, ...(conn ? { interrupt: () => conn.interrupt() } : {}) });
+    // Q1 (item 28): the step has its own signal, so "Stop and read this" stops this model call and not the run.
+    const step = new AbortController();
+    const stopStep = (): void => step.abort();
+    if (run.abort.signal.aborted) step.abort();
+    run.abort.signal.addEventListener("abort", stopStep, { once: true });
+    run.step = step;
+    run.interrupted = false;
+    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: step.signal, ...(conn ? { interrupt: () => conn.interrupt() } : {}) });
     const label = this.#o.providers.accountLabel(model.providerAccountId);
     try {
     for await (const ev of stream) {
@@ -2512,6 +2926,12 @@ export class Agent {
         }
         case "failed": {
           flush(true);
+          if (ev.failure.kind === "cancelled" && run.interrupted && !run.abort.signal.aborted) {
+            // Q1: the person's "Stop and read this": the half reply is dropped and their message is read next.
+            run.interrupted = false;
+            this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "interrupted" } }]);
+            return undefined;
+          }
           if (ev.failure.kind === "cancelled") {
             // What the person saw stays in the conversation, marked as cut; anything unfinished is not.
             const kept = (shown + text).trim();
@@ -2540,6 +2960,11 @@ export class Agent {
       }
     }
     } catch (error) {
+      if (run.interrupted && !run.abort.signal.aborted) {
+        run.interrupted = false;
+        this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "interrupted" } }]);
+        return undefined;
+      }
       // The key cannot be read (secure storage locked, the key gone): a sign-in that ended, not a reason to lose the task.
       const words = error instanceof Error ? error.message : String(error);
       if (conn && !run.abort.signal.aborted && /^(Secure storage is not available|This account has no stored key)/.test(words)) {
@@ -2547,6 +2972,9 @@ export class Agent {
         return this.#waitForPath(run, model, failure, "sign_in", turnId, true);
       }
       throw error;
+    } finally {
+      run.step = undefined;
+      run.abort.signal.removeEventListener("abort", stopStep);
     }
     // The stream ended with neither done nor failed: the runner promises it never does.
     return this.#close(run, "error", "The model call ended without a result.");
@@ -2698,6 +3126,16 @@ export class Agent {
     if (tool.name === SPAWN_WORKER) return this.#spawn(run, call, input as SpawnInput);
     // SP2: the acceptance criteria are answered by the loop itself (checked by code, shown, waited on when the rule says).
     if (tool.name === CRITERIA_TOOL) return this.#criteria(run, call, input as CriteriaInput);
+    // Q1 (item 32): the question card is answered by the loop itself (the gates, the assumption card, the card).
+    if (tool.name === "ask_user") return this.#ask(run, call, input as AskInput);
+    // Q1 (item 32.4): while a card is open, the steps it holds back cannot be started or ticked off: code decides.
+    if (tool.name === "task_list") {
+      const held = this.#heldSteps(run, input);
+      if (held) {
+        this.#write(run, [result(false, held, "denied")]);
+        return "next";
+      }
+    }
     const mode = run.view.mode as Mode;
     // SP2 (items 15, 22.1): before the task has acceptance criteria, a change to anything but a test is refused, in every
     // mode and before any permission question. Only where checks define done (D-SP2-01).
@@ -3017,8 +3455,17 @@ export class Agent {
           steps: run.view.openTurn?.steps ?? 0,
         };
       }
+      // Q1 (items 32.8, 26.4): the work really stopped for the person: the notification says so, with the question.
+      const ask = call.tool === "ask_user" ? [...run.view.asks.values()].find((a) => a.callId === call.callId) : undefined;
+      this.#noteWaiting(run, `call:${call.callId}`, kind === "question" ? "question" : "permission", kind === "question" ? (ask ? ask.questions[0]!.text : (call.question?.question ?? "")) : `Cairn needs permission to run ${call.tool}.`);
+      // Q1 (item 32.5): a card that can be undone goes on with its recommended answers when nobody answers in time.
+      const due = ask?.defaultAt && !ask.answered && ask.questions.every((q) => q.reversible) ? Date.parse(ask.defaultAt) : undefined;
       const answered = await new Promise<string | undefined>((resolve) => {
-        run.waiting = resolve;
+        const timer = due !== undefined ? setTimeout(() => resolve(DEFAULT_ANSWER), Math.max(0, due - this.#now())) : undefined;
+        run.waiting = (t) => {
+          if (timer) clearTimeout(timer);
+          resolve(t);
+        };
         run.abort.signal.addEventListener("abort", () => resolve(undefined), { once: true });
       });
       run.waiting = undefined;
@@ -3045,7 +3492,26 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
       this.#write(run, [{ type: "question.answered", turnId, stepId, payload: { callId: call.callId, text: text.slice(0, 100_000), by: "user" } }]);
       return this.#choose(run, call, parseChoice(text), "user");
     }
-    if (kind === "question") {
+    const card = kind === "question" && call.tool === "ask_user" ? [...run.view.asks.values()].find((a) => a.callId === call.callId) : undefined;
+    if (card) {
+      // Q1: the card's answer: given on the card (already written), by the default, or typed (the CLI's --answer).
+      if (!card.answered && text === DEFAULT_ANSWER) this.#writeDefault(run, card);
+      else if (!card.answered) {
+        const answers = card.questions.map((q) => {
+          const option = q.options.findIndex((o) => o.label.trim().toLowerCase() === text!.trim().toLowerCase());
+          return { questionId: q.id, text: text!.slice(0, 4000), ...(option >= 0 ? { option } : {}) };
+        });
+        this.#write(run, [{ type: "ask.answered", turnId, stepId, payload: { askId: card.askId, answers, by: "user", remember: false } }]);
+      }
+      const now = run.view.asks.get(card.askId)!;
+      const by = now.answered?.by === "default" ? "default" : "user";
+      const before = [...run.view.gated.filter((g) => g.callId === call.callId && g.gate === "answered_before").map((g) => `As the person answered before (${g.answeredOn ?? "earlier"}), "${g.question}" → ${g.text}.`), ...[...run.view.assumptions.values()].filter((a) => a.callId === call.callId).map((a) => `Cairn did not ask "${a.question}": go on with "${a.assumed}"; the person may change it.`)];
+      const output = [...before, answersWords(now, now.answered?.answers ?? [], by)].join("\n");
+      this.#write(run, [
+        { type: "question.answered", turnId, stepId, payload: { callId: call.callId, text: by === "default" ? "" : (now.answered?.answers ?? []).map((a) => a.text).join("\n").slice(0, 100_000), by } },
+        { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output, durationMs: 0 } },
+      ]);
+    } else if (kind === "question") {
       this.#write(run, [
         { type: "question.answered", turnId, stepId, payload: { callId: call.callId, text, by: "user" } },
         { type: "tool.result", turnId, stepId, payload: { callId: call.callId, ok: true, output: `The person answered: ${text}`, durationMs: 0 } },
@@ -3089,6 +3555,8 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
     if (turn) {
       const events: NewEvent[] = [];
       if (v.partial) events.push({ type: "message.model.abandoned", turnId: turn.turnId, stepId: v.partial.messageId, payload: { messageId: v.partial.messageId, reason: "failed" } });
+      // Q1: a card still open when the turn ends is closed with it (the answer would reach no one).
+      for (const a of v.openAsks()) events.push({ type: "ask.answered", turnId: turn.turnId, payload: { askId: a.askId, answers: [], by: "cancelled", remember: false } });
       for (const c of v.pendingCalls()) {
         if (c.question && !c.question.answered) events.push({ type: "question.answered", turnId: c.turnId, stepId: c.stepId, payload: { callId: c.callId, text: "", by: "cancelled" } });
         const words = c.started ? "Cancelled while it was running; it may have partly run." : `Not run: the turn stopped (${reasonWords(reason)}).`;

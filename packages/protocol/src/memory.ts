@@ -25,7 +25,7 @@ export type MemoryLayer = z.infer<typeof MemoryLayer>;
  * person wants every session of the project to know. Never on the card or in recall: an approved one is given with the
  * project map in every session of its project; one the model proposed is used only after the person approves it.
  */
-export const MemoryType = z.enum(["correction", "preference", "decision", "forbidden", "command", "location", "lesson", "task", "note", "note_decision", "note_forbidden", "note_reason"]);
+export const MemoryType = z.enum(["correction", "preference", "decision", "forbidden", "command", "location", "lesson", "task", "note", "note_decision", "note_forbidden", "note_reason", "answer"]);
 export type MemoryType = z.infer<typeof MemoryType>;
 
 /**

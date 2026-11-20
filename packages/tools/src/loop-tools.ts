@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { defineTool, type TaskItem } from "./tool.js";
+import { AskInput } from "./ask.js";
 
 const MAX_ITEMS = 30;
 
@@ -75,16 +76,16 @@ export const taskListTool = defineTool({
 export const askUserTool = defineTool({
   name: "ask_user",
   description:
-    "Ask the person a question and wait for the answer. Use it only when you cannot go on without their decision or a fact only they know. " +
-    "Ask one clear question; give up to 5 short options when the choice is between known answers. Returns their answer.",
-  input: z.strictObject({
-    question: z.string().min(1).max(4000),
-    options: z.array(z.string().min(1).max(400)).max(5).optional(),
-  }),
+    "Ask the person to decide something only they can decide. Look in the project first: Cairn refuses a question its files answer, and answers one the person already answered. " +
+    "Send a card: a short title and 1 to 4 questions, each one sentence with 2 to 4 options, each option with one line of what happens if picked; name the option you recommend and why, and say whether the choice can be undone. " +
+    "A choice that can be undone may become an assumption you go on with. Cairn tells you whether to wait or which step to work on meanwhile; the answer reaches you as a message.",
+  input: AskInput,
   kind: "loop",
   origin: "app",
   run(input) {
-    return Promise.resolve({ kind: "question", question: input.question, options: input.options ?? [] });
+    // The loop answers ask_user itself (Q1: the gates, the assumption card, the card); this is only for a bare registry.
+    const q = input.questions[0]!;
+    return Promise.resolve({ kind: "question", question: q.question, options: q.options.map((o) => o.label) });
   },
 });
 

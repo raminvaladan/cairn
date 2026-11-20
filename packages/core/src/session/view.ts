@@ -55,6 +55,27 @@ export interface CallState {
   question?: { question: string; options: string[]; answered: boolean };
 }
 
+/** Q1 (item 28): a message the person sent while the model worked, and when it is read. */
+export interface QueuedMessage {
+  queueId: string;
+  text: string;
+  seq: number;
+  when: "after" | "now" | "stop";
+  /** Why it waits for the end of the task though the person asked for sooner (the model does not take it mid-work). */
+  held?: string;
+}
+
+/** Q1 (item 32.2): a question card as the log has it. `delivered`: a going card's answer reached the model. */
+export type AskState = EventPayload<"ask.opened"> & {
+  seq: number;
+  turnId: string | null;
+  delivered: boolean;
+  answered?: { by: "user" | "default" | "cancelled"; answers: EventPayload<"ask.answered">["answers"]; remember: boolean; seq: number; ts: string };
+};
+
+/** Q1 (item 32.3): an assumption, and what the person changed it to (not yet read by the model while `delivered` is false). */
+export type AssumptionState = EventPayload<"assumption.made"> & { seq: number; delivered: boolean; changedTo?: string };
+
 export interface OpenTurn {
   turnId: string;
   trigger: string;
@@ -174,7 +195,11 @@ export class SessionView {
   /** P14: the leader's session when this session is a worker. */
   parentSessionId: string | undefined;
   doneByUser: { kind: string; command: string }[] | undefined;
-  readonly queue: { queueId: string; text: string; seq: number }[] = [];
+  readonly queue: QueuedMessage[] = [];
+  /** Q1 (item 32): the question cards of this session (open and answered), the gates' refusals, and the assumptions. */
+  readonly asks = new Map<string, AskState>();
+  readonly gated: (EventPayload<"ask.gated"> & { seq: number })[] = [];
+  readonly assumptions = new Map<string, AssumptionState>();
   /** Comments made since the last turn started: the next "continue" asks the model to address them. */
   commentsSinceTurn = 0;
   /**
@@ -225,6 +250,16 @@ export class SessionView {
     const view = new SessionView();
     for (const e of events) view.apply(e);
     return view;
+  }
+
+  /** Q1: question cards not answered yet (by the person or a default). */
+  openAsks(): AskState[] {
+    return [...this.asks.values()].filter((a) => !a.answered);
+  }
+
+  /** Q1: the task-list steps an open card holds back (the app allows only the others while it is open). */
+  blockedSteps(): Set<string> {
+    return new Set(this.openAsks().flatMap((a) => a.blocks));
   }
 
   /** Calls of the open turn that have no result yet, in order. */
@@ -403,7 +438,57 @@ A criterion with no check yet stays unproved: name the test that proves it with 
         if (this.task) this.task.card = true;
         return;
       case "queue.added":
-        this.queue.push({ queueId: e.payload.queueId, text: e.payload.text, seq: e.seq });
+        this.queue.push({ queueId: e.payload.queueId, text: e.payload.text, seq: e.seq, when: e.payload.when ?? "after", ...(e.payload.held ? { held: e.payload.held } : {}) });
+        return;
+      case "queue.changed": {
+        const i = this.queue.findIndex((q) => q.queueId === e.payload.queueId);
+        if (i < 0) return;
+        const q = this.queue[i]!;
+        if (e.payload.text !== undefined) q.text = e.payload.text;
+        if (e.payload.when !== undefined) {
+          q.when = e.payload.when;
+          if (e.payload.held) q.held = e.payload.held;
+          else delete q.held;
+        }
+        if (e.payload.index !== undefined) {
+          this.queue.splice(i, 1);
+          this.queue.splice(Math.min(e.payload.index, this.queue.length), 0, q);
+        }
+        return;
+      }
+      case "ask.opened":
+        this.asks.set(e.payload.askId, { ...e.payload, seq: e.seq, turnId: e.turnId, delivered: false });
+        return;
+      case "ask.answered": {
+        const a = this.asks.get(e.payload.askId);
+        if (a) a.answered = { by: e.payload.by, answers: e.payload.answers, remember: e.payload.remember, seq: e.seq, ts: e.ts };
+        return;
+      }
+      case "ask.gated":
+        this.gated.push({ ...e.payload, seq: e.seq });
+        return;
+      case "assumption.made":
+        this.assumptions.set(e.payload.assumptionId, { ...e.payload, seq: e.seq, delivered: true });
+        return;
+      case "assumption.changed": {
+        const a = this.assumptions.get(e.payload.assumptionId);
+        if (a) {
+          a.changedTo = e.payload.to;
+          a.delivered = false;
+        }
+        return;
+      }
+      case "midwork.delivered":
+        this.notes.push({ seq: e.seq, text: e.payload.text });
+        for (const id of e.payload.ids) {
+          if (e.payload.what === "answer") {
+            const a = this.asks.get(id);
+            if (a) a.delivered = true;
+          } else if (e.payload.what === "assumption") {
+            const a = this.assumptions.get(id);
+            if (a) a.delivered = true;
+          }
+        }
         return;
       case "queue.removed": {
         const i = this.queue.findIndex((q) => q.queueId === e.payload.queueId);
