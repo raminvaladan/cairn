@@ -37,7 +37,8 @@ describe("the verify loop on screen", () => {
     ]);
     expect(t.rows.find((r) => r.kind === "notice" && r.icon === "done")).toMatchObject({ text: "Done when the type check and the tests pass." });
     expect(t.checking?.check).toBe("test");
-    expect(t.queue).toEqual([{ queueId: "q1", text: "next thing" }]);
+    // Q1: each queued message also says when it is read ("after" this task, P8's queue).
+    expect(t.queue).toEqual([{ queueId: "q1", text: "next thing", when: "after" }]);
     t.applyAll([
       ev("check.result", { checkId: "k1", ok: false, exitCode: 1, counts: { passed: 1, failed: 2, skipped: 0 }, durationMs: 900, unit: "tests", countsFound: true, tail: "2 failed" }, { stepId: "S1" }),
       ev("verify.ended", { round: 1, ceiling: 3, outcome: "fed_back", failed: ["test"] }),
