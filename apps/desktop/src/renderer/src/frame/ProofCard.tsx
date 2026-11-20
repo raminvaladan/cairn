@@ -252,6 +252,22 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId,
       {card.said && card.said.length > 0 && <SaidAndSeen said={card.said} />}
       {card.testScope && <ScopeLine scope={card.testScope} />}
       {card.checks.some((l) => l.notRerun) && folders[0] && <NotRerunLine folder={folders[0]} />}
+      {card.decisions && card.decisions.length > 0 && (
+        // Q1 (items 32.3, 32.5): every decision taken in this task without the person's own answer.
+        <div className="border-t px-3.5 py-2.5" data-testid="proof-decisions">
+          <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Decided without your answer</p>
+          <ul className="mt-1 flex flex-col">
+            {card.decisions.map((d, i) => (
+              <li key={i} className="py-0.5 text-[12.5px]" data-testid="proof-decision" data-kind={d.kind} data-changed={d.changedTo ? "yes" : "no"}>
+                <span dir="auto">“{d.question}”</span>{" "}
+                <span className="text-muted-foreground">
+                  {d.kind === "assumption" ? (d.changedTo ? `assumed ${d.answer}; you changed it to ${d.changedTo}` : `assumed ${d.answer} (an assumption you can still change)`) : `no answer in time, went on with the recommended ${d.answer}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {card.machineWarning && (
         <p className="flex min-w-0 items-start gap-2 border-t px-3.5 py-2 text-[12.5px] text-warning" data-testid="proof-machine">
           <Gauge aria-hidden className="mt-0.5 size-3.5 shrink-0" />

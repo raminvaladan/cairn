@@ -1138,8 +1138,10 @@ export class Agent {
   /** Q1 (item 26.7): every session's open decisions: open cards, waiting questions and permissions, held checks, assumptions. */
   decisions(): OpenDecision[] {
     const db = this.#o.opened.db;
+    // Only sessions where something can be open: a card not answered, or a turn not ended (one pass over these types).
     const rows = db.all<{ session_id: string }>(
-      "SELECT DISTINCT session_id FROM events WHERE type IN ('ask.opened', 'question.asked', 'permission.asked', 'check.held', 'assumption.made')",
+      `SELECT session_id FROM events WHERE type IN ('ask.opened', 'ask.answered', 'turn.started', 'turn.ended') GROUP BY session_id
+       HAVING SUM(type = 'ask.opened') > SUM(type = 'ask.answered') OR SUM(type = 'turn.started') > SUM(type = 'turn.ended')`,
     );
     const out: OpenDecision[] = [];
     for (const { session_id: sessionId } of rows) {

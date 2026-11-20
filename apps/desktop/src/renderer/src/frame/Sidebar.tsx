@@ -1,4 +1,5 @@
-import { Boxes, Brain, ChevronDown, Map as MapIcon, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { Boxes, Brain, ChevronDown, Inbox, Map as MapIcon, Plug, Sparkles, FolderGit2, House, Moon, Pin, Plus, Search, Settings, X } from "lucide-react";
+import { useDecisions, waitingCount } from "./Decisions";
 import { useMemo, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { IconButton, Kbd } from "../ui/controls";
@@ -102,6 +103,7 @@ export function Sidebar({
   onPalette,
   onSettings,
   onBoard,
+  onDecisions,
   onHome,
   onEnvironments,
   onSkills,
@@ -129,9 +131,13 @@ export function Sidebar({
   onSettings: () => void;
   /** P8: the overnight board, and an environment's home page. */
   onBoard: () => void;
+  /** Q1 (item 26.7): the page with every session's open decisions. */
+  onDecisions: () => void;
   onHome: (environmentId: string) => void;
-  activePage: { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" } | undefined;
+  activePage: { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" } | undefined;
 }) {
+  const decisions = useDecisions();
+  const waitingNow = decisions ? waitingCount(decisions) : 0;
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
@@ -166,6 +172,17 @@ export function Sidebar({
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
+        </button>
+        <button
+          type="button"
+          onClick={onDecisions}
+          aria-current={activePage?.kind === "decisions" ? "page" : undefined}
+          data-testid="decisions-button"
+          className={cx(ROW, activePage?.kind === "decisions" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+        >
+          <Inbox aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Waiting for you</span>
+          {waitingNow > 0 && <span data-testid="decisions-count" className="shrink-0 rounded-full bg-warning-soft px-1.5 text-[11px] font-medium text-warning tabular-nums">{waitingNow}</span>}
         </button>
         <button
           type="button"

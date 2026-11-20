@@ -15,6 +15,7 @@ import { COLUMN, TimelineRow } from "./TimelineRows";
 import { ChecksCard } from "./ChecksCard";
 import { ParentLine, StandingBanner } from "./Orchestra";
 import { WaitingBanner } from "./Waiting";
+import { AwayCard, useAway } from "./Away";
 import { SignInEndsSoonLive } from "./KeepAwake";
 import { ArchitectureCard, useArchitectureGate } from "./Architecture";
 
@@ -142,6 +143,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const toast = useToast();
   const sessionId = target.kind === "session" ? target.id : undefined;
   const timeline: Timeline | undefined = sessionId ? store.timelines.get(sessionId) : undefined;
+  // Q1 (item 26.6): three lines when the person comes back to a session that moved while they were not looking.
+  const away = useAway(sessionId, timeline);
   const summary = sessionId ? store.sessions.find((s) => s.id === sessionId) : undefined;
   const running = sessionId ? store.isRunning(sessionId) : false;
   const models = useMemo(() => mineModels(store.accounts), [store.accounts]);
@@ -404,6 +407,11 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       <div className="flex min-h-0 flex-1 flex-col" data-region="transcript">
         {body}
       </div>
+      {away.summary && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <AwayCard summary={away.summary} onDismiss={away.dismiss} />
+        </div>
+      )}
       {timeline && <TaskStrip tasks={timeline.tasks} running={running} />}
       {/* P14: a worker's line back to its leader; the leader's standing permission while it is in force (D-P14-01). */}
       {timeline?.parentSessionId && (

@@ -14,6 +14,7 @@ import { Session, folderName, type SessionTarget } from "./Session";
 import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
 import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
+import { DecisionsPage } from "./Decisions";
 import { GitHubSettingsRow } from "./Git";
 import { SkillsPage } from "./Skills";
 import { McpPage } from "./Mcp";
@@ -21,7 +22,7 @@ import { MemoryPage } from "./Memory";
 import { ProjectKnowledgePage } from "./Project";
 
 /** A page shown in the centre instead of a session (P8). */
-type Page = { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
+type Page = { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
 
 /** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
 const SIDEBAR_INLINE_MIN = 920;
@@ -185,7 +186,7 @@ export function Frame() {
   const status = activeSession && !page ? headerState(running, session?.state, timeline?.waiting !== undefined || timeline?.heldOpen !== undefined, toolRunning, timeline?.lastTurnEnd?.reason, timeline?.connection?.reason) : undefined;
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
-  const title = page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
+  const title = page?.kind === "decisions" ? "Waiting for you" : page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const showSidebar = sidebarInline && sidebarWanted;
   const showPanel = panelInline && panelWanted;
 
@@ -319,6 +320,10 @@ export function Frame() {
         setPage({ kind: "board" });
         setSidebarDrawer(false);
       }}
+      onDecisions={() => {
+        setPage({ kind: "decisions" });
+        setSidebarDrawer(false);
+      }}
       onHome={(environmentId) => {
         setPage({ kind: "home", environmentId });
         setSidebarDrawer(false);
@@ -430,7 +435,9 @@ export function Frame() {
           </div>
         </header>
         <div className="min-h-0 flex-1">
-          {page?.kind === "board" ? (
+          {page?.kind === "decisions" ? (
+            <DecisionsPage onOpenSession={openSession} />
+          ) : page?.kind === "board" ? (
             <BoardPage onOpenSession={openSession} />
           ) : page?.kind === "skills" ? (
             <SkillsPage />

@@ -112,6 +112,9 @@ export class LiveStore {
       this.orchestra = p.orchestra;
       this.contractWait = p.contractWait === true;
       this.checkerAlways = p.checkerAlways === true;
+      this.askDefaultMinutes = p.askDefaultMinutes ?? 15;
+      this.askNoAssumptions = p.askNoAssumptions === true;
+      this.askStopsWork = p.askStopsWork === true;
     } catch {
       /* the core is not up yet: none */
     }
@@ -129,10 +132,18 @@ export class LiveStore {
   contractWait = false;
   /** SP2 (22.3): a separate checker for every task with criteria, not only a large one (stricter only). */
   checkerAlways = false;
+  /** Q1 (item 32.5): minutes before a card that can be undone goes on with its recommended answer (0: never). */
+  askDefaultMinutes = 15;
+  /** Q1 (item 20, only stricter): never an assumption card; every question stops the work. */
+  askNoAssumptions = false;
+  askStopsWork = false;
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean; askDefaultMinutes?: number; askNoAssumptions?: boolean; askStopsWork?: boolean }): Promise<void> {
+    if (patch.askDefaultMinutes !== undefined) this.askDefaultMinutes = patch.askDefaultMinutes;
+    if (patch.askNoAssumptions !== undefined) this.askNoAssumptions = patch.askNoAssumptions;
+    if (patch.askStopsWork !== undefined) this.askStopsWork = patch.askStopsWork;
     if (patch.checkerAlways !== undefined) this.checkerAlways = patch.checkerAlways;
     if (patch.orchestra !== undefined) this.orchestra = patch.orchestra;
     if (patch.contractWait !== undefined) this.contractWait = patch.contractWait;
