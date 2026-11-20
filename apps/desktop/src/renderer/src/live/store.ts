@@ -115,6 +115,11 @@ export class LiveStore {
       this.askDefaultMinutes = p.askDefaultMinutes ?? 15;
       this.askNoAssumptions = p.askNoAssumptions === true;
       this.askStopsWork = p.askStopsWork === true;
+      if (p.autoArchiveDays !== undefined) this.autoArchiveDays = p.autoArchiveDays;
+      if (p.largeCriteria !== undefined) this.largeCriteria = p.largeCriteria;
+      if (p.largeWords !== undefined) this.largeWords = p.largeWords;
+      if (p.largeFiles !== undefined) this.largeFiles = p.largeFiles;
+      if (p.noProgressRounds !== undefined) this.noProgressRounds = p.noProgressRounds;
     } catch {
       /* the core is not up yet: none */
     }
@@ -137,10 +142,23 @@ export class LiveStore {
   /** Q1 (item 20, only stricter): never an assumption card; every question stops the work. */
   askNoAssumptions = false;
   askStopsWork = false;
+  /** ST1 (item 31.2): days untouched before Cairn archives a session (0: never). */
+  autoArchiveDays = 30;
+  /** ST1 (SP2's numbers, item 20): a task is large from this many criteria, words or changed files (only ever lower). */
+  largeCriteria = 4;
+  largeWords = 80;
+  largeFiles = 5;
+  /** P13 (D-P13-05): the checks loop stops after the same failure this many rounds in a row. */
+  noProgressRounds = 3;
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean; askDefaultMinutes?: number; askNoAssumptions?: boolean; askStopsWork?: boolean }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean; askDefaultMinutes?: number; askNoAssumptions?: boolean; askStopsWork?: boolean; autoArchiveDays?: number; largeCriteria?: number; largeWords?: number; largeFiles?: number; noProgressRounds?: number }): Promise<void> {
+    if (patch.autoArchiveDays !== undefined) this.autoArchiveDays = patch.autoArchiveDays;
+    if (patch.largeCriteria !== undefined) this.largeCriteria = patch.largeCriteria;
+    if (patch.largeWords !== undefined) this.largeWords = patch.largeWords;
+    if (patch.largeFiles !== undefined) this.largeFiles = patch.largeFiles;
+    if (patch.noProgressRounds !== undefined) this.noProgressRounds = patch.noProgressRounds;
     if (patch.askDefaultMinutes !== undefined) this.askDefaultMinutes = patch.askDefaultMinutes;
     if (patch.askNoAssumptions !== undefined) this.askNoAssumptions = patch.askNoAssumptions;
     if (patch.askStopsWork !== undefined) this.askStopsWork = patch.askStopsWork;
@@ -151,6 +169,24 @@ export class LiveStore {
     if (patch.notify !== undefined) this.notify = patch.notify;
     this.#changed();
     await this.op({ op: "prefs.set", ...patch });
+  }
+
+  /** ST1 (item 31): archive or restore a session; delete one for ever. The list is read again after either. */
+  async archive(sessionId: string, archived: boolean): Promise<void> {
+    await this.op({ op: "archive", sessionId, archived });
+    await this.refreshList();
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.op({ op: "delete", sessionId });
+    this.timelines.delete(sessionId);
+    await this.refreshList();
+  }
+
+  /** ST1 (item 30): the prefs read again (after a settings file was imported). */
+  async reloadPrefs(): Promise<void> {
+    await this.#loadPrefs();
+    this.#changed();
   }
 
   /** SP2: the person marks a confirmed check timing-sensitive (or takes the mark off). */

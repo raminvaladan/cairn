@@ -31,7 +31,8 @@ export function Dialog({
   actions?: ReactNode;
   /** One line under the buttons that says what each does (P9b's draft dialog). */
   note?: ReactNode;
-  width?: "sm" | "md" | "lg";
+  /** "xl": a large window whose body lays itself out (ST1's settings: sections at the side, its own scroll). */
+  width?: "sm" | "md" | "lg" | "xl";
   testId?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -96,7 +97,7 @@ export function Dialog({
         onAnimationEnd={(e) => e.target === e.currentTarget && presence.onAnimationEnd()}
         className={cx(
           "relative flex max-h-[calc(100vh-3rem)] w-full flex-col overflow-hidden rounded-2xl border bg-card shadow-dialog outline-none",
-          width === "sm" ? "max-w-sm" : width === "lg" ? "max-w-2xl" : "max-w-lg",
+          width === "sm" ? "max-w-sm" : width === "lg" ? "max-w-2xl" : width === "xl" ? "h-[min(46rem,calc(100vh-3rem))] max-w-5xl" : "max-w-lg",
         )}
       >
         <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
@@ -119,7 +120,7 @@ export function Dialog({
             <X aria-hidden className="size-4" />
           </button>
         </div>
-        {children && <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 text-[13px]">{children}</div>}
+        {children && <div className={width === "xl" ? "flex min-h-0 flex-1 border-t text-[13px]" : "min-h-0 overflow-y-auto overscroll-contain px-5 pb-4 text-[13px]"}>{children}</div>}
         {actions && !note && <div className="flex shrink-0 items-center justify-end gap-2 border-t bg-background/40 px-5 py-3">{actions}</div>}
         {actions && note && (
           <div className="shrink-0 border-t bg-background/40 px-5 py-3">

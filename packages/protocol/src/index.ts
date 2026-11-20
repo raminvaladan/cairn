@@ -742,6 +742,9 @@ export const Channel = {
   sessionRun: "cairn:session-run",
   sessionCancel: "cairn:session-cancel",
   pickFolder: "cairn:pick-folder",
+  /** ST1 (item 30): save the settings file where the person chooses, and read one back (main shows the dialogs). */
+  settingsExport: "cairn:settings-export",
+  settingsImport: "cairn:settings-import",
   /** P12: open a GitHub page (the device-flow page, a pull request) in the system browser; main allows GitHub's site only. */
   openExternal: "cairn:open-external",
   /** Main -> every window: events as they are written, and how runs ended, batched per frame (brief §3.3). */
@@ -865,6 +868,15 @@ export const PickFolderReply = z.discriminatedUnion("ok", [z.strictObject({ v, o
 export type SessionOpReply = z.infer<typeof SessionOpReply>;
 export type SessionRunReply = z.infer<typeof SessionRunReply>;
 export type PickFolderReply = z.infer<typeof PickFolderReply>;
+/** ST1: where the settings file was saved (null: the person cancelled). */
+export const SettingsExportReply = z.discriminatedUnion("ok", [z.strictObject({ v, ok: z.literal(true), path: z.string().max(4096).nullable() }), failed]);
+export type SettingsExportReply = z.infer<typeof SettingsExportReply>;
+/** ST1: the file read (null: cancelled), and what was applied and refused. */
+export const SettingsImportReply = z.discriminatedUnion("ok", [
+  z.strictObject({ v, ok: z.literal(true), path: z.string().max(4096).nullable(), applied: z.array(z.string().max(200)).max(1000), refused: z.array(z.strictObject({ key: z.string().max(200), why: z.string().max(500) })).max(1000) }),
+  failed,
+]);
+export type SettingsImportReply = z.infer<typeof SettingsImportReply>;
 
 /**
  * One batch of the session stream: events in the order they were written (each after it was written, brief §3.4) and
@@ -923,6 +935,9 @@ export interface CairnBridge {
     run(run: SessionAction): Promise<SessionRunReply>;
     cancel(sessionId: string): Promise<DoneReply>;
     pickFolder(): Promise<PickFolderReply>;
+    /** ST1 (item 30): the settings file, saved and read through the system's dialogs. */
+    exportSettings(): Promise<SettingsExportReply>;
+    importSettings(): Promise<SettingsImportReply>;
     /** P12: opens a page of the GitHub site in the system browser (main refuses any other address). */
     openExternal(url: string): Promise<DoneReply>;
     /** Returns a function that stops listening. */

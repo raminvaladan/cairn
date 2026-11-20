@@ -4,11 +4,11 @@
  * docs/ARCHITECTURE.md §6, so a reader never has to know Electron's defaults to know what is on.
  */
 import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize, relative, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
-import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeRequest, ThemeState, issueSummary, type ThemeChoice } from "@cairn/protocol";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
 import { NetworkWatch } from "./network-watch.js";
 import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
@@ -616,6 +616,45 @@ function registerIpc(core: CoreSupervisor): void {
         // Called through the module at the time of the call, so a test can stand in for the system dialog.
         const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
         return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
+      // ST1 (item 30): the core builds the file (no secret, by allowlist); main only asks where and writes it.
+      exportSettings: async () => {
+        const result = await core.sessionOp(dir, { op: "settings.export" });
+        if (result.op !== "settings.export") throw new Error("The core did not give the settings file. Nothing was saved.");
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const options = { title: "Save Cairn's settings", defaultPath: `cairn-settings-${result.file.exportedAt.slice(0, 10)}.json`, filters: [{ name: "Cairn settings", extensions: ["json"] }] };
+        const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+        if (picked.canceled || !picked.filePath) return null;
+        await writeFile(picked.filePath, JSON.stringify(result.file, null, 2) + "\n", "utf8");
+        log.info("settings exported", { general: Object.keys(result.file.general).length, projects: result.file.projects.length });
+        return picked.filePath;
+      },
+      importSettings: async () => {
+        const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const options = { title: "Read Cairn's settings from a file", properties: ["openFile" as const], filters: [{ name: "Cairn settings", extensions: ["json"] }] };
+        const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        const path = picked.canceled ? undefined : picked.filePaths[0];
+        if (!path) return { path: null, applied: [], refused: [] };
+        if ((await stat(path)).size > 1_000_000) throw new Error("That file is too large to be a Cairn settings file, so nothing was changed.");
+        let file: unknown;
+        try {
+          file = JSON.parse(await readFile(path, "utf8"));
+        } catch {
+          throw new Error("That file is not a Cairn settings file (it is not JSON), so nothing was changed.");
+        }
+        const result = await core.sessionOp(dir, { op: "settings.import", file });
+        if (result.op !== "settings.import") throw new Error("The core did not read the file. Nothing was changed.");
+        log.info("settings imported", { applied: result.applied.length, refused: result.refused.length });
+        // Main holds the theme: an imported one is applied in every window at once, as the theme control does.
+        const theme = ThemeChoice.safeParse((file as { general?: Record<string, unknown> }).general?.["appearance.theme"]);
+        if (result.applied.includes("appearance.theme") && theme.success) {
+          themeChoice = theme.data;
+          themeSaved = true;
+          nativeTheme.themeSource = themeChoice;
+          repaintWindows();
+          broadcastTheme();
+        }
+        return { path, applied: result.applied, refused: result.refused };
       },
       published: (events) => {
         for (const e of events) batcher.event(e);

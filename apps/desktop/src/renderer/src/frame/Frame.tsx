@@ -3,11 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
 import { useLive } from "../live/store";
-import { Badge, Button, IconButton, Segmented } from "../ui/controls";
+import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
 import { bridge, cx, useLayer, usePresence, useScrim } from "../ui/presence";
-import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
 import { Session, folderName, type SessionTarget } from "./Session";
@@ -15,7 +14,8 @@ import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
 import { Sidebar } from "./Sidebar";
 import { BoardPage, HomePage } from "./Pages";
 import { DecisionsPage } from "./Decisions";
-import { GitHubSettingsRow } from "./Git";
+import { SettingsDialog } from "./Settings";
+import type { SectionId } from "../lib/settings";
 import { SkillsPage } from "./Skills";
 import { McpPage } from "./Mcp";
 import { MemoryPage } from "./Memory";
@@ -141,6 +141,11 @@ export function Frame() {
   const [tab, setTab] = useState("changes");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SectionId | undefined>(undefined);
+  const openSettings = (section?: SectionId) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  };
   const [renameOpen, setRenameOpen] = useState(false);
   const [target, setTarget] = useState<SessionTarget>({ kind: "draft", folder: null });
   const [page, setPage] = useState<Page | undefined>(undefined);
@@ -148,7 +153,6 @@ export function Frame() {
   // The mark's opening plays once, at launch, on whichever wordmark is showing (D-P2b-08).
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
-  const theme = useThemeChoice();
   const toast = useToast();
 
   // The store reads the core when it is ready, and again after a restart (sessions resume from the log).
@@ -241,7 +245,7 @@ export function Frame() {
       if (key === "k") setPaletteOpen((o) => !o);
       else if (key === "b" && !event.shiftKey) toggleSidebar();
       else if (key === "j" || (key === "b" && event.shiftKey)) togglePanel();
-      else if (key === ",") setSettingsOpen(true);
+      else if (key === ",") openSettings();
       else if (key === "n") newSession();
       else return;
       event.preventDefault();
@@ -271,7 +275,7 @@ export function Frame() {
       { id: "memory", group: "Actions", label: "Open memory", icon: <Brain aria-hidden className="size-4" />, run: () => setPage({ kind: "memory" }) },
       { id: "knowing", group: "Actions", label: "Open project knowledge", icon: <MapIcon aria-hidden className="size-4" />, run: () => setPage({ kind: "knowing" }) },
       { id: "mcp", group: "Actions", label: "Open MCP servers and UpFork", icon: <Plug aria-hidden className="size-4" />, run: () => setPage({ kind: "mcp" }) },
-      { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => setSettingsOpen(true) },
+      { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => openSettings() },
       {
         id: "ping",
         group: "Actions",
@@ -299,7 +303,7 @@ export function Frame() {
         setPage({ kind: "environments" });
         setSidebarDrawer(false);
       }}
-      onSettings={() => setSettingsOpen(true)}
+      onSettings={() => openSettings()}
       onSkills={() => {
         setPage({ kind: "skills" });
         setSidebarDrawer(false);
@@ -436,7 +440,7 @@ export function Frame() {
         </header>
         <div className="min-h-0 flex-1">
           {page?.kind === "decisions" ? (
-            <DecisionsPage onOpenSession={openSession} />
+            <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
           ) : page?.kind === "board" ? (
             <BoardPage onOpenSession={openSession} />
           ) : page?.kind === "skills" ? (
@@ -492,42 +496,16 @@ export function Frame() {
 
       <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
 
-      <Dialog
+      <SettingsDialog
         open={settingsOpen}
+        section={settingsSection}
         onClose={() => setSettingsOpen(false)}
-        title="Settings"
-        description="How Cairn Code looks, and the accounts it uses."
-        testId="settings-dialog"
-        actions={
-          <Button variant="primary" onClick={() => setSettingsOpen(false)}>
-            Done
-          </Button>
-        }
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p id="theme-label" className="text-[13.5px] font-medium">
-              Theme
-            </p>
-            <p className="text-[12.5px] text-muted-foreground">
-              {theme.choice === "system" ? "Follows Windows' light or dark setting." : `Always ${theme.choice ?? "…"}, whatever Windows uses.`}
-            </p>
-          </div>
-          <Segmented
-            label="Theme"
-            options={THEME_OPTIONS}
-            value={theme.choice}
-            testId="theme-choice"
-            onChange={(choice) =>
-              void theme.setChoice(choice).catch((e: unknown) => toast(`The theme was not changed: ${e instanceof Error ? e.message.replace(/\.$/, "") : "the core did not answer"}. Cairn keeps the current one. Try again; if it happens again, restart Cairn.`, { tone: "danger" }))
-            }
-          />
-        </div>
-        {!theme.saved && <p className="mt-3 text-[12.5px] text-warning">Applied for now, but it could not be saved for the next start.</p>}
-        <div className="mt-4 border-t pt-4">
-          <GitHubSettingsRow />
-        </div>
-      </Dialog>
+        projectId={page?.kind === "home" ? page.environmentId : (session?.environmentId ?? (target.kind === "draft" ? target.environmentId : undefined) ?? undefined)}
+        onOpenPage={(p) => {
+          setPage({ kind: p });
+          setSidebarDrawer(false);
+        }}
+      />
 
       <Dialog
         open={renameOpen}

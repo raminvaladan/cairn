@@ -20,6 +20,8 @@ import {
   RendererPing,
   EmptyRequest,
   PickFolderReply,
+  SettingsExportReply,
+  SettingsImportReply,
   SessionCancelRequest,
   SessionOpReply,
   OpenExternalRequest,
@@ -167,6 +169,9 @@ export interface SessionBackend {
   run(run: SessionAction): Promise<string>;
   cancel(sessionId: string): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** ST1 (item 30): save the settings file where the person chooses (null: cancelled), and read one back. */
+  exportSettings(): Promise<string | null>;
+  importSettings(): Promise<{ path: string | null; applied: string[]; refused: { key: string; why: string }[] }>;
   /** P12: opens a page of the GitHub site in the system browser; throws for any other address. */
   openExternal(url: string): Promise<void>;
   /** Events an op wrote go out on the stream like a run's, so every window applies them the same way. */
@@ -209,6 +214,8 @@ export function createSessionHandlers(backend: SessionBackend, log: Logger): Rec
       return { v, ok: true as const };
     }),
     [Channel.pickFolder]: make(Channel.pickFolder, EmptyRequest, PickFolderReply, async () => ({ v, ok: true as const, path: await backend.pickFolder() })),
+    [Channel.settingsExport]: make(Channel.settingsExport, EmptyRequest, SettingsExportReply, async () => ({ v, ok: true as const, path: await backend.exportSettings() })),
+    [Channel.settingsImport]: make(Channel.settingsImport, EmptyRequest, SettingsImportReply, async () => ({ v, ok: true as const, ...(await backend.importSettings()) })),
     [Channel.openExternal]: make(Channel.openExternal, OpenExternalRequest, DoneReply, async (r) => {
       await backend.openExternal(r.url);
       return { v, ok: true as const };

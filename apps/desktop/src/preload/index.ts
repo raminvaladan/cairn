@@ -29,6 +29,8 @@ import {
   PowerState,
   EmptyRequest,
   PickFolderReply,
+  SettingsExportReply,
+  SettingsImportReply,
   SessionCancelRequest,
   SessionOpReply,
   OpenExternalRequest,
@@ -200,6 +202,8 @@ const bridge: CairnBridge = {
     run: (run) => call(Channel.sessionRun, SessionRunRequest, { v: PROTOCOL_VERSION, run }, SessionRunReply),
     cancel: (sessionId) => call(Channel.sessionCancel, SessionCancelRequest, { v: PROTOCOL_VERSION, sessionId }, DoneReply),
     pickFolder: () => call(Channel.pickFolder, EmptyRequest, { v: PROTOCOL_VERSION }, PickFolderReply),
+    exportSettings: () => call(Channel.settingsExport, EmptyRequest, { v: PROTOCOL_VERSION }, SettingsExportReply),
+    importSettings: () => call(Channel.settingsImport, EmptyRequest, { v: PROTOCOL_VERSION }, SettingsImportReply),
     openExternal: (url: string) => call(Channel.openExternal, OpenExternalRequest, { v: PROTOCOL_VERSION, url }, DoneReply),
     onStream(listener: (batch: SessionStreamBatch) => void) {
       if (typeof listener !== "function") throw new TypeError("listener must be a function");
