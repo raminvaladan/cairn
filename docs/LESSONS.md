@@ -1884,3 +1884,22 @@ not ok 2 - an expired code shows an error     ← node --test (TAP, not a TTY)
 ```ts
 if (!this.#contractApplies(v)) keep.delete(CRITERIA_TOOL);
 ```
+
+## SP2.4 — A guard test stood in for the battery and the CPU but read this laptop's real free memory: green at 08:54, three failures at 11:00
+- kind: testing
+- rule: If a unit proof stands in for one reading of a guard that reads several (battery, CPU, memory), stand in for every reading it takes; and end every run the test started before the test's database closes.
+- applies_to: other: a test of code that reads the machine it runs on (os.freemem, os.cpus, the battery) through an injectable reader
+- packages: Cairn core (SP1's MachineGuard, SP2's timing-sensitive hold), Vitest 5.1.0
+- assumed: `new MachineGuard({ battery, cpu })` fixes the machine's state; memory "is always fine on a dev laptop".
+- happened: the supervisor's `pnpm test` on `6314a6f` (this laptop, under 1 GiB free) failed 3 tests of `sp2-checks.net.test.ts`: received "Running on battery, little free memory (941 MiB of 7,858): timings are not trustworthy.", two 180 s timeouts (the hold never cleared: the memory still warned), and an unhandled "Error: database is not open" at sqlite.ts:73.
+- why: `readMachine` falls back to `os.freemem()` when no `mem` reader is given, and the guard warns under 1,024 MiB free; a timed-out test's run kept polling its hold after `kit.close()` closed the database, and wrote `check.released` into it once memory rose.
+- fix: every guard in the SP1/SP2 unit proofs stands in for memory too (8,000 MiB of 16,000, or 500 for the low-memory case); `sp2-checks` ends every run it started (`agent.cancel`, then awaits it) in `afterEach` before `kit.close()`; `sp2-contract`'s conditions now asserted exactly ("on mains, CPU 12 %, 7.8 GiB free"). The same latent dependence was in `sp1-loop` ("on mains and quiet … the time is remembered" would fail under 1 GiB free).
+- check: the fixed file with its stand-in set to 941 MiB of 7,858 → the supervisor's same 3 failures and no unhandled rejection; with the stand-ins → 4 files green 3 times in a row.
+- evidence: a scratch repro (a held run, `kit.close()`, then the warning cleared) rejected with "database is not open"; commit below in PROGRESS SP2.
+- snippet:
+```ts
+// before
+new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(12) }, 0);
+// after
+new MachineGuard({ battery: () => Promise.resolve(battery), cpu: () => Promise.resolve(12), mem: () => mem }, 0);
+```

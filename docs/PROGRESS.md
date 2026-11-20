@@ -2596,6 +2596,38 @@ Changes; "Github pr open" → step names for the git tools; "Drafted by 01M7AAB�
 - **Fix:** the test reveals the row with `revealInTranscript` before the same assertion. After: `session.spec.ts` here 2 / 2
   (1.7 min), and in the final runs below.
 
+### The supervisor's gate on `6314a6f`: three proofs read this laptop's free memory (found and fixed, 2026-11-20)
+
+- **What failed.** The supervisor's `pnpm test` here (10:46–11:48, mains) was 882 passed, 3 failed, 15 skipped, and one
+  unhandled rejection; all in `sp2-checks.net.test.ts`: the warning received was "Running on battery, little free memory
+  (941 MiB of 7,858): timings are not trustworthy."; "'wait' holds it…" and the no-battery test timed out at 180 s;
+  "Error: database is not open" at `sqlite.ts:73`. Typecheck, lint, package and the whole e2e (71 / 71) passed.
+- **Cause (the supervisor's reading, confirmed).** The tests' guard stood in for the battery and the CPU, not for free
+  memory, so `readMachine` read `os.freemem()`, and the guard warns under 1,024 MiB free. With the warning never clearing,
+  a held check never released. My own run at 08:54 passed because this laptop then had more free memory: luck, not proof.
+  Confirmed by a negative control: the fixed file with only its memory stand-in set to 941 MiB of 7,858 gives the same
+  three failures.
+- **The unhandled rejection (confirmed, not assumed).** A timed-out test's run was still holding (looking again every
+  40 ms) when `afterEach` closed the kit's database; once the memory rose, the hold released and wrote `check.released`
+  into the closed database. Reproduced with a scratch test (a held run, `kit.close()`, then the warning cleared): the run
+  rejected with "database is not open". The app itself already cancels every run before it closes its databases
+  (`server.ts`, shutdown and `closeAll`); the gap was the test's. Fix: `sp2-checks` ends every run it started
+  (`agent.cancel`, then awaits it) before `kit.close()`. The negative control above ran without it.
+- **The product question in failure 3.** A machine with no battery and little free memory does hold a marked check: that
+  is the guard's rule (memory is a reason timings cannot be trusted). Its words never name a battery: "Little free memory
+  (500 MiB of 16,000): timings are not trustworthy.", and the card's conditions read "on mains, CPU 12 %, 0.5 GiB free".
+  The old test now stands in for plenty of memory (it proves "no battery: no power warning"), and a new test proves the
+  low-memory case: held, asked, run at the person's word, and no text the task wrote (hold, rows, card, conditions) holds
+  the word "battery". No product code changed.
+- **The same dependence elsewhere.** `sp1-loop.net.test.ts` ("on mains and quiet: … the time is remembered"): latent, a
+  time is kept only when the guard has no warning, so under 1 GiB free it would fail; given the memory stand-in.
+  `sp2-contract.net.test.ts`: its conditions text carried this laptop's memory (asserted only as a substring); given the
+  stand-in, and both assertions are now exact ("on mains, CPU 12 %, 7.8 GiB free"). `machine.test.ts`: its readings
+  were stand-ins already except the cache test (counts reads only); given the memory too; its one test that reads the
+  laptop for real asserts ranges only, on purpose. Renderer `sp1.test.ts` and `sp2.test.ts`: event folding only, no
+  guard. The e2e `sp2.spec.ts` (outside this brief: the unit files) reads the packaged app's real memory; it accepts an
+  optional clause after "Running on battery" (`54ed8e3`): known gap below.
+
 ### Departures
 
 - **G3 changed** by Ramin's decision (D-P12-01): a rewritten-history push is asked, not refused; the brief's §5.6 and
@@ -5430,7 +5462,7 @@ brief said: 22.5, 22.6, 22.7.
 | 22.3 | 4 loop proofs: disagreement sent back then agreement; the builder holding its ground ends Not done; an unreadable answer neither; small tasks not checked unless "always"; the checker's request holds the criteria and the diff and not the builder's own phrase | task 1: the checker agreed on 4, its section on the card (`*-04`) |
 | old logs | a P8-era card and check events parse; the card is built with no contract | |
 | Run now | `sp2-checks.net.test.ts`: green on this version is not re-run in a round, yet "run now" runs it whole (no `notRerun`), the card is of that run (`ranNow`, its check line's seq), nothing goes to the model; an unknown session refused | task 4: the latest card's button, the new card (`*-11`) |
-| Timing-sensitive | the same: the mark off by default, set, kept on re-confirm, taken off; on battery a marked check held and asked once, "now" runs it with the plain warning on rows and card, a later round of the task not asked again; "wait" holds until mains then runs with no warning; headless waits; an unmarked check runs on battery with no warning; no battery never warned; `machine.test.ts` (the plain words, no battery); renderer `sp2.test.ts` (the held row) | the home page switch (`*-08`), the held card asking (`*-09`), run now (`*-10`); `sp1.spec.ts` task 3 (`04-on-battery-no-warning`) |
+| Timing-sensitive | the same: the mark off by default, set, kept on re-confirm, taken off; on battery a marked check held and asked once, "now" runs it with the plain warning on rows and card, a later round of the task not asked again; "wait" holds until mains then runs with no warning; headless waits; an unmarked check runs on battery with no warning; no battery never warned; no battery and little free memory: held for the memory alone, "Little free memory (500 MiB of 16,000): timings are not trustworthy." on the hold, the row and the card, and no word the task wrote names a battery (added after the supervisor's gate, below); every guard reading from a stand-in; `machine.test.ts` (the plain words, no battery); renderer `sp2.test.ts` (the held row) | the home page switch (`*-08`), the held card asking (`*-09`), run now (`*-10`); `sp1.spec.ts` task 3 (`04-on-battery-no-warning`) |
 
 ### What the contract costs (the brief's before/after)
 
@@ -5466,6 +5498,11 @@ in tokens it is one more model turn, which a real model can halve by sending the
 | Mutations | 14, each caught (`artifacts/sp2/mutations.txt`) |
 | The measurement | above (`artifacts/sp2/measure.json`) |
 | No key in the tree | `git diff f2f13b4..HEAD` holds only the tests' made-up values; the numes key file was never read |
+| The supervisor's gate on `6314a6f` (this laptop, 10:46–11:48) | typecheck 0, lint 0, package ok, whole e2e **71 / 71**; `pnpm test` **882 passed, 3 failed**, 15 skipped, 1 unhandled rejection: the free-memory dependence (below) |
+| After the fix (`df9f7db`, test files only): typecheck, lint | 0 errors, 0 problems (12:00) |
+| The four touched unit files (`machine.test.ts`, `sp1-loop`, `sp2-checks`, `sp2-contract`), 3 × in a row | **33 / 33** each time (12:02–12:07, mains, 2,120 MiB free before) |
+| The negative control: `sp2-checks` with only its memory stand-in at 941 MiB of 7,858 | the supervisor's same 3 failures, and no unhandled rejection (the runs ended before the database closed) |
+| `pnpm test` (here, once) | **886 passed, 15 skipped, 0 failed (901)**, 84 files passed, 4 skipped, no unhandled error; 12:07–12:16, mains (BatteryStatus 2), CPU 23 %, **2,299 MiB of 7,858 free before** (2,484 after). The one more test: no battery and little memory. No product code changed: no NARSIS run |
 
 ### Departures
 
@@ -5496,6 +5533,9 @@ in tokens it is one more model turn, which a real model can halve by sending the
   untouched: `git diff f2f13b4..HEAD` on the composer and the session). The same file then passed 5 / 5 alone there.
   Not skipped, not loosened; still B1's to find.
 - The mark is set on the home page only (not in the session's done-when menu).
+- The e2e stand-in (`CAIRN_E2E_BATTERY_FILE`) covers the battery only: `sp2.spec.ts` reads the packaged app's real free
+  memory and CPU, and so accepts "Running on battery" followed by an optional clause. Standing in for memory there needs
+  a product change (`machineGuardFor`) and NARSIS runs; not done in this fix.
 - The token cost is the scripted model's (one more turn); a real model's was not measured in this phase (no live run).
 
 ### Open questions for Ramin
@@ -5534,7 +5574,8 @@ names: total 0 each.
 
 SP2.1 (Python's text mode on Windows wrote CRLF into every patched file), SP2.2 (node:test's TAP names every test in a
 whole run, Vitest's default report does not: read, don't re-run; 4.66 s → 2.31 s), SP2.3 (design: a new tool's
-description in every request pushed a 3,000-token budget proof to 3,029; offer it only where it applies).
+description in every request pushed a 3,000-token budget proof to 3,029; offer it only where it applies), SP2.4 (a guard
+test stood in for the battery and CPU but read the real free memory; and a held run outlived the test's database).
 
 ### Handover
 
@@ -5566,3 +5607,4 @@ description in every request pushed a 3,000-token budget proof to 3,029; offer i
 | The window: the card's button, the held card, the home page switch; SP1's spec to the new rule; specs, screenshots looked at and fixed | 08:45 | 08:53 (`d07d36a`, `54ed8e3`) |
 | The gate on the final code: typecheck, lint, `pnpm test`, package, 8 specs here; NARSIS 70 / 71 and 71 / 71; `session.spec.ts` × 5 there | 08:53 | 10:20 |
 | PROGRESS, commit, push, the final message | 10:20 | 10:25 |
+| The supervisor's gate (`6314a6f`): the free-memory dependence found, reproduced, fixed; the unit files 3 × in a row, `pnpm test` | 11:50 | 12:20 (`df9f7db`) |
