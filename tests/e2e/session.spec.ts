@@ -148,7 +148,13 @@ test("a scripted session in the packaged app: edit and diff, command and output,
   await userRow.getByRole("button", { name: /Rewind files/ }).click();
   await expect(page.getByTestId("rewind-dialog")).toContainText("values.ts");
   await page.getByTestId("rewind-confirm").click();
-  await expect(page.locator("[data-row=notice][data-notice=rewind]")).toBeVisible({ timeout: 15_000 });
+  // SP2: the reply says "the tests pass" and this session runs no test check, so its proof card now keeps that claim
+  // apart from what Cairn saw ("Said and seen"), three lines taller. With the transcript scrolled to its top by the
+  // hover above, the rewind's notice at the end is past the rows the virtualised list keeps mounted (as SP1 found for
+  // the switch's notice below): it is revealed first; what is asserted is unchanged.
+  const rewound = page.locator("[data-row=notice][data-notice=rewind]");
+  await revealInTranscript(page, rewound, 15_000);
+  await expect(rewound).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => sha(readFileSync(file))).toBe(before);
 
   // Switch the model: the conversation is kept, and the other model gets it.
