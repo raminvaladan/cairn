@@ -18,9 +18,8 @@ import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../
 import { LessonIntake } from "./lessons.js";
 import { UPFORK_SERVER } from "./mcp.js";
 import { localContext, scrubFields } from "./scrub.js";
-import { CARD_KEY, MAP_KEY, serverSizes } from "./sizes.js";
+import { CARD_KEY, serverSizes } from "./sizes.js";
 import { cardCeiling } from "../memory/service.js";
-import { mapCeiling } from "../knowing/map.js";
 import type { KnowledgeRecorder } from "./service.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -249,19 +248,40 @@ describe("P9b: the draft dialog's two buttons, through UpFork's lesson intake", 
     await setup();
     const u = kit.upfork!;
     const strong = { tier: "strong" as const, contextWindow: 200_000 };
+    const memory = kit.memory.store().insert({
+      layer: "person",
+      type: "preference",
+      origin: "person",
+      projectId: null,
+      strength: 2,
+      fact: "Use short commit messages.",
+      links: [],
+      sourceSessionId: null,
+      sourceEventId: null,
+      how: "Test fixture",
+    });
+    const card = () => kit.memory.card({ passport: strong, folder, projectId: undefined });
     // Absent (a server before U1d): the bundled numbers.
     await u.config.refresh();
     expect(serverSizes(kit.opened, CARD_KEY)).toBeUndefined();
     expect(cardCeiling(strong, serverSizes(kit.opened, CARD_KEY))).toBe(1_600);
+    expect(card().items.map((item) => item.memoryId)).toEqual([memory.id]);
     // Served in the database's own key order: read by name.
     upfork.cardChars = { fast: 700, strong: 2_400, unknown: 450, frontier: 3_000 };
     upfork.mapChars = { frontier: 5_000, strong: 4_000, fast: 1_500, unknown: 900 };
     await u.config.refresh();
     expect(serverSizes(kit.opened, CARD_KEY)).toEqual({ frontier: 3_000, strong: 2_400, fast: 700, unknown: 450 });
     expect(cardCeiling(strong, serverSizes(kit.opened, CARD_KEY))).toBe(2_400);
-    expect(mapCeiling(strong, serverSizes(kit.opened, MAP_KEY))).toBe(4_000);
+    const projectId = kit.opened.repos.environments.create({ name: "U1d size fixture" }).id;
+    const map = await kit.knowing.atTaskStart({ projectId, sessionId: "fixture", folder, passport: strong, first: true });
+    expect(map).toMatchObject({ tier: "strong", ceiling: 4_000 });
+    await kit.knowing.building(projectId);
     // A small window still caps it (7 % of 20,000 = 1,400).
     expect(cardCeiling({ tier: "strong", contextWindow: 20_000 }, serverSizes(kit.opened, CARD_KEY))).toBe(1_400);
+    // The next card uses a refreshed ceiling which is too small to include even this one memory.
+    upfork.cardChars = { frontier: 100, strong: 100, fast: 100, unknown: 100 };
+    await u.config.refresh();
+    expect(card().items).toEqual([]);
     // Invalid values are absent: a lower tier above a higher one, a tier missing, out of bounds, not a whole number.
     for (const bad of [{ frontier: 2_000, strong: 2_400, fast: 600, unknown: 400 }, { frontier: 2_000, strong: 1_600, fast: 600 }, { frontier: 20_000, strong: 1_600, fast: 600, unknown: 400 }, { frontier: 2_000, strong: 1_600.5, fast: 600, unknown: 400 }, "2000", [2_000]]) {
       upfork.cardChars = bad;

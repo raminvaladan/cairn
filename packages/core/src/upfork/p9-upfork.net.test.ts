@@ -7,7 +7,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mode, StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
 import { classifyCommand, detectShell } from "@cairn/tools";
@@ -49,6 +49,7 @@ beforeEach(() => {
   writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "p9-fixture", dependencies: { react: "^19.3.1" }, devDependencies: { vitest: "5.1.0" } }));
 });
 afterEach(() => {
+  vi.useRealTimers();
   kit?.close();
   kit = undefined as unknown as Kit;
   rmSync(folder, { recursive: true, force: true });
@@ -216,6 +217,8 @@ describe("P9 the knowledge engine", () => {
   }, 60_000);
 
   it("with the quota spent the session completes without the knowledge, and stops asking", async () => {
+    // The fake's quota window ends on November 21. Keep this case inside it on every run.
+    vi.setSystemTime(new Date("2026-11-20T09:00:00Z"));
     await setup();
     await signIn();
     upfork.quotaUsed = upfork.quotaLimit;

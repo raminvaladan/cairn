@@ -238,6 +238,11 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
   await page.getByTestId("settings-search").fill("settings file");
   await page.getByTestId("setting-export").click();
   await expect.poll(() => existsSync(saved), { timeout: 20_000 }).toBe(true);
+  // Let the export notice clear its file path before any screenshot. A click outside Settings closes the dialog.
+  const exported = page.getByRole("status").filter({ hasText: "Saved to" });
+  await expect(exported).toContainText("It holds no key, sign-in or account.");
+  await expect(exported).toHaveCount(0);
+  await expect(settings).toBeVisible();
   const text = readFileSync(saved, "utf8");
   const file = JSON.parse(text) as { kind: string; general: Record<string, unknown>; projects: { name: string; settings: Record<string, unknown> }[] };
   expect(file.kind).toBe("cairn-settings");

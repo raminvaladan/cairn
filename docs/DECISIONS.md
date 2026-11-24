@@ -1507,7 +1507,7 @@ reversible when its words or its options' words delete, remove, overwrite or uni
 deploy; pay, buy, charge or subscribe; send, e-mail, post or message; or speak of a lesson (English and Persian). This
 reads wider than strictly needed ("Remove the unused helper?" is asked, not assumed): the wrong side of the line is a
 question too many, never an assumption too many. A permission question never has a default and never becomes a card.
-The default time is 15 minutes (`ask.defaultMinutes`, 0 turns it off); it applies only to a card whose every question
+Q1 originally shipped a 15-minute default (`ask.defaultMinutes`, 0 turns it off). ST1 updates it in D-ST1-12. The timer applies only to a card whose every question
 can be undone, which with a strong model means assumptions are off (the person's choice or the model's switch).
 
 **D-Q1-05. Assumptions and their change.** A choice that can be undone becomes `assumption.made` with the recommended
@@ -1590,11 +1590,11 @@ So a bug or a stray SQL statement still cannot remove a recorded event, only the
 stays as the record that a session was deleted, holding its id and when, no content. The update trigger is unchanged.
 Refused while the session runs. Memories have no foreign key to a session (M1), so none goes with it (item 31.5).
 
-**D-ST1-04. What the automatic archive counts and what it never takes.** Untouched = the later of the session's last
-event and the person's last restore (`restored_at`), so a session brought back is not taken again the same day. Never
-taken: a session running, waiting for the person, pinned, with an open question card or a queued message. Default 30
-days; 7, 14, 30, 60, 90 or never in Settings. It runs when the session list is read (one indexed query per session, as
-the list already does).
+**D-ST1-04. What the automatic archive counts and what it never takes.** Age starts from the latest of the session's
+creation, last update, last event and last restore (`restored_at`). Restoring starts the wait again. Cairn protects
+running sessions, sessions waiting for the person, pinned sessions and sessions with an open question or a queued
+message. Settings offers 7, 14, 30, 60, 90 days or Never, with 30 as the default. Cairn checks age when it reads the
+session list and checks for open questions and queued messages on sessions old enough to archive.
 
 **D-ST1-05. A clock the test controls.** `CAIRN_E2E_CLOCK_FILE` names a file holding an ISO date, read at each use, as
 "now" for the automatic archive only (as `CAIRN_E2E_BATTERY_FILE` stands in for the battery, D-SP1-06). The loop proofs
@@ -1603,7 +1603,7 @@ give the clock as an argument and compute it from the data's own timestamps, nev
 **D-ST1-06. The settings file is an allowlist checked twice.** Only the choices in `settings/transfer.ts` travel: never
 an account, a key, a token, a sign-in, an MCP server (its headers can hold a token), a pinned session or anything Cairn
 keeps for itself. The file is scanned by the secret guard before it is given out (and the settings table refuses a
-secret-shaped value anyway). On the way in each value is checked against the bounds the window's own controls have, so
+secret-shaped value anyway). On the way in each value is checked against Cairn's accepted bounds, so
 a file can never loosen a rule (item 20): SP2's numbers above Cairn's, a negative minute count, a project switched on,
 an unknown key: each refused with its reason, the rest applied. A project's choices are filed under its folder's path
 and applied to the project here with that folder. Main shows the save and open dialogs; the core builds and reads.
@@ -1614,8 +1614,8 @@ The brief said to clamp; clamping a value UpFork itself calls invalid would turn
 different one, so it is not clamped: exactly four tiers, whole numbers inside UpFork's bounds (card 100–10,000, map
 200–20,000), no lower tier above a higher one; anything else is Cairn's 2,000 / 1,600 / 600 / 400 and 4,000 / 3,200 /
 1,200 / 800. The sane range that does clamp is Cairn's own: the 7 % of the model's context window still caps either.
-Read from the cached `/config` at each card or map, so a new value applies at the next read. The person's own size
-setting UpFork's rule puts first is not built (open question 3).
+The next card or map generated reads the new value from the cached `/config`. The person's own size
+setting UpFork's rule puts first remains open in PROGRESS ST1.
 
 **D-ST1-08. Publish asks first and says UpFork's words.** The button is on a waiting row only; a confirmation says it
 goes on UpFork in the person's name; `409 publishing_off` shows UpFork's sentence under the row and leaves it waiting; a
@@ -1636,3 +1636,7 @@ the P2 shell until wired"). The Models and keys section lists each account with 
 removes it (asked first) and adds a key: OpenAI, Anthropic or another OpenAI-compatible provider with its address; Cairn
 checks the key, discovers the models and adds them all (§4.3's recommendation). The picker of models by tier and price
 before adding (§4.3's last step) is not built here (Not built).
+
+**D-ST1-12. Wait 30 minutes for a reversible question.** Ramin set the default on 2026-11-20. The Settings choices
+are 5, 15, 30, 60 minutes and Never. This is the default when no choice is stored. Existing saved choices remain in
+effect, including an explicit 15 minutes or Never. The timer still requires every question on the card to be reversible.

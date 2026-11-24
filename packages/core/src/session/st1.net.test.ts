@@ -5,7 +5,7 @@
  * rule still refusing every other deletion; and the settings file: no key, token or account in it, each value checked
  * on the way back in, nothing looser than Cairn's own rule.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +58,8 @@ describe("ST1 item 31: archive, restore, the automatic archive", () => {
     op({ op: "archive", sessionId: a, archived: false });
     expect(list(lastTs(a)).find((s) => s.id === a)!.archived).toBeUndefined();
     expect(() => op({ op: "archive", sessionId: "01JZZZZZZZZZZZZZZZZZZZZZZZ", archived: true })).toThrow(/No such session/);
+    const restoredAt = Date.parse(kit.opened.repos.sessions.get(a)!.restoredAt!);
+    expect(list(restoredAt + 31 * DAY).find((s) => s.id === a)!.archived).toMatchObject({ by: "auto" });
   }, 60_000);
 
   it("after 30 untouched days (the default) Cairn archives a session; never a pinned, running or waiting one; 0 turns it off; a restore counts as touched", async () => {
@@ -71,12 +73,19 @@ describe("ST1 item 31: archive, restore, the automatic archive", () => {
     // 31 days later: the old one goes; pinned stays; "running" stays while a run is live (and while it waits for the person).
     const live = { isRunning: (id: string) => id === running, isWaiting: (id: string) => id === running };
     expect(autoArchive(kit.opened, live, t + 31 * DAY)).toEqual([old]);
-    expect(list(t + 31 * DAY).find((s) => s.id === old)!.archived).toMatchObject({ by: "auto" });
-    expect(list(t + 31 * DAY).find((s) => s.id === pinned)!.archived).toBeUndefined();
-    // Restored, it is not taken again at once: the 30 days count from the restore.
-    op({ op: "archive", sessionId: old, archived: false });
+    expect(kit.opened.repos.sessions.get(old)!.archivedBy).toBe("auto");
+    expect(kit.opened.repos.sessions.get(pinned)!.archivedAt).toBeNull();
+    expect(kit.opened.repos.sessions.get(running)!.archivedAt).toBeNull();
+    // Restore on the advanced date. The original activity is already too old to protect the session.
+    vi.setSystemTime(new Date(t + 31 * DAY));
+    try {
+      op({ op: "archive", sessionId: old, archived: false });
+    } finally {
+      vi.useRealTimers();
+    }
     const restoredAt = Date.parse(kit.opened.repos.sessions.get(old)!.restoredAt!);
-    expect(autoArchive(kit.opened, kit.agent, restoredAt + 29 * DAY).includes(old)).toBe(false);
+    expect(restoredAt).toBe(t + 31 * DAY);
+    expect(autoArchive(kit.opened, live, restoredAt + 29 * DAY)).toEqual([]);
     // Off (0): nothing is ever archived by Cairn.
     op({ op: "prefs.set", autoArchiveDays: 0 });
     expect(autoArchive(kit.opened, kit.agent, t + 3000 * DAY)).toEqual([]);
@@ -182,7 +191,7 @@ describe("ST1 item 30: the settings file", () => {
     expect(r.refused.map((x) => x.key).sort()).toEqual(["ask.defaultMinutes", "contract.large.criteria", "github.account", `${folder} · lessons`, "C:\\nowhere-st1 · memory"].sort());
     const prefs = op({ op: "prefs" });
     if (prefs.op !== "prefs") throw new Error("wrong op");
-    expect(prefs).toMatchObject({ learning: false, askStopsWork: true, autoArchiveDays: 60, largeCriteria: 4, largeWords: 40, askDefaultMinutes: 15 });
+    expect(prefs).toMatchObject({ learning: false, askStopsWork: true, autoArchiveDays: 60, largeCriteria: 4, largeWords: 40, askDefaultMinutes: 30 });
     expect(kit.memory.off(envId!)).toBe("project_off");
     expect(new SettingsService(kit.opened.db).get("github.account")).toBeUndefined();
     expect(() => op({ op: "settings.import", file: { kind: "something else" } })).toThrow(/not a Cairn settings file/);

@@ -11,6 +11,8 @@ import type { AccountView, CheckKind, CheckSpec, EnvironmentView, ChecksView, Co
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
+const DEFAULT_ASK_MINUTES = 30;
+
 export interface ContextSnapshot {
   items: ContextItemView[];
   budget: number;
@@ -112,7 +114,7 @@ export class LiveStore {
       this.orchestra = p.orchestra;
       this.contractWait = p.contractWait === true;
       this.checkerAlways = p.checkerAlways === true;
-      this.askDefaultMinutes = p.askDefaultMinutes ?? 15;
+      this.askDefaultMinutes = p.askDefaultMinutes ?? DEFAULT_ASK_MINUTES;
       this.askNoAssumptions = p.askNoAssumptions === true;
       this.askStopsWork = p.askStopsWork === true;
       if (p.autoArchiveDays !== undefined) this.autoArchiveDays = p.autoArchiveDays;
@@ -138,7 +140,7 @@ export class LiveStore {
   /** SP2 (22.3): a separate checker for every task with criteria, not only a large one (stricter only). */
   checkerAlways = false;
   /** Q1 (item 32.5): minutes before a card that can be undone goes on with its recommended answer (0: never). */
-  askDefaultMinutes = 15;
+  askDefaultMinutes = DEFAULT_ASK_MINUTES;
   /** Q1 (item 20, only stricter): never an assumption card; every question stops the work. */
   askNoAssumptions = false;
   askStopsWork = false;

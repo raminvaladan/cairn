@@ -94,7 +94,7 @@ function prefsST1(settings: SettingsService): { autoArchiveDays: number; largeCr
   };
 }
 
-/** Q1: the stored minutes before a card's default, or the default (15) when none or not a number. */
+/** The stored minutes before a card's default, or Cairn's default when the value is absent or invalid. */
 function askMinutes(stored: unknown): number {
   return typeof stored === "number" && Number.isInteger(stored) && stored >= 0 && stored <= 1440 ? stored : DEFAULT_ASK_MINUTES;
 }

@@ -19,8 +19,8 @@ import type { AskState, AssumptionState, QueuedMessage } from "./view.js";
 /** Tools that look at the project's files (the look-first gate counts them). */
 export const LOOK_TOOLS = new Set(["read_file", "list_dir", "glob", "grep", "find_definition", "find_uses", "file_outline", "recall"]);
 
-/** Minutes an unanswered card that can be undone waits before it goes on with its recommended answers (D-Q1-04). */
-export const DEFAULT_ASK_MINUTES = 15;
+/** Minutes an unanswered card that can be undone waits before it goes on with its recommended answers (D-ST1-12). */
+export const DEFAULT_ASK_MINUTES = 30;
 
 /** Q1: the card the app shows, built from the model's input: the recommended option first, ids q1…q4, reversibility read by code. */
 export function buildQuestions(input: AskInput): AskQuestion[] {

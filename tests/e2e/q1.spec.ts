@@ -176,10 +176,19 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await expect(stopped.getByTestId("decision-row")).toHaveCount(1, { timeout: 60_000 });
   await expect(page.getByTestId("decisions-going").getByTestId("decision-row")).toHaveCount(1);
   await expect(page.getByTestId("decisions-count")).toHaveText("1");
-  // How Cairn asks: the default time and the two stricter choices, beside the decisions they shape.
-  await expect(page.getByTestId("ask-default-minutes").getByRole("radio", { name: "15 min" })).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("ask-no-assume")).toHaveAttribute("aria-checked", "false");
+  // How Cairn asks: the default time and the two stricter choices. ST1 (item 30) moved them to Settings; the page says
+  // what they are now and opens Settings at them.
+  await expect(page.getByTestId("ask-settings-summary")).toContainText("after 30 minutes");
   await both("02-waiting-for-you-page");
+  await page.getByTestId("ask-settings-open").click();
+  const settings = page.getByTestId("settings-dialog");
+  await expect(settings).toBeVisible();
+  const minutes = settings.getByTestId("ask-default-minutes");
+  await expect(minutes.getByRole("radio")).toHaveText(["5 min", "15 min", "30 min", "1 h", "Never"]);
+  await expect(minutes.getByRole("radio", { name: "30 min" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("ask-no-assume")).toHaveAttribute("aria-checked", "false");
+  await settings.getByRole("button", { name: "Done" }).click();
+  await expect(settings).toHaveCount(0);
   // Back to the session: three lines on what happened, what is left, what is needed.
   await stopped.getByTestId("decision-row").click();
   const away = page.getByTestId("away-card");

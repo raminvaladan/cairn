@@ -1962,3 +1962,87 @@ env: { ...process.env, ...env }
 // after: one spelling, the one the proof sets
 env: cleanEnv(env)
 ```
+
+## ST1.1 — Repository lint checks a local mutation script even when Git ignores its folder
+- kind: tools
+- rule: When `eslint .` reports a file absent from `git status`, check the file path and ESLint's ignores before changing tracked code.
+- applies_to: eslint@10, other: Cairn's `pnpm lint` command and its local `artifacts/` folder
+- packages: eslint@10.14.0, typescript-eslint@8.72.2
+- assumed: The ignored `artifacts/` folder was outside the repository's lint inputs.
+- happened: `pnpm lint` reported `'REP' is assigned a value but never used` in `artifacts/st1/mutations.mjs`, which Git ignored.
+- why: `eslint .` used the ESLint configuration to discover files. Git's ignore rule for `artifacts/` did not exclude the local `.mjs` from that scan.
+- fix: Removed the unused constant from the local runner. Kept the existing lint configuration.
+- check: `git status --short --ignored artifacts/st1` showed `!! artifacts/`. The first `pnpm lint` exited 1 with one error. The second exited 0.
+- evidence: `artifacts/st1/lint.log` and the local mutation runner.
+
+## ST1.2 — An offline Next.js fixture needs pnpm's metadata as well as package contents
+- kind: tools
+- rule: For `ERR_PNPM_NO_OFFLINE_META` in an offline fixture, warm pnpm with the exact fixture manifest and registry in a scratch folder, then rerun the original offline proof.
+- applies_to: other: pnpm 12 offline installation in a generated fixture without a lockfile
+- packages: pnpm 12.8.1, next@16.4.3, react@19.3.1, react-dom@19.3.1
+- assumed: The pinned Next.js sample could resolve its packages offline on this laptop as in P8.1.
+- happened: `nextApp()` reproduced `ERR_PNPM_NO_OFFLINE_META` for `next@16.4.3` in the npm registry's local metadata mirror. The test stopped before running the sample.
+- why: The local pnpm cache lacked the metadata to resolve that fixture without a lockfile.
+- fix: Installed the three exact versions in a new temporary folder with `--ignore-scripts` and the fixture's npm registry. Reused that cache in the original offline test.
+- check: The cache fill downloaded 23 packages. The focused rerun including `samples.net.test.ts` passed 23 / 23 in four files, including the untouched Next.js test.
+- evidence: `artifacts/st1/unit.log`, `next-cache.log` and `unit-recovery.log`.
+
+## ST1.3 — A static quota-renewal fixture expires against the host clock
+- kind: my-mistake
+- rule: A test of a spent quota with fixed fixture dates should place the test clock inside the fixture's quota window and restore it afterward.
+- applies_to: vitest@5, other: Cairn's fake UpFork quota window
+- packages: vitest@5.1.0
+- assumed: The fake's 429 would suppress metered retries for the remainder of the session.
+- happened: After the fake's 2026-11-21 renewal, the test observed `["preflight", "search_lessons"]` instead of `["preflight"]` on 2026-11-24.
+- why: `KnowledgeEngine.spentUntil()` clears a spent marker at its renewal time. The host clock was already past the fake's window.
+- fix: Used `vi.setSystemTime` inside that quota case with no fake timers. Restored the real clock in teardown.
+- check: The focused four-file retry passed 23 / 23, including the original assertion that only `preflight` was sent.
+- evidence: `artifacts/st1/unit.log` and `unit-recovery.log`.
+
+## ST1.4 — Dismissing a portaled toast from a test can close the active settings dialog
+- kind: tools
+- rule: To omit a toast from a modal screenshot, wait for the specific toast to appear and clear, then check the modal is still open.
+- applies_to: other: Playwright interacting with Cairn's outside-click layer and portaled toasts
+- packages: @playwright/test@1.65.0, react@19.3.1
+- assumed: Clicking the export toast's Dismiss was a local way to clear the user's file path before a screenshot.
+- happened: After that click, Playwright found the archive radio while Settings was exiting. It reported `element is not stable`, then `element was detached from the DOM`, then timed out.
+- why: The toast portal is outside the Settings panel. The dialog's outside-pointer handler also received the Dismiss press and closed the dialog.
+- fix: Waited for the specific export notice to appear and clear on its own. Checked that Settings remained visible before continuing with import.
+- check: The installed ST1 flow passed five times, including export, import and Publish. Reviewed both import screenshots for the file path.
+- evidence: `artifacts/st1/e2e-first.log`, `e2e-first-error.md` and `e2e-st1-repeat.log`.
+
+## ST1.5 — An archive test can miss both the list trigger and the restore's effect on age
+- kind: my-mistake
+- rule: To test automatic archive after a restore, age a session before restoring it and exercise the list operation with an untouched session still eligible to be archived.
+- applies_to: other: Cairn's ST1 automatic archive and its controlled test clocks
+- packages: vitest@5.1.0
+- assumed: Calling `autoArchive` before reading the list and restoring within the same real-time window covered the two behaviours.
+- happened: Removing the archive call from the list operation or omitting `restored_at` from the age calculation each left all 15 focused tests green.
+- why: The helper had already archived the fixture before listing it. The session's last activity and restore were close enough that both timestamps passed the 29-day test.
+- fix: Made the list the first operation to see an eligible session in one case. In the other, advanced the restore clock 31 days past original activity and kept the same simulated running session during archive checks.
+- check: The 15 unmodified proofs passed. With either the list trigger or the restore timestamp removed, one test failed.
+- evidence: `artifacts/st1/mutations-first.txt` and the rerun of `mutations.mjs`.
+
+## ST1.6 — Testing a size parser and calculator can miss use of the configured size
+- kind: my-mistake
+- rule: Test a remote size at the component that consumes it. Removing the configured value there should make the proof fail.
+- applies_to: other: Cairn's U1d card and project map sizing from UpFork `/config`
+- packages: vitest@5.1.0
+- assumed: Parsing server sizes and passing the result to the ceiling calculators covered use in cards and maps.
+- happened: Removing the server size from `MemoryService.card()` left all 15 focused tests green.
+- why: The test called the parser and calculator directly. It did not create a card or project map through their services.
+- fix: Created a real card with one saved preference, refreshed the server ceiling below its header size and checked the preference was omitted. Checked the actual map payload's configured ceiling.
+- check: The unmodified tests passed. Dropping the server size in either consumer failed the U1d test separately.
+- evidence: `artifacts/st1/mutations-first.txt` and `artifacts/st1/mutations.txt`.
+
+## ST1.7 — A Windows command's working directory can block deletion of a test database fixture
+- kind: tools
+- rule: For inline subprocess tests on Windows, keep the child working directory separate from disposable data the suite removes as soon as the command returns.
+- applies_to: other: Windows subprocesses tested alongside temporary SQLite databases
+- packages: vitest@5.1.0, Node.js 22.23.1
+- assumed: Closing the fixture databases after the command test was enough to remove their directory.
+- happened: All 934 tests passed, but the timing suite's teardown reported `EBUSY: resource busy or locked, rmdir`. A focused rerun still hit that error after adding five filesystem retries.
+- why: The fixture directory also served as the subprocess working directory. A separate probe reproduced the same `EBUSY` while a child held a directory as its cwd, then removed it after the child closed. The exact handle in the original failure was not traced.
+- fix: Ran the timing tests' inline Node commands from the test runner's working directory. Restored the original fixture cleanup and kept the timing assertions intact.
+- check: The timing suite passed five consecutive runs, 11 / 11 each, with the directories separated.
+- evidence: `artifacts/st1/unit-final.log`, `timing-retry.log`, `timing-cwd-probe.log` and `timing-isolated.log`.

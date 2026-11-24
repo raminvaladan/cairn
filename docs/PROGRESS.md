@@ -5826,9 +5826,7 @@ tool was made to fit it (LESSONS Q1.1).
 2. **How wide "never assumed" reads.** "Remove the unused helper file?" is asked, not assumed, because it removes
    something, though git could bring it back. Recommendation: keep it wide (a question too many is cheap; a wrong
    assumption about deleting is not).
-3. **The default time.** 15 minutes before an unanswered card that can be undone goes on with its recommended answer.
-   Example: you step away for coffee; after 15 minutes "Tabs or spaces?" goes on with spaces, marked on the proof card.
-   Recommendation: 15 minutes, with 5 / 15 / 30 / 60 / never on the page.
+3. **The default time.** Resolved in ST1 as 30 minutes, with 5 / 15 / 30 / 60 / never in Settings (D-ST1-12).
 4. **"Stop and read this" and a running command.** Today the command finishes (a test run of 2 minutes finishes first).
    Should it also stop the command? Recommendation: keep it as built, and add "Stop" (the existing button) for the rare
    case the command itself is the problem.
@@ -5883,3 +5881,118 @@ tool was made to fit it (LESSONS Q1.1).
 | `pnpm test` (P8's queue test found and fixed); NARSIS's first pair, the CSP failures found and fixed; package, design and Q1 specs, `pnpm test` again | 14:10 | 15:17 (`dd2709f`, `b2cccab`) |
 | NARSIS runs of record on `b2cccab`; PROGRESS, PLAN, DECISIONS, LESSONS | 15:17 | 16:25 |
 | The supervisor's question on `:207`: the spec alone × 10 on NARSIS before Q1 and with it, × 10 here; PROGRESS | 16:30 | 17:25 |
+
+## ST1 — The settings page and old sessions (2026-11-20 to 2026-11-25)
+
+Resumed from `98ce780`. Kept the local Q1 spec change that opens Settings from Waiting for you and the ST1 spec
+change that dismisses the export toast before screenshots. Ramin's 2026-11-20 decision sets the wait for an unanswered
+reversible question to 30 minutes when no choice is saved. The core and the window show the same default. The settings
+offer 5, 15, 30, 60 minutes or Never, and an existing saved choice remains in effect (D-ST1-12).
+
+### Settings inventory
+
+| Section | Controls and links |
+|---|---|
+| Account | UpFork account, GitHub account |
+| Models and keys | Provider accounts and discovered models, add, test and remove a key |
+| Appearance | Light, dark or Windows theme |
+| How the model works | Learning, splitting large tasks, repeated failure rounds, criteria confirmation, separate checker, lower-only task thresholds, three question preferences and the locked rule for irreversible actions |
+| Knowledge and lessons | UpFork knowledge, lesson drafts from this project, sharing |
+| Memory | General and project switches, link to the Memory page |
+| Project knowledge | General and project switches, link to the project map |
+| Skills and MCP servers | Links to their pages |
+| Notifications | Work ended and needs attention |
+| Old sessions | Automatic archive age or Never |
+| Network | Proxy route and attempts per call |
+| App | Keep the computer awake while work runs |
+| Privacy and your data | What leaves the computer, settings file export and import |
+
+Search matches setting names and descriptions. Rows explain why a setting is locked or which general or project
+choice wins. Export and import use the same allowlist. Import checks each setting and reports what was applied or refused.
+
+### Old sessions and U1d
+
+- Archive, restore and pin are available from the row menu and context menu. Archived sessions stay searchable with a
+  mark. With the test clock advanced 31 days, an untouched session leaves the sidebar. Core proofs cover the exceptions
+  for running, waiting and pinned sessions and the age reset on restore. Confirmed permanent deletion uses migration 9
+  and leaves memories intact.
+- Compared with UpFork's `docs/cairn-api.md`, U1d §§1–2, on 2026-11-24. The author can publish a waiting lesson with an
+  explicit confirmation. A refusal shows UpFork's sentence and leaves the draft waiting. The card and map use valid
+  `/config` values by tier name, fall back to bundled values when invalid or missing, and retain the context-window cap.
+  Tests exercise these paths with the local UpFork fake.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Focused Vitest suite: ST1 session, session ops, Q1 questions, P9b/U1d lessons, Settings renderer | 57 / 57 in 5 files, 61.91 s |
+| Typecheck and lint | Passed. The first lint found one unused constant in the ignored local mutation runner (ST1.1). |
+| First `pnpm test` | 931 passed, 15 skipped, 3 failed tests and 1 teardown failure, 671.10 s |
+| Targeted retry of all four failing files, one worker | 23 / 23, 159.88 s |
+| Windows installer and portable package | Built from the ST1 source with `pnpm package`, including the workspace build |
+| First installed Q1 and ST1 run | Q1 passed. ST1's export notice dismissal closed Settings and interrupted the import path (ST1.4). |
+| ST1 on the installed package after the spec fix | 5 / 5 in sequence, 3.4 min. The uninstaller removed the test install. The isolation reporter found no leftover processes or ports and no changes to the user's data. |
+| Focused ST1 baseline and mutations | 15 / 15. The first run caught 22 / 25 mutations. After strengthening the archive and U1d tests, all 26 mutations were caught, including a separate check for the project map consumer. |
+| Second full Vitest run, one worker | 934 passed, 15 skipped, one teardown failure in `timing.test.ts`, 647.09 s. M2 measured 212 ms. |
+| Timing suite with its command cwd separate from the database fixture | 5 / 5 complete runs, 11 tests each (ST1.7) |
+| Final `pnpm test --maxWorkers=1` | 934 passed, 15 skipped, zero failures across 92 files in 632.01 s |
+| Final typecheck, lint and workspace build | Passed. Cairn's four local ports, 7310–7313, were free after verification. |
+
+The first full run found a missing offline Next.js cache (ST1.2) and a quota fixture whose fixed renewal date had
+passed (ST1.3). The other failures were a 10-second teardown limit while removing the 10,000-file fixture and an
+M2 incremental indexing measurement of 11,356.56 ms against a 2,000 ms limit. Both passed in the focused retry, with
+M2 measuring 332 ms. The timing assertions and timeouts stayed as written.
+
+### Departures and known gaps
+
+- All checks in this handover use this Windows laptop. Ramin assigned the independent full packaged run to the supervisor.
+- ST1 uses a Settings dialog and keeps the question summary and link on Waiting for you. The Q1 packaged spec now
+  verifies that route and the complete set of timeout choices.
+- The tier and price picker before adding a provider key and the capability-dependent rows listed in PLAN remain open.
+- The existing intermittent composer/folder-swap issue stays in the P18 backlog (Q1 handover).
+- U1d's sharing floor remains upstream and disabled by default. ST1 validates the Cairn-side publish and size contracts.
+
+### Open question for Ramin
+
+- Should Cairn offer a person's own memory card and project map sizes, and with what controls? ST1 uses the server's
+  valid tier sizes and Cairn's bundled fallback. The personal override remains open in PLAN.
+
+### Lessons used
+
+- UpFork preflight returned L-BZHV, L-D68F, L-TPZF, L-GATW, L-GPEG, L-EMF2, L-NCZ9, L-VPZW, L-0XVJ and L-TGAH.
+  L-VPZW already applies in Vitest's 20-second timeout under load. The other results concern code and test patterns
+  outside the ST1 changes.
+
+### Lessons recorded
+
+- ST1.1. Repository lint checks a local mutation script even when Git ignores its folder.
+- ST1.2. An offline Next.js fixture needs pnpm's metadata as well as package contents.
+- ST1.3. A static quota-renewal fixture expires against the host clock.
+- ST1.4. Dismissing a portaled toast from a test can close the active settings dialog.
+- ST1.5. An archive test can miss both the list trigger and the restore's effect on age.
+- ST1.6. Testing a size parser and calculator can miss use of the configured size.
+- ST1.7. A Windows command's working directory can block deletion of a test database fixture.
+
+### Handover
+
+- Settings lives in `frame/Settings.tsx` with its inventory in `lib/settings.ts`. Core preferences and transfer are in
+  `session/ops.ts` and `settings/transfer.ts`. Archive and delete are in `session/archive.ts`, with migration 9 in DB.
+- The U1d client paths are in `upfork/lessons.ts` and `upfork/sizes.ts`. The packaged user flows are in `st1.spec.ts`
+  and `q1.spec.ts`. The sample data and providers are temporary local fixtures.
+- Reviewed the light and dark `08-import-refused` captures in `artifacts/st1/` and the 30-minute Waiting for you
+  summary in `artifacts/q1/light-02-waiting-for-you-page.png`. The import captures show the refusal report and omit the
+  export file path.
+
+### Closeout times (Tehran)
+
+| Stage | Start | End |
+|---|---|---|
+| Handover, contract and changes; focused proof | Nov 24, 23:04 | 23:07 |
+| Typecheck, lint and initial full Vitest suite | 23:07 | 23:21 |
+| Cache warm, clock fix and targeted rerun | 23:16 | 23:25 |
+| Package and the first installed Q1/ST1 run | 23:25 | 23:36 |
+| Export notice test fix and five installed ST1 runs | 23:36 | 23:40 |
+| First mutations, tighter archive and U1d proofs, second mutations | 23:40 | 23:50 |
+| Final-source typecheck and lint, second full Vitest run | 23:50 | Nov 25, 00:02 |
+| Teardown investigation and five clean timing suite runs | 00:02 | 00:05 |
+| Final typecheck, lint, full Vitest suite and build | 00:05 | 00:18 |

@@ -559,6 +559,7 @@ moved to another phase is struck through here and added there, with a line in `d
 
 - [x] 30 The settings window: sections at the side, a search over names and lines, one plain line per setting, locked rows with their reason (item 20), a project's own values and which one wins; every setting through the op that owns it (D-ST1-01)
 - [x] 30 Every setting the earlier phases left, gathered (the inventory in PROGRESS ST1); SP2's three numbers as lower-only settings; the no-progress rounds; the auto-archive days
+- [x] 30 An unanswered reversible question defaults after 30 minutes. Settings offers 5, 15, 30, 60 minutes or never, and retains a saved choice (D-ST1-12).
 - [x] 30 Provider keys in Settings: list, test, remove (asked), add a key (models discovered and added)
 - [x] 30 Export and import of the settings as a file: an allowlist, no key, token or account (a test); each value checked on the way in, nothing looser than Cairn's rule
 - [x] 31 Archive and restore by right-click and the row's menu; archived sessions out of the sidebar, found by search, marked

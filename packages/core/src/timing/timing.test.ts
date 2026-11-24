@@ -116,10 +116,13 @@ describe("the words and the limit", () => {
 });
 
 describe("run_command with the project's times", () => {
+  // These commands only run inline JavaScript. Keep their working directory separate from the disposable databases.
+  const commandRoot = process.cwd();
+
   it("records each run and tells the model the expected time as data on the next one", async () => {
     const { t, a } = setup("tool");
     const tool = makeRunCommandTool({ background: new BackgroundProcesses() });
-    const services = makeServices([dir], { timing: t.host(a) });
+    const services = makeServices([commandRoot], { timing: t.host(a) });
     const cmd = "node -e \"setTimeout(() => process.exit(0), 50)\"";
     const first = (await tool.run({ command: cmd }, toolCtx(services))) as Extract<ToolOutcome, { kind: "result" }>;
     expect(first.output).not.toContain("Expected time");
@@ -133,7 +136,7 @@ describe("run_command with the project's times", () => {
   it("does not record a run that was stopped by its time limit", async () => {
     const { t, a } = setup("timeout");
     const tool = makeRunCommandTool({ background: new BackgroundProcesses() });
-    const services = makeServices([dir], { timing: t.host(a) });
+    const services = makeServices([commandRoot], { timing: t.host(a) });
     const cmd = "node -e \"setTimeout(() => {}, 5000)\"";
     const r = (await tool.run({ command: cmd, timeoutMs: 300 }, toolCtx(services))) as Extract<ToolOutcome, { kind: "result" }>;
     expect(r.output).toContain("stopped after 300 ms");
