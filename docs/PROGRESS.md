@@ -5996,3 +5996,35 @@ M2 measuring 332 ms. The timing assertions and timeouts stayed as written.
 | Final-source typecheck and lint, second full Vitest run | 23:50 | Nov 25, 00:02 |
 | Teardown investigation and five clean timing suite runs | 00:02 | 00:05 |
 | Final typecheck, lint, full Vitest suite and build | 00:05 | 00:18 |
+
+### Independent verification follow-up (2026-11-25)
+
+The supervisor verified `a49818d` with typecheck, lint, packaging and Vitest (934 passed, 15 skipped). The full
+installed E2E run passed 71 of 73. The two failures were the idle CPU budget without a session (17.4%, limit below
+2%) and SP1's missing affected-test row. The supervisor's record is `test-e2e.log` in their local run folder.
+
+**SP1:** The original spec failed again on the installed `a49818d` package. The proof card and check rows were
+present, but showed two whole-suite runs. Git Trace2 confirmed why. The worker initialized and listed the fixture
+successfully. Git launched from Electron's utility process exited 128 with `missing config value GIT_CONFIG_VALUE_0`.
+The host supplied an empty value at that index. Isolated the inherited Git command-line overlay in SP1's worker,
+which uses local repositories, and made fixture setup surface Git errors directly. The first run with that isolation
+passed the original affected-test assertions on the same package (ST1.8).
+Four additional runs also passed, for 5 / 5 after isolation. The isolation reporter found no leftover Cairn
+processes or listeners and no writes to the user's data directory.
+
+**Idle CPU:** In the supervisor run the fresh window was outside the foreground and the pointer was outside it for
+all six samples. The original record has CPU totals but lacks a process-by-process delta for the measured interval.
+Added deltas by role and an animation snapshot after an over-budget interval. The other two supervisor readings were
+0.3% and 0.1%. The first local rerun on `a49818d` read 0.3% in all three states, with the app in the foreground in all
+six samples per state. This run did not recreate the failing window conditions.
+
+| Targeted installed run | Results |
+|---|---|
+| `budgets` idle CPU and memory alone | 1 / 1. Idle CPU 0.3 / 0.3 / 0.3% for no session, 120 events and 5,000 events. |
+| Hidden-window brand test followed by `budgets` idle CPU and memory | 2 / 2. Idle CPU 0.2 / 0.2 / 0.4%. Both regular budget runs met the original memory limits. |
+| Fresh launch with the pointer and foreground deliberately outside Cairn for all six CPU samples | 1 / 1, 0.4% (0.125 CPU seconds in main, zero in the other roles). On mains, machine CPU 19% before and 22% after. Focus was moved after the untouched first minute, so the startup focus history differed from the supervisor's run. |
+
+The 17.4% spike was not reproduced. The cause remains open. The CPU budget is still below 2%, and the 30-second
+sampling interval and memory limits are unchanged. This follow-up changes test setup and reporting. The installed
+product binary is the one from `a49818d`. Evidence is under `artifacts/st1/review-*.log` (ST1.8–ST1.9).
+Typecheck, lint and the workspace build passed on the follow-up. All follow-up checks ran on the first laptop.

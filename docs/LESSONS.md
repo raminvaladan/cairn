@@ -2046,3 +2046,27 @@ env: cleanEnv(env)
 - fix: Ran the timing tests' inline Node commands from the test runner's working directory. Restored the original fixture cleanup and kept the timing assertions intact.
 - check: The timing suite passed five consecutive runs, 11 / 11 each, with the directories separated.
 - evidence: `artifacts/st1/unit-final.log`, `timing-retry.log`, `timing-cwd-probe.log` and `timing-isolated.log`.
+
+## ST1.8 — Windows Electron utility processes can drop empty values from inherited Git overlays
+- kind: tools
+- rule: For packaged tests that use only local Git, isolate inherited `GIT_CONFIG_COUNT`, numbered keys and values, and `GIT_CONFIG_PARAMETERS` in the test worker.
+- applies_to: other: Git for Windows launched from Electron's utility process
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: A Git fixture initialized by the test worker would be available to the packaged core under the same inherited Git settings.
+- happened: SP1 ran the whole suite in both rounds. `GIT_TRACE2_EVENT` showed the test worker's Git returning 0 and the utility process's Git returning 128 with `missing config value GIT_CONFIG_VALUE_0`.
+- why: The host's numbered overlay had an empty value at index 0. The utility process's child environment lacked that value while retaining the overlay count and key, so Git rejected the overlay before reading the repository.
+- fix: Cleared the overlay only in SP1's test worker and checked Git setup before launching the app. Kept the product's environment and the affected-test assertions as they were.
+- check: The unchanged packaged app passed SP1 with the isolated worker, including two affected rounds and the final whole-suite check.
+- evidence: `artifacts/st1/review-sp1-before-error.md`, `review-sp1-git-trace.jsonl` and `review-sp1-fixed.log`.
+
+## ST1.9 — Foreground and pointer state alone did not reproduce the idle CPU spike
+- kind: tools
+- rule: For a CPU breach, compare per-role CPU deltas over the exact measured interval. Capture renderer animation state after sampling to keep the measurement unattached.
+- applies_to: other: Cairn's Windows idle CPU budget on an installed Electron package
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: Recreating the supervisor's foreground and pointer samples might recreate the 17.4% idle CPU reading.
+- happened: The supervisor observed 17.4% with foreground and pointer outside Cairn in six samples. A controlled fresh-window run with both outside in all six samples read 0.4%.
+- why: Those two observable conditions alone were insufficient to reproduce the breach. The original log recorded cumulative process CPU after sampling and did not identify the roles or renderer state during the spike.
+- fix: Logged per-role CPU deltas and added a post-sample animation snapshot when the existing CPU assertion would fail.
+- check: Two budget E2E runs passed under the 2% limit. The controlled unfocused sample measured 0.125 CPU seconds in main and zero in the other roles over 30 seconds.
+- evidence: `artifacts/st1/review-budgets.log`, `review-window-and-budgets.log` and `review-unfocused-probe.log`. The original cause remains open.

@@ -7,7 +7,7 @@
  * the rule changed by Ramin's decision in SP2 (only a check the person marked timing-sensitive is warned about and held;
  * tests/e2e/sp2.spec.ts). Every state is captured light then dark (artifacts/sp1/).
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,11 +24,11 @@ let project: string;
 const battery = join(mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-power-")), "battery.txt");
 
 const SLUG = 'export function slug(title: string): string {\n  return title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");\n}\n';
-function makeSample(): string {
-  const dir = mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-"));
+function makeSample(dir: string): void {
   mkdirSync(join(dir, "src"), { recursive: true });
   // A real git repository (item 21.6 compares the project's state through git's own file list).
-  spawnSync("git", ["init", "-q", dir], { windowsHide: true });
+  execFileSync("git", ["init", "-q", dir], { windowsHide: true });
+  execFileSync("git", ["-C", dir, "ls-files", "--cached", "--others", "--exclude-standard"], { windowsHide: true });
   writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "slugs", private: true, type: "module", scripts: { test: "vitest run", package: 'node -e "setTimeout(() => {}, 25000)"' } }, null, 2));
   writeFileSync(join(dir, "src", "slug.ts"), SLUG);
@@ -38,10 +38,13 @@ function makeSample(): string {
   // The repository's node_modules (Vitest), linked, not installed.
   const link = spawnSync("cmd.exe", ["/d", "/c", "mklink", "/J", join(dir, "node_modules"), join(ROOT, "node_modules")], { windowsHide: true, encoding: "utf8" });
   if (link.status !== 0) throw new Error(`could not link node_modules: ${link.stderr || link.stdout}`);
-  return dir;
 }
 
 test.beforeAll(async () => {
+  // This fixture only uses local Git. Electron's Windows utility process drops empty values from the host's Git overlays.
+  for (const name of Object.keys(process.env)) {
+    if (/^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/i.test(name)) delete process.env[name];
+  }
   await fake.start(7313);
 });
 test.afterAll(async () => {
@@ -85,7 +88,8 @@ async function capture(app: CairnApp, file: string): Promise<void> {
 
 test("SP1 in the packaged app: affected tests in the rounds and the whole suite once at the end, the first failure, a command's expected time, and the machine guard", async () => {
   test.setTimeout(480_000);
-  project = makeSample();
+  project = mkdtempSync(join(tmpdir(), "cairn-e2e-sp1-"));
+  makeSample(project);
   // Mains at first (BatteryStatus 2), so the check's time is remembered; task 3 switches it.
   writeFileSync(battery, "2");
   process.env["CAIRN_E2E_BATTERY_FILE"] = battery;

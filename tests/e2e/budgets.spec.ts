@@ -74,6 +74,7 @@ const LEAK =
 
 /** The limits (D-P7-12, unchanged): 190 MiB without the GPU process, 300 MiB in all. */
 const LIMITS = { withoutGpuMiB: 190, totalMiB: 300 } as const;
+const IDLE_CPU_LIMIT_PERCENT = 2;
 
 /**
  * B1 (Ramin, 2026-11-17): what each reading promises. The total is judged on Cairn in use (its window touched once);
@@ -148,10 +149,24 @@ async function idleRun(name: string, dataDir: string, o: { leak?: boolean } = {}
       await new Promise((r) => setTimeout(r, Math.max(0, Math.min(5000, cpuUntil - Date.now()))));
     }
     const after = cairnProcesses(INSTALLED_EXE);
-    const cpu = after.reduce((n, p) => n + p.cpuSeconds - (before.find((b) => b.pid === p.pid)?.cpuSeconds ?? 0), 0);
+    const cpuByRole: Record<string, number> = {};
+    for (const p of after) {
+      const seconds = p.cpuSeconds - (before.find((b) => b.pid === p.pid)?.cpuSeconds ?? 0);
+      cpuByRole[p.role] = (cpuByRole[p.role] ?? 0) + seconds;
+    }
+    const cpu = Object.values(cpuByRole).reduce((total, seconds) => total + seconds, 0);
+    const idleCpuPercent = Math.round((cpu / 30) * 1000) / 10;
     const inUse = reading(after);
     // 3. Collected: the live memory. The leak proof makes the page keep memory first.
     if (!port) throw new Error("the app did not print its DevTools port");
+    if (idleCpuPercent >= IDLE_CPU_LIMIT_PERCENT) {
+      // Inspect only after the CPU interval. Attaching during it would change the measurement.
+      const animationState = await devtools(port, "Runtime.evaluate", {
+        expression: `document.getAnimations().map(a => ({ name: a.animationName, state: a.playState, iterations: String(a.effect?.getTiming().iterations) }))`,
+        returnByValue: true,
+      }).catch((error: unknown) => String(error));
+      console.log(`[p7] ${name} animation state after CPU sample: ${JSON.stringify(animationState)}`);
+    }
     if (o.leak) await devtools(port, "Runtime.evaluate", { expression: LEAK, returnByValue: true });
     await devtools(port, "HeapProfiler.collectGarbage");
     await new Promise((r) => setTimeout(r, 3000));
@@ -166,7 +181,7 @@ async function idleRun(name: string, dataDir: string, o: { leak?: boolean } = {}
       // The fields S1's table reads (idle-table.mjs): the in-use reading.
       privateMiB: inUse.privateMiB,
       byRole: inUse.byRole,
-      idleCpuSecondsOver: { seconds: 30, cpu: Math.round(cpu * 1000) / 1000, percentOfOneCore: Math.round((cpu / 30) * 1000) / 10 },
+      idleCpuSecondsOver: { seconds: 30, cpu: Math.round(cpu * 1000) / 1000, percentOfOneCore: idleCpuPercent, byRole: cpuByRole },
       machine: { before: conditionBefore, after: machine() },
       ...(o.leak ? { leak: "64 MiB of numbers and 200,000 objects kept reachable before the collection" } : {}),
     };
@@ -194,7 +209,7 @@ test("idle memory and CPU per process: no session, a 120-event session, a 5,000-
   const large = await idleRun("5,000 events", seededDataDir(5000).dataDir);
   p7["idle"] = { fresh, small, large };
   // Near-zero CPU when idle (brief §7.6): under 2 % of one core across every process.
-  for (const r of [fresh, small, large]) expect(r.idleCpuSecondsOver.percentOfOneCore).toBeLessThan(2);
+  for (const r of [fresh, small, large]) expect(r.idleCpuSecondsOver.percentOfOneCore).toBeLessThan(IDLE_CPU_LIMIT_PERCENT);
   // Idle memory (D-P7-12; B1, D-B1-01 and D-B1-02): the total on Cairn in use, the 190 line after a forced collection.
   // Each state's breaches are reported by name (soft); the limits are the brief's and unchanged. The untouched first
   // minute and the raw reading before the collection are printed above, not judged.
