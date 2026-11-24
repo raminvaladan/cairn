@@ -6028,3 +6028,7 @@ The 17.4% spike was not reproduced. The cause remains open. The CPU budget is st
 sampling interval and memory limits are unchanged. This follow-up changes test setup and reporting. The installed
 product binary is the one from `a49818d`. Evidence is under `artifacts/st1/review-*.log` (ST1.8–ST1.9).
 Typecheck, lint and the workspace build passed on the follow-up. All follow-up checks ran on the first laptop.
+
+### Supervisor acceptance — 2026-11-25
+
+Independent typecheck, lint and Windows packaging passed on `a49818d`. Vitest passed 934 tests (15 skipped). The full installed-app run passed 71 of 73. The SP1 affected-test fixture inherited a Git configuration that the Electron child could not reproduce, and the idle CPU reading reached 17.4% against the 2% limit. Follow-up `5d86827` changed only tests and documentation. Independent checks on it passed SP1 (1/1) and the hidden-window and idle-budget checks (2/2) with the original limits. The cause of the initial CPU spike remains unknown. The budget test now logs CPU by process role and inspects animations after a high reading. GitHub main matched the tested commit and the worktree was clean. ST1 accepted. ST2 is next.
