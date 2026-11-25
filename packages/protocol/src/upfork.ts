@@ -223,6 +223,7 @@ export const UpForkOps = [
   z.strictObject({ op: z.literal("upfork.sharing"), enabled: z.boolean() }),
   /** "No lessons from this project": it never drafts or sends one. */
   z.strictObject({ op: z.literal("knowledge.lessons.project"), environmentId: z.string().min(1).max(64), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("knowledge.lessons.open"), path: z.string().min(1).max(32768), environmentId: z.string().min(1).max(64).optional(), enabled: z.boolean().optional() }),
   z.strictObject({ op: z.literal("lesson.draft.dismiss"), sessionId, draftId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("mcp.servers") }),
   z.strictObject({ op: z.literal("mcp.add"), name: z.string().trim().min(1).max(80), url: z.string().trim().min(8).max(2000) }),
@@ -268,6 +269,7 @@ export const UpForkOpResults = [
   z.strictObject({ op: z.literal("upfork.lessons.publish"), lessons: z.array(SentLesson).max(200), words: text(800), refused: text(40).optional() }),
   z.strictObject({ op: z.literal("upfork.sharing"), knowledge: KnowledgeView, words: text(800) }),
   z.strictObject({ op: z.literal("knowledge.lessons.project"), environmentId: z.string().max(64), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("knowledge.lessons.open"), decided: z.boolean(), parentInGit: z.boolean().optional() }),
   z.strictObject({ op: z.literal("lesson.draft.dismiss"), events }),
   z.strictObject({ op: z.literal("mcp.servers"), servers: z.array(McpServerView).max(100) }),
   z.strictObject({ op: z.literal("mcp.add"), server: McpServerView }),

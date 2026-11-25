@@ -170,7 +170,9 @@ export class RemoteConfig {
   start(): void {
     if (this.#timer) return;
     const tick = (): void => {
+      const active = this.#timer;
       void this.refresh().finally(() => {
+        if (this.#timer !== active) return;
         this.#timer = setTimeout(tick, this.#state.body.refreshSeconds * 1000);
         this.#timer.unref?.();
       });

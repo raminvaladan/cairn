@@ -1,6 +1,6 @@
 import { FolderGit2, FolderOpen, ListChecks, Plus } from "lucide-react";
 import { PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CheckKind, Mode } from "@cairn/protocol";
 import { CairnMark } from "../brand/CairnMark";
 import { AUTO, autoChoice, mineModels, type PickModel } from "../lib/models";
@@ -136,10 +136,12 @@ export interface SessionProps {
   onPickEnvironment: (environmentId: string, folder: string | null) => void;
   onNewEnvironment: () => void;
   onOpenTab: (tab: string) => void;
+  onConnect?: () => void;
+  welcome?: ReactNode;
 }
 
 /** The centre of the frame: the session's timeline, its task list and the composer, all from the live store. */
-export function Session({ target, onStarted, onPickFolder, onPickEnvironment, onNewEnvironment, onOpenTab }: SessionProps) {
+export function Session({ target, onStarted, onPickFolder, onPickEnvironment, onNewEnvironment, onOpenTab, onConnect, welcome }: SessionProps) {
   const store = useLive();
   const toast = useToast();
   const sessionId = target.kind === "session" ? target.id : undefined;
@@ -415,7 +417,9 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   if (loadError) body = <Empty state="empty" title="This session could not be opened" line={`${loadError.replace(/\.?$/, ".")} Its log is kept and nothing was changed. Try again, or open another session.`} />;
   else if (sessionId && !timeline) body = <Empty state="loading" title="Opening the session" line="Reading its log." />;
   else if (rows.length === 0 && target.kind === "draft" && !target.folder)
-    body = <Empty state="empty" title="Open a folder to start" line="Cairn works inside the folder you open, and only there." action={{ label: "Open a folder…", run: onPickFolder }} />;
+    body = welcome ?? <Empty state="empty" title="Open a folder to start" line="Cairn works inside the folder you open, and only there." action={{ label: "Open a folder…", run: onPickFolder }} />;
+  else if (rows.length === 0 && target.kind === "draft" && store.ready && !store.accounts.some((account) => account.hasKey) && onConnect)
+    body = <Empty state="empty" title="Connect a model to start" line="Add a provider key, then describe your first task below." action={{ label: "Manage model accounts", run: onConnect }} />;
   else if (rows.length === 0) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
   else body = <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} className="fade-bottom flex-1 pb-4 [--fade:20px]" />;
 

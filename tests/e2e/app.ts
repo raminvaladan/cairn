@@ -210,6 +210,7 @@ function waitForStderrLine(child: ChildProcess, re: RegExp): Promise<string> {
 export async function launch(
   extraArgs: string[] = [],
   dataDir: string = mkdtempSync(join(tmpdir(), "cairn-e2e-data-")),
+  { verifyProjectChoice = false }: { verifyProjectChoice?: boolean } = {},
 ): Promise<Launched> {
   await bounded("nothing left by an earlier test", 30_000, expectCleanMachine);
   const launchedAt = Date.now();
@@ -284,6 +285,10 @@ export async function launch(
     });
     await expect(page.getByTestId("ping-result")).toHaveAttribute("data-ok", "true");
     await bounded("the person's mouse passes through", 15_000, () => passMouseThrough(app));
+    if (!verifyProjectChoice) {
+      const keep = page.getByTestId("project-lessons").getByRole("button", { name: "Yes, keep lessons" });
+      await page.addLocatorHandler(keep, async () => { await keep.click(); });
+    }
     return { app, page, dataDir, launchedAt };
   } catch (error) {
     if (debug) {

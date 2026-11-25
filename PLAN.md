@@ -239,7 +239,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] `cairn.mcp_locks` from `/config` only tightens (proved on the fake and against UpFork's own API)
 - [x] Proof: request log shows no lesson and no `publish: true` without the person's click, in all five modes, Bypass included, with sharing on
 - [x] Proof against UpFork's own API at `0cb0a9e` (`pnpm test:upfork`): both buttons, the same key after a cut link, the kill switch, the cap, an old `articles` sign-in, the sharing switch, take-off
-- [ ] The first-run screen that asks the sharing question (P17's row)
+- [x] The first-run screen that asks the sharing question (P17's row)
 
 ## P10 — Browser pane
 
@@ -436,17 +436,19 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P17 — Distribution
 
-- [ ] Installer and portable build finalised
-- [ ] Differential auto-update from UpFork's server with integrity checks (R6)
-- [ ] Minimum-version gate
-- [ ] First-run flow: add a key or sign in, pick a folder, first task
-- [ ] Connection diagnosis reachable from first run
-- [ ] Third-party licence notices
-- [ ] Software bill of materials
-- [ ] SHA-256 for the download page; SmartScreen guide; submission to Microsoft for malware analysis
-- [ ] Proof: install, update from previous build, roll back a bad update, uninstall cleanly, on a clean Windows user
-- [ ] Proof: first run with no network to anything but the chosen provider
-- [ ] Proof: size and memory against the P1 baseline
+- [x] Installer and portable build finalised
+- [x] Differential NSIS updater and integrity checks, exercised with local artifacts (R6)
+- [ ] Verify the signed updater against UpFork's release server
+- [x] Minimum-version gate for UpFork sign-in
+- [x] First-run flow with optional sign-in, provider keys, folder selection, the Keep lessons choice and first task
+- [x] Connection diagnosis reachable from first run
+- [x] Third-party licence notices
+- [x] Software bill of materials
+- [x] SHA-256 for the download page and SmartScreen guide
+- [ ] Submit the final installer to Microsoft for malware analysis
+- [ ] Proof on a clean Windows user: install, signed update from a previous release, recovery after a bad installed release and clean uninstall
+- [x] Proof: offline startup and a first task with only the chosen provider on the local stand-ins
+- [x] Proof: size and memory measured against the P1 baseline
 
 ## P18 — Hardening
 

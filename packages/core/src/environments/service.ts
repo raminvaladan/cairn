@@ -6,18 +6,51 @@
  * command the agent runs in that environment ({@link EnvironmentService.variablesFor}) and the person asking to see it
  * ({@link EnvironmentService.reveal}). The tables hold its name; nothing here logs a value.
  */
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { existsSync, mkdirSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { SettingsService, type OpenedDatabase, type SecretStore, type WorktreeRow } from "@cairn/db";
 import type { Logger } from "@cairn/logging";
 import type { EnvironmentSave, EnvironmentView, FolderView, RemovalPlan, RemovalReport } from "@cairn/protocol";
 import { VariableName } from "@cairn/protocol";
 import { folderKey } from "../session/agent.js";
-import { probeRepo } from "./git.js";
+import { git, probeRepo } from "./git.js";
 import { removeWorktree, worktreeFacts } from "./worktrees.js";
 import { EnvironmentError } from "./errors.js";
 
 export { EnvironmentError };
+
+export async function createProject(parent: string, name: string): Promise<string> {
+  if (!isAbsolute(parent) || !statSync(parent, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new EnvironmentError("Choose an existing parent folder.");
+  }
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+    throw new EnvironmentError("Use a folder name with letters, numbers, spaces, dots, hyphens or underscores.");
+  }
+  const probe = await git(["rev-parse", "--is-inside-work-tree"], parent, 10_000);
+  if (probe.ok) throw new EnvironmentError("Choose a parent folder outside Git so your private files stay outside the repository.");
+  if (!probe.stderr.includes("not a git repository")) throw new EnvironmentError("Cairn could not check the parent folder with Git. Check Git and choose the folder again.");
+  const outer = join(parent, name);
+  const inner = join(outer, name);
+  try {
+    mkdirSync(outer);
+  } catch {
+    throw new EnvironmentError("Cairn could not create the project folder. Choose a writable location and a name that is free there.");
+  }
+  try {
+    mkdirSync(inner);
+  } catch {
+    try { rmdirSync(outer); } catch { /* keep any files someone put there */ }
+    throw new EnvironmentError("Cairn could not create the repository folder inside the project.");
+  }
+  const result = await git(["init", "--quiet"], inner);
+  if (result.code !== 0) throw new EnvironmentError(`Cairn created the folders, but Git could not initialise the repository. Check that Git works, then open ${inner}.`);
+  try {
+    writeFileSync(join(inner, ".gitignore"), ".env\n.env.*\n!.env.example\n*.pem\n*.key\n", { flag: "wx" });
+  } catch {
+    throw new EnvironmentError(`Cairn created the repository in ${inner}, but could not write .gitignore. Check the folder permissions before adding files.`);
+  }
+  return inner;
+}
 
 /** The secret name of a variable. Names only: the value is the secret. */
 export const variableSecretRef = (environmentId: string, name: string): string => `env:${environmentId}:var:${name}`;

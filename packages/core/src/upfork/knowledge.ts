@@ -94,10 +94,14 @@ export class KnowledgeEngine {
     return p[environmentId] !== false;
   }
 
+  lessonsDecided(environmentId: string): boolean {
+    const projects = this.#settings().get(LESSON_PROJECTS_KEY) as Record<string, boolean> | undefined;
+    return projects !== undefined && Object.hasOwn(projects, environmentId);
+  }
+
   setLessonsProject(environmentId: string, on: boolean): void {
     const p = { ...((this.#settings().get(LESSON_PROJECTS_KEY) as Record<string, boolean> | undefined) ?? {}) };
-    if (on) delete p[environmentId];
-    else p[environmentId] = false;
+    p[environmentId] = on;
     this.#settings().set(LESSON_PROJECTS_KEY, p);
   }
 

@@ -31,8 +31,27 @@ function cspMeta(): Plugin {
   };
 }
 
+/** Record actual bundle inputs for the distribution inventory, including assets imported by their package. */
+function distributionInputs(root = here): Plugin {
+  return {
+    name: "cairn-distribution-inputs",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const inputs = new Set<string>();
+      for (const output of Object.values(bundle)) {
+        const ids = output.type === "chunk" ? Object.keys(output.modules) : output.originalFileNames;
+        for (const id of ids) {
+          if (!id.startsWith("\0") && id.includes("/node_modules/")) inputs.add(resolve(root, id));
+        }
+      }
+      this.emitFile({ type: "asset", fileName: ".distribution-inputs.json", source: JSON.stringify([...inputs].sort()) });
+    },
+  };
+}
+
 export default defineConfig({
   main: {
+    plugins: [distributionInputs()],
     // Main and preload build as Vite's SSR environment, where the top-level `resolve.conditions` does not apply: without
     // `ssr.resolve`, workspace packages resolved to their `dist/` and a stale one was bundled (LESSONS P4.5).
     resolve: { conditions },
@@ -53,6 +72,7 @@ export default defineConfig({
     },
   },
   preload: {
+    plugins: [distributionInputs()],
     resolve: { conditions },
     ssr: { resolve: { conditions, externalConditions: conditions } },
     build: {
@@ -69,7 +89,7 @@ export default defineConfig({
   renderer: {
     root: resolve(here, "src/renderer"),
     resolve: { conditions: ["cairn-source", "browser", "import", "module", "default"] },
-    plugins: [react(), tailwindcss(), cspMeta()],
+    plugins: [react(), tailwindcss(), cspMeta(), distributionInputs(resolve(here, "src/renderer"))],
     server: { port: 7310, strictPort: true, host: "127.0.0.1" },
     build: {
       outDir: resolve(here, "out/renderer"),

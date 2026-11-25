@@ -5,10 +5,11 @@
 // folder is not always on PATH (it is not on this build laptop), and then packaging fails with
 // "spawn powershell.exe ENOENT" (docs/LESSONS.md P1.2). Add the standard folder when it is missing.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeChecksums, writeDistributionFiles } from "./distribution.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = { ...process.env };
@@ -23,10 +24,23 @@ if (process.platform === "win32") {
 }
 
 const require = createRequire(import.meta.url);
+const desktop = join(here, "..");
+const versionOverride = process.argv.slice(2).find((arg) => arg.startsWith("--config.extraMetadata.version="));
+const version = versionOverride?.split("=")[1] ?? JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version;
+const rg = require(require.resolve("@vscode/ripgrep", { paths: [join(desktop, "..", "..", "packages", "tools")] }));
+writeDistributionFiles({
+  desktop,
+  electronManifest: require.resolve("electron/package.json"),
+  ripgrep: rg.rgPath,
+  publisher: env.CAIRN_SIGN === "on" && env.CAIRN_UPDATE_FEED ? env.CAIRN_UPDATE_PUBLISHER?.trim() : null,
+  version,
+});
 const cli = join(dirname(require.resolve("electron-builder/package.json")), "cli.js");
-const result = spawnSync(process.execPath, [cli, "--config", "electron-builder.config.cjs", "--win", "nsis", "portable", ...process.argv.slice(2)], {
-  cwd: join(here, ".."),
+const result = spawnSync(process.execPath, [cli, "--config", "electron-builder.config.cjs", "--win", "nsis", "portable", "--publish", "never", ...process.argv.slice(2)], {
+  cwd: desktop,
   env,
   stdio: "inherit",
 });
-process.exit(result.status ?? 1);
+if (result.status !== 0) process.exit(result.status ?? 1);
+const outputOverride = process.argv.slice(2).find((arg) => arg.startsWith("--config.directories.output="));
+await writeChecksums(resolve(desktop, outputOverride?.split("=")[1] ?? "release"), version);

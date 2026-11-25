@@ -6114,3 +6114,52 @@ None for ST2.
 
 Independent NARSIS package and full installed e2e run on 2bcb752 passed 74/74 in 36.6 minutes, with no leftover processes, tasks, or listeners. The builder reported 947 Vitest passes and 15 skips. ST2 accepted. Managed UpFork replacement remains dependent on P15/P16.
 
+## P17 — Distribution (2026-11-25)
+
+Started on clean `main` at `3a264fa` at 11:17 Tehran. The phase ran on the original Windows laptop using local stand-ins. NARSIS was reserved for independent verification.
+
+- First run offers optional UpFork sign-in and the existing account sharing choice, provider keys, connection diagnosis and project folder selection. A new project gets an outer private folder, an inner Git repository and an initial ignore file.
+- First open of a project asks the approved Keep lessons question. The decision is stored with the project and Settings can change it. A signed-out first task uses the configured provider. Startup leaves UpFork configuration bundled or cached until explicit sign-in.
+- A per-user installer and separate portable profile ship with SHA-256, third-party notices and a CycloneDX inventory. The Windows guide covers portable data, SmartScreen and release artifacts. The signed NSIS update path uses the generic UpFork feed, installer blockmaps, checksum and Authenticode verification, and a restart prompt when idle. The minimum version gates UpFork sign-in while own-key setup remains available.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Focused Vitest | UpFork and desktop baseline 58/58. Updater and desktop follow-up 29/29. The two runs overlap. |
+| Typecheck, lint and workspace build | Passed. |
+| Windows package with loopback metadata | Setup 110.93 MiB versus P1's 107.4 MiB. Portable 100.99 MiB versus P1's 97.7 MiB. Both are within the 120 and 110 MiB ceilings. SHA-256 verified for both executables and the blockmap. SBOM lists 104 components. |
+| P9, P9b and session regression | 10/10 on the final unpacked app in 4.6 minutes. No Cairn processes or test listeners remained. |
+| Loopback NSIS differential proof | Rebuilt the final 116,323,098-byte setup from an earlier unsigned build of the same version using 8 range requests totaling 2,548,820 bytes. The expected SHA-512 matched. A second run rejected altered range bytes and the previous setup still hashed identically. |
+| Installed first run and baseline | Per-user install in 29.5 s without elevation. The offline app's first ping answered after 2.354 s of app uptime versus P1's 1.5 s. Chromium logged zero outbound URLs and Windows showed no remote TCP connections in the two snapshots. The first task made one model POST to the selected local provider and zero UpFork requests. |
+| First untouched minute | 232.3 MiB of private memory across five processes versus P1's 169.4 MiB, on mains at 5% measured CPU load. This is a comparison against P1. D-B1-01 and D-B1-02 judge the current limits after window interaction and, for the 190 MiB limit, renderer collection. |
+| Installed P17 and offline tests | Four passed in the combined run. The portable wrapper missed the installed-app inspector deadline. After switching that smoke test to the app's first-ping log, the same portable binary passed in 45.4 s. It created its adjacent profile, quit cleanly and the wrapper exited 0. The test installer was uninstalled. |
+| Full Vitest | 949 passed, 15 skipped, zero failures across 95 files in 568.43 s. CPU showed 51% before launch. The optional UpFork API tests pointed to an unused loopback port. |
+
+### Departures and known gaps
+
+- The Microsoft submission, signed feed hosting, public release, real GitHub account and numes quota were outside this run. No live UpFork API or real provider key was used. UpFork preflight and external lesson searches were skipped under the phase's live-service restriction.
+- Automatic installation on a clean Windows user, signed recovery after an installed bad release, and certificate/reputation checks require the chosen signing publisher and a release environment. The local test installation uses the current non-admin Windows account with isolated install and data directories. The loopback proof covers the blockmap download and corrupt payload rejection.
+- The model is told where the private outer folder is and asks the person to place sensitive material there. The working folder and tool-access boundary are the inner repository.
+- The account can be used with UpFork knowledge. A model still requires a configured provider key while the managed model gateway and pools remain open.
+
+### Open questions for Ramin before release
+
+Confirm the UpFork feed URL and signing publisher when enabling the signed update channel. Public release and Microsoft submission remain pending authorization. No product decision was needed for the local work.
+
+### Lessons
+
+P17.1 records renderer-relative Vite asset paths. P17.2 records the version-specific notice needed for `lazy-val`. P17.3 uses the extracted application's readiness log for the portable smoke test. ST2.4's verified theme and animation-free screenshots were used again.
+
+### Handover
+
+The local proof and evidence are under `tests/e2e/p17.spec.ts`, `tests/distribution/delta-proof.mjs` and `artifacts/p17/`. Packaged metadata is under `apps/desktop/release`. Before launch, use separately authorized signing and hosting to verify installation of a signed update and a signed recovery build on a clean Windows account.
+
+### Closeout times (Tehran)
+
+| Stage | Start | End |
+|---|---|---|
+| Handover, implementation and focused tests | 11:17 | 11:43 |
+| Final package and unpacked regression | 11:43 | 11:50 |
+| Local differential, installed and portable proofs after the pause | 14:01 | 14:06 |
+| Full Vitest | 14:06 | 14:16 |

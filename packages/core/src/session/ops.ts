@@ -287,6 +287,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "home", home: homeView(opened, op.environmentId), sessions: listSessions(opened, agent).filter((s) => s.environmentId === op.environmentId) };
     case "environments":
     case "environment.save":
+    case "project.create":
     case "environment.reveal":
     case "environment.removal":
     case "environment.remove":

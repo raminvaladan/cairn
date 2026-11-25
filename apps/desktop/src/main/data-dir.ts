@@ -21,6 +21,8 @@ export interface DataDirInput {
   appData: string;
   /** `--cairn-data-dir=<dir>` (tests, portable use): used as it is, nothing is moved. */
   override?: string | undefined;
+  /** Directory of the NSIS portable launcher, before it extracts the app into temporary storage. */
+  portableDir?: string | undefined;
   /** An unpackaged (dev) run keeps its own folder, so a dev schema never meets the installed app's database. */
   packaged: boolean;
 }
@@ -42,6 +44,10 @@ export function legacyDataDir(appData: string): string {
 
 export function resolveDataDir(input: DataDirInput, fs: DataDirFs): DataDirResult {
   if (input.override) return { dir: input.override, event: "override" };
+  if (input.packaged && input.portableDir) {
+    const dir = join(input.portableDir, "Cairn Code Data");
+    return { dir, event: fs.exists(dir) ? "current" : "fresh" };
+  }
   const dir = join(input.appData, input.packaged ? DATA_DIR_NAME : DEV_DATA_DIR_NAME);
   if (!input.packaged) return { dir, event: fs.exists(dir) ? "current" : "fresh" };
   const legacy = legacyDataDir(input.appData);

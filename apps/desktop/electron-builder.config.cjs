@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Packaging: a per-user NSIS installer (no administrator rights) and a portable build, from one script
- * (`pnpm package`). No auto-update yet (P17), so nothing is published.
+ * (`pnpm package`). Release files are built locally. The generic update host is populated outside this script.
  *
  * Signing is off but ready (brief §1, docs/DECISIONS.md D-P1-07). The one value that turns it on is
  * CAIRN_SIGN=on. With it on, electron-builder signs every executable and installer with the certificate it reads
@@ -10,6 +10,15 @@
  * With it off nothing is signed and no certificate is looked for. No code changes either way.
  */
 const SIGN = (process.env.CAIRN_SIGN ?? "off") === "on";
+const feed = process.env.CAIRN_UPDATE_FEED;
+const publisher = process.env.CAIRN_UPDATE_PUBLISHER?.trim();
+const localMetadata = process.env.CAIRN_UPDATE_LOCAL === "on";
+if (feed) {
+  const url = new URL(feed);
+  if (!SIGN || !publisher || url.protocol !== "https:" || !/(^|\.)upfork\.dev$/.test(url.hostname) || url.username || url.password || url.search || url.hash) {
+    throw new Error("An update feed requires a signed build, a signing publisher and an HTTPS UpFork URL.");
+  }
+}
 
 const { readFileSync, rmSync } = require("node:fs");
 const { join, dirname } = require("node:path");
@@ -47,11 +56,11 @@ module.exports = {
   copyright: "UpFork",
   directories: { output: "release", buildResources: "build" },
   // Only the bundles. Everything they need is inside them (electron.vite.config.ts: externalizeDeps false).
-  files: ["out/**/*", "package.json", "!**/*.map"],
+  files: ["out/**/*", "package.json", "!out/distribution/**", "!**/.distribution-inputs.json", "!**/*.map"],
   // The ripgrep binary, outside the asar, so grep can execute it (brief §5.4, D-P6-10).
   // The bundled, approved skills (P13): read by the core from <resources>/skills; questions.json there is the
   // architecture questionnaire, editable without touching code (D-P13-02).
-  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }, { from: join(__dirname, "..", "..", "packages", "core", "skills"), to: "skills" }],
+  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }, { from: join(__dirname, "..", "..", "packages", "core", "skills"), to: "skills" }, { from: "out/distribution", to: "distribution" }],
   asar: true,
   electronVersion: ELECTRON_VERSION,
   electronDist: ELECTRON_DIST,
@@ -82,6 +91,7 @@ module.exports = {
     requestedExecutionLevel: "asInvoker",
     signExecutable: SIGN,
     forceCodeSigning: SIGN,
+    ...(feed && publisher ? { publisherName: publisher, verifyUpdateCodeSignature: true } : {}),
   },
   nsis: {
     oneClick: true,
@@ -102,5 +112,5 @@ module.exports = {
     requestExecutionLevel: "user",
     artifactName: "Cairn-Code-Portable-${version}-${arch}.${ext}",
   },
-  publish: null,
+  publish: feed || localMetadata ? { provider: "generic", url: feed || "http://127.0.0.1:7311/", useMultipleRangeRequest: false } : null,
 };

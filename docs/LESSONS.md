@@ -2121,3 +2121,40 @@ env: cleanEnv(env)
 - fix: Waited for the document's computed color scheme to match and used Playwright screenshot capture with animations disabled.
 - check: The installed ST2 spec passed and the reopened light and dark images each showed the matching theme with readable controls.
 - evidence: `artifacts/st2/light-fallback-and-estimate.png` and `artifacts/st2/dark-fallback-and-estimate.png`.
+## P17.1 — Vite's emitted asset inputs can be relative to the renderer root
+
+- kind: tools
+- rule: If a licence report cannot resolve an emitted font path, resolve asset originalFileNames from that Vite environment's configured root before identifying its owner.
+- applies_to: vite@8.3.8, electron-vite@6.0.0
+- packages: vite@8.3.8, electron-vite@6.0.0, @fontsource-variable/geist-mono@5.3.0
+- assumed: The input paths on all Rolldown output records could be resolved from the packaging script's working directory.
+- happened: The desktop package stopped with `No package owns ../../../../node_modules/.pnpm/@fontsource-variable+geist-mono@5.3.0/node_modules/@fontsource-variable/geist-mono/files/geist-mono-cyrillic-ext-wght-normal.woff2`.
+- why: Chunk module IDs in this build were absolute, while the original emitted font path was relative to the renderer root.
+- fix: The inventory plugin resolves each input against the root for its environment before passing it to the packaging script.
+- check: The same build then resolved all the fonts and produced a release SBOM. The SBOM in the successful unsigned build includes all three Fontsource packages.
+- evidence: P17 local evidence `package.log` and `package-attempt-3.log`, `resources/distribution/cairn.cdx.json`.
+
+## P17.2 — lazy-val 1.0.5 declares MIT but its npm tarball has no licence file
+
+- kind: tools
+- rule: If a release notice builder reports no licence file for lazy-val@1.0.5, keep a version-specific MIT notice with the author's attribution from its published manifest.
+- applies_to: lazy-val@1.0.5
+- packages: electron-updater@6.8.11, lazy-val@1.0.5
+- assumed: Every npm runtime dependency with a declared licence shipped its text in the installed package.
+- happened: Packaging stopped with `No bundled licence text for lazy-val@1.0.5`. The installed package contained `out`, `package.json` and `readme.md`.
+- fix: Bundled the MIT notice attributed to the author in the exact package manifest. Other packages still require their own text.
+- check: The release package finished with the versioned lazy-val entry in the packaged notices.
+- evidence: P17 local evidence `package-attempt-2.log` and `package-attempt-3.log`, `resources/distribution/THIRD-PARTY-NOTICES.txt`.
+
+## P17.3 — A portable launch needs a readiness signal from the extracted app
+
+- kind: tools
+- rule: For a portable NSIS smoke test, launch the wrapper normally, wait for Cairn's first-ping log beside it, then close the app and check the wrapper's exit.
+- applies_to: electron-builder@26.18.0, electron@45.3.1
+- packages: electron-builder@26.18.0, electron@45.3.1, @playwright/test@1.65.0
+- assumed: The installed-app inspector harness could launch the NSIS portable wrapper as if it were Cairn.exe.
+- happened: The wrapper test timed out after 30 seconds at “inspector and DevTools endpoints” while waiting for debugger URLs.
+- why: The wrapper extracts the archive before starting Cairn as a GUI child. Its startup has a separate readiness path from the installed executable.
+- fix: The smoke test waits for the extracted app's first-ping log without debugger flags and uses the process ID in that log to close its window.
+- check: The same portable binary created `Cairn Code Data\cairn.db` beside itself, answered the first ping, quit normally and let the NSIS wrapper exit 0.
+- evidence: `installed-final.log`, `portable-retest.log` and `portable-main.log` in the P17 local evidence.

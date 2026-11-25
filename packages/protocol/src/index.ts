@@ -435,6 +435,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   // P11: environments (brief §6.5).
   z.strictObject({ op: z.literal("environments") }),
   z.strictObject({ op: z.literal("environment.save"), environment: EnvironmentSave }),
+  z.strictObject({ op: z.literal("project.create"), parent: z.string().min(1).max(32768), name: z.string().trim().min(1).max(80) }),
   z.strictObject({ op: z.literal("environment.reveal"), environmentId: z.string().min(1).max(64), name: z.string().min(1).max(128) }),
   z.strictObject({ op: z.literal("environment.removal"), environmentId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("environment.remove"), environmentId: z.string().min(1).max(64) }),
@@ -505,6 +506,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("home"), home: HomeView, sessions: z.array(SessionSummary).max(100_000) }),
   z.strictObject({ op: z.literal("environments"), environments: z.array(EnvironmentView).max(10_000) }),
   z.strictObject({ op: z.literal("environment.save"), environment: EnvironmentView }),
+  z.strictObject({ op: z.literal("project.create"), path: z.string().max(32768) }),
   z.strictObject({ op: z.literal("environment.reveal"), value: VariableValue }),
   z.strictObject({ op: z.literal("environment.removal"), plan: RemovalPlan }),
   z.strictObject({ op: z.literal("environment.remove"), report: RemovalReport }),

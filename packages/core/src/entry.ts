@@ -39,7 +39,7 @@ if (parentPort) {
   process.exit(2);
 }
 
-const server = createCoreServer({ runtime, send, log });
+const server = createCoreServer({ runtime, send, log, ...(parentPort && process.env["CAIRN_APP_VERSION"] ? { appVersion: process.env["CAIRN_APP_VERSION"] } : {}) });
 
 if (parentPort) parentPort.on("message", (event) => void server.handle(event.data));
 else process.on("message", (message) => void server.handle(message));

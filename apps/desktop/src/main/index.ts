@@ -18,6 +18,7 @@ import { isGitHubPage } from "./github-link.js";
 import { SCHEME, callbackFromArgv, isUpForkPage } from "./upfork-link.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
+import { startUpdates } from "./updates.js";
 import { notifyWaiting, notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 import { BrowserPanes } from "./browser-pane.js";
@@ -64,6 +65,7 @@ const dataDir = resolveDataDir(
   {
     appData: app.getPath("appData"),
     override: process.argv.find((a) => a.startsWith("--cairn-data-dir="))?.slice("--cairn-data-dir=".length),
+    portableDir: process.env["PORTABLE_EXECUTABLE_DIR"],
     packaged: app.isPackaged,
   },
   {
@@ -79,6 +81,7 @@ const dataDir = resolveDataDir(
   },
 );
 app.setPath("userData", dataDir.dir);
+const returningProfile = existsSync(join(dataDir.dir, "cairn.db"));
 // Windows shows a notification only for an app with an identity: the installer's appId (electron-builder.config.cjs).
 if (process.platform === "win32") app.setAppUserModelId("dev.upfork.cairn");
 const probeSqliteRequested = process.argv.includes("--cairn-probe-sqlite");
@@ -228,6 +231,12 @@ async function onReady(): Promise<void> {
   // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
   await loadThemeChoice(supervisor);
   mainWindow = createWindow("index.html");
+  if (returningProfile) {
+    let running = 0;
+    supervisor.onRuns((count) => { running = count; });
+    void startUpdates({ window: () => mainWindow, busy: () => running > 0, log })
+      .catch((error: unknown) => log.warn("Cairn update setup failed", { error }));
+  }
   if (galleryRequested) createWindow("gallery.html");
   // The window paints the page's background and caption colours itself: repaint them whenever the effective theme
   // changes (Windows' setting under "System", or a new choice).
@@ -392,7 +401,7 @@ function forkCore(): CoreChild {
   const child = utilityProcess.fork(CORE_ENTRY, [], {
     serviceName: "Cairn Core",
     stdio: "ignore",
-    env: { ...process.env, CAIRN_LOG_DIR: join(app.getPath("userData"), "logs") },
+    env: { ...process.env, CAIRN_LOG_DIR: join(app.getPath("userData"), "logs"), CAIRN_APP_VERSION: app.getVersion() },
   });
   return child as unknown as CoreChild;
 }

@@ -6,7 +6,7 @@
  * Pages with more to them (Memory, Skills, MCP servers, Project knowledge) stay where they are: their row opens them.
  */
 import { Download, ExternalLink, Lock, Search, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AccountView, KnowOverview, KnowledgeView, MemoryOverview, NetworkSettings, UpForkAccount } from "@cairn/protocol";
 import { searchSettings, sectionsOf, winsWords, type SectionId, type SettingDef } from "../lib/settings";
 import { AUTO, mineModels } from "../lib/models";
@@ -617,9 +617,10 @@ const PROVIDERS = [
   { id: "custom", label: "Another (OpenAI-compatible)", format: "openai" as const },
 ];
 
-function AddKeyForm({ onDone, fail }: { onDone: () => void; fail: (e: unknown) => void }) {
+export function AddKeyForm({ onDone, fail }: { onDone: () => void; fail: (e: unknown) => void }) {
   const store = useLive();
   const toast = useToast();
+  const id = useId();
   const [provider, setProvider] = useState("openai");
   const [label, setLabel] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -635,7 +636,8 @@ function AddKeyForm({ onDone, fail }: { onDone: () => void; fail: (e: unknown) =
       if (!r.ok) throw new Error(r.error);
       if (!r.outcome.ok) throw new Error(r.outcome.report.summary);
       // The recommendation (§4.3): add every model the key can use; cheap ones take easy steps and lower the bill.
-      await bridge.providers.setModels(r.outcome.account.id, r.outcome.account.models.map((m) => m.modelKey));
+      const models = await bridge.providers.setModels(r.outcome.account.id, r.outcome.account.models.map((m) => m.modelKey));
+      if (!models.ok) throw new Error(models.error);
       await store.refreshAccounts();
       toast(r.outcome.recommendation || r.outcome.report.summary, { tone: "success" });
       onDone();
@@ -650,20 +652,20 @@ function AddKeyForm({ onDone, fail }: { onDone: () => void; fail: (e: unknown) =
     <div className="mt-2 flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-[12.5px]" data-testid="setting-add-key-form">
       <Segmented label="Provider" testId="setting-add-provider" value={provider} onChange={setProvider} options={PROVIDERS.map((x) => ({ value: x.id, label: x.label }))} />
       <div className="flex flex-wrap gap-2">
-        <label className="visually-hidden" htmlFor="add-label">Name</label>
-        <input id="add-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={p.label} className={cx(FIELD, "w-44")} />
+        <label className="visually-hidden" htmlFor={`${id}-label`}>Name</label>
+        <input id={`${id}-label`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={p.label} className={cx(FIELD, "w-44")} />
         {provider === "custom" && (
           <>
-            <label className="visually-hidden" htmlFor="add-base">Base address</label>
-            <input id="add-base" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" className={cx(FIELD, "w-64")} data-testid="setting-add-base" />
+            <label className="visually-hidden" htmlFor={`${id}-base`}>Base address</label>
+            <input id={`${id}-base`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" className={cx(FIELD, "w-64")} data-testid="setting-add-base" />
           </>
         )}
-        <label className="visually-hidden" htmlFor="add-key">Key</label>
-        <input id="add-key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the key" className={cx(FIELD, "min-w-48 flex-1")} data-testid="setting-add-key-input" />
+        <label className="visually-hidden" htmlFor={`${id}-key`}>Key</label>
+        <input id={`${id}-key`} type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the key" className={cx(FIELD, "min-w-48 flex-1")} data-testid="setting-add-key-input" />
       </div>
       <p className="text-muted-foreground">Cairn checks the key with the provider and adds every model it can use. The key goes to secure storage and only ever to this provider.</p>
       <div className="flex justify-end gap-2">
-        <Button size="sm" onClick={onDone}>
+        <Button size="sm" disabled={busy} onClick={onDone}>
           Cancel
         </Button>
         <Button size="sm" variant="primary" disabled={!ok || busy} onClick={() => void add()} data-testid="setting-add-key-save">

@@ -172,6 +172,12 @@ describe("isDevServer", () => {
 });
 
 describe("data folder (D-P2b-02)", () => {
+  it("keeps portable data beside the launcher and honours an explicit override", () => {
+    const input = { appData: "C:\\Profile", portableDir: "D:\\Tools", packaged: true };
+    const fs = fakeFs([]).fs;
+    expect(resolveDataDir(input, fs)).toEqual({ dir: "D:\\Tools\\Cairn Code Data", event: "fresh" });
+    expect(resolveDataDir({ ...input, override: "D:\\Override" }, fs)).toEqual({ dir: "D:\\Override", event: "override" });
+  });
   const appData = String.raw`C:\Users\someone\AppData\Roaming`;
   const legacy = legacyDataDir(appData);
   const target = `${appData}\\Cairn`;

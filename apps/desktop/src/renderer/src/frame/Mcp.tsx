@@ -227,13 +227,23 @@ export function UpForkSignIn({ label, onDone, size = "sm" }: { label: string; on
   const store = useLive();
   const toast = useToast();
   const [signing, setSigning] = useState<{ flowId: string; url: string; words?: string; failed?: boolean } | undefined>(undefined);
+  const [starting, setStarting] = useState(false);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer.current);
+    };
+  }, []);
   const poll = useCallback(
     (flowId: string) => {
+      if (!mounted.current) return;
       timer.current = window.setTimeout(() => {
         store.op({ op: "upfork.signin.poll", flowId }).then(
           (r) => {
+            if (!mounted.current) return;
             if (r.poll.state === "waiting") return poll(flowId);
             if (r.poll.state === "done" && r.poll.account) {
               setSigning(undefined);
@@ -248,13 +258,20 @@ export function UpForkSignIn({ label, onDone, size = "sm" }: { label: string; on
     [store, onDone, toast],
   );
   const start = async () => {
+    setStarting(true);
     try {
       const r = await store.op({ op: "upfork.signin.start" });
+      if (!mounted.current) {
+        await store.op({ op: "upfork.signin.cancel", flowId: r.start.flowId });
+        return;
+      }
       setSigning({ flowId: r.start.flowId, url: r.start.authorizeUrl });
       void window.cairn?.sessions.openExternal(r.start.authorizeUrl);
       poll(r.start.flowId);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    } finally {
+      setStarting(false);
     }
   };
   const cancel = () => {
@@ -264,9 +281,9 @@ export function UpForkSignIn({ label, onDone, size = "sm" }: { label: string; on
   };
   return (
     <>
-      <Button size={size} variant="primary" onClick={() => void start()} data-testid="upfork-signin">
+      <Button size={size} variant="primary" disabled={starting} onClick={() => void start()} data-testid="upfork-signin">
         <LogIn aria-hidden className="size-3.5" />
-        {label}
+        {starting ? "Connecting…" : label}
       </Button>
       <Dialog
         open={signing !== undefined}
@@ -358,7 +375,7 @@ function SharingRow({ knowledge, onKnowledge }: { knowledge: KnowledgeView; onKn
 }
 
 /** Asked once, the first time the person signs in to UpFork on this computer; "share" is chosen to start with. */
-function SharingQuestion({ open, onKnowledge }: { open: boolean; onKnowledge: (k: KnowledgeView) => void }) {
+export function SharingQuestion({ open, onKnowledge }: { open: boolean; onKnowledge: (k: KnowledgeView) => void }) {
   const store = useLive();
   const toast = useToast();
   const [choice, setChoice] = useState<"on" | "off">("on");

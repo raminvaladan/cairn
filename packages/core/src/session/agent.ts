@@ -52,6 +52,7 @@ import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
 import { gitBranch } from "../checks/git.js";
 import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } from "../environments/worktrees.js";
+import { privateFolderKey } from "../environments/project-layout.js";
 import { SkillService, type LoadedSkill } from "../skills/service.js";
 import type { MemoryService } from "../memory/service.js";
 import type { KnowingService } from "../knowing/service.js";
@@ -2827,6 +2828,14 @@ export class Agent {
     const limits = this.contextLimits(passport);
     const created = v.created ?? { folders: [], mode: "manual", date: "" };
     const layers = systemLayers({ policy: this.#o.policyText, env: { os: this.#o.os ?? osName(), shell: this.#shell.name, folders: created.folders, mode: created.mode, date: created.date }, lang: v.lang });
+    const settings = new SettingsService(this.#o.opened.db);
+    const privateFolders = created.folders
+      .map((folder) => v.created?.worktrees.find((worktree) => worktree.path === folder)?.source ?? folder)
+      .map((source) => settings.get(privateFolderKey(source)))
+      .filter((folder): folder is string => typeof folder === "string");
+    if (privateFolders.length) {
+      layers.slow.push(`## Private project folders\n\n${privateFolders.map((folder) => `- ${folder}`).join("\n")}\n\nThese folders are outside the repositories and outside your tool access. Keep sensitive files and private notes out of the repositories. Ask the person to put any such files in the private folder when needed.`);
+    }
     const lowTier = passport.tier === "fast" || passport.tier === "unknown";
     // A small model is shown only the tools relevant to the task (brief §5.4, D-P6): chosen by code from the first
     // message, stable for the session so the cache holds. A strong model is shown every tool.

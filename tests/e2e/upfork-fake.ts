@@ -109,6 +109,7 @@ export class UpForkFake {
   /** The member's sharing choice (U1c §3) and the deal (`cairn.sharing_unlimited`). */
   sharing: { enabled: boolean; changedAt: string | null } = { enabled: false, changedAt: null };
   sharingRule = true;
+  minimumVersion = "0.0.0";
   /** `cairn.mcp_locks` in `/config` → settings (U1c §5). */
   mcpLocks: unknown = {};
   /**
@@ -228,12 +229,12 @@ export class UpForkFake {
     const signedIn = token !== undefined && (this.#access.get(token) ?? 0) > Date.now();
 
     if (url.pathname === "/api/cairn/v1/config") {
-      const version = `fake-config-${createHash("sha256").update(JSON.stringify([this.mcpLocks, this.cardChars ?? null, this.mapChars ?? null])).digest("hex").slice(0, 8)}`;
+      const version = `fake-config-${createHash("sha256").update(JSON.stringify([this.mcpLocks, this.cardChars ?? null, this.mapChars ?? null, this.minimumVersion])).digest("hex").slice(0, 8)}`;
       if (req.headers["if-none-match"] === `"${version}"`) {
         res.writeHead(304, { etag: `"${version}"` }).end();
         return;
       }
-      json(200, { version, refreshSeconds: 3600, app: { minVersion: "0.0.0", latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: { "cairn.mcp_locks": this.mcpLocks, "cairn.sharing_unlimited": this.sharingRule, ...(this.cardChars !== undefined ? { "cairn.memory_card_chars": this.cardChars } : {}), ...(this.mapChars !== undefined ? { "cairn.project_map_chars": this.mapChars } : {}) } }, { etag: `"${version}"` });
+      json(200, { version, refreshSeconds: 3600, app: { minVersion: this.minimumVersion, latestVersion: null, downloadUrl: null }, features: { knowledge: true, install_before_writing: true, upfork_models: false, free_pool: false, donated_keys: false }, models: [], commands: { safe: [], destructive: [{ id: "fake-wipe", category: "wipe", program: "wipe-everything-fake", argsPattern: null, reason: "A fake command the fake server says wipes a disk.", consequence: "" }] }, knowledgeTools: [...METERED], settings: { "cairn.mcp_locks": this.mcpLocks, "cairn.sharing_unlimited": this.sharingRule, ...(this.cardChars !== undefined ? { "cairn.memory_card_chars": this.cardChars } : {}), ...(this.mapChars !== undefined ? { "cairn.project_map_chars": this.mapChars } : {}) } }, { etag: `"${version}"` });
       return;
     }
     if (url.pathname === "/oauth/token" && req.method === "POST") {

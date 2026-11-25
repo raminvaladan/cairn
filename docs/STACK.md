@@ -263,7 +263,9 @@ and checks `PRAGMA integrity_check` is `ok` and the log is gap-free with every c
   `react-dom`, `scheduler` (MIT) and `zod` (MIT).
 - **P5 (2026-11-12):** no new package. `zod` 4.6.7 (MIT, already pinned) is now also a direct dependency of
   `@cairn/tools` and a dev dependency of `@cairn/core` (its test kit). No GPL, AGPL or source-available licence added.
-- P17 produces the full SBOM and the third-party notices for the shipped app; P18 audits it.
+- P17 builds the release SBOM and the third-party notices from Electron Vite's bundled inputs and the packaged runtime. Electron's Chromium notices ship separately. P18 audits the shipped contents.
+
+**P17 distribution, 2026-11-25.** `electron-updater@6.8.11` (MIT, verified with `pnpm view`, bundled by Electron Vite) handles the v26 NSIS blockmap, checksum and downloaded installer lifecycle. New lockfile transitives are `lodash.escaperegexp@4.1.2`, `lodash.isequal@4.5.0` and `tiny-typed-emitter@2.1.0`; their package licence texts are copied into the generated notices. Cairn requires a valid Windows Authenticode result and matching publisher before installing an update.
 
 ## P9 — the MCP client (2026-11-14, `npm view` the same day)
 

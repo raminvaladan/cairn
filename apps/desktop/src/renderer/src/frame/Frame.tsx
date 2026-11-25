@@ -20,6 +20,7 @@ import { SkillsPage } from "./Skills";
 import { McpPage } from "./Mcp";
 import { MemoryPage } from "./Memory";
 import { ProjectKnowledgePage } from "./Project";
+import { FirstRun, ProjectLessons } from "./FirstRun";
 
 /** A page shown in the centre instead of a session (P8). */
 type Page = { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
@@ -149,6 +150,13 @@ export function Frame() {
   const [renameOpen, setRenameOpen] = useState(false);
   const [target, setTarget] = useState<SessionTarget>({ kind: "draft", folder: null });
   const [page, setPage] = useState<Page | undefined>(undefined);
+  const [setupDone, setSetupDone] = useState(() => localStorage.getItem("cairn.setup-done") === "yes");
+  const [project, setProject] = useState<{ folder: string; environmentId?: string; parentInGit?: boolean | undefined }>();
+  const [projectParent, setProjectParent] = useState<string>();
+  const [projectName, setProjectName] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const folderLock = useRef(false);
   const store = useLive();
   // The mark's opening plays once, at launch, on whichever wordmark is showing (D-P2b-08).
   const [opening, setOpening] = useState(true);
@@ -202,18 +210,88 @@ export function Frame() {
     setTarget({ kind: "session", id });
     setSidebarDrawer(false);
   };
-  const newSession = useCallback((folder: string | null = null, environmentId?: string) => {
+  const showDraft = useCallback((folder: string | null, environmentId?: string) => {
     placed.current = true;
     setPage(undefined);
     setTarget(environmentId ? { kind: "draft", folder, environmentId } : { kind: "draft", folder });
     setSidebarDrawer(false);
     requestAnimationFrame(() => document.getElementById("composer")?.focus());
   }, []);
-  const pickFolder = useCallback(async () => {
-    const reply = await window.cairn?.sessions.pickFolder();
-    if (reply?.ok && reply.path) newSession(reply.path);
-    else if (reply && !reply.ok) toast(reply.error, { tone: "danger" });
-  }, [newSession, toast]);
+  const finishSetup = useCallback(() => {
+    localStorage.setItem("cairn.setup-done", "yes");
+    setSetupDone(true);
+  }, []);
+  const checkProject = useCallback(async (folder: string, environmentId?: string) => {
+    const scope = environmentId ? { environmentId } : {};
+    const r = await store.op({ op: "knowledge.lessons.open", path: folder, ...scope });
+    if (r.decided) {
+      finishSetup();
+      showDraft(folder, environmentId);
+    } else {
+      setFolderError("");
+      setProject({ folder, ...scope, parentInGit: r.parentInGit });
+    }
+  }, [store, finishSetup, showDraft]);
+  const newSession = useCallback((folder: string | null = null, environmentId?: string) => {
+    if (!folder) return showDraft(folder, environmentId);
+    if (folderLock.current) return;
+    folderLock.current = true;
+    void checkProject(folder, environmentId)
+      .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }))
+      .finally(() => { folderLock.current = false; });
+  }, [checkProject, showDraft, toast]);
+  const pickFolder = useCallback(async (create = false) => {
+    if (folderLock.current) return;
+    folderLock.current = true;
+    try {
+      const reply = await window.cairn?.sessions.pickFolder();
+      if (reply && !reply.ok) throw new Error(reply.error);
+      if (!reply?.path) return;
+      if (create) {
+        setProjectName("");
+        setFolderError("");
+        setProjectParent(reply.path);
+      } else await checkProject(reply.path);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+    } finally {
+      folderLock.current = false;
+    }
+  }, [checkProject, toast]);
+  const saveProjectChoice = async (enabled: boolean) => {
+    if (!project || folderLock.current) return;
+    folderLock.current = true;
+    setFolderBusy(true);
+    setFolderError("");
+    const { folder, environmentId } = project;
+    try {
+      await store.op({ op: "knowledge.lessons.open", path: folder, ...(environmentId ? { environmentId } : {}), enabled });
+      setProject(undefined);
+      finishSetup();
+      showDraft(folder, environmentId);
+    } catch (e) {
+      setFolderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFolderBusy(false);
+      folderLock.current = false;
+    }
+  };
+  const makeProject = async () => {
+    if (!projectParent || !projectName.trim() || folderLock.current) return;
+    folderLock.current = true;
+    setFolderBusy(true);
+    setFolderError("");
+    try {
+      const r = await store.op({ op: "project.create", parent: projectParent, name: projectName.trim() });
+      setProjectParent(undefined);
+      setProject({ folder: r.path });
+    } catch (e) {
+      setFolderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFolderBusy(false);
+      folderLock.current = false;
+    }
+  };
   const openTab = (id: string) => {
     setTab(id);
     if (panelInline) setPanelWanted(true);
@@ -258,6 +336,7 @@ export function Frame() {
     () => [
       { id: "new", group: "Actions", label: "New session", shortcut: "Ctrl N", icon: <Plus aria-hidden className="size-4" />, run: () => newSession() },
       { id: "open", group: "Actions", label: "Open a folder…", icon: <FolderOpen aria-hidden className="size-4" />, run: () => void pickFolder() },
+      { id: "project-new", group: "Actions", label: "New project…", icon: <Plus aria-hidden className="size-4" />, run: () => void pickFolder(true) },
       { id: "sidebar", group: "Actions", label: "Toggle the sidebar", shortcut: "Ctrl B", icon: <PanelLeft aria-hidden className="size-4" />, run: toggleSidebar },
       { id: "panel", group: "Actions", label: "Toggle the right panel", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel },
       { id: "board", group: "Actions", label: "Show the overnight board", icon: <Moon aria-hidden className="size-4" />, run: () => setPage({ kind: "board" }) },
@@ -466,7 +545,8 @@ export function Frame() {
           ) : page?.kind === "home" ? (
             <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
           ) : (
-            <Session key={target.kind === "session" ? target.id : `draft:${target.environmentId ?? ""}:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} />
+            <Session key={target.kind === "session" ? target.id : `draft:${target.environmentId ?? ""}:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
+              welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
           )}
         </div>
       </main>
@@ -510,6 +590,17 @@ export function Frame() {
         }}
       />
 
+      {project && <ProjectLessons folder={project.folder} parentInGit={project.parentInGit} busy={folderBusy} error={folderError} onClose={() => { if (!folderLock.current) setProject(undefined); }} onChoose={(on) => void saveProjectChoice(on)} />}
+      <Dialog open={projectParent !== undefined} onClose={() => { if (!folderLock.current) setProjectParent(undefined); }} title="Create a project"
+        description="Cairn creates a private folder for your notes and an inner Git repository for the files you work on."
+        testId="project-create" actions={<Button variant="primary" disabled={folderBusy || !projectName.trim()} onClick={() => void makeProject()}>{folderBusy ? "Creating…" : "Create project"}</Button>}
+      >
+        <p className="mb-3 break-all text-muted-foreground">{projectParent}</p>
+        <label className="flex flex-col gap-1">Project name
+          <input className="rounded-lg border bg-background px-3 py-2" value={projectName} maxLength={80} onChange={(e) => setProjectName(e.target.value)} />
+        </label>
+        {folderError && <p role="alert" className="mt-2 text-danger">{folderError}</p>}
+      </Dialog>
       <Dialog
         open={renameOpen}
         onClose={() => setRenameOpen(false)}

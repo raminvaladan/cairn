@@ -95,6 +95,8 @@ export class UpForkService {
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
         void this.hub.forget(UPFORK_SERVER);
+        if (o.background && this.auth.signedIn) this.config.start();
+        else this.config.stop();
         o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
       },
     });
@@ -124,7 +126,7 @@ export class UpForkService {
       ...(o.onUpForkRequest ? { onRequest: (method: string, path: string) => o.onUpForkRequest!(method, `api${path}`) } : {}),
     });
     if (o.background) {
-      this.config.start();
+      if (this.auth.signedIn) this.config.start();
       this.auth.startBackground();
     }
   }
@@ -158,6 +160,7 @@ export class UpForkService {
         if (this.auth.signedIn) await this.knowledge.refreshQuota().catch(() => undefined);
         return { op: "upfork.account", account: this.auth.account(), knowledge: this.knowledge.view() };
       case "upfork.signin.start":
+        await this.config.refresh(AbortSignal.timeout(4000));
         return { op: "upfork.signin.start", start: await this.auth.start() };
       case "upfork.signin.poll":
         return { op: "upfork.signin.poll", poll: this.auth.poll(op.flowId) };

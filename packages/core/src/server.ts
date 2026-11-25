@@ -7,7 +7,8 @@
  * refused with plain words.
  */
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
@@ -15,12 +16,14 @@ import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openA
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
 import { BackgroundProcesses, createDefaultTools, type Tool } from "@cairn/tools";
 import { ProviderService } from "./providers.js";
-import { Agent, SessionBusyError, type AgentLimits } from "./session/agent.js";
+import { Agent, SessionBusyError, folderKey, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
-import { EnvironmentService } from "./environments/service.js";
+import { createProject, EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
 import { ensureLock } from "./environments/lock.js";
+import { git } from "./environments/git.js";
+import { privateFolderKey } from "./environments/project-layout.js";
 import { GitService } from "./git/service.js";
 import { bundledSkillsDir, SkillService } from "./skills/service.js";
 import { ArchitectureService } from "./architecture/service.js";
@@ -40,6 +43,7 @@ import { UPFORK_ACCOUNT_ID } from "./upfork/auth.js";
 
 export interface CoreServerOptions {
   runtime: CoreInfo["runtime"];
+  appVersion?: string;
   send: (message: CoreToMain) => void;
   log: Logger;
   /** How the system proxy is found. Default: ask main (in the app) or read the environment (under the CLI). */
@@ -194,7 +198,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         network: () => p.network(),
         systemProxy,
         log: opts.log,
-        appVersion: CORE_VERSION,
+        appVersion: opts.appVersion ?? CORE_VERSION,
         interrupt: () => connectivity.interrupt(),
         onCredentialsChanged: (id) => connectivity.credentialsChanged(id),
         background: opts.upfork?.background ?? (opts.runtime === "electron" || process.env["CAIRN_UPFORK_URL"] !== undefined),
@@ -550,6 +554,26 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   async function upforkOp(dir: string, op: Parameters<typeof runSessionOp>[2]): Promise<ReturnType<typeof runSessionOp> | undefined> {
     if (!/^(upfork|knowledge|lesson|mcp)\./.test(op.op)) return undefined;
     const u = upfork(dir);
+    if (op.op === "knowledge.lessons.open") {
+      if (!isAbsolute(op.path)) throw new EnvironmentError("Choose a folder on this computer.");
+      const path = resolve(op.path);
+      if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new EnvironmentError("That folder is no longer available. Choose it again.");
+      const { repos } = database(dir);
+      const existing = op.environmentId
+        ? repos.environments.folders(op.environmentId).some((folder) => folderKey(folder.path) === folderKey(path))
+          ? { id: op.environmentId }
+          : undefined
+        : agent(dir).environmentForFolder(path, false);
+      if (op.environmentId && !existing) throw new EnvironmentError("That environment no longer contains this folder.");
+      if (existing && u.knowledge.lessonsDecided(existing.id)) return { op: op.op, decided: true };
+      if (op.enabled === undefined) {
+        const parentInGit = dirname(path) !== path && (await git(["rev-parse", "--show-toplevel"], dirname(path), 10_000)).ok;
+        return { op: op.op, decided: false, parentInGit };
+      }
+      const target = existing ?? agent(dir).environmentForFolder(path, true)!;
+      u.knowledge.setLessonsProject(target.id, op.enabled);
+      return { op: op.op, decided: true };
+    }
     const result = await u.op(op, () => ({
       rate: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.rated", payload: { lessonNumber: r.lessonNumber, helped: r.helped, sent: r.sent, words: r.words.slice(0, 800) } }]) }),
       draftSent: (sessionId, r) => ({
@@ -590,6 +614,11 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         return { op: "environment.removal", plan: await e().removalPlan(op.environmentId) };
       case "environment.save":
         return ensureLock(envLocks, dir, async () => ({ op: "environment.save" as const, environment: await e().save(op.environment) }));
+      case "project.create": {
+        const path = await createProject(op.parent, op.name);
+        new SettingsService(database(dir).db).set(privateFolderKey(path), dirname(path));
+        return { op: op.op, path };
+      }
       case "environment.remove":
         return ensureLock(envLocks, dir, async () => ({ op: "environment.remove" as const, report: await e().remove(op.environmentId) }));
       case "worktree.remove":
