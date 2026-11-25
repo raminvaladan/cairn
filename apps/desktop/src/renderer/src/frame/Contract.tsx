@@ -72,6 +72,7 @@ export function ContractCard({ row, sessionId, waiting }: { row: ContractRow; se
         </div>
         {unproved > 0 && <Badge tone="warning">{unproved === 1 ? "1 without a check" : `${unproved} without a check`}</Badge>}
       </header>
+      {row.estimate && <p className="px-3.5 pb-2 text-[12.5px] text-muted-foreground break-words" data-testid="contract-estimate" dir="auto">Model estimate · {row.estimate.size === "large" ? "Large" : "Small"}. {row.estimate.reason}</p>}
       {!open ? (
         <ol className="flex flex-col border-t px-3.5 py-1.5">
           {row.criteria.map((c, i) => (

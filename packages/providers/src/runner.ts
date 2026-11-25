@@ -63,6 +63,7 @@ export interface CallOptions {
   route: Route;
   timeouts: NetworkTimeouts;
   retry?: RetryPolicy;
+  stopOn503?: () => Promise<boolean>;
   stream?: boolean;
   signal?: AbortSignal;
   /** Injectable for deterministic tests. */
@@ -345,7 +346,8 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
         attempt--;
         continue;
       }
-      if ((!error.retryable && !prefillRefused) || attempt >= policy.maxAttempts || tooLong || opts.signal?.aborted) {
+      const withdrawn = failure.status === 503 && !opts.signal?.aborted && await opts.stopOn503?.();
+      if (withdrawn || (!error.retryable && !prefillRefused) || attempt >= policy.maxAttempts || tooLong || opts.signal?.aborted) {
         yield { type: "failed", failure, partial: kept, attempts };
         return;
       }

@@ -2070,3 +2070,54 @@ env: cleanEnv(env)
 - fix: Logged per-role CPU deltas and added a post-sample animation snapshot when the existing CPU assertion would fail.
 - check: Two budget E2E runs passed under the 2% limit. The controlled unfocused sample measured 0.125 CPU seconds in main and zero in the other roles over 30 seconds.
 - evidence: `artifacts/st1/review-budgets.log`, `review-window-and-budgets.log` and `review-unfocused-probe.log`. The original cause remains open.
+
+## ST2.1 — A 503 wait hook saw the second chat request, after the retry runner had already resent
+
+- kind: my-mistake
+- rule: When the first provider 503 must trigger discovery, do the lookup inside the retry runner before resending and keep its normal terminal event for accounting.
+- applies_to: other: split provider retry and session recovery in Cairn
+- packages: @cairn/providers@0.1.0, vitest@5.1.0
+- assumed: The session entering provider wait meant Cairn had just received the first 503.
+- happened: The B1 proof counted two POSTs to the withdrawn model before the session-level list check. The retry generator had already consumed its own retry budget.
+- why: The provider runner yields a terminal failure after bounded retries. The session-level wait is a separate layer.
+- fix: The runner checks on the first 503 through the account's discovery callback. A confirmed withdrawal exits with a normal terminal failure, and the loop decides the replacement between steps.
+- check: The L1 router proof saw one chat POST and one model-list GET before the replacement question. A separate proof saw one POST to the original and one to the replacement on the same conversation.
+- evidence: `packages/core/src/session/l1-router.net.test.ts`, withdrawn and clean-boundary cases.
+
+## ST2.2 — Saving a contract headlessly does not resolve the pending question
+
+- kind: tools
+- rule: If Agent.run stops for a contract in headless mode, set the criteria and then run the explicit answer action. Resume alone reaches the same unanswered question.
+- applies_to: other: Cairn Agent headless integration tests
+- packages: @cairn/core@0.1.0, vitest@5.1.0
+- assumed: The criteria op with confirm set would make a later headless resume act as the confirmation.
+- happened: The focused proof returned `needs_user` a second time, with the saved criteria already visible in the log.
+- why: The criteria operation delivers confirmation to a live waiter. A headless run has returned and has no live waiter to receive it.
+- fix: Preserve the headless criteria edit and answer the open call with Agent.run's `answer` action.
+- check: `pnpm exec vitest run packages/core/src/session/sp2-contract.net.test.ts --maxWorkers=1 -t 'uses an estimate to add a wait'` passed the selected test, including the observed size and one-file comparison.
+- evidence: The ST2 model assistance case in `packages/core/src/session/sp2-contract.net.test.ts`.
+
+## ST2.3 — A running Vitest suite can load an edited test against modules transformed before the edit
+
+- kind: tools
+- rule: Freeze the source and test files for the entire Vitest run. If either changes mid-run, discard its aggregate and start a fresh process.
+- applies_to: other: Vitest workspace suites that share transformed TypeScript dependencies
+- packages: vitest@5.1.0
+- assumed: The network test had not started yet, so it would see both the new assertion and the updated event schema.
+- happened: The second whole run applied the new assertion for `withdrawn: true` to a user switch event with the older four-field payload.
+- why: The active run could reuse an earlier transformed app module while reading the later test file from disk.
+- fix: Stopped editing executable source during verification and started a fresh focused process on the finished patch.
+- check: The same assertion passed in the focused run of 49 tests with the source and test files held fixed.
+- evidence: `artifacts/st2/vitest-final.log` holds the mixed run and the ST2 assertion error.
+
+## ST2.4 — A two-frame wait after a theme switch can still capture the preceding colors
+
+- kind: tools
+- rule: Before saving light and dark proof images, assert the document's computed color scheme and capture with Playwright's animations disabled. Open both images.
+- applies_to: other: installed Electron screenshots with Playwright and native theme changes
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: Two animation frames after setting native theme and emulated media would be sufficient for a settled capture.
+- happened: The first ST2 fallback image named dark still showed a light page. The image named light showed controls in transition.
+- fix: Waited for the document's computed color scheme to match and used Playwright screenshot capture with animations disabled.
+- check: The installed ST2 spec passed and the reopened light and dark images each showed the matching theme with readable controls.
+- evidence: `artifacts/st2/light-fallback-and-estimate.png` and `artifacts/st2/dark-fallback-and-estimate.png`.

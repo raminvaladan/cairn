@@ -195,6 +195,7 @@ export const ModelPassport = z.strictObject({
   /** Null when the price is not known: cost is then shown as unknown, never as zero. */
   prices: ModelPrices.nullable(),
   tier: z.enum(["frontier", "strong", "fast", "unknown"]),
+  slow: z.boolean().optional(),
   roles: z.array(z.enum(["leader", "worker"])),
   quirks: z.array(z.string().max(300)),
   /** How a dropped stream is resumed: continue from what arrived (`prefill`) or ask again from the start. */

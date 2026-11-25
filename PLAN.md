@@ -570,3 +570,13 @@ moved to another phase is struck through here and added there, with a line in `d
 - [ ] The person's own memory card and map size (UpFork's rule puts it first; open question 3)
 - [ ] Choosing models by tier and price before adding a key (§4.3's last step)
 - [ ] Start with Windows, the data folder's place, an update channel, fonts, Git's branch prefix and signing: no capability behind them yet
+
+## ST2 — Model availability and proof
+
+- [x] Item 34: query the account's current models on the first 503, retry a still-listed model, and replace a withdrawn one at a clean step boundary when eligible.
+- [x] Replacement preferences, fallback notice with model picker, and the model-choice question with approximate token cost.
+- [x] L1's three provisional Strong models and the Slow indication for Kimi.
+- [x] SP2: configure a distinct same-or-better checker, with the builder in a fresh session as the default.
+- [x] Let the model's size estimate tighten the existing thresholds, show its reason, and record the actual file count and classification.
+- [x] Suggest the timing-sensitive mark from check evidence or the model, and keep the person's decision for the confirmed command.
+- [ ] Apply the always-automatic replacement policy to UpFork-managed calls when the P15/P16 inference path is available.

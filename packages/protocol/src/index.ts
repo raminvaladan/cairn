@@ -257,7 +257,11 @@ export const CheckSpec = z.strictObject({
 export type CheckSpec = z.infer<typeof CheckSpec>;
 
 /** An environment's checks: what Cairn found, and what the person confirmed (once per environment, stored). */
+export const TimingSuggestion = z.strictObject({ kind: CheckKind, command: z.string().max(4096), reason: z.string().min(1).max(300) });
+export type TimingSuggestion = z.infer<typeof TimingSuggestion>;
+
 export const ChecksView = z.strictObject({
+  timingSuggestions: z.array(TimingSuggestion).max(4).optional(),
   environmentId: z.string().max(64).nullable(),
   detected: z.array(CheckSpec).max(16),
   /** Null until the person confirms; an empty list means they confirmed "no checks". */
@@ -373,6 +377,9 @@ export const SessionOp = z.discriminatedUnion("op", [
     contractWait: z.boolean().optional(),
     /** SP2 (22.3): a separate checker for every task with criteria, not only a large one (stricter only). */
     checkerAlways: z.boolean().optional(),
+    checkerModel: z.string().min(1).max(200).nullable().optional(),
+    backupModel: z.string().min(1).max(200).nullable().optional(),
+    autoReplaceModel: z.boolean().optional(),
     /** Q1 (item 32.5): minutes before an unanswered question that can be undone goes on with its recommended answer; 0 is off. */
     askDefaultMinutes: z.number().int().min(0).max(1440).optional(),
     /** Q1: never make an assumption card: ask every question (stricter only). */
@@ -399,6 +406,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   /** SP1 (item 21.6): the person's "run it next time": forget which checks passed on which version of this project. */
   z.strictObject({ op: z.literal("checks.forgetGreen"), folder: z.string().min(1).max(4096) }),
   /** SP2: the person marks a confirmed check timing-sensitive, or takes the mark off. */
+  z.strictObject({ op: z.literal("checks.timing.answer"), folder: z.string().min(1).max(4096), kind: CheckKind, command: z.string().min(1).max(4096), accept: z.boolean() }),
   z.strictObject({ op: z.literal("checks.mark"), folder: z.string().min(1).max(4096), kind: CheckKind, timingSensitive: z.boolean() }),
   /** SP2: the person's answer to a held timing-sensitive check: wait for mains and a quiet machine, or run it now. */
   z.strictObject({ op: z.literal("checks.hold"), sessionId, choice: z.enum(["wait", "now"]) }),
@@ -475,7 +483,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
-  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional(), checkerAlways: z.boolean().optional(), askDefaultMinutes: z.number().int().min(0).max(1440).optional(), askNoAssumptions: z.boolean().optional(), askStopsWork: z.boolean().optional(), autoArchiveDays: z.number().int().min(0).max(3650).optional(), largeCriteria: z.number().int().min(1).max(4).optional(), largeWords: z.number().int().min(1).max(80).optional(), largeFiles: z.number().int().min(1).max(5).optional(), noProgressRounds: z.number().int().min(2).max(20).optional() }),
+  z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional(), checkerAlways: z.boolean().optional(), checkerModel: z.string().min(1).max(200).optional(), backupModel: z.string().min(1).max(200).optional(), autoReplaceModel: z.boolean().optional(), askDefaultMinutes: z.number().int().min(0).max(1440).optional(), askNoAssumptions: z.boolean().optional(), askStopsWork: z.boolean().optional(), autoArchiveDays: z.number().int().min(0).max(3650).optional(), largeCriteria: z.number().int().min(1).max(4).optional(), largeWords: z.number().int().min(1).max(80).optional(), largeFiles: z.number().int().min(1).max(5).optional(), noProgressRounds: z.number().int().min(2).max(20).optional() }),
   z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),
   z.strictObject({ op: z.literal("changes"), files: z.array(FileChange).max(10_000) }),
   z.strictObject({ op: z.literal("revert"), events: eventList }),
@@ -483,6 +491,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("checks"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.confirm"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.forgetGreen"), forgotten: z.number().int().nonnegative() }),
+  z.strictObject({ op: z.literal("checks.timing.answer"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.mark"), checks: ChecksView }),
   z.strictObject({ op: z.literal("checks.hold"), answered: z.boolean() }),
   z.strictObject({ op: z.literal("done"), events: eventList }),
@@ -613,6 +622,7 @@ export const CoreOk = z.strictObject({ v, kind: z.literal("ok"), replyTo: id });
 
 /** A model as the renderer may see it: public passport facts, never a key. */
 export const ModelView = z.strictObject({
+  slow: z.boolean().optional(),
   /** The model's row id: what a session records as its `modelId` (P7). */
   id: z.string().max(200),
   modelKey: z.string().max(200),

@@ -9,6 +9,11 @@
     "zod": "4.6.7"
   },
   "exports": {
+    "./model-routing": {
+      "cairn-source": "./src/model-routing.ts",
+      "types": "./dist/model-routing.d.ts",
+      "default": "./dist/model-routing.js"
+    },
     ".": {
       "cairn-source": "./src/index.ts",
       "types": "./dist/index.d.ts",

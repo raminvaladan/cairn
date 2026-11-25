@@ -12,6 +12,7 @@ import { cx } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
 import { Composer } from "./Composer";
 import { COLUMN, TimelineRow } from "./TimelineRows";
+import { TimingSuggestionCards } from "./TimingSuggestions";
 import { ChecksCard } from "./ChecksCard";
 import { ParentLine, StandingBanner } from "./Orchestra";
 import { WaitingBanner } from "./Waiting";
@@ -177,7 +178,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const modelValue = sessionId ? (followsAuto ? AUTO : (current?.ref ?? "")) : draftModel;
   const mode = (timeline?.mode ?? draftMode) as Mode;
 
-  const resolve = (value: string): PickModel | undefined => (value === AUTO ? autoChoice(models)?.model : models.find((m) => m.ref === value));
+  const currentAutoChoice = () => autoChoice(models.filter((m) => !timeline?.withdrawnModels.has(m.id)));
+  const resolve = (value: string): PickModel | undefined => (value === AUTO ? currentAutoChoice()?.model : models.find((m) => m.ref === value));
 
   const onModel = async (value: string) => {
     if (!sessionId || !timeline) {
@@ -190,7 +192,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     }
     try {
       if (value === AUTO) {
-        const choice = autoChoice(models);
+        const choice = currentAutoChoice();
         setSessionAuto(sessionId, true);
         if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
       } else {
@@ -203,6 +205,15 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
     }
   };
+
+  const chooseReplacement = useCallback((value: string): void => {
+    const selected = models.find((m) => m.ref === value);
+    if (!sessionId || !selected) return;
+    void store.op({ op: "model", sessionId, model: { accountId: selected.accountId, modelKey: selected.modelKey }, by: "user", reason: "Switched by the person." }).then(() => {
+      store.setFollowsAuto(sessionId, false);
+      if (running) toast("Cairn will switch models before the next step.");
+    }).catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" }));
+  }, [models, running, sessionId, store, toast]);
 
   const onMode = async (next: Mode) => {
     if (!sessionId) {
@@ -234,7 +245,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         return;
       }
       if (followsAuto && timeline) {
-        const choice = autoChoice(models);
+        const choice = currentAutoChoice();
         if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
       }
       follow();
@@ -296,6 +307,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           loadDiff={loadDiff}
           loadOutput={loadOutput}
           modelName={modelName}
+          models={row.kind === "notice" && row.icon === "fallback" ? models : undefined}
+          onChooseModel={row.kind === "notice" && row.icon === "fallback" ? chooseReplacement : undefined}
           waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running) || (row.kind === "assumption" && running) || (row.kind === "ask" && running && !!timeline?.stoppedFor)}
           onRunChecks={row.kind === "proof" && !running && row.id === lastCard ? runChecks : undefined}
           folders={folders}
@@ -305,7 +318,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         />
       );
     },
-    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted, lastCard, runChecks],
+    [rows, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted, lastCard, runChecks, models, chooseReplacement],
   );
   const rowKey = useCallback((i: number) => rows[i]!.id, [rows]);
 
@@ -367,6 +380,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   useEffect(() => {
     if (folder && !store.checks.has(folder)) store.loadChecks(folder).catch(() => undefined);
   }, [folder, store]);
+  const timingSuggestionSeq = timeline?.timingSuggestionSeq ?? 0;
+  useEffect(() => {
+    if (folder && timingSuggestionSeq) void store.loadChecks(folder).catch(() => undefined);
+  }, [folder, store, timingSuggestionSeq]);
   const confirmed = checks?.confirmed ?? [];
   const doneKinds = timeline?.done ? timeline.done.checks.map((c) => c.kind) : confirmed.map((c) => c.kind);
   const done =
@@ -454,6 +471,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           <ChecksCard folder={folder} />
         </div>
       )}
+      {folder && !!checks?.timingSuggestions?.length && <div className={cx(COLUMN, "pb-2")}><TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} /></div>}
       <div data-region="composer">
         <Composer
           timeline={timeline}

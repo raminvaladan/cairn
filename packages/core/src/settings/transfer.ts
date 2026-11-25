@@ -30,6 +30,7 @@ export const GENERAL_ENTRIES: readonly Entry[] = [
   { key: "orchestra.mode", schema: OrchestraSetting },
   { key: "power.keepAwake", schema: bool },
   { key: "contract.wait", schema: z.enum(["auto", "always"]) },
+  { key: "models.autoReplace", schema: bool },
   { key: "checker.mode", schema: z.enum(["large", "always"]) },
   { key: "ask.defaultMinutes", schema: z.number().int().min(0).max(1440) },
   { key: "ask.noAssumptions", schema: bool },

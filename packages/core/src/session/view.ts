@@ -133,6 +133,7 @@ export interface TaskState {
   workersMoved?: boolean;
   /** SP2: the task's acceptance criteria as they stand (the latest `criteria.defined`), and the seq it was written at. */
   criteria?: Criterion[];
+  estimate?: { value: NonNullable<EventPayload<"criteria.defined">["estimate"]>; modelId: string };
   criteriaSeq?: number;
   /** SP2: the person's answer to a held timing-sensitive check in this task (asked once). */
   holdChoice?: "wait" | "now";
@@ -349,6 +350,7 @@ export class SessionView {
       case "criteria.defined":
         if (this.task) {
           this.task.criteria = e.payload.criteria;
+          if (e.payload.estimate && this.task.estimate?.value.size !== "large") this.task.estimate = { value: e.payload.estimate, modelId: this.modelId };
           this.task.criteriaSeq = e.seq;
           if (e.payload.by === "user") this.task.criteriaConfirmed = true;
         }

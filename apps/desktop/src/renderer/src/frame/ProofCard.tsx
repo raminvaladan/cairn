@@ -120,7 +120,7 @@ function CheckerLines({ checker, contract }: { checker: NonNullable<Card["checke
     <div className="border-t px-3.5 py-2.5" data-testid="proof-checker" data-error={String(!!checker.error)}>
       <p className="text-[11px] font-medium tracking-[0.02em] text-muted-foreground uppercase">Checked separately</p>
       <p className="mt-1 text-[12px] text-muted-foreground">
-        {checker.why} A fresh session on the same model saw the criteria, the diff and Cairn&apos;s checks, not the work&apos;s conversation. Its opinion never ticks a criterion.
+        {checker.why} A fresh session{checker.modelName ? ` on ${checker.modelName}` : ""} reviewed the criteria, diff and check results.
       </p>
       {checker.error ? (
         <p className="mt-1 text-[12.5px] text-warning">{checker.error}</p>

@@ -3,18 +3,19 @@
  * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
-import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, Eye, FolderGit2, FolderOpen, Globe, GraduationCap, ListPlus, Square, Target, Wrench, X } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Square, Target, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
-import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, autoChoice, takesMidWork as modelTakesMidWork, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
+import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
 import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type QueuedView, type Timeline } from "../lib/timeline";
 import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
-import { Menu, PICKER_TRIGGER, Picker, TriggerLabel, type PickerOption } from "../ui/menu";
+import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { cx } from "../ui/presence";
 import type { ContextSnapshot } from "../live/store";
+import { modelOptions } from "./ModelOptions";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
 import { KeepAwakeToggle } from "./KeepAwake";
@@ -26,37 +27,6 @@ export const MODES: { id: Mode; hint: string }[] = [
   { id: "auto", hint: "Reads, edits and read-only commands run; other commands ask" },
   { id: "bypass", hint: "Asks nothing. The three guards still hold" },
 ];
-
-const MARK_ICON = { tools: Wrench, vision: Eye, search: Globe } as const;
-
-export function modelOptions(models: readonly PickModel[]): PickerOption[] {
-  return [
-    { id: AUTO, label: "Auto", icon: <Bot aria-hidden className="size-4" />, hint: "Picks among your models by a stated rule", favourable: false, testId: "model-option-auto" },
-    ...models.map((m) => {
-      const marks = (["tools", "vision", "search"] as const).filter((k) => m[k]);
-      return {
-        id: m.ref,
-        label: m.displayName,
-        group: "Mine",
-        testId: `model-option-${m.modelKey}`,
-        hint: [TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context`, priceWords(m), m.accountLabel].join(" · "),
-        keywords: `${m.modelKey} ${marks.join(" ")} ${m.tier}`,
-        // B1: a router's free offer says, under its name, who may see the prompts (one plain line, no choice taken).
-        ...(isRoutedFree(m)
-          ? { below: <p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid={`model-note-${m.modelKey}`}>{ROUTED_FREE_NOTE}</p> }
-          : {}),
-        trailing: (
-          <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-            {marks.map((mark) => {
-              const Icon = MARK_ICON[mark];
-              return <Icon key={mark} role="img" aria-label={mark === "tools" ? "Uses tools" : mark === "vision" ? "Reads images" : "Searches the web"} className="size-3.5" />;
-            })}
-          </span>
-        ),
-      };
-    }),
-  ];
-}
 
 export interface ComposerProps {
   /** The open session, or undefined for a new one. */
@@ -197,10 +167,11 @@ export function Composer(p: ComposerProps) {
   };
 
   const chosen = p.models.find((m) => m.ref === p.modelValue);
-  const auto = p.modelValue === AUTO ? autoChoice(p.models) : undefined;
+  const auto = p.modelValue === AUTO ? autoChoice(p.models.filter((m) => !p.timeline?.withdrawnModels.has(m.id))) : undefined;
   const modelLabel = p.modelValue === AUTO ? "Auto" : (chosen?.displayName ?? (p.timeline ? p.modelName(p.timeline.modelId) : "Choose a model"));
   // The chip of brief §6.4: the model Cairn chose itself, and why. Shown while Auto's choice is the model in use.
-  const autoChip = p.modelValue === AUTO ? (p.timeline?.autoSwitch && p.timeline.autoSwitch.to === p.timeline.modelId ? { name: p.modelName(p.timeline.modelId), reason: p.timeline.autoSwitch.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
+  const autoSelection = p.timeline?.replacement ?? p.timeline?.autoSwitch;
+  const autoChip = p.modelValue === AUTO ? (autoSelection?.to === p.timeline?.modelId && autoSelection ? { name: p.modelName(autoSelection.to), reason: autoSelection.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
 
   const used = p.context ? p.context.fixedTokens + p.context.items.filter((i) => i.state === "in" || i.state === "trimmed").reduce((n, i) => n + i.tokens, 0) : 0;
 

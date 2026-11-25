@@ -6032,3 +6032,80 @@ Typecheck, lint and the workspace build passed on the follow-up. All follow-up c
 ### Supervisor acceptance — 2026-11-25
 
 Independent typecheck, lint and Windows packaging passed on `a49818d`. Vitest passed 934 tests (15 skipped). The full installed-app run passed 71 of 73. The SP1 affected-test fixture inherited a Git configuration that the Electron child could not reproduce, and the idle CPU reading reached 17.4% against the 2% limit. Follow-up `5d86827` changed only tests and documentation. Independent checks on it passed SP1 (1/1) and the hidden-window and idle-budget checks (2/2) with the original limits. The cause of the initial CPU spike remains unknown. The budget test now logs CPU by process role and inspects animations after a high reading. GitHub main matched the tested commit and the worktree was clean. ST1 accepted. ST2 is next.
+
+## ST2 — Model availability and proof (2026-11-25)
+
+Started on clean `main` at `0a7d4a7`. This phase uses local fakes and the current Windows laptop.
+
+- On the first 503, the retry runner reads the provider's list before sending another request. For a withdrawn model,
+  the session applies the same-account, tier, price and routing rules or the configured backup between steps. It
+  records the switch and offers another model from the notice. Without an automatic choice it opens a model question
+  with token cost estimates. The original task and conversation are preserved.
+- The three L1 offers show Strong, with Slow on Kimi. The separate checker reads only the request and proof in a
+  fresh plan-mode child, using the configured same-or-better model when available. The proof card names the checker.
+- Models can include an estimate and a reason with the criteria. A large estimate tightens confirmation and review,
+  and completion logs the model and observed file count and size. The existing numerical thresholds still apply.
+- A pending timing suggestion appears in the session and the project home's Checks section. The person can mark the
+  check or dismiss the suggestion for that command. Detection uses model hints, timeouts, durations and changed
+  machine conditions across runs of the same state.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Baseline before changes | 21 passed in 3 focused files, 35.68 s. |
+| First full Vitest run | 944 passed, 15 skipped, two failed across 94 files in 952.55 s. The M1 recall median was 15.04 ms against 10 ms and P14's leader proof timed out at 20 seconds while Windows packaging was also active. |
+| Second full Vitest run | 946 passed, 15 skipped, one failed in 604.04 s. M1 and P14 passed without concurrent packaging. The late Auto fix changed the assertion while this run retained the earlier event schema, so it used a mixed source snapshot. |
+| Final full Vitest | 947 passed, 15 skipped and zero failures across 94 files in 596.84 s. The laptop was on mains. The CPU reading before launch was 29%. |
+| Final focused Vitest | 49 passed across seven files in 190.42 s on the late Auto patch. |
+| Installed SP2 and ST2 | Both passed in 1.7 min before the late Auto fix. The isolation reporter found no leftovers or writes to the person's data. |
+| Final installed SP2 and ST2 | Both passed in 2.0 min. ST2 kept GLM 5.3 for two Auto turns after the first-503 withdrawal and captured verified light and dark themes. |
+| Final workspace build, typecheck and lint | Passed. |
+| Final Windows package | Installer and portable build completed. The final local package command used the store compression override. |
+| Repeated the late explicit-choice assertion | 5 / 5 focused invocations passed. |
+
+
+### Departures and known gaps
+
+- UpFork-managed calls and their unconditional fallback depend on the P15/P16 gateway and pool integration. This phase
+  exercises provider-account calls. Settings export includes the replacement toggle. The saved checker and backup
+  model IDs follow their local provider accounts.
+- A task waiting for a replacement needs a model before it can issue another model call. Independent sessions keep
+  their own runs. The L1 ratings remain provisional until Bench. No migration or new package dependency was needed.
+
+### Lessons used and recorded
+
+Preflight returned L-BZHV, L-TPZF, L-GPEG, L-VPZW, L-0XVJ, L-TGAH, L-XWB9, L-R5Y4, L-TWNF and L-QP24.
+L-VPZW's existing 20-second Vitest setting applies. L-QP24 is relevant when framing the evidence captures.
+The other results address patterns outside the changes. UpFork error searches found no applicable fix.
+
+ST2.1 records why the first 503 belongs inside the retry runner. ST2.2 records the explicit answer action a headless
+contract test needs after saving edited criteria. ST2.3 records why both code and assertions need to stay fixed for a whole Vitest run. ST2.4 records the computed-theme check used before the final screenshot captures.
+
+### Open questions for Ramin
+
+None for ST2.
+
+### Handover
+
+- `packages/core/src/session/model-policy.ts` owns the eligibility rules. The provider runner owns the first-503 lookup
+  and the session owns the logged choice. A managed gateway response can supply its own accounting and replacement
+  when P15/P16 wires that path.
+- `task.size.observed` is the Bench input for comparing estimates with actual changed-file counts. The event includes
+  the threshold used. `packages/core/src/checks/store.ts` stores timing decisions for the confirmed project command.
+- Review proofs live in `l1-router.net.test.ts`, `sp2-contract.net.test.ts`, `model-policy.test.ts`,
+  `checks/store.test.ts` and `tests/e2e/st2.spec.ts`.
+- Reviewed the light and dark checker-settings and fallback/estimate captures in `artifacts/st2/`. The final installed
+  tests removed the test installation and left Cairn's ports free.
+
+### Closeout times (Tehran)
+
+| Stage | Start | End |
+|---|---|---|
+| Handover, baseline and implementation | By 09:12 | 09:26 |
+| First full Vitest run | 09:31 | 09:47 |
+| First installed SP2 and ST2 proofs | 09:47 | 09:49 |
+| Second full run and late Auto correction | 09:49 | 09:59 |
+| Final focused checks, typecheck, lint, build and packaging | 10:00 | 10:05 |
+| Final installed SP2 and ST2 proofs | 10:04 | 10:06 |
+| Final full Vitest run | 10:06 | 10:17 |

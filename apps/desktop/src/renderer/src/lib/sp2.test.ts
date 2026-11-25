@@ -18,6 +18,25 @@ const created = () => ev("session.created", { environmentId: SID, folders: ["C:/
 const c1 = { id: "c1", text: "A 10% code on a 200 cart gives 180", by: "model", proof: { test: { file: "test/discount.test.js", name: "a 10% code on a 200 cart gives 180" } } };
 const c2 = { id: "c2", text: "The page says which code was used", by: "model" };
 
+describe("ST2 model recovery on screen", () => {
+  it("keeps the new model in Auto and remembers each withdrawn model after replay", () => {
+    seq = 0;
+    const t = Timeline.from([
+      created(),
+      ev("model.switched", { from: "m1", to: "m2", by: "auto", reason: "Auto chose m2" }),
+      ev("model.switched", { from: "m2", to: "m3", by: "fallback", reason: "m2 was withdrawn" }),
+    ]);
+    expect(t.modelId).toBe("m3");
+    expect(t.autoSwitch?.to).toBe("m3");
+    expect(t.replacement?.to).toBe("m3");
+    expect([...t.withdrawnModels]).toEqual(["m2"]);
+    t.applyAll([ev("model.switched", { from: "m3", to: "m4", by: "user", withdrawn: true, reason: "User chose m4" })]);
+    expect(t.autoSwitch).toBeUndefined();
+    expect(t.replacement).toBeUndefined();
+    expect([...t.withdrawnModels]).toEqual(["m2", "m3"]);
+  });
+});
+
 describe("SP2 on screen", () => {
   it("one contract row per task: the model's list, the wait, the person's edit replacing it, closed by the card", () => {
     seq = 0;

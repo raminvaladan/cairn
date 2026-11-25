@@ -45,7 +45,9 @@ import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFe
 import { parseCounts, stripAnsi } from "../checks/counts.js";
 import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
 import { affectedPlan, bailPlan, failureExcerpt, runnerOf, type AffectedPlan, type BailPlan } from "../checks/fast.js";
-import { confirmedChecks } from "../checks/store.js";
+import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
+import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
+import { confirmedChecks, considerTiming } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
 import { Masker } from "../environments/mask.js";
 import { gitBranch } from "../checks/git.js";
@@ -275,6 +277,8 @@ export interface AgentOptions {
 }
 
 export interface RunOptions {
+  /** Internal checker runs retain their independent review tier during provider recovery. */
+  reviewing?: boolean;
   /** `wait`: an `ask_user` question (or a permission question) waits for {@link Agent.answer}; `stop`: the run ends with `needs_user`. */
   onQuestion: "wait" | "stop";
   /** Told about every event after it is written. Never awaited; an error in it is logged and ignored. */
@@ -304,8 +308,9 @@ interface Run {
   quickCuts?: number;
   /** L1: answers in a row that said the provider has nothing to serve the request with now (sets the next pause). */
   busyRounds?: number;
-  /** B1: the provider's model list was read once in this run, on the first wait for a 503 "unavailable". */
-  listChecked?: boolean;
+  /** The first 503 for each model reads its provider's list once per run. */
+  listedModels?: Set<string>;
+  nextModel?: { id: string; reason: string };
   /** P9: the turn whose start the knowledge engine was already asked about in this run. */
   knowledgeAsked?: string;
   /** M1: the turn whose start memory was already recalled for in this run. */
@@ -535,13 +540,19 @@ export class Agent {
   }
 
   /**
-   * Switches the session's model and keeps the conversation (brief §6.4): the next model step uses it. Not while a turn
-   * runs (the step in flight belongs to the old model); `by: "auto"` is a switch the app made itself, shown as a chip.
+   * Switches at a safe boundary, preserving the conversation and any in-flight step. The fallback card can request
+   * a user switch during a turn. Auto's composer selection still uses the idle path and shows its reason.
    */
   switchModel(sessionId: string, to: { accountId: string; modelKey: string }, by: "user" | "auto", reason: string): StoredEvent[] {
-    if (this.#active.has(sessionId)) throw new SessionBusyError();
+    const active = this.#active.get(sessionId);
     const target = this.#target(sessionId);
     const model = this.#o.providers.modelFor(to.accountId, to.modelKey);
+    if (active) {
+      if (by !== "user") throw new SessionBusyError();
+      if (model.id !== target.view.modelId) active.nextModel = { id: model.id, reason };
+      else delete active.nextModel;
+      return [];
+    }
     if (model.id === target.view.modelId) return [];
     return this.#write(target, [{ type: "model.switched", payload: { from: target.view.modelId, to: model.id, by, reason } }]);
   }
@@ -1020,7 +1031,7 @@ export class Agent {
     const now = this.#now();
     for (const a of v.openAsks()) if (a.defaultAt && Date.parse(a.defaultAt) <= now && a.questions.every((q) => q.reversible)) this.#writeDefault(run, a);
     for (const a of v.asks.values()) {
-      if (!a.going || !a.answered || a.answered.by === "cancelled" || a.delivered) continue;
+      if (a.replacementModels || !a.going || !a.answered || a.answered.by === "cancelled" || a.delivered) continue;
       this.#write(run, [{ type: "midwork.delivered", turnId, payload: { what: "answer", ids: [a.askId], text: answerNote(a, a.answered.by === "default" ? "default" : "user").slice(0, 200_000) } }]);
       wrote = true;
     }
@@ -1065,8 +1076,8 @@ export class Agent {
   }
 
   /** The model stopped with a going card open: wait for its answer, a message, a changed assumption or its default time. */
-  async #waitGoing(run: Run): Promise<"woke" | "cancelled"> {
-    const open = run.view.openAsks().filter((a) => a.going);
+  async #waitGoing(run: Run, only?: AskState): Promise<"woke" | "cancelled"> {
+    const open = only ? [only] : run.view.openAsks().filter((a) => a.going);
     const first = open[0]!;
     this.#noteWaiting(run, `ask:${first.askId}`, "question", first.questions[0]!.text);
     const due = open.map((a) => (a.defaultAt && a.questions.every((q) => q.reversible) ? Date.parse(a.defaultAt) : Number.NaN)).filter((n) => !Number.isNaN(n));
@@ -1096,6 +1107,7 @@ export class Agent {
       return { questionId: q.id, text, ...(a?.option !== undefined && q.options[a.option] && !a.text?.trim() ? { option: a.option } : {}) };
     });
     if (texts.some((t) => !t.text)) throw new Error("Answer every question on the card: pick an option or write your own answer. Cairn did nothing.");
+    if (ask.replacementModels) return this.#answerReplacement(target, ask, texts[0]!);
     let memoryIds: string[] = [];
     if (remember && this.#o.memory) {
       try {
@@ -1109,6 +1121,24 @@ export class Agent {
     if (run) {
       if (!ask.going && run.waiting) this.answer(sessionId, answersWords(ask, texts, "user"));
       else run.wake?.();
+    }
+    return written;
+  }
+
+  #answerReplacement(target: Pick<Run, "sessionId" | "view" | "opts">, ask: AskState, answer: { questionId: string; option?: number; text: string }): StoredEvent[] {
+    const choice = answer.option === undefined ? undefined : ask.replacementModels?.[answer.option];
+    const enabled = this.#eligibleModels();
+    const matches = typeof choice === "string" ? enabled.filter((m) => m.id === choice) : enabled.filter((m) => m.modelKey === answer.text || m.id === answer.text);
+    const selected = matches.length === 1 ? matches[0] : undefined;
+    if (choice !== null && !selected) throw new Error("Choose a model with a stored key, or enter the exact ID of an enabled model. If two accounts have that ID, choose an account in Settings first.");
+    const from = target.view.modelId;
+    const events: NewEvent[] = [{ type: "ask.answered", turnId: ask.turnId, payload: { askId: ask.askId, answers: [answer], by: "user", remember: false } }];
+    if (selected && selected.id !== from) events.push({ type: "model.switched", turnId: ask.turnId, payload: { from, to: selected.id, by: "user", withdrawn: true, reason: "You chose a replacement for the withdrawn model." } });
+    const written = this.#write(target, events);
+    const run = this.#active.get(target.sessionId);
+    if (run) {
+      if (selected?.id === from) run.listedModels?.delete(from);
+      run.wake?.();
     }
     return written;
   }
@@ -1234,9 +1264,16 @@ export class Agent {
     const message = this.#taskMessage(run);
     const setting = new SettingsService(this.#o.opened.db).get(CONTRACT_WAIT_KEY) === "always" ? "always" : "auto";
     // A worker's criteria are its own brief's: it never waits for the person (its leader's task does).
-    const wait = v.parentSessionId || v.task.criteriaConfirmed ? undefined : waitFor({ setting, mode: v.mode, message: message.text, criteria: checked.criteria.length, fromQueue: message.fromQueue }, this.#large());
+    const wait = v.parentSessionId || v.task.criteriaConfirmed ? undefined : waitFor({ setting, mode: v.mode, message: message.text, criteria: checked.criteria.length, fromQueue: message.fromQueue, estimatedLarge: input.estimate?.size === "large" || v.task.estimate?.value.size === "large" }, this.#large());
     const unproved = checked.criteria.filter((c) => !c.proof).length;
-    this.#write(run, [{ type: "criteria.defined", turnId, stepId, payload: { criteria: checked.criteria, by: "model", callId: call.callId, ...(wait ? { wait: { reason: wait } } : {}) } }]);
+    this.#write(run, [{ type: "criteria.defined", turnId, stepId, payload: { criteria: checked.criteria, by: "model", callId: call.callId, ...(input.estimate ? { estimate: input.estimate } : {}), ...(wait ? { wait: { reason: wait } } : {}) } }]);
+    const environmentId = v.created?.environmentId;
+    if (environmentId && !v.parentSessionId) for (const suggestion of input.timingSuggestions ?? []) {
+      const check = this.#confirmedFor(v).find((c) => c.kind === suggestion.kind);
+      if (check && considerTiming(this.#o.opened, environmentId, check, `The model noticed this check may measure time or memory. ${suggestion.reason}`.slice(0, 300))) {
+        this.#write(run, [{ type: "check.timing.suggested", turnId, payload: { kind: check.kind } }]);
+      }
+    }
     if (wait) {
       this.#write(run, [{ type: "question.asked", turnId, stepId, payload: { callId: call.callId, question: `Is this what "done" means for this task? ${wait} Change, add or remove criteria, then start the work.`, options: ["Start work"] } }]);
       return "next";
@@ -1336,7 +1373,7 @@ export class Agent {
     const message = this.#taskMessage(run);
     const changed = this.#changedFiles(run);
     const setting = new SettingsService(this.#o.opened.db).get(CHECKER_KEY) === "always" ? "always" : "large";
-    const why = checkerWhy({ setting, message: message.text, criteria: lines.length, filesChanged: changed.length }, this.#large());
+    const why = checkerWhy({ setting, message: message.text, criteria: lines.length, filesChanged: changed.length, estimatedLarge: v.task.estimate?.value.size === "large" }, this.#large());
     if (!why) return undefined;
     let diff = "";
     try {
@@ -1353,7 +1390,9 @@ export class Agent {
     const card = proofCard(this.#o.opened.events.read(run.sessionId), { fromSeq: v.task.fromSeq });
     const checks = card.checks.map((c) => `- ${c.kind}: ${c.command ?? ""} → ${typeof c.result === "object" ? `exit ${c.exitCode ?? "?"}, ${c.result.passed} passed, ${c.result.failed} failed` : c.result}`).join("\n") || "(none)";
     const brief = checkerBrief({ request: message.text, lines, diff: diff || "(no change recorded)", checks });
-    const model = this.#o.providers.modelById(v.modelId);
+    const builder = this.#o.providers.modelById(v.modelId);
+    const selected = new SettingsService(this.#o.opened.db).get(CHECKER_MODEL_KEY);
+    const model = checkerModelFor(builder, selected, this.#eligibleModels());
     const turnId = v.openTurn?.turnId ?? null;
     let childId: string | undefined;
     const onAbort = (): void => {
@@ -1364,14 +1403,15 @@ export class Agent {
     try {
       const ran = await this.run(
         { action: "start", title: `Check: ${created.title}`.slice(0, 400), model: { accountId: model.providerAccountId, modelKey: model.modelKey }, folders: created.folders, mode: "plan", text: brief },
-        { onQuestion: "stop", onAccepted: (id) => (childId = id) },
+        { onQuestion: "stop", reviewing: true, onAccepted: (id) => (childId = id) },
         { parentSessionId: run.sessionId, brief, environmentId: created.environmentId, folders: created.folders },
       );
       const parsed = ran.outcome.status === "done" && ran.outcome.lastText ? parseVerdicts(ran.outcome.lastText, lines.map((l) => l.id)) : { error: `The checker ended without an answer (${ran.outcome.status}${ran.outcome.detail ? `: ${ran.outcome.detail}` : ""}).` };
-      report = { childSessionId: ran.sessionId, modelId: model.id, why, verdicts: "verdicts" in parsed ? parsed.verdicts : [], ...("error" in parsed ? { error: parsed.error.slice(0, 1000) } : {}) };
+      const reviewedOn = this.#o.providers.modelById(this.view(ran.sessionId).modelId);
+      report = { childSessionId: ran.sessionId, modelId: reviewedOn.id, modelName: reviewedOn.displayName, why, verdicts: "verdicts" in parsed ? parsed.verdicts : [], ...("error" in parsed ? { error: parsed.error.slice(0, 1000) } : {}) };
     } catch (error) {
       if (run.abort.signal.aborted) return "cancelled";
-      report = { childSessionId: childId ?? "none", modelId: model.id, why, verdicts: [], error: `The checker could not run: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) };
+      report = { childSessionId: childId ?? "none", modelId: model.id, modelName: model.displayName, why, verdicts: [], error: `The checker could not run: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000) };
     } finally {
       run.abort.signal.removeEventListener("abort", onAbort);
     }
@@ -1733,8 +1773,8 @@ export class Agent {
       const envId = run.view.created?.environmentId;
       const savers = this.#limits.waitingSavers !== false;
       // "Run the checks now" (SP2) runs on the files as they are, whatever a green record says.
-      const before = envId && savers && scope !== "now" ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
-      const green = envId && before && "fp" in before ? greenFor(this.#o.opened, envId, c.command) : undefined;
+      const before = envId && savers ? await this.#fingerprint(cwd, c.command, env, run.abort.signal) : undefined;
+      const green = envId && scope !== "now" && before && "fp" in before ? greenFor(this.#o.opened, envId, c.command) : undefined;
       if (green && before && "fp" in before && green.fp === before.fp) {
         this.#write(run, [
           { type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round } },
@@ -1779,6 +1819,9 @@ export class Agent {
       const counts = parseCounts(c.kind, clean, r.exitCode);
       const outputRef = this.#o.backups && clean.length > 0 ? this.#o.backups.put(Buffer.from(clean, "utf8")).hash : undefined;
       const ok = !r.stopped && r.exitCode === 0;
+      if (envId && !useAffected && r.stopped !== "cancelled" && considerTiming(this.#o.opened, envId, c, {
+        ok, durationMs: r.durationMs, fingerprint: before && "fp" in before ? before.fp : undefined, machine, timeout: r.stopped === "timeout",
+      })) this.#write(run, [{ type: "check.timing.suggested", turnId, payload: { kind: c.kind } }]);
       // SP1: a check that ended is a measurement of this project; a stopped one says nothing about how long it takes.
       release?.();
       // An affected run is not a measurement of the check itself.
@@ -1791,7 +1834,7 @@ export class Agent {
         }
       }
       // SP1 (item 21.6): a whole run that passed and left the state as it found it is green on that state.
-      if (envId && before && "fp" in before && !r.stopped) {
+      if (envId && scope !== "now" && before && "fp" in before && !r.stopped) {
         try {
           if (ok && !useAffected) {
             const after = await this.#fingerprint(cwd, c.command, env, run.abort.signal);
@@ -1844,8 +1887,18 @@ export class Agent {
     }
     const workers = reported.map((w) => ({ sessionId: w.childSessionId, title: w.title.slice(0, 400), verified: w.report!.verified, verdict: w.report!.verdict ?? "not_verified" }));
     const result = this.#orchestraResult(run);
+    const estimate = v.task?.estimate;
+    const observed: NewEvent[] = [];
+    if (estimate && !ranNow) {
+      const filesChanged = this.#changedFiles(run).length;
+      const fileThreshold = this.#large().files;
+      observed.push({ type: "task.size.observed", turnId: v.openTurn?.turnId ?? null, payload: {
+        modelId: estimate.modelId, estimate: estimate.value, filesChanged, fileThreshold, observedSize: filesChanged >= fileThreshold ? "large" : "small",
+      } });
+    }
     this.#write(run, [
       { type: "proof.card", turnId: v.openTurn?.turnId ?? null, payload: { ...card, ...(verdict ? { verdict } : {}), ...(workers.length > 0 ? { workers: workers.slice(0, 64) } : {}), ...(why ? { stopped: why.stopped, ...(why.stuck ? { stuck: why.stuck.slice(0, 4000) } : {}) } : {}), ...(ranNow ? { ranNow: true } : {}) } },
+      ...observed,
       ...(result ? [result] : []),
     ]);
   }
@@ -2356,6 +2409,14 @@ export class Agent {
         resumed();
         return undefined;
       case "answer": {
+        const replacement = v.openAsks().find((a) => a.replacementModels && a.turnId === open?.turnId);
+        if (replacement) {
+          const question = replacement.questions[0]!;
+          const option = question.options.findIndex((o) => o.label === action.text.trim());
+          this.answerAsk(run.sessionId, replacement.askId, [{ questionId: question.id, ...(option < 0 ? { text: action.text } : { option }) }], false);
+          run.mustCall = true;
+          return undefined;
+        }
         const waiting = v.pendingCalls().find((c) => (c.question && !c.question.answered) || (c.permission?.asked && c.permission.decision === undefined));
         if (!open || !waiting) throw new Error("Nothing in this session is waiting for an answer: the question was already answered or the turn ended. Cairn did nothing. Send a new message instead.");
         // Nothing was cut off: the turn was only waiting, so the answer is all that is written.
@@ -2466,6 +2527,16 @@ export class Agent {
       }
       // Q1 (items 28, 32.4, 32.5): a safe point (every call has its result; the next model call is not made yet). What
       // arrived while the model worked reaches it here; an open card past its time goes on with its default.
+      const replacement = [...v.asks.values()].findLast((a) => a.replacementModels && a.turnId === turn.turnId);
+      if (replacement && !replacement.answered) {
+        if (run.opts.onQuestion === "stop") return { status: "needs_user", reason: "question", detail: "Choose another model to continue this task.", steps: turn.steps };
+        if ((await this.#waitGoing(run, replacement)) === "cancelled") return this.#close(run, "cancelled", "Cancelled by the person.");
+        continue;
+      }
+      if (replacement?.answered?.answers[0]?.option !== undefined && replacement.replacementModels?.[replacement.answered.answers[0].option] === null) {
+        return this.#close(run, "cancelled", "You stopped the task after its model was withdrawn.");
+      }
+      this.#applyQueuedModel(run, turn.turnId);
       if (this.#deliver(run)) continue;
       const last = v.lastEntryOfOpenTurn();
       if (last?.kind === "assistant" && toolCalls(last).length === 0 && !run.mustCall) {
@@ -2880,7 +2951,16 @@ export class Agent {
     run.abort.signal.addEventListener("abort", stopStep, { once: true });
     run.step = step;
     run.interrupted = false;
-    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, signal: step.signal, ...(conn ? { interrupt: () => conn.interrupt() } : {}) });
+    let withdrawn: Awaited<ReturnType<ProviderService["currentModelList"]>>;
+    const stopOn503 = async (): Promise<boolean> => {
+      run.listedModels ??= new Set();
+      if (run.listedModels.has(model.id)) return false;
+      run.listedModels.add(model.id);
+      const listed = await this.#o.providers.currentModelList(model.providerAccountId, step.signal);
+      if (listed && !listed.has(model.modelKey) && !step.signal.aborted) withdrawn = listed;
+      return withdrawn !== undefined;
+    };
+    const stream = this.#o.providers.chat({ accountId: model.providerAccountId, modelKey: model.modelKey, request, sessionId: run.sessionId, stopOn503, signal: step.signal, ...(conn ? { interrupt: () => conn.interrupt() } : {}) });
     const label = this.#o.providers.accountLabel(model.providerAccountId);
     try {
     for await (const ev of stream) {
@@ -2949,6 +3029,10 @@ export class Agent {
             const kept = (shown + text).trim();
             if (kept) this.#write(run, [{ type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: "cancelled", content: [{ type: "text", text: shown + text }] } }]);
             return this.#close(run, "cancelled", "Cancelled by the person.");
+          }
+          if (withdrawn && !step.signal.aborted) {
+            this.#write(run, [{ type: "message.model.abandoned", turnId, stepId: messageId, payload: { messageId, reason: "connection" } }]);
+            return this.#replaceWithdrawn(run, model, withdrawn, turnId);
           }
           const cls = classifyFailure(ev.failure);
           if (conn && cls === "unavailable") {
@@ -3030,25 +3114,6 @@ export class Agent {
       // The pause grows with each answer of the same kind in a row (5 s, 8 s, 13 s … up to a minute), and is never
       // shorter than what the provider asked for (Retry-After). Reset by the next answer that arrives whole.
       const rounds = (run.busyRounds = (run.busyRounds ?? 0) + 1);
-      // B1 (L1's open question 3): a router answers a withdrawn model with the same 503 as a busy one. On the first
-      // wait of a run for a 503 "unavailable", the provider's model list is read once: the session waits only while
-      // the model is still listed; gone from the list, it stops in four parts. A list that cannot be read decides
-      // nothing (the wait goes on, as before).
-      if (rounds === 1 && failure.status === 503 && /unavailable/i.test(failure.code ?? "") && !run.listChecked) {
-        run.listChecked = true;
-        const listed = await this.#o.providers.stillListed(model.providerAccountId, model.modelKey, run.abort.signal);
-        if (run.abort.signal.aborted) return this.#close(run, "cancelled", "Cancelled by the person.");
-        if (listed === false) {
-          const stop: Notice = {
-            what: `${target.label} no longer offers ${model.passport.displayName} (${model.modelKey}).`,
-            why: `It answered 503 ${failure.code ?? "unavailable"}, and its model list, read just now, no longer has this model: it was withdrawn, so waiting would not bring it back.`,
-            doing: "Cairn has stopped this task here; the work so far is kept.",
-            can: "Switch to another model and continue, or check the provider's model list later.",
-          };
-          this.#write(run, [{ type: "error", turnId, payload: { where: "provider", code: "model_withdrawn", message: noticeText(stop), retryable: false, notice: stop } }]);
-          return this.#close(run, "error", stopWords(stop), failure);
-        }
-      }
       pauseMs = conn.busyPauseMs(rounds, failure.retryAfterMs);
       notice = busyNotice(target.label, failure, pauseMs, rounds);
     } else if (reason === "connection") {
@@ -3088,6 +3153,60 @@ export class Agent {
     this.#write(run, [{ type: "connection.resumed", turnId, payload: { reason, waitedMs, checks: end.checks, how: end.how } }]);
     this.#o.log.info("session wait over", { sessionId: run.sessionId, reason, how: end.how, waitedMs, checks: end.checks });
     if (end.how === "stopped") return this.#close(run, "cancelled", "Cancelled by the person.");
+    return undefined;
+  }
+
+  #applyQueuedModel(run: Run, turnId: string): void {
+    const next = run.nextModel;
+    if (!next) return;
+    delete run.nextModel;
+    const model = this.#eligibleModels().find((m) => m.id === next.id);
+    const from = run.view.modelId;
+    if (model && model.id !== from) this.#write(run, [{ type: "model.switched", turnId, payload: { from, to: model.id, by: "user", reason: next.reason } }]);
+  }
+
+  #eligibleModels(): ConfiguredModel[] {
+    const accounts = new Set(this.#o.providers.list().filter((a) => a.hasKey).map((a) => a.id));
+    return this.#o.providers.enabledModels().filter((m) => accounts.has(m.providerAccountId));
+  }
+
+  #replaceWithdrawn(run: Run, original: ConfiguredModel, listed: NonNullable<Awaited<ReturnType<ProviderService["currentModelList"]>>>, turnId: string | null): RunOutcome | undefined {
+    const settings = new SettingsService(this.#o.opened.db);
+    const models = this.#eligibleModels().flatMap((model) => {
+      if (model.id === original.id) return [];
+      if (model.providerAccountId !== original.providerAccountId) return [model];
+      const offer = listed.get(model.modelKey);
+      if (!offer) return [];
+      return [offer.prices ? { ...model, passport: { ...model.passport, prices: { currency: "USD" as const, ...offer.prices } } } : model];
+    });
+    const backup = run.opts.reviewing ? undefined : models.find((m) => m.id === settings.get(BACKUP_MODEL_KEY));
+    const choice = settings.get(AUTO_REPLACE_KEY) === false ? undefined : backup ?? replacementFor(original, models, this.#o.providers.accountBaseUrl(original.providerAccountId));
+    run.mustCall = true;
+    if (choice) {
+      run.busyRounds = 0;
+      this.#write(run, [{ type: "model.switched", turnId, payload: { from: original.id, to: choice.id, by: "fallback", reason: `${original.displayName} was withdrawn. ${choice.displayName} ${backup ? "is your configured backup" : "uses the same key and is at least as capable without raising the price or changing the routing warning"}.` } }]);
+      return undefined;
+    }
+    if (run.opts.reviewing) return this.#close(run, "error", `The provider withdrew ${original.displayName} and no eligible replacement was available for the checker.`);
+    const cost = (m: ConfiguredModel): number => m.passport.prices ? m.passport.prices.inputPerMTok + m.passport.prices.outputPerMTok : Infinity;
+    const offered = models.sort((a, b) => Number(b.providerAccountId === original.providerAccountId) - Number(a.providerAccountId === original.providerAccountId) || cost(a) - cost(b) || a.displayName.localeCompare(b.displayName)).slice(0, 3);
+    const options = offered.map((m) => {
+      const warning = isRoutedFree({ modelKey: m.modelKey, prices: m.passport.prices, accountBaseUrl: this.#o.providers.accountBaseUrl(m.providerAccountId) });
+      return { label: `${m.displayName} · ${this.#o.providers.accountLabel(m.providerAccountId)}`.slice(0, 120), consequence: `${replacementCost(m.passport.prices)}${warning ? ` ${ROUTED_FREE_NOTE}` : ""}` };
+    });
+    const ids: (string | null)[] = offered.map((m) => m.id);
+    if (options.length === 0) {
+      ids.push(original.id);
+      options.push({ label: "Check the original model again", consequence: "Try again if the provider has restored the model. You can also enable a model in Settings and enter its exact ID here." });
+    }
+    options.push({ label: "Stop this task", consequence: "Keep the work done so far." });
+    ids.push(null);
+    const askId = this.#ulid();
+    this.#write(run, [{ type: "ask.opened", turnId, payload: {
+      askId, callId: askId, title: "Choose a replacement model", going: true, blocks: [], others: 0, replacementModels: ids,
+      questions: [{ id: "model", text: `The provider withdrew ${original.displayName}. Which model should Cairn use to continue?`.slice(0, 400), options, recommended: 0, reversible: false,
+        reason: offered[0]?.providerAccountId === original.providerAccountId ? "This model uses the same account and key." : offered[0] ? "This is the lowest listed estimate among your other accounts. Compare the costs before choosing." : "There is no other enabled model to choose yet." }],
+    } }]);
     return undefined;
   }
 
@@ -3580,6 +3699,7 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
       this.#fileMemory(run);
       this.#knowEnded(run, turn.turnId);
     }
+    if (turn) this.#applyQueuedModel(run, turn.turnId);
     const status: RunOutcome["status"] = reason === "stop" ? "done" : reason === "cancelled" ? "cancelled" : reason === "error" || reason === "checks_failed" ? "failed" : "stopped";
     return { status, reason, steps, ...(detail ? { detail } : {}), ...(failure ? { failure } : {}), ...(v.lastText ? { lastText: v.lastText } : {}) };
   }

@@ -119,7 +119,14 @@ export type Criterion = z.infer<typeof Criterion>;
  * SP2 (item 22.3): a checker separate from the builder judged the task's criteria in a fresh session (a child of this
  * one) that got the criteria, the diff and Cairn's check results, never the builder's conversation.
  */
+export const TaskSizeEstimate = z.strictObject({
+  size: z.enum(["small", "large"]),
+  reason: z.string().trim().min(1).max(300),
+});
+export type TaskSizeEstimate = z.infer<typeof TaskSizeEstimate>;
+
 export const CheckerReport = z.strictObject({
+  modelName: z.string().max(200).optional(),
   childSessionId: z.string().min(1).max(64),
   modelId: z.string().max(200),
   /** Why it ran: a large task by Cairn's rule, or the person's own rule (D-SP2-10). */
@@ -400,11 +407,15 @@ export const EventPayloads = {
   "check.held": z.strictObject({ kind: CheckKind, command: z.string().max(4096), warning: z.string().max(300), asked: z.boolean() }),
   /** SP2: the person's answer to a held check, for the rest of the task: wait for mains and a quiet machine, or run now. */
   "check.hold.answered": z.strictObject({ choice: z.enum(["wait", "now"]) }),
+  /** ST2: user confirmation is available for a timing recommendation stored under the confirmed command. */
+  "check.timing.suggested": z.strictObject({ kind: CheckKind }),
   /** SP2: the held check starts: the person said run it now, or the machine is on mains and quiet again. */
   "check.released": z.strictObject({ kind: CheckKind, by: z.enum(["person", "machine"]), waitedMs: z.number().nonnegative() }),
   /** SP2 (item 22.3): the separate checker's verdict on each criterion (or why it could not judge). */
   "checker.reported": CheckerReport,
+  "task.size.observed": z.strictObject({ modelId: z.string().max(200), estimate: TaskSizeEstimate, filesChanged: z.number().int().nonnegative(), fileThreshold: z.number().int().positive(), observedSize: z.enum(["small", "large"]) }),
   "criteria.defined": z.strictObject({
+    estimate: TaskSizeEstimate.optional(),
     criteria: z.array(Criterion).max(16),
     by: z.enum(["model", "user"]),
     callId: z.string().max(64).optional(),
@@ -512,6 +523,7 @@ export const EventPayloads = {
     blocks: z.array(z.string().max(64)).max(64),
     others: z.number().int().nonnegative(),
     defaultAt: IsoUtc.optional(),
+    replacementModels: z.array(z.string().max(200).nullable()).min(2).max(4).optional(),
   }),
   /**
    * Q1: the card was answered: by the person (one click on an option, or their own words), by its default after its
@@ -628,6 +640,7 @@ export const EventPayloads = {
     from: z.string().max(200),
     to: z.string().max(200),
     by: z.enum(["user", "auto", "fallback"]),
+    withdrawn: z.boolean().optional(),
     reason: z.string().max(2000),
   }),
   "usage.recorded": z.strictObject({
@@ -1070,6 +1083,7 @@ export const EventPayloads = {
         waited: z.boolean(),
         confirmed: z.boolean(),
         setBeforeChange: z.boolean(),
+        estimate: TaskSizeEstimate.optional(),
       })
       .optional(),
     /** SP2 (Ramin's answer to SP1's question 2): this card is of a run the person asked for, on the files as they were. */

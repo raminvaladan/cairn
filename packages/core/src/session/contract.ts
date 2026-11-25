@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
+import { TaskSizeEstimate } from "@cairn/protocol";
 import { defineTool } from "@cairn/tools";
 import type { CheckKind, Criterion, CriterionState, EventPayload, StoredEvent } from "@cairn/protocol";
 import { runnerOf, type Runner } from "../checks/fast.js";
@@ -63,7 +64,11 @@ const CriterionInput = z.strictObject({
   check: z.enum(["typecheck", "lint", "test", "build"]).optional().describe("Or a confirmed check that proves it."),
 });
 
-export const CriteriaInput = z.strictObject({ criteria: z.array(CriterionInput).min(1).max(MAX_CRITERIA) });
+export const CriteriaInput = z.strictObject({
+  criteria: z.array(CriterionInput).min(1).max(MAX_CRITERIA),
+  estimate: TaskSizeEstimate.optional(),
+  timingSuggestions: z.array(z.strictObject({ kind: z.enum(["typecheck", "lint", "test", "build"]), reason: z.string().trim().min(1).max(300) })).max(4).optional(),
+});
 export type CriteriaInput = z.infer<typeof CriteriaInput>;
 
 /** `criteria`: the model sets the task's acceptance criteria. The loop answers it itself; `run` is never reached. */
@@ -72,6 +77,7 @@ export const criteriaTool = defineTool({
   description:
     "Call this before your first change to a file that is not a test (Cairn refuses the change until then): the task's acceptance criteria, 'This task is done when…', a short list in plain words from the person's view, not steps of your work. " +
     "Where a test can prove one, write that test first, then name it (test). Else tie it to a confirmed check (check). One with neither stays unproved and the task is not shown as done. " +
+    "Estimate small or large with a one-sentence reason in estimate. If a confirmed check measures time or memory, suggest its kind and why in timingSuggestions. " +
     "Cairn runs each named test after your change: the work is done when exactly these are green. Send the whole list each time; keep the person's criteria as they wrote them.",
   input: CriteriaInput,
   kind: "loop",
@@ -240,6 +246,7 @@ export interface WaitFacts {
   criteria: number;
   /** The task came from the queue: the person is away, so only their own "always" makes it wait. */
   fromQueue: boolean;
+  estimatedLarge?: boolean | undefined;
 }
 
 export function wordsIn(text: string): number {
@@ -254,16 +261,16 @@ export function waitFor(f: WaitFacts, large: LargeLimits = CAIRN_LARGE): string 
   if (f.criteria >= large.criteria) return `This task has ${f.criteria} criteria (${large.criteria} or more), so it waits for your confirmation before work starts.`;
   const words = wordsIn(f.message);
   if (words >= large.words) return `Your request is ${words} words long (${large.words} or more), so its criteria wait for your confirmation before work starts.`;
-  return undefined;
+  return f.estimatedLarge ? "The model estimates this is a large task, so its criteria wait for your confirmation before work starts." : undefined;
 }
 
 /** The settings key of the separate checker (22.3): `always` checks every task with criteria (stricter only). */
 export const CHECKER_KEY = "checker.mode";
 
 /** Why the separate checker runs for this task (D-SP2-10), or undefined: a large task by default, or the person's rule. */
-export function checkerWhy(f: { setting: "large" | "always"; message: string; criteria: number; filesChanged: number }, large: LargeLimits = CAIRN_LARGE): string | undefined {
+export function checkerWhy(f: { setting: "large" | "always"; message: string; criteria: number; filesChanged: number; estimatedLarge?: boolean | undefined }, large: LargeLimits = CAIRN_LARGE): string | undefined {
   if (f.setting === "always") return "You asked for a separate check of every task.";
-  if (!isLarge(f, large)) return undefined;
+  if (!isLarge(f, large)) return f.estimatedLarge ? "The model estimated this was a large task, so Cairn checked it separately." : undefined;
   const why = f.criteria >= large.criteria ? `${f.criteria} criteria` : wordsIn(f.message) >= large.words ? `a ${wordsIn(f.message)}-word request` : `${f.filesChanged} changed files`;
   return `A large task (${why}): checked separately by default.`;
 }
@@ -354,6 +361,7 @@ type Result = Extract<StoredEvent, { type: "check.result" }>;
 export function contractOf(task: readonly StoredEvent[]): NonNullable<EventPayload<"proof.card">["contract"]> | undefined {
   let def: Extract<StoredEvent, { type: "criteria.defined" }> | undefined;
   let waited = false;
+  let estimate: TaskSizeEstimate | undefined;
   let firstChange: number | undefined;
   const started = new Map<string, Started>();
   const byKind = new Map<CheckKind, { s: Started; r: Result }>();
@@ -363,6 +371,7 @@ export function contractOf(task: readonly StoredEvent[]): NonNullable<EventPaylo
   for (const e of task) {
     if (e.type === "criteria.defined") {
       def = e;
+      if (e.payload.estimate && estimate?.size !== "large") estimate = e.payload.estimate;
       if (e.payload.wait) waited = true;
     } else if (e.type === "file.changed" && e.turnId !== null && firstChange === undefined && !isTestPath(e.payload.path)) firstChange = e.seq;
     else if (e.type === "check.started") started.set(e.payload.checkId, e);
@@ -415,7 +424,7 @@ export function contractOf(task: readonly StoredEvent[]): NonNullable<EventPaylo
     if (state === "skipped") return { ...base, state: "not_seen" as CriterionState, why: `Its test "${t.name}" was skipped, so it proves nothing.`, evidence: ev };
     return { ...base, state: "not_seen" as CriterionState, why: x.r.payload.stopped ? "The run of its test was stopped before it finished." : `Its test "${t.name}" was not in the run's output, so Cairn did not see it pass.`, evidence: ev };
   });
-  return { criteria, waited, confirmed: def.payload.by === "user" || def.payload.confirmed === true, setBeforeChange: firstChange === undefined || def.seq < firstChange };
+  return { criteria, waited, ...(estimate ? { estimate } : {}), confirmed: def.payload.by === "user" || def.payload.confirmed === true, setBeforeChange: firstChange === undefined || def.seq < firstChange };
 }
 
 /** The feedback a failing contract sends back to the model (data from Cairn, read by code). */

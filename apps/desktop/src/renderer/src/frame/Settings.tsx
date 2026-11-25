@@ -9,6 +9,8 @@ import { Download, ExternalLink, Lock, Search, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AccountView, KnowOverview, KnowledgeView, MemoryOverview, NetworkSettings, UpForkAccount } from "@cairn/protocol";
 import { searchSettings, sectionsOf, winsWords, type SectionId, type SettingDef } from "../lib/settings";
+import { AUTO, mineModels } from "../lib/models";
+import { modelOptions } from "./ModelOptions";
 import { useLive } from "../live/store";
 import { Button, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
@@ -187,6 +189,26 @@ function SettingControl({ def, open, project, projectName, openPage, fail }: { d
       );
     case "accounts":
       return <AccountsRow def={def} fail={fail} />;
+    case "auto-replace-model":
+      return <Row def={def}><Switch on={store.autoReplaceModel} label={def.label} onChange={(on) => set({ autoReplaceModel: on })} testId="setting-auto-replace-model" /></Row>;
+    case "backup-model":
+    case "checker-model": {
+      const backup = def.id === "backup-model";
+      const models = mineModels(store.accounts).filter((m) => backup || m.tier !== "unknown");
+      const options = modelOptions(models).filter((m) => m.id !== AUTO).map((m) => ({ ...m, id: models.find((x) => x.ref === m.id)!.id }));
+      const value = backup ? store.backupModel : store.checkerModel;
+      const defaultLabel = backup ? "Use fallback rules" : "Use the builder's model";
+      const current = models.find((m) => m.id === value);
+      return (
+        <Row def={def}>
+          <Picker label={def.label} testId={`setting-${def.id}`} width={380} align="end" prefer="below" value={value}
+            options={[{ id: "", label: defaultLabel }, ...options]}
+            onChange={(id) => set(backup ? { backupModel: id || null } : { checkerModel: id || null })}
+            trigger={<TriggerLabel>{current?.displayName ?? (value ? "Saved model unavailable" : defaultLabel)}</TriggerLabel>}
+            triggerClassName={PICKER_TRIGGER} />
+        </Row>
+      );
+    }
     case "theme":
       return <ThemeRow def={def} />;
     case "learning":

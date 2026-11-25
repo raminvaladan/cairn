@@ -24,9 +24,11 @@ import { SettingsService, type Model, type OpenedDatabase, type ProviderAccount,
 import {
   DEFAULT_NETWORK,
   adapterFor,
+  applyProvisionalTier,
   costOf,
   discoverModels,
-  listedModelIds,
+  currentModelList,
+  type ListedModel,
   probeCapabilities,
   resolveRoute,
   runChat,
@@ -165,24 +167,27 @@ export class ProviderService {
   }
 
   /**
-   * B1 (L1's open question 3): whether the provider still lists a model, read once from its model list. `undefined`
-   * when the list cannot be read (the key, the network, an empty list): nothing is concluded from that.
+   * Read the provider's current offers using the same account and key as the failed request.
+   * An unreadable, empty, or partial list provides no evidence of a withdrawal.
    */
-  async stillListed(accountId: string, modelKey: string, signal?: AbortSignal): Promise<boolean | undefined> {
+  async currentModelList(accountId: string, signal?: AbortSignal): Promise<Map<string, ListedModel> | undefined> {
     try {
       const { account, endpoint } = this.endpoint(accountId);
       const settings = this.network();
       const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
-      const ids = await listedModelIds({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
-      const listed = ids === undefined ? undefined : ids.has(modelKey);
-      this.o.log.info("model list checked", { accountId, listed: listed ?? "unknown" });
-      return listed;
+      const models = await currentModelList({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
+      this.o.log.info("model list checked", { accountId, count: models?.size ?? "unknown" });
+      return models;
     } catch {
       return undefined;
     }
   }
 
   /** P14b: the name an account is shown and spoken of by (its label). */
+  accountBaseUrl(accountId: string): string | undefined {
+    return this.repos.providers.getAccount(accountId)?.baseUrl ?? undefined;
+  }
+
   accountLabel(accountId: string): string {
     return this.repos.providers.getAccount(accountId)?.label ?? "the provider";
   }
@@ -219,7 +224,7 @@ export class ProviderService {
   private model(accountId: string, modelKey: string): Model & { passport: ModelPassport } {
     const row = this.repos.providers.models(accountId).find((m) => m.modelKey === modelKey);
     if (!row) throw new Error("No such model on this account: the provider no longer lists it, or it was never added. Cairn did nothing. Pick another model.");
-    return { ...row, passport: ModelPassportSchema.parse(row.passport) };
+    return { ...row, passport: applyProvisionalTier(ModelPassportSchema.parse(row.passport)) };
   }
 
   /** A model of an account with its passport (P5: what a session is started on). */
@@ -234,7 +239,7 @@ export class ProviderService {
       for (const m of this.repos.providers.models(a.id)) {
         if (!m.enabled) continue;
         const p = ModelPassportSchema.safeParse(m.passport);
-        if (p.success) out.push({ ...m, passport: p.data });
+        if (p.success) out.push({ ...m, passport: applyProvisionalTier(p.data) });
       }
     return out;
   }
@@ -243,7 +248,7 @@ export class ProviderService {
   modelById(id: string): Model & { passport: ModelPassport } {
     const row = this.repos.providers.getModel(id);
     if (!row) throw new Error("This session's model is no longer configured. Add its key again, or continue on another model.");
-    return { ...row, passport: ModelPassportSchema.parse(row.passport) };
+    return { ...row, passport: applyProvisionalTier(ModelPassportSchema.parse(row.passport)) };
   }
 
   /** Runs the capability probe on a model the catalog does not know, and stores what it found. */
@@ -270,7 +275,7 @@ export class ProviderService {
    * One model call (P5 drives it): streams events, and records each attempt's usage and cost — in the usage table and,
    * for a session, as a `usage.recorded` event (brief §4.4). The model id recorded is the `models` row id.
    */
-  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean; interrupt?: () => AbortSignal | undefined }): AsyncGenerator<StreamEvent> {
+  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean; interrupt?: () => AbortSignal | undefined; stopOn503?: () => Promise<boolean> }): AsyncGenerator<StreamEvent> {
     const { account, endpoint } = this.endpoint(opts.accountId);
     const model = this.model(opts.accountId, opts.modelKey);
     const settings = this.network();
@@ -286,6 +291,7 @@ export class ProviderService {
       ...(opts.stream !== undefined ? { stream: opts.stream } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.interrupt ? { interrupt: opts.interrupt } : {}),
+      ...(opts.stopOn503 ? { stopOn503: opts.stopOn503 } : {}),
     });
     for await (const event of events) {
       if (event.type === "done" || event.type === "failed") {
@@ -321,6 +327,7 @@ export class ProviderService {
 
 function modelView(m: Model): ModelView {
   const p = ModelPassportSchema.safeParse(m.passport);
+  const passport = p.success ? applyProvisionalTier(p.data) : undefined;
   return {
     id: m.id,
     modelKey: m.modelKey,
@@ -329,7 +336,8 @@ function modelView(m: Model): ModelView {
     tools: p.success ? p.data.tools.supported === "yes" : false,
     vision: p.success ? p.data.vision : false,
     search: p.success ? p.data.builtInSearch : false,
-    tier: p.success ? p.data.tier : "unknown",
+    tier: passport?.tier ?? "unknown",
+    ...(passport?.slow ? { slow: true } : {}),
     ...(p.success && p.data.working ? { working: p.data.working } : {}),
     contextWindow: p.success ? p.data.contextWindow : 1,
     prices: p.success ? p.data.prices : null,

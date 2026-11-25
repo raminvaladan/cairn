@@ -159,9 +159,13 @@ describe("P7 session operations", () => {
     expect(list.op === "list" && list.sessions[0]).toMatchObject({ pinned: true, title: "Renamed" });
     // P14: the prefs carry the orchestra setting too, "ask" by default (D-P14-05).
     // P14b: and keep-awake, off by default.
-    expect(op({ op: "prefs" })).toEqual({ op: "prefs", contractWait: false, checkerAlways: false, askDefaultMinutes: 30, askNoAssumptions: false, askStopsWork: false, favourites: ["m1", "m2"], learning: true, notify: true, orchestra: "ask", keepAwake: false, autoArchiveDays: 30, largeCriteria: 4, largeWords: 80, largeFiles: 5, noProgressRounds: 3 });
-    op({ op: "prefs.set", askDefaultMinutes: 15 });
-    expect(op({ op: "prefs" })).toMatchObject({ askDefaultMinutes: 15 });
+    expect(op({ op: "prefs" })).toEqual({ op: "prefs", contractWait: false, checkerAlways: false, autoReplaceModel: true, askDefaultMinutes: 30, askNoAssumptions: false, askStopsWork: false, favourites: ["m1", "m2"], learning: true, notify: true, orchestra: "ask", keepAwake: false, autoArchiveDays: 30, largeCriteria: 4, largeWords: 80, largeFiles: 5, noProgressRounds: 3 });
+    const modelId = kit.providers.modelFor(kit.accountId, "fake-model").id;
+    op({ op: "prefs.set", askDefaultMinutes: 15, autoReplaceModel: false, backupModel: modelId, checkerModel: modelId });
+    expect(op({ op: "prefs" })).toMatchObject({ askDefaultMinutes: 15, autoReplaceModel: false, backupModel: modelId, checkerModel: modelId });
+    op({ op: "prefs.set", backupModel: null, checkerModel: null });
+    expect(op({ op: "prefs" })).not.toHaveProperty("backupModel");
+    expect(op({ op: "prefs" })).not.toHaveProperty("checkerModel");
     const callId = (events.find((e) => e.type === "tool.call.requested")!.payload as { callId: string }).callId;
     const out = op({ op: "output", sessionId: run.sessionId, callId });
     expect(out.op === "output" && out.text).toContain("hello-from-the-command");

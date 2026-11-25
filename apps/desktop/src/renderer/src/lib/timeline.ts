@@ -36,6 +36,7 @@ export interface UserRow extends RowBase {
 /** Q1 (item 32.2): a question card on the timeline, and how it was answered. */
 export interface AskRow extends RowBase {
   kind: "ask";
+  replacement?: boolean;
   askId: string;
   callId: string;
   title: string;
@@ -178,6 +179,7 @@ export interface CheckRow extends RowBase {
  * `callId` is the model's call it answers; `closed` once the task's proof card is written (then read only).
  */
 export interface ContractRow extends RowBase {
+  estimate?: EventPayload<"criteria.defined">["estimate"];
   kind: "contract";
   criteria: Criterion[];
   by: "model" | "user";
@@ -215,7 +217,7 @@ export interface ProofRow extends RowBase {
 
 export interface NoticeRow extends RowBase {
   kind: "notice";
-  icon: "model" | "auto" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection" | "queue" | "ask";
+  icon: "model" | "auto" | "fallback" | "mode" | "rewind" | "stopped" | "cancelled" | "failed" | "retry" | "resumed" | "compacted" | "done" | "verify" | "comment" | "revert" | "learning" | "skill" | "architecture" | "orchestra" | "connection" | "queue" | "ask";
   tone: Tone;
   text: string;
   detail?: string;
@@ -344,6 +346,8 @@ export class Timeline {
   lastSpeed: number | undefined;
   /** The last switch the app made itself (brief §6.4's chip). */
   autoSwitch: { to: string; reason: string; seq: number } | undefined;
+  replacement: { to: string; reason: string } | undefined;
+  readonly withdrawnModels = new Set<string>();
   /** P8: the session's proof cards, newest last; what defines done now; queued messages; lessons used; the check running now. */
   cards: ProofRow[] = [];
   /** SP2: the latest held timing-sensitive check (its row). */
@@ -356,6 +360,7 @@ export class Timeline {
   }
   /** SP2: the contract of the task in hand (its row), or undefined before one is set. */
   contract: ContractRow | undefined;
+  timingSuggestionSeq = 0;
   done: { checks: { kind: CheckKind; command: string }[]; by: "cairn" | "user" } | undefined;
   queue: QueuedView[] = [];
   /** Q1: the session's question cards and assumptions (the latest state of each), for the composer, the badge and the away summary. */
@@ -484,6 +489,7 @@ export class Timeline {
           lastSeq: e.seq,
           at: prev?.at ?? at,
           criteria: p.criteria,
+          estimate: prev?.estimate?.size === "large" ? prev.estimate : p.estimate ?? prev?.estimate,
           by: p.by,
           ...(p.wait ? { wait: p.wait.reason } : prev?.wait ? { wait: prev.wait } : {}),
           confirmed: p.by === "user" || p.confirmed === true || prev?.confirmed === true,
@@ -495,6 +501,9 @@ export class Timeline {
         this.contract = row;
         return true;
       }
+      case "check.timing.suggested":
+        this.timingSuggestionSeq = e.seq;
+        return true;
       case "check.started": {
         const p = e.payload;
         const row: CheckRow = {
@@ -642,7 +651,7 @@ export class Timeline {
         return true;
       case "ask.opened": {
         const p = e.payload;
-        const row: AskRow = { kind: "ask", id: `k:${p.askId}`, seq: e.seq, lastSeq: e.seq, at, askId: p.askId, callId: p.callId, title: p.title, questions: p.questions, going: p.going, blocks: p.blocks, others: p.others, ...(p.defaultAt ? { defaultAt: p.defaultAt } : {}) };
+        const row: AskRow = { kind: "ask", id: `k:${p.askId}`, seq: e.seq, lastSeq: e.seq, at, askId: p.askId, callId: p.callId, title: p.title, ...(p.replacementModels ? { replacement: true } : {}), questions: p.questions, going: p.going, blocks: p.blocks, others: p.others, ...(p.defaultAt ? { defaultAt: p.defaultAt } : {}) };
         this.#push(row);
         this.asks = [...this.asks, row];
         return true;
@@ -897,10 +906,18 @@ export class Timeline {
       }
       case "model.switched":
         this.modelId = e.payload.to;
-        if (e.payload.by === "user") this.#notice(e, at, "model", "neutral", "Model switched by you. The conversation is kept.", undefined, { to: e.payload.to });
-        else {
+        this.withdrawnModels.delete(e.payload.to);
+        if (e.payload.by === "fallback" || e.payload.withdrawn) this.withdrawnModels.add(e.payload.from);
+        this.replacement = e.payload.by === "fallback" ? { to: e.payload.to, reason: e.payload.reason } : undefined;
+        if (e.payload.by === "user") {
+          this.autoSwitch = undefined;
+          this.#notice(e, at, "model", "neutral", "Model switched by you. The conversation is kept.", undefined, { to: e.payload.to });
+        } else if (e.payload.by === "fallback") {
+          if (this.autoSwitch?.to === e.payload.from) this.autoSwitch = { to: e.payload.to, reason: e.payload.reason, seq: e.seq };
+          this.#notice(e, at, "fallback", "info", "Cairn continued on a replacement model", e.payload.reason, { to: e.payload.to });
+        } else {
           this.autoSwitch = { to: e.payload.to, reason: e.payload.reason, seq: e.seq };
-          this.#notice(e, at, "auto", "info", e.payload.by === "fallback" ? "Cairn moved to another model after a failure." : "Cairn chose the model.", e.payload.reason, { to: e.payload.to });
+          this.#notice(e, at, "auto", "info", "Cairn chose the model.", e.payload.reason, { to: e.payload.to });
         }
         return true;
       case "mode.changed":

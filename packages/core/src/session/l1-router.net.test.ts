@@ -34,9 +34,9 @@ afterEach(() => {
 const log = createLogger({ name: "core", src: "core", echo: () => {} });
 const of = <T extends StoredEvent["type"]>(events: readonly StoredEvent[], type: T) => events.filter((e): e is Extract<StoredEvent, { type: T }> => e.type === type);
 
-async function setup(withConnectivity = true): Promise<Kit> {
+async function setup(withConnectivity = true, models?: string[]): Promise<Kit> {
   const conn = new Connectivity({ log, backoff: { firstMs: 100, maxMs: 300, refusedMaxMs: 300 }, busyBackoff: { firstMs: 150, maxMs: 400 }, internet: async () => true });
-  kit = await makeKit(fake, withConnectivity ? { connectivity: conn } : {});
+  kit = await makeKit(fake, { ...(withConnectivity ? { connectivity: conn } : {}), ...(models ? { models, passport: { prices: { currency: "USD", inputPerMTok: 0, outputPerMTok: 0, cachedInputPerMTok: 0 } } } : {}) });
   new SettingsService(kit.opened.db).set("learning.mode", false);
   return kit;
 }
@@ -133,20 +133,66 @@ describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)"
   const busy: Turn = { reply: { kind: "error", error: "provider_unavailable" } };
   const listings = () => fake.requests.filter((r) => r.method === "GET" && r.path.endsWith("/models")).length;
 
-  it("the model no longer in the provider's list: the first wait reads the list once and stops in four parts, saying it was withdrawn", async () => {
+  it("a withdrawn model with no eligible substitute asks once at the first 503", async () => {
     const k = await setup();
     fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "another-model" }], turns: [busy, busy, busy, busy, say("never sent")] });
     const events: StoredEvent[] = [];
     const r = await start(k, "Say hello", events);
-    expect(r.outcome.status).toBe("failed");
+    expect(r.outcome.status).toBe("needs_user");
     expect(of(events, "connection.waiting")).toEqual([]);
-    const err = of(events, "error").at(-1)!.payload;
-    expect(err).toMatchObject({ where: "provider", code: "model_withdrawn", retryable: false });
-    expect(err.notice).toMatchObject({ what: "Fake no longer offers fake-model (fake-model).", why: expect.stringContaining("no longer has this model: it was withdrawn"), doing: expect.stringContaining("stopped this task"), can: expect.stringContaining("Switch to another model") });
+    expect(of(events, "ask.opened")).toHaveLength(1);
+    expect(of(events, "ask.opened")[0]!.payload.questions[0]!.text).toContain("withdrew fake-model");
     expect(listings()).toBe(1);
-    // The runner's bounded retries only (2 attempts in the kit): no wait, no request sent again after the list.
-    expect(chats()).toBe(2);
+    expect(chats()).toBe(1);
   }, 60_000);
+
+  it("switches automatically at the clean step boundary and preserves the request", async () => {
+    const k = await setup(true, ["fake-model", "substitute"]);
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello on the backup.")] });
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome).toMatchObject({ status: "done", lastText: "Hello on the backup." });
+    expect(chats()).toBe(2);
+    expect(listings()).toBe(1);
+    expect(bodies(fake).map((b) => b.model)).toEqual(["fake-model", "substitute"]);
+    expect(bodies(fake)[1]!.messages).toEqual(bodies(fake)[0]!.messages);
+    const abandoned = of(events, "message.model.abandoned")[0]!;
+    const switched = of(events, "model.switched")[0]!;
+    expect(abandoned.seq).toBeLessThan(switched.seq);
+    expect(switched.payload.by).toBe("fallback");
+    expect(of(events, "ask.opened")).toEqual([]);
+  });
+
+  it("shows the price when switching is off and resumes the same turn after the person chooses", async () => {
+    const k = await setup(true, ["fake-model", "substitute"]);
+    new SettingsService(k.opened.db).set("models.autoReplace", false);
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello after choosing.")] });
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome.status).toBe("needs_user");
+    const card = of(events, "ask.opened")[0]!.payload;
+    expect(card.questions[0]!.options[0]?.consequence).toContain("$0 per 1,000 input");
+    const originalTurn = of(events, "turn.started")[0]!.turnId;
+    k.agent.answerAsk(r.sessionId, card.askId, [{ questionId: "model", option: 0 }], false);
+    const resumed = await k.agent.run({ action: "resume", sessionId: r.sessionId }, { onQuestion: "stop" });
+    expect(resumed.outcome.status).toBe("done");
+    const history = k.opened.events.read(r.sessionId);
+    expect(of(history, "model.switched")[0]!.payload).toMatchObject({ by: "user", withdrawn: true });
+    expect(of(history, "turn.ended")[0]!.turnId).toBe(originalTurn);
+    expect(of(history, "turn.started")).toHaveLength(1);
+  });
+
+  it("a configured backup can be lower-tier and more expensive", async () => {
+    const k = await setup(true, ["fake-model", "substitute"]);
+    const backup = k.providers.modelFor(k.accountId, "substitute");
+    k.opened.repos.providers.updatePassport(k.accountId, backup.modelKey, { ...backup.passport, tier: "fast", prices: { currency: "USD", inputPerMTok: 5, outputPerMTok: 10, cachedInputPerMTok: 2 } });
+    new SettingsService(k.opened.db).set("models.backup", backup.id);
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello.")] });
+    const events: StoredEvent[] = [];
+    const r = await start(k, "Say hello", events);
+    expect(r.outcome.status).toBe("done");
+    expect(of(events, "model.switched")[0]!.payload).toMatchObject({ to: backup.id, by: "fallback", reason: expect.stringContaining("configured backup") });
+  });
 
   it("the model still listed: the session waits as before, and the list is read once in the run, not at every round", async () => {
     const k = await setup();

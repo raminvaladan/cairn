@@ -36,7 +36,7 @@ afterEach(() => {
 const op = (o: Parameters<typeof runSessionOp>[2]) => runSessionOp(kit.opened, kit.agent, o);
 const load = (...turns: ReturnType<typeof say>[]) => fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns: turns as never });
 const write = (path: string, content: string) => calls({ name: "write_file", args: { path, content } });
-const criteria = (list: unknown[]) => calls({ name: "criteria", args: { criteria: list } });
+const criteria = (list: unknown[], extra: Record<string, unknown> = {}) => calls({ name: "criteria", args: { criteria: list, ...extra } });
 const named = (i: 0 | 1 | 2) => ({ text: ["A 10% code on a 200 cart gives 180", "An expired code shows an error", "A code is not applied twice"][i], test: { file: sample.testFile, name: sample.names[i] } });
 const read = (rel: string) => readFileSync(join(sample.dir, rel), "utf8");
 const cards = (events: StoredEvent[]) => events.filter((e) => e.type === "proof.card").map((e) => e.payload as EventPayload<"proof.card">);
@@ -283,6 +283,33 @@ describe("SP2 (D-SP2-01): when the contract waits for the person, and the person
   }, 120_000);
 });
 
+describe("ST2 model assistance at the contract boundary", () => {
+  it("uses an estimate to add a wait, keeps it after confirmation and compares it with observed changed files", async () => {
+    confirm();
+    const estimate = { size: "large", reason: "It changes how discounts are validated across the checkout flow." };
+    load(criteria([{ text: "The project tests pass", check: "test" }], { estimate, timingSuggestions: [{ kind: "test", reason: "The test checks a latency limit." }] }), write(sample.code, sample.fixed), say("Done."), say(JSON.stringify({ criteria: [{ id: "c1", met: true }] })));
+    const first = await start("Validate discounts");
+    const sessionId = first.run.sessionId;
+    expect(first.run.outcome.status).toBe("needs_user");
+    const def = first.events.find((e) => e.type === "criteria.defined");
+    expect(def?.payload).toMatchObject({ estimate, wait: { reason: expect.stringContaining("model estimates") } });
+    const checks = op({ op: "checks", folder: sample.dir });
+    if (checks.op !== "checks") throw new Error("wrong op");
+    const suggestion = checks.checks.timingSuggestions?.[0];
+    expect(suggestion?.reason).toContain("latency limit");
+    expect(checks.checks.confirmed?.[0]?.timingSensitive).toBeUndefined();
+    op({ op: "checks.timing.answer", folder: sample.dir, kind: "test", command: suggestion!.command, accept: false });
+    const current = kit.agent.view(sessionId).task!.criteria!;
+    op({ op: "criteria", sessionId, criteria: current.map(({ id, text }) => ({ id, text })), confirm: true });
+    const continued = await kit.agent.run({ action: "answer", sessionId, text: "Start work" }, { onQuestion: "stop" });
+    expect(continued.outcome.status).toBe("done");
+    const history = kit.opened.events.read(sessionId);
+    expect(history.find((e) => e.type === "task.size.observed")?.payload).toMatchObject({ estimate, filesChanged: 1, fileThreshold: 5, observedSize: "small" });
+    expect(cards(history).at(-1)?.contract?.estimate).toEqual(estimate);
+    expect(history.find((e) => e.type === "checker.reported")?.payload).toMatchObject({ why: expect.stringContaining("model estimated") });
+  });
+});
+
 describe("SP2 item 22.3: a checker separate from the builder", () => {
   const SECRET = "BUILDER-NOTE-7731";
   const verdicts = (met: Record<string, boolean>) => say(JSON.stringify({ criteria: Object.entries(met).map(([id, m]) => ({ id, met: m, reason: m ? "The change does it." : "The error says nothing about expiry." })) }));
@@ -301,6 +328,9 @@ describe("SP2 item 22.3: a checker separate from the builder", () => {
 
   it("a large task is judged by a fresh session that sees the criteria, the diff and the checks, not the builder's words; a disagreement goes back; agreement ends it done", async () => {
     confirm();
+    const builder = kit.providers.modelFor(kit.accountId, "fake-model");
+    const reviewer = kit.opened.repos.providers.addModel({ providerAccountId: kit.accountId, modelKey: "reviewer", displayName: "Reviewer", enabled: true, passport: { ...builder.passport, modelKey: "reviewer", displayName: "Reviewer", tier: "frontier" } });
+    op({ op: "prefs.set", checkerModel: reviewer.id });
     load(
       ...large(),
       verdicts({ c1: true, c2: false, c3: true }), // the checker, round 1
@@ -314,10 +344,12 @@ describe("SP2 item 22.3: a checker separate from the builder", () => {
     expect(reports).toHaveLength(2);
     expect(reports[0]!.why).toBe("A large task (5 changed files): checked separately by default.");
     expect(reports[0]!.verdicts.filter((v) => !v.met).map((v) => v.id)).toEqual(["c2"]);
-    // The checker is a child session in plan mode, on the same model; its request holds the criteria and the diff, and
+    // The checker is an independent child in plan mode on the configured stronger model; it reads the criteria, diff and
     // nothing the builder said.
     const child = kit.opened.repos.sessions.get(reports[0]!.childSessionId)!;
     expect(child.parentSessionId).toBe(run.sessionId);
+    expect(reports.map((r) => r.modelId)).toEqual([reviewer.id, reviewer.id]);
+    expect(bodies(fake).filter((b) => b.model === "reviewer")).toHaveLength(2);
     const childBody = JSON.stringify(bodies(fake).find((b) => JSON.stringify(b).includes("You are checking work you did not do"))!);
     expect(childBody).toContain("c2: An expired code shows an error");
     expect(childBody).toContain("+  if (code.expires && today > code.expires)");

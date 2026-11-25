@@ -23,6 +23,9 @@ import { Content } from "../ui/content";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
 import { cx } from "../ui/presence";
+import { AUTO, type PickModel } from "../lib/models";
+import { Picker, PICKER_TRIGGER } from "../ui/menu";
+import { modelOptions } from "./ModelOptions";
 import { NoticeParts } from "../ui/notice";
 
 export const COLUMN = "mx-auto w-full max-w-[46rem] px-6";
@@ -38,6 +41,8 @@ export interface RowActions {
   loadDiff: (callId: string) => Promise<FileDiff[]>;
   loadOutput: (callId: string) => Promise<string>;
   modelName: (id: string) => string;
+  models?: readonly PickModel[] | undefined;
+  onChooseModel?: ((value: string) => void) | undefined;
   /** This row is the call the session waits on now. */
   waiting: boolean;
   /** The session's folders: paths inside them are shown short. */
@@ -64,7 +69,7 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "tool":
       return <ToolStep row={row} {...a} />;
     case "notice":
-      return <Notice row={row} modelName={a.modelName} />;
+      return <Notice row={row} actions={a} />;
     case "check":
       return <CheckStep row={row} open={a.open} onToggle={a.onToggle} />;
     case "feedback":
@@ -582,6 +587,7 @@ function QuestionCard({ question, options, onAnswer }: { question: string; optio
 const NOTICE_ICON: Record<NoticeRow["icon"], ReactNode> = {
   model: <Workflow aria-hidden className="size-3.5" />,
   auto: <Bot aria-hidden className="size-3.5" />,
+  fallback: <Bot aria-hidden className="size-3.5" />,
   mode: <SlidersHorizontal aria-hidden className="size-3.5" />,
   rewind: <History aria-hidden className="size-3.5" />,
   stopped: <CircleAlert aria-hidden className="size-3.5" />,
@@ -611,17 +617,22 @@ const NOTICE_TONE: Record<NoticeRow["tone"], string> = {
   success: "text-success",
 };
 
-function Notice({ row, modelName }: { row: NoticeRow; modelName: (id: string) => string }) {
+function Notice({ row, actions: { modelName, models, onChooseModel } }: { row: NoticeRow; actions: RowActions }) {
   const [open, setOpen] = useState(false);
   const long = (row.detail?.length ?? 0) > 160 || (row.detail?.includes("\n") ?? false);
   const text =
-    row.icon === "model" ? `Switched to ${modelName(row.modelId ?? "")}. The conversation is kept.` : row.icon === "auto" ? `${row.text.replace(/\.$/, "")}: ${modelName(row.modelId ?? "")}.` : row.text;
+    row.icon === "model" ? `Switched to ${modelName(row.modelId ?? "")}. The conversation is kept.` : (row.icon === "auto" || row.icon === "fallback") ? `${row.text.replace(/\.$/, "")}: ${modelName(row.modelId ?? "")}.` : row.text;
   return (
     <div className={cx(COLUMN, "py-1.5")} data-row="notice" data-notice={row.icon}>
       <div className="flex items-start gap-2 px-2 text-[12.5px]">
         <span className={cx("mt-[3px] shrink-0", NOTICE_TONE[row.tone])}>{NOTICE_ICON[row.icon]}</span>
         <div className="min-w-0 flex-1">
           <p className={cx(row.tone === "neutral" ? "text-muted-foreground" : "text-foreground/85")}>{text}</p>
+          {row.icon === "fallback" && models?.length && onChooseModel ? (
+            <Picker label="Choose another model" testId="fallback-choose-model" value="" width={380} prefer="below"
+              options={modelOptions(models).filter((m) => m.id !== AUTO)} onChange={onChooseModel}
+              trigger="Choose another model" triggerClassName={cx(PICKER_TRIGGER, "mt-1.5")} />
+          ) : null}
           {row.notice && (row.icon === "retry" || row.icon === "connection") ? (
             <>
               {open && <NoticeParts notice={row.notice} />}

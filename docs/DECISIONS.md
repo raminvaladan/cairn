@@ -1640,3 +1640,39 @@ before adding (§4.3's last step) is not built here (Not built).
 **D-ST1-12. Wait 30 minutes for a reversible question.** Ramin set the default on 2026-11-20. The Settings choices
 are 5, 15, 30, 60 minutes and Never. This is the default when no choice is stored. Existing saved choices remain in
 effect, including an explicit 15 minutes or Never. The timer still requires every question on the card to be reversible.
+
+## ST2 — Model availability and review (2026-11-25)
+
+**D-ST2-01. Read the account's list on its first 503.** Each model reads the list once per run, before the retry
+runner can resend. A complete nonempty list that omits the model establishes withdrawal. With a listing that still
+includes the model or an unreadable listing, provider retries and wait keep their existing behavior. A withdrawn
+model's partial reply is dropped through the regular abandonment path, attempt accounting completes, and the next
+request is built from the same conversation at the step boundary.
+
+**D-ST2-02. Automatic replacement and an explicit backup.** The default replacement pool is the person's enabled
+models still listed for the same account and key. It requires a known same-or-higher tier, prices bounded separately
+for input, output, cache read and cache write, and the same routed-free warning. Current listing prices take priority
+for candidate comparison when supplied. A configured, available backup can cross those boundaries when automatic
+replacement is on. The switch is logged and has a model picker in its notice. Auto remembers withdrawn models in that session across
+turns and replay. With no automatic choice, the existing
+question card lists up to three configured models with estimated token costs. It pauses the affected task until
+answered and leaves other sessions available. When there are no choices, the original can be retried or the task
+stopped. The UpFork-managed inference path remains in P15/P16. ST2 applies these rules to provider-account calls.
+
+**D-ST2-03. L1 tiers and independence.** The three L1 free offers are provisionally Strong and Kimi carries Slow.
+The classification also applies when reading an existing stored passport for those exact offers. Catalog passports
+have precedence. A separate checker uses the person's configured model if enabled, distinct and same-tier or
+stronger. Otherwise it uses the current builder in a new plan-mode child. A checker may recover through the
+default same-account eligibility rules, preserving its tier floor. Settings files carry the replacement toggle.
+Checker and backup references stay with their local provider accounts.
+
+**D-ST2-04. Size can only add safeguards.** The contract's optional small/large estimate includes a reason. A large
+estimate adds the confirmation and separate review that apply to a large task, subject to the existing queued-task
+confirmation behavior. Edits and subsequent smaller estimates preserve that classification. The proof log records the
+estimating model, estimate and observed file count against the current file threshold. Bench can read this history.
+
+**D-ST2-05. A suggestion is tied to the confirmed check command.** The model can suggest a confirmed check in its
+criteria call. Cairn can also suggest it when the same fingerprint passes and fails under materially different
+machine conditions, successful runtimes vary at least threefold and by at least one second, or a check times out.
+Pending suggestions appear on the session and project home. Acceptance sets the existing timing-sensitive mark.
+Either answer resolves the suggestion for that project, check kind and exact command.

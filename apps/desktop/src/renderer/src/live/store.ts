@@ -114,6 +114,9 @@ export class LiveStore {
       this.orchestra = p.orchestra;
       this.contractWait = p.contractWait === true;
       this.checkerAlways = p.checkerAlways === true;
+      this.checkerModel = p.checkerModel ?? "";
+      this.backupModel = p.backupModel ?? "";
+      this.autoReplaceModel = p.autoReplaceModel !== false;
       this.askDefaultMinutes = p.askDefaultMinutes ?? DEFAULT_ASK_MINUTES;
       this.askNoAssumptions = p.askNoAssumptions === true;
       this.askStopsWork = p.askStopsWork === true;
@@ -139,6 +142,9 @@ export class LiveStore {
   contractWait = false;
   /** SP2 (22.3): a separate checker for every task with criteria, not only a large one (stricter only). */
   checkerAlways = false;
+  checkerModel = "";
+  backupModel = "";
+  autoReplaceModel = true;
   /** Q1 (item 32.5): minutes before a card that can be undone goes on with its recommended answer (0: never). */
   askDefaultMinutes = DEFAULT_ASK_MINUTES;
   /** Q1 (item 20, only stricter): never an assumption card; every question stops the work. */
@@ -155,7 +161,7 @@ export class LiveStore {
   /** Each folder's checks (detected, confirmed), read when a session or a home page in it is shown. */
   readonly checks = new Map<string, ChecksView>();
 
-  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean; askDefaultMinutes?: number; askNoAssumptions?: boolean; askStopsWork?: boolean; autoArchiveDays?: number; largeCriteria?: number; largeWords?: number; largeFiles?: number; noProgressRounds?: number }): Promise<void> {
+  async setPrefs(patch: { learning?: boolean; notify?: boolean; orchestra?: OrchestraSetting; contractWait?: boolean; checkerAlways?: boolean; checkerModel?: string | null; backupModel?: string | null; autoReplaceModel?: boolean; askDefaultMinutes?: number; askNoAssumptions?: boolean; askStopsWork?: boolean; autoArchiveDays?: number; largeCriteria?: number; largeWords?: number; largeFiles?: number; noProgressRounds?: number }): Promise<void> {
     if (patch.autoArchiveDays !== undefined) this.autoArchiveDays = patch.autoArchiveDays;
     if (patch.largeCriteria !== undefined) this.largeCriteria = patch.largeCriteria;
     if (patch.largeWords !== undefined) this.largeWords = patch.largeWords;
@@ -171,6 +177,10 @@ export class LiveStore {
     if (patch.notify !== undefined) this.notify = patch.notify;
     this.#changed();
     await this.op({ op: "prefs.set", ...patch });
+    if (patch.checkerModel !== undefined) this.checkerModel = patch.checkerModel ?? "";
+    if (patch.backupModel !== undefined) this.backupModel = patch.backupModel ?? "";
+    if (patch.autoReplaceModel !== undefined) this.autoReplaceModel = patch.autoReplaceModel;
+    this.#changed();
   }
 
   /** ST1 (item 31): archive or restore a session; delete one for ever. The list is read again after either. */
@@ -194,6 +204,12 @@ export class LiveStore {
   /** SP2: the person marks a confirmed check timing-sensitive (or takes the mark off). */
   async markCheck(folder: string, kind: CheckKind, timingSensitive: boolean): Promise<void> {
     const c = (await this.op({ op: "checks.mark", folder, kind, timingSensitive })).checks;
+    this.checks.set(folder, c);
+    this.#changed();
+  }
+
+  async answerTiming(folder: string, kind: CheckKind, command: string, accept: boolean): Promise<void> {
+    const c = (await this.op({ op: "checks.timing.answer", folder, kind, command, accept })).checks;
     this.checks.set(folder, c);
     this.#changed();
   }
@@ -309,7 +325,9 @@ export class LiveStore {
     for (const [sessionId, events] of bySession) {
       const timeline = this.timelines.get(sessionId);
       if (!timeline) continue;
+      const choseReplacement = events.some((e) => e.seq > timeline.lastSeq && e.type === "model.switched" && e.payload.by === "user" && e.payload.withdrawn);
       timeline.applyAll(events);
+      if (choseReplacement) this.followsAuto.set(sessionId, false);
       // An event arrived out of order (the read and the stream overlapped): read the log again.
       if (timeline.gap) void this.open(sessionId, true);
       if (events.some((e) => e.type === "tool.result" || e.type === "message.model.completed" || e.type.startsWith("context."))) this.#contextSoon(sessionId);

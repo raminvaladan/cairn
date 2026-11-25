@@ -53,8 +53,17 @@ export class Catalog {
    * conservative one built from what the listing said, to be refined by the capability probe.
    */
   passportFor(provider: string, format: ApiFormat, listed: ListedModel): ModelPassport {
-    return this.find(provider, listed.id) ?? conservativePassport(provider, format, listed);
+    return applyProvisionalTier(this.find(provider, listed.id) ?? conservativePassport(provider, format, listed));
   }
+}
+
+// L1 measured these three exact offers. P21 Bench will replace the provisional ratings.
+const L1_STRONG = new Set(["deepseek/deepseek-v4.1-flash:free", "moonshotai/kimi-k3.1-pro:free", "z-ai/glm-5.3:free"]);
+
+export function applyProvisionalTier(passport: ModelPassport): ModelPassport {
+  if (!L1_STRONG.has(passport.modelKey) || passport.format !== "openai" || passport.source === "catalog") return passport;
+  const slow = passport.modelKey === "moonshotai/kimi-k3.1-pro:free";
+  return { ...passport, tier: "strong", ...(slow ? { slow: true } : {}) };
 }
 
 /**

@@ -10,16 +10,23 @@ import { SettingsService } from "@cairn/db";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, DEFAULT_NO_PROGRESS_ROUNDS, KEEP_AWAKE_KEY, LEARNING_KEY, NO_PROGRESS_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { DEFAULT_ASK_MINUTES } from "./ask.js";
+import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY } from "./model-policy.js";
 import { ORCHESTRA_KEY } from "./orchestra.js";
 import { CHECKER_KEY, CONTRACT_WAIT_KEY, LARGE_KEYS, largeLimits } from "./contract.js";
 import { AUTO_ARCHIVE_KEY, autoArchive, autoArchiveDays, cairnNow, deleteSession } from "./archive.js";
 import { exportSettings, importSettings } from "../settings/transfer.js";
-import { checksView, confirmChecks, markCheck } from "../checks/store.js";
+import { answerTiming, checksView, confirmChecks, markCheck } from "../checks/store.js";
 import { forgetGreen } from "../checks/green.js";
 import { gitBranch } from "../checks/git.js";
 
 export const PINNED_KEY = "sidebar.pinned";
 export const FAVOURITES_KEY = "models.favourites";
+
+function modelChoicePrefs(settings: SettingsService): { backupModel?: string; checkerModel?: string } {
+  const backupModel = settings.get(BACKUP_MODEL_KEY);
+  const checkerModel = settings.get(CHECKER_MODEL_KEY);
+  return { ...(typeof backupModel === "string" ? { backupModel } : {}), ...(typeof checkerModel === "string" ? { checkerModel } : {}) };
+}
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
@@ -199,8 +206,11 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       opened.repos.sessions.update(op.sessionId, { title: op.title });
       return { op: "rename" };
     case "prefs":
-      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true, ...prefsST1(settings) };
+      return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true, ...prefsST1(settings), autoReplaceModel: settings.get(AUTO_REPLACE_KEY) !== false, ...modelChoicePrefs(settings) };
     case "prefs.set":
+      if (op.autoReplaceModel !== undefined) settings.set(AUTO_REPLACE_KEY, op.autoReplaceModel);
+      if (op.backupModel !== undefined) settings.set(BACKUP_MODEL_KEY, op.backupModel);
+      if (op.checkerModel !== undefined) settings.set(CHECKER_MODEL_KEY, op.checkerModel);
       if (op.favourites) settings.set(FAVOURITES_KEY, [...new Set(op.favourites)]);
       if (op.learning !== undefined) settings.set(LEARNING_KEY, op.learning);
       if (op.notify !== undefined) settings.set(NOTIFY_KEY, op.notify);
@@ -238,6 +248,12 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       const env = agent.environmentForFolder(op.folder, true)!;
       confirmChecks(opened, env.id, op.checks);
       return { op: "checks.confirm", checks: checksView(opened, env.id, op.folder) };
+    }
+    case "checks.timing.answer": {
+      const env = agent.environmentForFolder(op.folder, false);
+      if (!env) throw new Error("This folder has no confirmed checks yet.");
+      answerTiming(opened, env.id, op, op.accept);
+      return { op: "checks.timing.answer", checks: checksView(opened, env.id, op.folder) };
     }
     case "checks.mark": {
       const env = agent.environmentForFolder(op.folder, false);

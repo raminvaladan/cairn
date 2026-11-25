@@ -28,10 +28,11 @@ export function defaultLine(row: Pick<AskRow, "defaultAt" | "questions">): strin
 }
 
 /** The card's status line, in plain words. */
-export function statusLine(row: Pick<AskRow, "going" | "others" | "answered">, stopped = false): string {
+export function statusLine(row: Pick<AskRow, "going" | "others" | "answered" | "replacement">, stopped = false): string {
   if (row.answered?.by === "user") return row.answered.remember ? "You answered. Cairn remembers it for this project (Memory page)." : "You answered.";
   if (row.answered?.by === "default") return "Nobody answered in time, so the work went on with the recommended answer. It is marked on the proof card.";
   if (row.answered?.by === "cancelled") return "Closed with the task: it was not answered.";
+  if (row.replacement) return "This task waits for a model. Other sessions can keep working.";
   if (row.going && stopped) return "The work has stopped: the steps that did not need this are done, and it waits for your answer.";
   return row.going ? `The work goes on meanwhile: ${row.others === 1 ? "1 other step" : `${row.others} other steps`} in progress, the ones that need this wait.` : "The work has stopped: it waits for your answer.";
 }
@@ -190,7 +191,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
       </ol>
       {open && (
         <footer className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2">
-          <button
+          {!row.replacement && <button
             type="button"
             role="checkbox"
             aria-checked={remember}
@@ -202,7 +203,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
               {remember && <Check aria-hidden className="size-3" strokeWidth={3} />}
             </span>
             Remember for this project
-          </button>
+          </button>}
           <Button size="sm" variant="primary" disabled={!ready || busy} onClick={() => void send(picks)} data-testid="ask-send">
             {single ? "Send answer" : "Send answers"}
           </Button>

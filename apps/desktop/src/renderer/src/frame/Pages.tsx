@@ -4,6 +4,7 @@
  * work-ended notification's switch). Both are read from the core; rows open their session wherever they are clicked.
  */
 import { Activity, BadgeCheck, BadgeX, Bell, BellOff, CircleHelp, CirclePause, FolderGit2, Gauge, GitBranch, ListChecks, Plus } from "lucide-react";
+import { TimingSuggestionCards } from "./TimingSuggestions";
 import { useEffect, useState, type ReactNode } from "react";
 import type { HomeView, SessionState, SessionSummary } from "@cairn/protocol";
 import { CHECK_NAMES, formatDuration } from "../lib/timeline";
@@ -165,6 +166,7 @@ export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmen
                 );
               })}
             </ul>
+            {folder && !!checks.timingSuggestions?.length && <TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} />}
             <div className="flex justify-end px-1.5 pt-1 pb-0.5">
               <Button size="sm" variant="ghost" onClick={() => setEditing(true)} data-testid="home-edit-checks">
                 Change checks
