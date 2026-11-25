@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 function owningPackage(file) {
@@ -62,6 +62,12 @@ export async function writeChecksums(output, version) {
   if (!names.some((name) => name.startsWith("Cairn-Code-Setup-") && name.endsWith(".exe")) ||
     !names.some((name) => name.startsWith("Cairn-Code-Portable-") && name.endsWith(".exe"))) {
     throw new Error("The release is missing an installer or portable executable.");
+  }
+  // D-P1-15 gives the installer and portable executable separate size budgets.
+  for (const name of names.filter((name) => name.endsWith(".exe"))) {
+    const limitMiB = name.startsWith("Cairn-Code-Setup-") ? 120 : 110;
+    const actualMiB = statSync(join(output, name)).size / 1024 ** 2;
+    if (actualMiB > limitMiB) throw new Error(`${name} is ${actualMiB.toFixed(2)} MiB, over its ${limitMiB} MiB budget.`);
   }
   const lines = await Promise.all(names.map(async (name) => {
     const hash = createHash("sha256");

@@ -56,6 +56,25 @@ async function start(text: string, mode: "bypass" | "manual" = "bypass") {
 }
 
 describe("SP2 items 15 + 22.1: the contract before the first line of code", () => {
+  it("holds a project command before criteria even in Bypass and leaves read-only commands available", async () => {
+    confirm();
+    const command = (value: string) => calls({ name: "run_command", args: { command: value } });
+    load(
+      command("echo p18-read-only"),
+      command("node --test"),
+      criteria([{ text: "The project's tests pass", check: "test" }]),
+      command("node --test"),
+      say("Checked the project."),
+    );
+    const { events } = await start("Check the discount project");
+    const [readOnly, held, defined, ran] = results(events);
+    expect(readOnly?.payload).toMatchObject({ ok: true, output: expect.stringContaining("p18-read-only") });
+    expect(held?.payload).toMatchObject({ ok: false, code: "denied", output: expect.stringContaining("no acceptance criteria") });
+    expect(events.some((e) => e.type === "tool.started" && e.payload.callId === held?.payload.callId)).toBe(false);
+    expect(defined?.payload.ok).toBe(true);
+    expect(ran?.payload.ok).toBe(true);
+  });
+
   it("a change to the code before the criteria is refused, the test written first is allowed, and the task then runs until exactly the criteria are green", async () => {
     confirm();
     load(
@@ -249,7 +268,13 @@ describe("SP2 (D-SP2-01): when the contract waits for the person, and the person
     const def = events.find((e) => e.type === "criteria.defined")!.payload as EventPayload<"criteria.defined">;
     expect(def.wait?.reason).toContain("80 or more");
     // The person rewords the second, adds a third, and confirms.
-    const r = op({ op: "criteria", sessionId, criteria: [{ id: "c1", text: def.criteria[0]!.text }, { id: "c2", text: "An expired code says it has expired" }, { text: "Shoppers see the price before and after the code" }], confirm: true });
+    const proposed = [{ id: "c1", text: def.criteria[0]!.text }, { id: "c2", text: "An expired code says it has expired" }, { text: "Shoppers see the price before and after the code" }];
+    op({ op: "criteria", sessionId, criteria: proposed, confirm: false });
+    expect(kit.agent.isWaiting(sessionId)).toBe(true);
+    expect(kit.agent.view(sessionId).task?.criteriaConfirmed).toBeUndefined();
+    expect(events.some((e) => e.type === "question.answered")).toBe(false);
+    const saved = kit.agent.view(sessionId).task?.criteria ?? [];
+    const r = op({ op: "criteria", sessionId, criteria: saved.map(({ id, text }) => ({ id, text })), confirm: true });
     expect(r.op).toBe("criteria");
     const run = await pending;
     expect(run.outcome.status).toBe("done");

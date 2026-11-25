@@ -116,6 +116,8 @@ the packaged build with Playwright's `_electron`, which attaches through the Nod
 release build that Playwright cannot drive; P18 decides between a fused release build tested over CDP only and
 keeping it on. Recorded as a known gap.
 
+P18 resolves this decision through separate test and distribution artifacts (D-P18-03).
+
 **D-P1-09. Installer: NSIS one-click, per-user (`perMachine: false`, `allowElevation: false`, `packElevateHelper:
 false`, `requestedExecutionLevel: asInvoker`); portable: `requestExecutionLevel: user`.** One-click because there is
 nothing to choose in P1; installs to `%LOCALAPPDATA%\Programs\Cairn`. Only the `en-US` Chromium locale pack is shipped
@@ -1373,8 +1375,9 @@ would differ in more than what is measured.
 task's first change to a file that is not a test is refused until the task has acceptance criteria, in every mode and
 before any permission question, wherever checks define done for the task (P8's `done.defined` is not empty). Writing a
 test is always allowed first (`isTestPath`: `*.test.*`, `*.spec.*`, a `test/`, `tests/`, `spec/`, `__tests__/` or `e2e/`
-folder, `test_*.py`, `*_test.go|py`), because item 15 is "the test first". Questions, reads and commands never meet it
-(run_command is not gated: see Known gaps). Where the contract does not apply (no confirmed checks, a worker), the
+folder, `test_*.py`, `*_test.go|py`), because item 15 is "the test first". Questions and reads remain available.
+D-P18-01 extends the gate to shell commands that may change the project. Where the contract does not apply
+(no confirmed checks, a worker), the
 `criteria` tool is not in the request at all: a project with no checks has nothing to prove criteria with, its card
 already says "not verified", and the tool's description would cost every request for nothing (found by P5's
 3,000-token budget proof: 3,029 tokens with the tool and a prompt line in every request; the prompt line was then
@@ -1683,3 +1686,23 @@ Either answer resolves the suggestion for that project, check kind and exact com
 **D-P17-02. New and existing project folders.** New project creates two same-named folders, initialises Git and writes a starter ignore file inside the inner one. It checks that the chosen parent is outside Git. Cairn tells the model where the outer folder is and keeps tool access inside the project's existing roots. Opening an existing folder leaves its files in place and warns at the first-open prompt when its parent is inside Git.
 
 **D-P17-03. Windows distribution and updates.** Portable files keep their data beside the launcher. The updater runs for returning installed profiles when the build includes a signed UpFork feed configuration. It downloads updates in the background, checks SHA-512 and requires a valid Windows Authenticode signature matching the configured publisher. The update is presented for restart when Cairn is idle. An older version is replaced in the feed by a higher-version signed recovery build if the defective version has already installed. The release owner supplies the feed and publisher. The normal packaging command does not upload release files.
+
+## P18 — Hardening
+
+**D-P18-01. A task with confirmed checks defines criteria before starting a shell command that may change the project.**
+The core uses the same read-only classification as the permission engine. It evaluates the contract before a command
+can ask for permission or start. The existing write-first exception for a test file and the worker contract rule still
+apply. A saved edit to an outstanding criterion question leaves the question open. Its answer is retained in replay.
+
+**D-P18-02. The Electron main process authorizes renderer folder requests.** A folder comes from the native picker,
+a project created under a picked parent, or a saved environment from the core. A saved environment remains available
+after restart. A renderer browser request names an environment main learned from the core. Removing an environment
+revokes that browser access. An out-of-project worker registers its environment after permission is obtained.
+
+**D-P18-03. The distribution artifact disables the Node inspector fuse.** `pnpm package:test` puts inspector-enabled
+unsigned artifacts in `apps/desktop/release/test` for the installed Playwright suite. The normal `pnpm package`
+artifacts keep the inspector fuse disabled and can be used for the release startup smoke.
+
+**D-P18-04. Existing budgets are executable gates.** The package checksum step rejects an installer over 120 MiB or
+a portable executable over 110 MiB. The direct offline startup test asserts the 2.5-second first-ping limit from
+D-P1-15. The 5,000-event scroll and idle memory and CPU checks keep their existing measurement rules.

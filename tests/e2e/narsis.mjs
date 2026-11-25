@@ -301,7 +301,7 @@ if (unit) {
   say(`pnpm test there ended with exit ${code}; log in ${local}`);
 } else {
   // Without a package, the packages' own dist (the tests import them) is still built: the checkout's clean removes it.
-  if (!flags.has("--skip-package")) await step("package", "pnpm package", "pnpm package");
+  if (!flags.has("--skip-package")) await step("package", "pnpm package:test", "pnpm package:test");
   else await step("build", "pnpm build", "pnpm build");
   const dir = win("artifacts", "b1", `narsis-run-${stamp}`);
   const repeatExit = await inDesktop("e2e", [`set "CAIRN_REPEAT_DIR=${dir}"`, `node tests${BS}e2e${BS}repeat.mjs ${runs}${pwArgs.length ? ` -- ${pwArgs.join(" ")}` : ""}`].join(NL), 3 * runs + 2);

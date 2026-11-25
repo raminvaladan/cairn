@@ -72,13 +72,12 @@ module.exports = {
   },
   // English only (brief §1): drop Chromium's other locale packs from the download.
   electronLanguages: ["en-US"],
-  // Electron's fuses, flipped at package time. enableNodeCliInspectArguments stays on in P1 because the packaged
-  // build is driven by Playwright through the inspector (D-P1-08); P18 revisits it.
+  // Only the separate unsigned test artifact enables Playwright's Node inspector.
   electronFuses: {
     runAsNode: false,
     enableCookieEncryption: true,
     enableNodeOptionsEnvironmentVariable: false,
-    enableNodeCliInspectArguments: true,
+    enableNodeCliInspectArguments: process.env.CAIRN_PACKAGE_TEST_INSPECTOR === "on",
     enableEmbeddedAsarIntegrityValidation: true,
     onlyLoadAppFromAsar: true,
     grantFileProtocolExtraPrivileges: false,

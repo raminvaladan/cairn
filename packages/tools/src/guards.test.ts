@@ -201,6 +201,9 @@ describe("Guard 3 — destructive commands (D-P12-01: wipe refused; the rest ask
     for (const cmd of ["npm run build", "git commit -m x", "node build.js", "git push origin main"]) {
       expect(classifyCommand(cmd).readOnly, cmd).toBe(false);
     }
+    for (const cmd of ["echo draft > output.txt", "git branch draft", "git tag draft", "git config user.name Draft", "pnpm config set color false", "set CAIRN_FIXTURE=example"]) {
+      expect(classifyCommand(cmd).readOnly, cmd).toBe(false);
+    }
   });
 });
 

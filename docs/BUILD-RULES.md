@@ -118,6 +118,9 @@ what was ruled out; the failing test is never skipped, deleted or loosened.
 (7311–7313) too, and an e2e test would then talk to the unit test's fake. Every e2e launch now refuses to start while
 another process holds one of those ports, and names it (S1).
 
+Run `pnpm package:test` to build the unsigned Playwright artifacts under `apps/desktop/release/test`.
+`pnpm package` produces distribution artifacts with the Node inspector fuse disabled.
+
 **Whole runs on NARSIS** (B1, Ramin's decision after S1). The whole e2e runs of record run on NARSIS, Ramin's second
 laptop, where nobody types or moves the mouse; a phase's own specs, its unit tests and anything it iterates on run here.
 One command from this laptop: `pnpm test:e2e:narsis [N]` (default 2 runs; `tests/e2e/narsis.mjs`) ships the current

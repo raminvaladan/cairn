@@ -171,6 +171,33 @@ test("the first folder question closes a mode picker opened while selecting the 
   await expect(page.getByTestId("mode-option-bypass")).toBeVisible();
 });
 
+test("a draft keeps the same composer and its text when the chosen folder arrives", async () => {
+  const project = join(sandbox, "draft project");
+  mkdirSync(project);
+  running = await launch([], join(sandbox, "profile"), { verifyProjectChoice: true });
+  const { app, page } = running;
+  const beforePick = await page.evaluate((folder) => window.cairn.sessions.op({ op: "folder.probe", path: folder }), project);
+  expect(beforePick).toMatchObject({ ok: false, error: expect.stringContaining("system folder dialog") });
+  const startBeforePick = await page.evaluate((folder) => window.cairn.sessions.run({
+    action: "start", title: "Fixture", model: { accountId: "fixture-account", modelKey: "fixture-model" },
+    folders: [folder], mode: "manual", text: "This is a fixture.",
+  }), project);
+  expect(startBeforePick).toMatchObject({ ok: false, error: expect.stringContaining("system folder dialog") });
+  const unknownPane = await page.evaluate(() => window.cairn.browser.state("fixture-environment"));
+  expect(unknownPane).toMatchObject({ ok: false, error: "This browser's environment is unavailable." });
+  await answerFolderDialog(app, project);
+  const composer = page.locator("#composer");
+  await composer.fill("Keep this draft\nمتن پیش‌نویس");
+  const original = await composer.elementHandle();
+  await page.getByTestId("empty-action").click();
+  const question = page.getByTestId("project-lessons");
+  await question.getByRole("button", { name: "Yes, keep lessons" }).click();
+  await expect(page.getByTestId("folder-picker")).toContainText("draft project");
+  expect(await original?.evaluate((element) => element === document.querySelector("#composer"))).toBe(true);
+  await expect(composer).toHaveValue("Keep this draft\nمتن پیش‌نویس");
+  await expect(composer).toBeFocused();
+});
+
 test("the minimum version blocks UpFork sign-in and leaves local setup available", async () => {
   upfork.minimumVersion = "99.0.0";
   const profile = join(sandbox, "profile");

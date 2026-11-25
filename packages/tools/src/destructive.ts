@@ -143,7 +143,7 @@ export const READ_ONLY_PROGRAMS = new Set([
   "git", // only the read-only git subcommands below are treated as read-only
 ]);
 
-const READ_ONLY_GIT = new Set(["status", "log", "diff", "show", "branch", "remote", "config", "rev-parse", "ls-files", "describe", "blame", "shortlog", "tag", "whatchanged", "cat-file", "grep"]);
+const READ_ONLY_GIT = new Set(["status", "log", "diff", "show", "rev-parse", "ls-files", "describe", "blame", "shortlog", "whatchanged", "cat-file", "grep"]);
 
 const WRAPPERS = new Set(["cmd", "sh", "bash", "zsh", "powershell", "pwsh"]);
 
@@ -258,16 +258,27 @@ function unwrap(program: string, args: string[]): { inner?: string; opaque: bool
 
 function segmentReadOnly(seg: ParsedSegment): boolean {
   if (seg.opaque) return false;
+  // The parser strips quotes and does not model shell redirection or expansion. Ask for these forms.
+  if (/[<>`]|\$\(|\$\{|%[^%]+%/.test(seg.raw)) return false;
   if (!READ_ONLY_PROGRAMS.has(seg.program)) return false;
-  if (seg.program === "git") return READ_ONLY_GIT.has((seg.args[0] ?? "").toLowerCase());
+  if (seg.program === "git") {
+    const [verb, ...args] = seg.args.map((arg) => arg.toLowerCase());
+    if (verb === "branch" || verb === "tag" || verb === "remote") return args.length === 0;
+    if (verb === "config") return args.length === 1 && ["--list", "-l"].includes(args[0]!);
+    if (args.some((arg) => arg.startsWith("--out") || arg === "--ext-diff")) return false;
+    return verb !== undefined && READ_ONLY_GIT.has(verb);
+  }
   // npm/pnpm/yarn: only their read-only subcommands.
   if (seg.program === "npm" || seg.program === "pnpm" || seg.program === "yarn") {
-    return ["ls", "list", "view", "outdated", "why", "config", "-v", "--version", "root", "bin"].includes((seg.args[0] ?? "").toLowerCase());
+    const [verb, subcommand, ...args] = seg.args.map((arg) => arg.toLowerCase());
+    if (verb === "config") return subcommand === "list" && args.length === 0;
+    return verb !== undefined && ["ls", "list", "view", "outdated", "why", "-v", "--version", "root", "bin"].includes(verb);
   }
   // node/python run arbitrary code: read-only only when just asked for a version.
   if (seg.program === "node" || seg.program === "python" || seg.program === "python3") {
-    return seg.args.length === 0 || ["-v", "--version"].includes((seg.args[0] ?? "").toLowerCase());
+    return seg.args.length === 1 && ["-v", "--version"].includes(seg.args[0]!.toLowerCase());
   }
+  if (seg.program === "set") return seg.args.length === 0;
   return true;
 }
 

@@ -13,6 +13,11 @@ import { writeChecksums, writeDistributionFiles } from "./distribution.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = { ...process.env };
+const args = process.argv.slice(2);
+env.CAIRN_PACKAGE_TEST_INSPECTOR = args.includes("--test-inspector") ? "on" : "off";
+if (env.CAIRN_PACKAGE_TEST_INSPECTOR === "on" && env.CAIRN_SIGN === "on") {
+  throw new Error("A package with the test inspector cannot be signed.");
+}
 
 if (process.platform === "win32") {
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
@@ -25,7 +30,7 @@ if (process.platform === "win32") {
 
 const require = createRequire(import.meta.url);
 const desktop = join(here, "..");
-const versionOverride = process.argv.slice(2).find((arg) => arg.startsWith("--config.extraMetadata.version="));
+const versionOverride = args.find((arg) => arg.startsWith("--config.extraMetadata.version="));
 const version = versionOverride?.split("=")[1] ?? JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version;
 const rg = require(require.resolve("@vscode/ripgrep", { paths: [join(desktop, "..", "..", "packages", "tools")] }));
 writeDistributionFiles({
@@ -36,11 +41,11 @@ writeDistributionFiles({
   version,
 });
 const cli = join(dirname(require.resolve("electron-builder/package.json")), "cli.js");
-const result = spawnSync(process.execPath, [cli, "--config", "electron-builder.config.cjs", "--win", "nsis", "portable", "--publish", "never", ...process.argv.slice(2)], {
+const result = spawnSync(process.execPath, [cli, "--config", "electron-builder.config.cjs", "--win", "nsis", "portable", "--publish", "never", ...args.filter((arg) => arg !== "--test-inspector")], {
   cwd: desktop,
   env,
   stdio: "inherit",
 });
 if (result.status !== 0) process.exit(result.status ?? 1);
-const outputOverride = process.argv.slice(2).find((arg) => arg.startsWith("--config.directories.output="));
+const outputOverride = args.find((arg) => arg.startsWith("--config.directories.output="));
 await writeChecksums(resolve(desktop, outputOverride?.split("=")[1] ?? "release"), version);

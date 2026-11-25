@@ -2171,3 +2171,55 @@ env: cleanEnv(env)
 - fix: Opening a dialog dismisses floating layers before giving it focus. A closing floating panel is inert. The P10 helper observes the chosen folder before clicking Mode.
 - check: A local test held the folder response until Mode was open. The old build kept the picker visible. The fixed build closed it, focused the approved default, accepted a normal pointer click and let Mode open again afterward.
 - evidence: `artifacts/p17/narsis-followup-repro.log`, `artifacts/p17/narsis-followup-quick.log` and the NARSIS `2026-11-25T11-25-35/repeat/run-1.log`.
+
+## P18.1 — Saving a criterion without its assigned ID gives it a new ID on the next submission
+
+- kind: my-mistake
+- rule: When confirming a previously saved criteria list in a headless proof, use the saved IDs from the session view.
+- applies_to: other: Cairn session criteria
+- packages: @cairn/core (workspace), vitest@5.1.0
+- assumed: Reposting an unchanged list with one new criterion would carry forward the ID assigned on the first save.
+- happened: The fixture expected `c3` and received `c4` when it saved and confirmed the same new line twice.
+- why: An absent ID requests a new criterion. The UI rebuilds its drafts with the IDs returned by the core after a save.
+- fix: Model the UI round trip in the regression and assert that saving while a question is open leaves it waiting.
+- check: The focused core and IPC run passed 110 of 110 tests, including the save, edit and confirm regression.
+- evidence: `artifacts/p18/focused-core.log`
+
+## P18.2 — A frame callback missed composer focus while a modal was releasing the inert app root
+
+- kind: not-in-docs
+- rule: When returning focus to a draft after an asynchronous modal closes, focus from the committed draft's effect.
+- applies_to: react@19, other: Cairn dialog and composer
+- packages: react@19.3.1, electron@45.3.1, @playwright/test@1.65.0
+- assumed: Scheduling focus on the next animation frame after setting the folder would run after the modal cleanup.
+- happened: Playwright reported `Expected: focused` and `Received: inactive`. The textarea was the same DOM node and still held both lines of the draft.
+- why: The focus callback could run before the closing modal's React effect removed the root's inert attribute.
+- fix: Record the focus request when showing a draft. Focus in the effect for the committed draft after modal cleanup.
+- check: The packaged regression observed the same textarea, preserved multiline text and focus after the folder question closed.
+- evidence: `artifacts/p18/draft-focus-before.md` and `artifacts/p18/draft-repeat.log`
+
+## P18.3 — A command metadata test can pass without the command running
+
+- kind: my-mistake
+- rule: When a gate precedes the operation under test, make the fixture pass the gate and assert that operation's own result.
+- applies_to: other: Cairn command timing tests
+- packages: @cairn/core (workspace), vitest@5.1.0
+- assumed: The old timing failure and disabled-timing cases each reached `run_command` under the new gate.
+- happened: The timing row expected `1555` ms and received `undefined`. The disabled-timing test still passed because a refusal also had no timing text.
+- why: The fake provider tried the command before it had set the new task's criteria.
+- fix: Submit criteria first. Locate the disabled-timing result by the command's call ID and assert that the command succeeded.
+- check: The full run found one failure across 96 files. The two affected contract and timing files passed all 24 tests after the fixture correction.
+- evidence: `artifacts/p18/full-unit.log` and `artifacts/p18/late-focused-unit.log`
+
+## P18.4 — A forward-slash executable override hid the live app from a Windows process check
+
+- kind: tools
+- rule: Normalize the executable override to an absolute native path before comparing it with `Get-Process`'s `Path`.
+- applies_to: other: Windows Playwright process probes
+- packages: @playwright/test@1.65.0, electron@45.3.1
+- assumed: A path Windows accepts for process creation would also match the string in the process inventory.
+- happened: The release app logged its first ping, while the early process count assertion returned `Expected: >= 3`, `Received: 0`.
+- why: Windows accepted the forward-slash path at startup and returned a backslash path from `Get-Process`.
+- fix: Resolve the executable path once in the shared Playwright paths module.
+- check: The same forward-slash override returned live process counts and passed the first-ping and zero-outbound checks.
+- evidence: `artifacts/p18/release-smoke-before.log`, `artifacts/p18/release-smoke.log` and `artifacts/p18/release-smoke-metrics.json`

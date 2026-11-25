@@ -1232,6 +1232,11 @@ export class Agent {
   #contractBlock(run: Run, tool: Tool<unknown>, input: unknown): string | undefined {
     const v = run.view;
     if (!this.#contractApplies(v) || !v.task || v.task.criteria) return undefined;
+    if (tool.kind === "command") {
+      return writesSomething(tool, input)
+        ? "Cairn did not run this command: this task has no acceptance criteria yet. Call criteria with what done means, then ask to run the command again. Read-only commands are available now."
+        : undefined;
+    }
     if (tool.kind !== "write") return undefined;
     const path = (input as { path?: unknown } | null)?.path;
     if (typeof path === "string" && isTestPath(path)) return undefined;
@@ -2044,17 +2049,16 @@ export class Agent {
     }
     // Where the part belongs: the leader's own folders (the same environment) or the folder it names.
     const folder = input.folder ?? o.offered.parts.find((p) => p.title === input.title)?.folder;
-    let place: { environmentId: string; folders: string[]; covered: boolean };
-    if (!folder || created.folders.some((f) => inside(f, folder))) place = { environmentId: created.environmentId, folders: created.folders, covered: true };
-    else {
+    const covered = !folder || created.folders.some((f) => inside(f, folder));
+    let folders = created.folders;
+    if (!covered) {
       if (!isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) return fail(`The folder ${folder} is not on this computer. Give the full path of an existing folder, or leave it out to work in this project.`);
-      const env = this.environmentForFolder(folder, true)!;
-      place = { environmentId: env.id, folders: [folder], covered: false };
+      folders = [folder];
     }
     let by: "standing" | "user" = "user";
     if (call.permission?.decision !== "allow") {
       // The standing permission covers starting workers in the folders the offer named, and nothing more.
-      const standing = v.standing && o.permission !== undefined && (place.covered || o.permission.folders.some((f) => folderKey(f) === folderKey(place.folders[0]!)));
+      const standing = v.standing && o.permission !== undefined && (covered || o.permission.folders.some((f) => folderKey(f) === folderKey(folders[0]!)));
       if (!standing) {
         const mode = v.mode as Mode;
         this.#write(run, [
@@ -2064,8 +2068,8 @@ export class Agent {
             stepId,
             payload: {
               callId: call.callId,
-              sentence: `Start a worker for "${input.title.slice(0, 200)}" on ${worker.passport.displayName || worker.displayName} in ${place.folders[0]}?`,
-              detail: `${input.brief.slice(0, 90_000)}\n\nThe worker works in ${place.folders.join(", ")} in the same permission mode as this session (${mode}). Every guard, every question and the architecture gate apply in it.`,
+              sentence: `Start a worker for "${input.title.slice(0, 200)}" on ${worker.passport.displayName || worker.displayName} in ${folders[0]}?`,
+              detail: `${input.brief.slice(0, 90_000)}\n\nThe worker works in ${folders.join(", ")} in the same permission mode as this session (${mode}). Every guard, every question and the architecture gate apply in it.`,
               risk: "medium",
               mode,
               always: false,
@@ -2078,6 +2082,8 @@ export class Agent {
       this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision: "allow", by: "standing", remember: false } }]);
     }
 
+    const environmentId = covered ? created.environmentId : this.environmentForFolder(folders[0]!, true)!.id;
+    const place = { environmentId, folders, covered };
     this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId } }]);
     const started = performance.now();
     let childId: string | undefined;

@@ -221,12 +221,14 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   // ─── Task 2: a message mid-work ("Tell it now"), the queue with its timing, an edit and a move ───
   load([
     calls({ name: "task_list", args: { items: [{ id: "f", text: "Add a footer", state: "in_progress" }] } }),
+    calls({ name: "criteria", args: { criteria: [{ text: "The project tests pass with the footer", check: "test" }] } }),
     calls({ name: "run_command", args: { command: SLOWER } }),
     say("Added the footer in red, with the old label."),
     say("Done: the footer link goes to the help page."),
   ]);
   await page.locator("#composer").fill("Add a footer to the notes page.");
   await page.getByTestId("send-button").click();
+  await expect(page.locator('[data-row="tool"][data-tool="run_command"]').last()).toHaveAttribute("data-state", "running");
   await expect(page.getByTestId("stop-button")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("queue-when-choice")).toBeVisible();
   await page.locator("#composer").fill("Make the footer link go to the help page.");

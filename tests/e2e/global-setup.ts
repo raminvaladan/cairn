@@ -19,7 +19,7 @@ export default async function globalSetup(): Promise<void> {
     if (!existsSync(INSTALLED_EXE)) throw new Error(`CAIRN_E2E_EXE is set but ${INSTALLED_EXE} does not exist.`);
     return;
   }
-  if (!existsSync(INSTALLER)) throw new Error(`No installer at ${INSTALLER}. Run \`pnpm package\` first.`);
+  if (!existsSync(INSTALLER)) throw new Error(`No installer at ${INSTALLER}. Run \`pnpm package:test\` first.`);
   rmSync(METRICS, { force: true });
   // A previous run's uninstaller may still be emptying the folder (see wait.ts): wait for it rather than fail EBUSY.
   await waitUntilGone("setup: a previous install folder going away", INSTALL_DIR, 90_000, 0);

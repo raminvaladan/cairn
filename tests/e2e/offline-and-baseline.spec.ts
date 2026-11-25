@@ -4,11 +4,12 @@
  * baseline: time to a usable screen and idle memory of all Cairn processes after 60 s.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { waitForLog } from "./app.js";
+import { closeApp, launch, waitForLog } from "./app.js";
+import { seededDataDir } from "./live.js";
 import { recordMetric } from "./metrics.js";
 import { INSTALLED_EXE } from "./paths.js";
 
@@ -81,6 +82,7 @@ test("offline start: no outbound request, screen usable; idle memory after 60 s"
 
     recordMetric("offlineStart", { usableWallMs, sinceProcessStartMs, conditionAtStart });
     recordMetric("idleAfter60s", { ...idle, processCount: idle.pids.length, conditionAtIdle });
+    expect(sinceProcessStartMs, JSON.stringify(conditionAtStart)).toBeLessThanOrEqual(2_500);
     expect(earlyRemote).toEqual([]);
     expect(idleRemote).toEqual([]);
   } finally {
@@ -120,4 +122,26 @@ test("offline start: no outbound request, screen usable; idle memory after 60 s"
   const outbound = [...urls].filter((u) => !u.startsWith("app://") && !u.startsWith("devtools://") && !u.startsWith("chrome://"));
   recordMetric("netLog", { events: log.events.length, distinctUrls: [...urls], outbound });
   expect(outbound).toEqual([]);
+});
+
+test("a 25,000-event session opens through its last message while offline", async () => {
+  test.setTimeout(180_000);
+  const { dataDir, sessionId, rows } = seededDataDir(25_000);
+  let running: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    running = await launch(["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>"], dataDir);
+    const { app, page } = running;
+    await app.evaluate(({ app: electronApp }) => {
+      (electronApp as unknown as { emit(event: string, signal: string): void }).emit("cairn-network", "offline");
+    });
+    await expect(page.getByTestId("connection-state")).toHaveAttribute("data-state", "no_internet");
+    await expect(page.getByTestId("session")).toHaveAttribute("data-session", sessionId);
+    await expect(page.getByTestId("transcript").getByRole("article").last()).toHaveAttribute("aria-setsize", String(rows));
+    await page.getByTestId("transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(page.getByTestId("transcript").getByRole("article").last()).toHaveAttribute("aria-posinset", String(rows));
+    await expect(page.getByText("A note 24998.", { exact: true })).toBeVisible();
+  } finally {
+    if (running) await closeApp(running.app);
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
+  }
 });

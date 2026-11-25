@@ -231,6 +231,7 @@ describe("SP1 item 21.1: the project's command times", () => {
       calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }),
       say("Done."),
       // The second task: the model runs the test command itself.
+      contract(),
       calls({ name: "run_command", args: { command: "npm run test" } }),
       say("It passes."),
     );
@@ -275,10 +276,12 @@ describe("SP1 item 21.1: the project's command times", () => {
     kit.close();
     kit = await makeKit(fake, { realTools: true, shell: detectShell() });
     confirm();
-    load(calls({ name: "run_command", args: { command: "npm run test" } }), say("ok"));
+    load(contract(), calls({ name: "run_command", args: { command: "npm run test" } }), say("ok"));
     const events: StoredEvent[] = [];
     await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Run the tests" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
-    const toolResult = events.find((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result")!;
+    const command = events.find((e): e is Extract<StoredEvent, { type: "tool.call.requested" }> => e.type === "tool.call.requested" && e.payload.tool === "run_command");
+    const toolResult = events.find((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result" && e.payload.callId === command?.payload.callId)!;
+    expect(toolResult.payload.ok).toBe(true);
     expect(toolResult.payload.output).not.toContain("Cairn's measurement");
     expect(Number(kit.opened.db.get("SELECT COUNT(*) AS n FROM cmd_times")!["n"])).toBe(0);
   }, 120_000);

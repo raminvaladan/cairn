@@ -210,13 +210,20 @@ export function Frame() {
     setTarget({ kind: "session", id });
     setSidebarDrawer(false);
   };
+  const focusDraft = useRef(false);
   const showDraft = useCallback((folder: string | null, environmentId?: string) => {
     placed.current = true;
+    focusDraft.current = true;
     setPage(undefined);
     setTarget(environmentId ? { kind: "draft", folder, environmentId } : { kind: "draft", folder });
     setSidebarDrawer(false);
-    requestAnimationFrame(() => document.getElementById("composer")?.focus());
   }, []);
+  useEffect(() => {
+    if (target.kind !== "draft" || !focusDraft.current) return;
+    // The closing project dialog has removed the app's inert attribute by this point.
+    focusDraft.current = false;
+    document.getElementById("composer")?.focus();
+  }, [target]);
   const finishSetup = useCallback(() => {
     localStorage.setItem("cairn.setup-done", "yes");
     setSetupDone(true);
@@ -545,7 +552,8 @@ export function Frame() {
           ) : page?.kind === "home" ? (
             <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
           ) : (
-            <Session key={target.kind === "session" ? target.id : `draft:${target.environmentId ?? ""}:${target.folder ?? ""}`} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
+            // Folder selection updates the draft in place so the composer keeps its input and selection.
+            <Session key={target.kind === "session" ? `session:${target.id}` : "draft"} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
               welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
           )}
         </div>

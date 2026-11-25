@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, normalize, relative, isAbsolute } from "node:path";
+import { extname, join, normalize, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
 import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
@@ -529,10 +529,21 @@ function registerIpc(core: CoreSupervisor): void {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (request.success && win) fadeScrim(win, request.data.shown);
   });
-  registerBrowserIpc();
+  const knownEnvironments = new Set<string>();
+  registerBrowserIpc(knownEnvironments);
   // Provider accounts and network settings (brief §4.3, §7.2). Handlers are pure (ipc.ts) and unit-tested; the key
   // passes through `providersAdd` once and no reply carries it.
   const dir = app.getPath("userData");
+  const pickedFolders = new Set<string>();
+  const folderKey = (path: string): string => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  const requireFolders = async (paths: readonly string[]): Promise<void> => {
+    if (paths.some((path) => !isAbsolute(path))) throw new Error("Choose a full folder path in the system folder dialog.");
+    const pending = paths.map(folderKey).filter((path) => !pickedFolders.has(path));
+    if (pending.length === 0) return;
+    const result = await core.sessionOp(dir, { op: "environments" });
+    const saved = new Set(result.op === "environments" ? result.environments.flatMap((env) => env.folders.map((folder) => folderKey(folder.path))) : []);
+    if (pending.some((path) => !saved.has(path))) throw new Error("Choose that folder in the system folder dialog before using it in Cairn.");
+  };
   const handlers = createProviderHandlers(
     {
       list: () => core.listProviders(dir),
@@ -579,6 +590,10 @@ function registerIpc(core: CoreSupervisor): void {
   };
   core.setSessionSink({
     event: (e) => {
+      if (e.type === "session.created") {
+        const created = EventPayloads["session.created"].safeParse(e.payload);
+        if (created.success) knownEnvironments.add(created.data.environmentId);
+      }
       batcher.event(e);
       // Q1 (items 32.8, 26.4): the work really stopped for the person: a notification with the question's words.
       if (e.type === "work.waiting") {
@@ -601,7 +616,27 @@ function registerIpc(core: CoreSupervisor): void {
   const sessionHandlers = createSessionHandlers(
     {
       op: async (op) => {
+        switch (op.op) {
+          case "project.create":
+            if (!isAbsolute(op.parent) || !pickedFolders.has(folderKey(op.parent))) throw new Error("Choose where to create the project in the system folder dialog.");
+            break;
+          case "environment.save":
+            await requireFolders(op.environment.folders.map((folder) => folder.path));
+            break;
+          case "folder.probe":
+          case "knowledge.lessons.open":
+            await requireFolders([op.path]);
+            break;
+          case "checks":
+          case "checks.confirm":
+            await requireFolders([op.folder]);
+            break;
+        }
         const result = await core.sessionOp(dir, op);
+        if (result.op === "project.create") pickedFolders.add(folderKey(result.path));
+        if (result.op === "environment.save") knownEnvironments.add(result.environment.id);
+        if (result.op === "environments") for (const env of result.environments) knownEnvironments.add(env.id);
+        if (result.op === "list") for (const s of result.sessions) if (s.environmentId) knownEnvironments.add(s.environmentId);
         // P9: a sign-in that returns by `cairn://` (no loopback port could be opened) needs the scheme to reach Cairn.
         // Registered for this user only when that happens, and only for the installed app.
         if (result.op === "upfork.signin.start" && result.start.redirect === "scheme" && app.isPackaged && !app.isDefaultProtocolClient(SCHEME)) {
@@ -609,6 +644,7 @@ function registerIpc(core: CoreSupervisor): void {
         }
         // P11: a removed environment's browser goes with it: the pane closes and its partition is cleared.
         if (op.op === "environment.remove" && result.op === "environment.remove" && panes) {
+          knownEnvironments.delete(op.environmentId);
           const gone = await panes.forget(op.environmentId, dir).catch((error: unknown) => {
             log.warn("browser storage of a removed environment not cleared", { error });
             return { cleared: false, folderGone: false };
@@ -617,14 +653,19 @@ function registerIpc(core: CoreSupervisor): void {
         }
         return result;
       },
-      run: (run) => core.runSession(dir, run),
+      run: async (run) => {
+        if (run.action === "start" && !run.environmentId) await requireFolders(run.folders);
+        return core.runSession(dir, run);
+      },
       cancel: (sessionId) => core.cancelSession(sessionId),
       pickFolder: async () => {
         const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
         const options = { title: "Open a folder", properties: ["openDirectory" as const] };
         // Called through the module at the time of the call, so a test can stand in for the system dialog.
         const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+        const path = picked.canceled ? null : (picked.filePaths[0] ?? null);
+        if (path) pickedFolders.add(folderKey(path));
+        return path;
       },
       // ST1 (item 30): the core builds the file (no secret, by allowlist); main only asks where and writes it.
       exportSettings: async () => {
@@ -690,7 +731,7 @@ function registerIpc(core: CoreSupervisor): void {
 }
 
 /** The browser pane's chrome (P10): every message parsed where it enters, from the app's own page only. */
-function registerBrowserIpc(): void {
+function registerBrowserIpc(knownEnvironments: ReadonlySet<string>): void {
   const trusted = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent, channel: string): boolean => {
     if (isTrustedSender(event.senderFrame?.url, DEV_SERVER)) return true;
     log.warn("rejected call from an untrusted frame", { channel });
@@ -701,22 +742,27 @@ function registerBrowserIpc(): void {
     if (!trusted(event, Channel.browserShow)) return;
     const r = BrowserShowRequest.safeParse(raw);
     if (!r.success) return invalid(Channel.browserShow, r.error);
+    if (!knownEnvironments.has(r.data.environmentId)) return;
     panes?.show(r.data.environmentId, r.data.bounds);
   });
   ipcMain.on(Channel.browserHide, (event, raw: unknown) => {
     if (!trusted(event, Channel.browserHide)) return;
-    if (BrowserHideRequest.safeParse(raw).success) panes?.hide();
+    const r = BrowserHideRequest.safeParse(raw);
+    if (!r.success) return invalid(Channel.browserHide, r.error);
+    panes?.hide();
   });
   ipcMain.handle(Channel.browserNav, async (event, raw: unknown) => {
     if (!trusted(event, Channel.browserNav)) return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
     const r = BrowserNavRequest.safeParse(raw);
     if (!r.success || !panes) return { v: PROTOCOL_VERSION, ok: false, error: "Request rejected: it does not match the protocol." };
+    if (!knownEnvironments.has(r.data.environmentId)) return { v: PROTOCOL_VERSION, ok: false, error: "This browser's environment is unavailable." };
     return { v: PROTOCOL_VERSION, ok: true, state: await panes.nav(r.data.environmentId, r.data.action, r.data.url) };
   });
   ipcMain.handle(Channel.browserGetState, (event, raw: unknown) => {
     if (!trusted(event, Channel.browserGetState)) return { v: PROTOCOL_VERSION, ok: false, error: "Not allowed." };
     const r = BrowserStateRequest.safeParse(raw);
     if (!r.success || !panes) return { v: PROTOCOL_VERSION, ok: false, error: "Request rejected: it does not match the protocol." };
+    if (!knownEnvironments.has(r.data.environmentId)) return { v: PROTOCOL_VERSION, ok: false, error: "This browser's environment is unavailable." };
     return { v: PROTOCOL_VERSION, ok: true, state: panes.state(r.data.environmentId) };
   });
   ipcMain.handle(Channel.browserDownloadAnswer, (event, raw: unknown) => {

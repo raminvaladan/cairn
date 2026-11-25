@@ -352,7 +352,7 @@ export class SessionView {
           this.task.criteria = e.payload.criteria;
           if (e.payload.estimate && this.task.estimate?.value.size !== "large") this.task.estimate = { value: e.payload.estimate, modelId: this.modelId };
           this.task.criteriaSeq = e.seq;
-          if (e.payload.by === "user") this.task.criteriaConfirmed = true;
+          if (e.payload.by === "user" && (!e.payload.callId || e.payload.confirmed)) this.task.criteriaConfirmed = true;
         }
         // The person changed the contract outside the model's own call: the model reads it in its next request.
         if (e.payload.by === "user" && !e.payload.callId) {
@@ -562,6 +562,7 @@ Their comment: ${e.payload.text}]`,
       case "question.answered": {
         const c = this.calls.get(e.payload.callId);
         if (c?.question) c.question.answered = true;
+        if (c?.tool === "criteria" && this.task && e.payload.by === "user") this.task.criteriaConfirmed = true;
         return;
       }
       case "tool.started": {

@@ -152,7 +152,7 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
 
   // ─── Task 2: a command run twice; the second time its row shows what it took here ───
   const slow = 'node -e "setTimeout(() => {}, 6000)"';
-  load(fake, [calls({ name: "run_command", args: { command: slow } }), calls({ name: "run_command", args: { command: slow } }), say("Waited twice.")]);
+  load(fake, [contract("Both runs finish and the project tests pass"), calls({ name: "run_command", args: { command: slow } }), calls({ name: "run_command", args: { command: slow } }), say("Waited twice.")]);
   await page.locator("#composer").fill("Wait for six seconds, twice");
   await page.getByTestId("send-button").click();
   const commands = page.locator("[data-row=tool][data-tool=run_command]");
@@ -208,6 +208,7 @@ test("SP1 in the packaged app: affected tests in the rounds and the whole suite 
 
   // ─── Task 5: one heavy job at a time across sessions. This session packages for 25 s; a second session's tests wait ───
   load(fake, [
+    contract("The packaging command completes and the project tests pass"),
     calls({ name: "run_command", args: { command: "npm run package", timeoutMs: 120000 } }),
     // The second session's task sets its criteria first, while the first session's command runs.
     contract("cents reads 100 times n first, and the tests pass"),

@@ -152,10 +152,12 @@ test("P14: the three-way offer, the standing permission and its revoke, workers 
   await page.waitForTimeout(60_000);
   const memIdle = MiB(cairnProcesses(INSTALLED_EXE).reduce((n, p) => n + p.privateBytes, 0));
   await addAccount(page);
-  await page.evaluate((folder) => window.cairn.sessions.op({ op: "checks.confirm", folder, checks: [{ kind: "test", command: "npm run test", source: 'package.json script "test"' }] }), shop);
-
   // The setting, as the composer shows it: Always ask is the default.
   await newSessionIn(app, page, shop);
+  const checks = page.getByTestId("checks-card");
+  await expect(checks).toContainText("npm run test");
+  await checks.getByTestId("checks-confirm").click();
+  await expect(checks).toBeHidden();
   await page.getByTestId("model-picker").click();
   await page.getByTestId(`model-option-${LEAD}`).click();
   await page.getByTestId("mode-picker").click();

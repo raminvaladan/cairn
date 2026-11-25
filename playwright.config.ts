@@ -5,7 +5,7 @@ import { defineConfig } from "@playwright/test";
 process.env["CAIRN_UPFORK_URL"] ??= "http://127.0.0.1:7310";
 
 /**
- * End-to-end proofs of P1, run against the packaged build (`pnpm package` first), installed per-user by the global
+ * End-to-end proofs of P1, run against the packaged build (`pnpm package:test` first), installed per-user by the global
  * setup. `pnpm test:e2e`. Serial: each test starts its own app instance and some kill processes.
  */
 export default defineConfig({

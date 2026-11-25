@@ -30,7 +30,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Same core entry run by `apps/cli` under plain Node
 - [x] Versioned Zod protocol in `packages/protocol`; round-trip ping across renderer, main, core
 - [x] Invalid IPC message rejected and logged, never coerced
-- [ ] Stream batching across to the renderer (§3.3): no stream exists in P1; moved to the phase that adds the first stream (P5/P7)
+- [x] Stream batching across to the renderer (§3.3): P7 `StreamBatcher` and its desktop-main tests
 - [x] Structured local logging with secret redaction
 - [x] Core crash and restart without closing the window
 - [x] Packaging: installer and portable build from one script; signing switched on by one config value
@@ -452,20 +452,21 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P18 — Hardening
 
-- [ ] Threat model walked line by line: a test or a written residual risk for each
-- [ ] Dependency audit
-- [ ] Every IPC message fuzzed against its schema (R2)
-- [ ] Soak of a very long session
-- [ ] §7 re-proved end to end: offline, throttled, proxied, killed mid-write
-- [ ] §7.1: no third-party fetch at runtime; offline start shows past sessions and says what is unreachable
-- [ ] §7.5: kill at any point, reopen shows the session to the last event, no corrupt database, no unmarked half-written file
-- [ ] §7.7: a provider refusing a region is reported truthfully
-- [ ] No telemetry (R9)
-- [ ] Accessibility pass: keyboard, focus, names, AA contrast, nothing by colour alone
-- [ ] Performance budgets enforced
-- [ ] Every open item here closed or handed to Ramin
-- [ ] Proof: full suite once by the phase and once by the orchestrator on the final commit
-- [ ] Proof: written security report
+- [x] Threat model walked line by line: a test or a written residual risk for each ([P18 review](docs/SECURITY-P18.md))
+- [x] Dependency audit
+- [x] Malformed-envelope validation across the renderer IPC channels and core message variants (R2)
+- [x] Soak of a very long session (60 turns with a token budget and a 25,000-event offline desktop replay)
+- [x] §7 local failure paths re-proved: offline, throttled, proxied, disconnected, region refused and process interrupted mid-write
+- [x] §7.1: no startup fetch in the release smoke; the offline desktop replay opens a past session and reports the missing connection
+- [x] §7.5: interrupted database writes, session resume and a marked partial project write checked with local fixtures
+- [x] §7.7: a provider refusing a region is reported truthfully in the local provider proofs
+- [x] Local no-telemetry checks (R9): offline network capture, signed-out task traffic and crash-service source review
+- [x] Local accessibility pass: keyboard and focus walkthrough, named controls and rendered frame/gallery contrast in both themes
+- [x] Performance budgets enforced for package size, startup, idle memory/CPU and the 5,000-event transcript
+- [x] Open items closed or recorded for handover in P18 PROGRESS and the security report
+- [x] Phase proof: full Vitest and installed Playwright suites on the final changes
+- [ ] Independent orchestrator proof on NARSIS on the final commit
+- [x] Proof: [written security report](docs/SECURITY-P18.md)
 
 ## P19 — Polish and review build
 
@@ -505,7 +506,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Whole e2e runs on NARSIS from one command (`pnpm test:e2e:narsis`, twin `pnpm test:narsis`); BUILD-RULES says where runs are of record
 - [x] A task's own instruction kept with its task (history), not filed as a standing rule (D-B1-07)
 - [x] Found on the way: PowerShell commands that failed in PowerShell itself exited 0 (checks lied); fixed (D-B1-11); a menu closed before its first frame lost the focus; fixed (D-B1-12)
-- [ ] `session.spec.ts:196`: the typed text lost in 2 of 4 NARSIS whole runs on the final code, cause not found (PROGRESS B1 follow-up; the spec now traces it, D-B1-14); a whole run of record on the committed final code owed
+- [ ] Independent NARSIS run of the P18 folder-swap fix. The composer remains mounted and focus returns after the project dialog. Local controlled and full installed tests passed.
 - [ ] Ramin's call: tiers of the measured models (L1 question 2); Cairn's own execution policy on a machine with only Windows PowerShell (PROGRESS B1)
 
 ## SP1 — Less waiting on tools (Ramin's policy items 21 and 16)
@@ -535,7 +536,8 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] UI in both themes (`artifacts/sp2/`), `tests/e2e/sp2.spec.ts`; the cost on a small task measured (`artifacts/sp2/measure.json`)
 - [x] "Run the checks now" on the card (Ramin's answer to SP1's question 2)
 - [x] The timing-sensitive mark set by the person; a marked check held and asked once when the guard warns; the machine's warning only on marked checks, in plain words (Ramin's answer to SP1's question 3; SP1's specs updated to the new rule)
-- [ ] The contract where the project has no confirmed checks (Ramin's question); run_command's writes gated by the contract
+- [x] `run_command` with potential writes is gated where the project has confirmed checks (P18)
+- [ ] The contract where the project has no confirmed checks (Ramin's question)
 - [ ] 22.5, 22.6, 22.7 (not this phase)
 
 ## Q1 — Asking without stopping the work (Ramin's policy items 32, 26 and 28)

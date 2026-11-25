@@ -6178,3 +6178,86 @@ The rebuilt Windows package passed 20/20 focused installed checks in 13.8 minute
 
 Independent package and installed-app suite on NARSIS passed 79/79 in 37.1 minutes on 9788891. No leftover processes, tasks, listeners, or installation. Local distribution implementation accepted. Live signing, update/rollback and release checks remain open.
 
+## P18 — Hardening (2026-11-25)
+
+Started from clean `main` at `3780215` around 18:49 Tehran. Source review, package advisory scans and local fixtures
+ran on the reference laptop. NARSIS was reserved for the supervisor.
+
+- A draft keeps its composer mounted while a folder or environment arrives. The desktop proof checks node identity,
+  multiline Persian and English text, and keyboard focus through the actual folder flow.
+- A task whose confirmed project checks define done now needs criteria before a shell command that may change the
+  project can start. The read-only classification distinguishes ordinary reads from commands with write options.
+  Saving edits to a waiting contract leaves it waiting. The explicit answer survives a reload of the event log.
+- Electron main checks folder provenance for desktop session starts and operations that can establish a project scope.
+  Browser chrome requests use environment IDs learned from the core. An out-of-project worker creates its environment
+  after approval. The model selection and question contracts also have scripted local coverage.
+- IPC validation exercises 38 renderer channels and 269 core and nested operation variants with synthetic input. The normal
+  Windows package disables the Node inspector fuse. The separate unsigned Playwright package keeps it enabled.
+- Installer and portable size ceilings and the existing offline readiness ceiling now fail their normal checks when
+  exceeded. A separate desktop fixture opens a previously recorded 25,000-event session through its last message
+  with a dead proxy and an offline signal.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Focused Vitest | 110/110 across six files covering IPC schemas, command classification, contract, model choice and workers. |
+| First full Vitest and late regression | 993 passed, one failed, 15 skipped across 96 files. The SP1 fixture sent a command before its criteria, so it never started and the timing assertion read an earlier tool. Updated the SP1 and Q1 fixtures to submit the required criteria. The SP1 and SP2 focused rerun passed 24/24. |
+| Final full Vitest | 994 passed, 15 skipped, zero failures across 96 files in 544.81 s. The 60-turn, 120-request budget fixture peaked at 2,718 estimated tokens and 2,811 fake-provider tokens against 3,000. |
+| Full installed Playwright suite | 81/81 in 43.7 minutes, on mains with 17% machine CPU before the run. The installer was removed. The isolation report found no Cairn processes or listeners left and no writes to the user's profile. |
+| Focused desktop | The 25,000-event offline session, browser, worktree, first task and session screenshots passed. The initial draft test kept the text and DOM node and found a focus failure. After moving focus to the committed draft's effect, the complete draft proof passed 5/5 on the rebuilt unpacked app. The isolation report was clean. |
+| Late desktop regression | 5/5 on the final unpacked app. The worker's project-check confirmation, controlled draft tests, mid-work queue and SP1 timing workflow all passed. |
+| Typecheck and lint | Passed. |
+| Final Windows packages | Release Setup 110.93 MiB and Portable 100.98 MiB. Test Setup 110.93 MiB and Portable 100.99 MiB. All six artifact hashes matched the generated manifests. The two `app.asar` hashes were identical and the Node inspect fuse was disabled in the release executable and enabled in the test executable. |
+| Release executable, offline startup | Direct launch with a dead proxy. First ping at 1.207 s of app uptime (2.5 s ceiling), on mains. CPU snapshot was 65% at start and 21% after one minute. Chromium logged no outbound URLs and the Windows TCP snapshots found no remote connections. The first probe had missed the processes because of a path separator mismatch (P18.4). |
+| Local network paths | Manual HTTP and SOCKS5 proxies, system proxy, throttling and dropped streams passed in the provider suites. Installed P14b passed its connection loss, regional 403, automatic resume and sign-in expiry workflows. The signed-out installed first task used only the chosen local provider. |
+| Installed idle budgets | For no session, 120 events and 5,000 events, in-use memory was 235.3, 266.3 and 278.1 MiB. Without GPU after renderer collection it was 161.5, 163.9 and 173.7 MiB. Idle CPU used 0.3%, 0.4% and 0.2% of one core, on mains with machine CPU reads of 21%, 25% and 17% before the measurements. |
+| Installed transcript budget | 5,000 events, 1,199 sampled frames, 17.1 ms p95, zero dropped frames, zero long tasks and at most 38 rows mounted. The machine was on mains with 23% CPU before and 16% after the measurement. |
+| Installed accessibility | The frame and gallery passed keyboard Tab and F6 focus, Escape and outside dismissal, and the rendered contrast checks in light and dark. The new draft test confirmed focus returns to the composer when the project question closes. |
+| Abrupt SQLite writer termination | 32/32. The 24 individual-append trials retained a gap-free verified prefix. All 8 blocked 10,000-event transactions rolled back. `PRAGMA integrity_check` passed on every reopened database. |
+| Core session resume | 35/35 across seven interruption points with a loopback provider, including a pending question, a running tool, a model response in flight, and a lost connection. No duplicate side effects or lost tool results in the fixtures. |
+| Project write interruption | `node packages/tools/scripts/file-write-proof.mjs` terminated the actual writer after a synthetic partial write. The original and backup were intact and the incomplete bytes were identified by a `.cairn-tmp` filename. |
+| Dependency audit and SBOM | Zero production-graph advisories. One moderate advisory for transitive `minimatch` in the build and lint toolchain. It is absent from the 104-component shipped inventory. See the [security report](SECURITY-P18.md). |
+
+### Lessons
+
+UpFork preflight returned L-BZHV, L-TPZF, L-VPZW, L-0XVJ, L-TGAH, L-XWB9, L-R5Y4, L-TWNF, L-QP24 and L-X0AC.
+The existing 20-second Vitest setting already uses L-VPZW. L-TPZF applies when checking a long transcript and the
+new test checks its boundary rows once. The other results concerned different failure mechanisms. Searches for the
+criteria fixture, Electron app facade type error and draft focus failure returned no applicable lesson. P18.1 records
+the assigned-ID round trip. P18.2 records the focus handoff after the modal's cleanup. P18.3 records how to keep a
+timing test from passing when command execution is refused. P18.4 records the native path comparison in the launcher
+proof.
+
+### Handover
+
+The [P18 security report](SECURITY-P18.md) maps controls to evidence and residual risks. The independent installed
+suite uses `pnpm package:test`. Keep the distribution package separate for the launch smoke and signing workflows.
+P17's signing, clean-user update and recovery, hosting and submission still need their external prerequisites.
+
+### Open decisions and deferred items
+
+- Ramin retains the decisions listed in PLAN on contracts in projects without checks, the Windows PowerShell policy,
+  test-window keyboard isolation, personal index and memory limits, and release signing and hosting.
+- PLAN keeps the feature work under its original phases. This includes P9 provenance, M2 indexing extensions,
+  the remaining SP1 performance features, SP2 proof formats, Q1 plan approvals and Bench measurements, deferred Settings
+  features, and managed model and account operations across P15/P16 and U1/U2. The ST2 managed replacement uses that
+  inference path when it is available.
+- The moderate `minimatch` advisory remains with the development toolchain. The independent suite on NARSIS and the
+  signed-in and signed-update network captures remain open. P18 introduced no extra product choice for Ramin.
+
+### Local evidence and closeout times (Tehran)
+
+The full installed run log, CPU trace, summary and isolation report are in `artifacts/p18/full-desktop/`.
+Reviewed `artifacts/p7/light-02-folder-opened.png` and `artifacts/sp1/dark-03-command-expected-time.png`.
+
+| Stage | Start | End |
+|---|---|---|
+| Handover, source review and first targeted checks | 18:49 | 18:58 |
+| Package iteration, focused desktop checks and artifact verification | 18:59 | 19:27 |
+| Abrupt database termination and session recovery | 19:17 | 19:22 |
+| First full Vitest | 19:22 | 19:33 |
+| Timing fixtures, targeted reproof and project-file interruption | 19:33 | 19:40 |
+| Final Vitest and distribution startup smoke | 19:40 | 19:52 |
+| Full local installed Playwright | 19:52:48 | 20:36:29 |
+

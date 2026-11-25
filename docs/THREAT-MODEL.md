@@ -3,6 +3,8 @@
 First draft in P0 (2026-11-12) from the brief. P18 walks it line by line: every defence ends with a passing test or
 a written residual risk. A phase that builds a defence names its test file here when it lands.
 
+The [P18 review](SECURITY-P18.md) records evidence and remaining exposure by control ID.
+
 ## 1. Assets
 
 | # | Asset | Where it lives | Why it matters |
@@ -189,10 +191,10 @@ a written residual risk. A phase that builds a defence names its test file here 
    The runtime proof (renderer cannot reach Node) is P1's.
 9. **Supply chain.** Dependencies are pinned and licence-checked, not reviewed line by line. P18's audit and the
    SBOM of P17 reduce this; they do not remove it.
-10. **The window names the folder a session may touch** (P7). A new session's folders come from the system folder
-   dialog in the normal flow, but the `session.run` message itself carries them, so a compromised renderer could start
-   a session on any folder (it cannot read files itself: it has no Node and file tools run in the core under G1 for
-   those folders). Binding a session's folders to what the dialog returned in main is a P18 hardening item.
+10. **The window selects among authorized folders** (P18). Main accepts a folder from its native picker, a created
+   project under a picked parent, or an existing environment from the core. A compromised renderer can still ask to
+   use a previously authorized folder or environment. File tools resolve paths within the session's roots under G1.
+   A pre-existing folder or symbolic link can be changed by other processes with the same OS rights.
 11. **The browser pane acts as the person on the sites of its environment** (P10). A page the person signed in to in
    an environment's pane keeps that sign-in, and the model's `browser_click` and `browser_type` act with it. Manual and
    Accept edits ask before each, Plan never acts, and Auto acts without asking only on this machine's own pages; in
@@ -200,10 +202,9 @@ a written residual risk. A phase that builds a defence names its test file here 
    on a page can steer what the model asks for (risk 3); it cannot change the mode or the guards (B6). The pane's
    separation from the app (B1–B5) does not separate one site from another inside the same environment: that is the
    ordinary web's same-origin policy, as in any browser.
-12. **The renderer can show any environment's pane** (P10). The window asks main for a pane by environment id; a
-   compromised renderer could open a pane for any id and browse in it. It still cannot reach a page's contents (no
-   bridge to the pane's DevTools protocol exists in the renderer), and every pane is as separated as B1–B5 say.
-   Binding a pane to an environment main already knows is a P18 hardening item, with risk 10.
+12. **The renderer can show a known environment's pane** (P18). Main authorizes browser chrome requests using
+   environment IDs learned from the core. A compromised renderer can choose among those environments. The pane's
+   DevTools interface stays in main and the protections in B1–B5 apply to each partition.
 13. **A variable printed in another form is not hidden** (P11, D-P11-08). Masking replaces a value as typed; a command
    that prints it encoded, reversed or in pieces puts it into the log and the model's context. The model never learns a
    value, so it cannot ask for a transformation of it on purpose, and outside Bypass the person sees each command first.

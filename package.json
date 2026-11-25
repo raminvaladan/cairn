@@ -14,6 +14,7 @@
     "test": "vitest run",
     "build": "pnpm -r --if-present run build",
     "package": "pnpm build && pnpm --filter @cairn/desktop run package",
+    "package:test": "pnpm build && pnpm --filter @cairn/desktop run package --test-inspector --config.directories.output=release/test",
     "test:e2e": "playwright test",
     "test:e2e:repeat": "node tests/e2e/repeat.mjs",
     "test:e2e:narsis": "node tests/e2e/narsis.mjs",
