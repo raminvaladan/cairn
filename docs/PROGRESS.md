@@ -6173,3 +6173,8 @@ Dialogs now dismiss existing floating panels before taking focus and closing pan
 The pre-fix package reproduced the two distinct failure mechanisms locally. The fixed unpacked build passed the controlled P17 race, Shell startup and the existing menu and dialog dismissal suite. The layer unit file passed 7/7. Typecheck and lint passed. See P17.4 and `artifacts/p17/narsis-followup-*.log`.
 
 The rebuilt Windows package passed 20/20 focused installed checks in 13.8 minutes. P10 1, P10 3, Shell startup and the controlled P17 race each passed five times. The installer was removed and no Cairn processes or test listeners remained. NARSIS is reserved for the independent full rerun.
+
+### P17 supervisor verification
+
+Independent package and installed-app suite on NARSIS passed 79/79 in 37.1 minutes on 9788891. No leftover processes, tasks, listeners, or installation. Local distribution implementation accepted. Live signing, update/rollback and release checks remain open.
+
