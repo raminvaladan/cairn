@@ -69,7 +69,7 @@ export function Menu({
     setOpen(false);
     if (refocus) button.current?.focus();
   };
-  useLayer(open, [button, panel], (reason) => close(reason === "escape"));
+  useLayer(open, [button, panel], (reason) => close(reason === "escape"), { floating: true });
 
   const openAt = (index: number) => {
     setActive(index);
@@ -281,7 +281,7 @@ export function Picker({
     setOpen(false);
     if (refocus) button.current?.focus();
   };
-  useLayer(open, [button, panel], (reason) => close(reason === "escape"));
+  useLayer(open, [button, panel], (reason) => close(reason === "escape"), { floating: true });
 
   const show = () => {
     setQuery("");

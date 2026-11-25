@@ -15,7 +15,7 @@
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
@@ -198,6 +198,7 @@ async function startSession(app: CairnApp, page: Page, folder: string, text: str
   await answerFolderDialog(app, folder);
   await page.getByRole("button", { name: "New session", exact: true }).click();
   await page.getByTestId("empty-action").click();
+  await expect(page.getByTestId("folder-picker")).toContainText(basename(folder));
   if (bypass) {
     await page.getByTestId("mode-picker").click();
     await page.getByTestId("mode-option-bypass").click();

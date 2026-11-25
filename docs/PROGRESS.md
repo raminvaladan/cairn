@@ -6163,3 +6163,13 @@ The local proof and evidence are under `tests/e2e/p17.spec.ts`, `tests/distribut
 | Final package and unpacked regression | 11:43 | 11:50 |
 | Local differential, installed and portable proofs after the pause | 14:01 | 14:06 |
 | Full Vitest | 14:06 | 14:16 |
+
+### P17 follow-up to independent verification — 2026-11-25
+
+NARSIS on `f9979f8` passed 75 of 78. Both failed P10 runs opened Mode before the asynchronous first-folder check had presented Keep lessons. The Playwright handler attempted to answer, and the picker portal intercepted the pointer above the modal. Shell reached the running app, but its partial heading matcher selected both the product wordmark and the first-run welcome heading.
+
+Dialogs now dismiss existing floating panels before taking focus and closing panels are inert. The P10 workflow waits until the selected folder appears, then opens Mode and makes the original Bypass selection. Shell asserts the exact wordmark and the exact welcome heading separately before checking the core ping. The controlled P17 test holds the folder response until Mode is visible and then checks dismissal, focus, the normal confirmation click and re-opening the picker after the folder opens.
+
+The pre-fix package reproduced the two distinct failure mechanisms locally. The fixed unpacked build passed the controlled P17 race, Shell startup and the existing menu and dialog dismissal suite. The layer unit file passed 7/7. Typecheck and lint passed. See P17.4 and `artifacts/p17/narsis-followup-*.log`.
+
+The rebuilt Windows package passed 20/20 focused installed checks in 13.8 minutes. P10 1, P10 3, Shell startup and the controlled P17 race each passed five times. The installer was removed and no Cairn processes or test listeners remained. NARSIS is reserved for the independent full rerun.

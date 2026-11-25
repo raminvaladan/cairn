@@ -19,6 +19,8 @@ export interface Layer {
   onDismiss: (reason: DismissReason) => void;
   /** A modal layer (a dialog) is never closed by a press outside it when `closeOnOutside` is false. */
   closeOnOutside: boolean;
+  /** Menus and pickers may occupy a portal above the next dialog. */
+  floating?: boolean;
 }
 
 /**
@@ -56,6 +58,11 @@ export function topLayerId(): number | undefined {
 
 export function layerCount(): number {
   return stack.length;
+}
+
+/** Close existing floating panels before a new dialog takes focus. */
+export function dismissFloatingLayers(): void {
+  for (const layer of stack.filter((entry) => entry.floating)) layer.onDismiss("outside");
 }
 
 function installLayerKeys(): void {

@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { createContext, use, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { dismissFloatingLayers } from "../lib/layers";
 import { cx, useLayer, usePresence, useScrim } from "./presence";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -44,6 +45,9 @@ export function Dialog({
   useLayoutEffect(() => {
     latestClose.current = onClose;
   });
+  useLayoutEffect(() => {
+    if (open) dismissFloatingLayers();
+  }, [open]);
   useLayer(open, [panel], () => latestClose.current());
 
   // Focus in, the rest inert, focus back on close.

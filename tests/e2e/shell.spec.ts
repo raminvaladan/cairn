@@ -17,7 +17,8 @@ test.afterEach(async () => {
 test("the installed app launches and the ping round-trips renderer → main → core → back", async () => {
   current = await launch();
   const { page, app } = current;
-  await expect(page.getByRole("heading", { name: "Cairn Code" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Cairn Code", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome to Cairn Code", exact: true })).toBeVisible();
   await expect(page.getByTestId("core-state")).toHaveAttribute("data-state", "ready");
 
   const result = await page.evaluate(() => window.cairn.ping());

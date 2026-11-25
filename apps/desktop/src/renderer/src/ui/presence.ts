@@ -55,7 +55,7 @@ export function useLayer(
   open: boolean,
   inside: RefObject<HTMLElement | null>[],
   onDismiss: (reason: DismissReason) => void,
-  closeOnOutside = true,
+  { closeOnOutside = true, floating = false }: { closeOnOutside?: boolean; floating?: boolean } = {},
 ): void {
   const latest = useRef({ inside, onDismiss });
   useLayoutEffect(() => {
@@ -65,10 +65,11 @@ export function useLayer(
     if (!open) return;
     return pushLayer({
       closeOnOutside,
+      floating,
       contains: (target) => target instanceof Node && latest.current.inside.some((ref) => ref.current?.contains(target)),
       onDismiss: (reason) => latest.current.onDismiss(reason),
     });
-  }, [open, closeOnOutside]);
+  }, [open, closeOnOutside, floating]);
 }
 
 let scrimsUp = 0;

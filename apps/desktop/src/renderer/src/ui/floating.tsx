@@ -75,6 +75,7 @@ export function FloatingPanel({
   return createPortal(
     <div
       ref={panelRef}
+      inert={state === "closed"}
       data-state={state}
       data-anim="pop"
       onAnimationEnd={(event) => {

@@ -141,6 +141,36 @@ test("optional sign-in shows the account sharing choice in first run", async () 
   expect(upfork.sharing.changedAt).toBeTruthy();
 });
 
+test("the first folder question closes a mode picker opened while selecting the folder", async () => {
+  const profile = join(sandbox, "profile");
+  const project = join(sandbox, "existing project");
+  mkdirSync(profile);
+  mkdirSync(project);
+  running = await launch([], profile, { verifyProjectChoice: true });
+  const { app, page } = running;
+  await app.evaluate((electron, folder) => {
+    const state = globalThis as unknown as { finishFolderPick?: () => void };
+    const dialog = (electron as unknown as { dialog: { showOpenDialog: unknown } }).dialog;
+    dialog.showOpenDialog = () => new Promise((resolve) => {
+      state.finishFolderPick = () => resolve({ canceled: false, filePaths: [folder] });
+    });
+  }, project);
+  await page.getByTestId("empty-action").click();
+  const folderPickPending = () => app.evaluate(() => typeof (globalThis as unknown as { finishFolderPick?: () => void }).finishFolderPick === "function");
+  await expect.poll(folderPickPending).toBe(true);
+  await page.getByTestId("mode-picker").click();
+  await expect(page.getByTestId("mode-option-bypass")).toBeVisible();
+  await app.evaluate(() => (globalThis as unknown as { finishFolderPick: () => void }).finishFolderPick());
+  const question = page.getByTestId("project-lessons");
+  await expect(question).toBeVisible();
+  await expect(page.getByTestId("mode-option-bypass")).toBeHidden();
+  await expect(question.getByRole("button", { name: "Yes, keep lessons" })).toBeFocused();
+  await question.getByRole("button", { name: "Yes, keep lessons" }).click();
+  await expect(page.getByTestId("folder-picker")).toContainText("existing project");
+  await page.getByTestId("mode-picker").click();
+  await expect(page.getByTestId("mode-option-bypass")).toBeVisible();
+});
+
 test("the minimum version blocks UpFork sign-in and leaves local setup available", async () => {
   upfork.minimumVersion = "99.0.0";
   const profile = join(sandbox, "profile");

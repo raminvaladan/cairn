@@ -2158,3 +2158,16 @@ env: cleanEnv(env)
 - fix: The smoke test waits for the extracted app's first-ping log without debugger flags and uses the process ID in that log to close its window.
 - check: The same portable binary created `Cairn Code Data\cairn.db` beside itself, answered the first ping, quit normally and let the NSIS wrapper exit 0.
 - evidence: `installed-final.log`, `portable-retest.log` and `portable-main.log` in the P17 local evidence.
+
+## P17.4 — An asynchronous project dialog can open behind a portal-mounted picker
+
+- kind: design
+- rule: Before an asynchronous dialog takes focus, dismiss open floating layers and make their exit inert. In a workflow test, wait for the selected folder before opening the next picker.
+- applies_to: other: Cairn dialog and picker portals
+- packages: react@19.3.1, electron@45.3.1, @playwright/test@1.65.0
+- assumed: Making Cairn's app root inert would also prevent its open Mode picker from receiving events.
+- happened: The NARSIS P10 runs timed out waiting to click `mode-option-bypass`. The project-choice handler could not click “Yes, keep lessons” because the Mode portal's “Asks before every edit and every command” subtree intercepted the pointer.
+- why: The folder check completes asynchronously and can open the dialog after the Mode picker mounts. Both use portals in `document.body`. The picker sits above the modal scrim and outside the inert app root.
+- fix: Opening a dialog dismisses floating layers before giving it focus. A closing floating panel is inert. The P10 helper observes the chosen folder before clicking Mode.
+- check: A local test held the folder response until Mode was open. The old build kept the picker visible. The fixed build closed it, focused the approved default, accepted a normal pointer click and let Mode open again afterward.
+- evidence: `artifacts/p17/narsis-followup-repro.log`, `artifacts/p17/narsis-followup-quick.log` and the NARSIS `2026-11-25T11-25-35/repeat/run-1.log`.
