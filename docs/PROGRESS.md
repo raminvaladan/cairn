@@ -6109,3 +6109,8 @@ None for ST2.
 | Final focused checks, typecheck, lint, build and packaging | 10:00 | 10:05 |
 | Final installed SP2 and ST2 proofs | 10:04 | 10:06 |
 | Final full Vitest run | 10:06 | 10:17 |
+
+### ST2 supervisor verification — 2026-11-25
+
+Independent NARSIS package and full installed e2e run on 2bcb752 passed 74/74 in 36.6 minutes, with no leftover processes, tasks, or listeners. The builder reported 947 Vitest passes and 15 skips. ST2 accepted. Managed UpFork replacement remains dependent on P15/P16.
+
