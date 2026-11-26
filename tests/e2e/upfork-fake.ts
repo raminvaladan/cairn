@@ -11,6 +11,31 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import type { CairnApp } from "./app.js";
+
+/** Record the browser handoff in the installed app without opening a real browser. */
+export async function catchUpForkBrowser(app: CairnApp): Promise<void> {
+  await app.evaluate((electron) => {
+    const state = globalThis as unknown as { __opened: string[] };
+    state.__opened = [];
+    const { shell } = electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } };
+    shell.openExternal = async (url) => { state.__opened.push(url); };
+
+    const childProcess = process.getBuiltinModule("node:child_process")!;
+    const { EventEmitter } = process.getBuiltinModule("node:events")!;
+    const spawn = childProcess.spawn;
+    childProcess.spawn = ((...args: Parameters<typeof spawn>) => {
+      const [executable, browserArgs] = args;
+      if (/[\\/](chrome|firefox)\.exe$/i.test(executable) && Array.isArray(browserArgs) && browserArgs[0]) {
+        state.__opened.push(browserArgs[0]);
+        const child = Object.assign(new EventEmitter(), { unref() {} });
+        queueMicrotask(() => child.emit("spawn"));
+        return child;
+      }
+      return spawn(...args);
+    }) as typeof spawn;
+  });
+}
 
 export interface FakeRequest {
   method: string;

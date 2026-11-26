@@ -6371,3 +6371,52 @@ collision. The follow-up preflight supplied no directly applicable fix.
 
 NARSIS remains reserved for the independent rerun on the fix. P20 remains open.
 
+### Windows UpFork sign-in follow-up (2026-11-26)
+
+Started from `5029996`. Main validates the external URL against the existing origin rules. On Windows, an UpFork
+authorization link tries Chrome, Firefox, and the Windows default in that order. Standard installation folders and
+Windows App Paths provide candidate executables. Cairn passes the URL as one argument and waits for the process to
+spawn before considering the handoff successful. The same path handles the first open and the reopen button.
+
+Read-only production check with a synthetic PKCE challenge returned HTTP 200 and the page's unknown-app message.
+The UpFork source first recognizes `client_id=cairn` at U1 (`18e972a`) in the API, before the OAuth client table
+lookup. Migration `0096_cairn_api.sql` adds Cairn's account, device, quota, and configuration data. The production
+build last recorded locally (`d1de19c`) lacks U1 in its ancestry. The production response proves the live endpoint
+still does not recognize the client. The running commit and migration level were not independently read from the host.
+The current Cairn scope includes `lessons`, introduced in U1c (`b2fdcc3`, with migration `0100_cairn_lesson_intake.sql`).
+
+UpFork preflight returned L-TPZF, L-VPZW, L-TGAH, L-R5Y4, L-QP24, L-TF5T, L-NCZ9, L-4QB0, and L-4V1G. These
+concerned timing, screenshots, or unrelated UI. The exact production error search found no applicable lesson.
+Lesson P19.5 records how to distinguish the API code dependency from an OAuth registration expiry.
+
+| Check | Result |
+|---|---|
+| Browser order, launch error, fallback, and existing URL rules | 9/9 focused Vitest tests passed. |
+| Typecheck, lint, and build | Passed. Dependencies and the lockfile are unchanged. |
+| Full Vitest | 1,001 passed and 15 skipped in 581.30 s with four workers. |
+| Installed desktop | 16/16 in 9.1 minutes across P9, P9b, P17, P19 and ST1, using the local fake. The temporary installation was removed and no test processes or ports remained. |
+| Unpacked desktop recheck | 2/2 in 47.6 s, covering first run and slow-link sign-in without invoking NSIS. Isolation found no test processes, listeners, or personal-profile writes. |
+| Distribution packaging | Unsigned setup and portable under `apps/desktop/release/p19-windows-signin/`. Both artifacts and the blockmap matched `SHA256SUMS.txt`. Test and review `app.asar` SHA-256: `b7bd99ee8153e948544d2306b41dbd315717b39825ff2124c5b8c61688755340`. Node Inspector was enabled only in the test executable. |
+| Setup | `Cairn-Code-Setup-0.1.0-x64.exe`, 110.94 MiB. SHA-256 `2f9a96ef1662202ef28cd827988ccd9b448d1687c189f4986ec7dd558e6874ad`. |
+
+The silent test installer closed pre-existing `Cairn.exe` processes when it found their executable name. The
+personal profile's latest write was at 17:16:54 Tehran, before Playwright's first test at 17:17:28. The database
+timestamp also changed during that installer interval. The installed run's isolation report therefore flagged the
+personal profile. Lesson P19.6 records the NSIS behavior. The lesson search found no applicable result.
+
+Evidence is under `artifacts/p19/windows-signin-*`. The dark sign-in waiting screenshot in `artifacts/p9/` was
+opened and reviewed. No NARSIS job, UpFork deployment, or real OAuth sign-in was run.
+
+| Stage (Tehran) | Start | End |
+|---|---|---|
+| Source review, preflight, and production GET | About 17:07 | 17:09 |
+| Browser code, focused tests, typecheck, and lint | About 17:09 | 17:12 |
+| Build and test packaging | About 17:11 | 17:16 |
+| Installed checks and teardown | About 17:16 | 17:26 |
+| Distribution packaging and package verification | About 17:18 | 17:27 |
+| Full Vitest | 17:26:30 | About 17:36 |
+| Unpacked desktop recheck | About 17:36 | 17:37 |
+
+**Handover.** Use the new unsigned review installer for this browser change. The live OAuth acceptance check
+will require an UpFork release containing the Cairn client. Release decisions and deployment remain with Ramin.
+

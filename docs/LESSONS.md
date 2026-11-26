@@ -2275,3 +2275,29 @@ env: cleanEnv(env)
 - fix: Intersect the named dialog with its explicit open state, find the title by its label, and generate a field ID prefix per draft with React `useId`.
 - check: The strengthened test failed on the old installed build because both title IDs were `draft-title`. With the fix, five focused installed repetitions and all nine related tests passed.
 - evidence: The NARSIS log and `artifacts/p19/draft-before.log`, `artifacts/p19/draft-role-only-error.md`.
+
+## P19.5 — An expired-registration message can mean a built-in OAuth client has not shipped
+
+- kind: not-in-docs
+- rule: If UpFork says the first-party Cairn OAuth app is unknown, check whether the running API includes U1 before looking for an expired registration.
+- applies_to: other: UpFork first-party OAuth clients
+- packages: UpFork API U1 (`18e972a`)
+- assumed: The consent page's expired-registration hint indicated a missing or expired database row.
+- happened: On 2026-11-26 the signed-out production authorization page returned HTTP 200 with `UpFork doesn't know this app: its registration may have expired. Start connecting again from the app.` for `client_id=cairn`.
+- why: The message is the generic result of a failed client lookup. U1 resolves Cairn in `OAuthClients.FindAsync` before the database lookup. Migration `0096_cairn_api.sql` adds Cairn API data and creates no OAuth client registration.
+- fix: Trace the running API back to the U1 code. The last recorded production build `d1de19c` predates that feature in Git ancestry.
+- check: A public GET with a synthetic challenge returned the message. `git merge-base --is-ancestor 18e972a d1de19c` returned 1. `git branch -a --contains 18e972a` listed `feat/next` and `origin/feat/next`.
+- evidence: The public `/oauth/authorize` response, Git history, `OAuthClients.cs`, `CairnClient.cs`, and `0096_cairn_api.sql`.
+
+## P19.6 — A temporary NSIS install directory does not isolate running Cairn processes
+
+- kind: tools
+- rule: Before running the silent Cairn installer tests on a shared desktop, check for existing Cairn.exe processes and use the unpacked test build if one is active.
+- applies_to: electron-builder@26.18.0
+- packages: electron-builder@26.18.0
+- assumed: NSIS `/D` and separate test profiles kept the install from interacting with open Cairn processes.
+- happened: The silent test installer printed five existing `Cairn.exe` PIDs before Playwright started. Those processes were gone by the next process check.
+- why: electron-builder's NSIS `CHECK_APP_RUNNING` macro filters by executable name. The silent default accepts the stop prompt without checking which install directory owns the process.
+- fix: Check for a running copy before invoking the installer. The existing `CAIRN_E2E_EXE` option exercises the built application without invoking NSIS.
+- check: The install's first log lines show the existing PIDs, and `allowOnlyOneInstallerInstance.nsh` shows the name-based match and silent `IDOK`.
+- evidence: `artifacts/p19/windows-signin-e2e.log` and electron-builder's NSIS template.

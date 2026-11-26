@@ -476,6 +476,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Review build for Ramin with a short guided journey
 - [x] Proof: contact sheets of every screen in both themes, opened
 - [x] Proof: guided journey run start to finish in the packaged build
+- [x] Follow-up: Windows UpFork sign-in browser order and fallback verified. A new unsigned review installer built.
 
 ## P20 — Launch pieces (only on Ramin's word)
 

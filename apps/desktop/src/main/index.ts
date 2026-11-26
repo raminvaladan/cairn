@@ -16,6 +16,7 @@ import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { isGitHubPage } from "./github-link.js";
 import { SCHEME, callbackFromArgv, isUpForkPage } from "./upfork-link.js";
+import { openUpForkSignIn } from "./signin-browser.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
 import { startUpdates } from "./updates.js";
@@ -710,7 +711,12 @@ function registerIpc(core: CoreSupervisor): void {
         for (const e of events) batcher.event(e);
       },
       openExternal: async (url) => {
-        if (!isGitHubPage(url) && !isUpForkPage(url)) throw new Error("Cairn opens only pages of the GitHub and UpFork sites from here.");
+        const upforkPage = isUpForkPage(url);
+        if (!upforkPage && !isGitHubPage(url)) throw new Error("Cairn opens only pages of the GitHub and UpFork sites from here.");
+        if (upforkPage && new URL(url).pathname === "/oauth/authorize") {
+          await openUpForkSignIn(new URL(url).href, (address) => shell.openExternal(address));
+          return;
+        }
         await shell.openExternal(url);
       },
     },

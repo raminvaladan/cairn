@@ -19,7 +19,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
 import { addFakeAccount, answerFolderDialog, calls, say, script } from "./live.js";
-import { UpForkFake } from "./upfork-fake.js";
+import { catchUpForkBrowser, UpForkFake } from "./upfork-fake.js";
 
 const OUT = "artifacts/p9b";
 const fake = new FakeProvider({ script: {} });
@@ -89,15 +89,6 @@ async function shoot(app: CairnApp, page: Page, name: string, at?: Locator): Pro
   await page.evaluate(() => document.getElementById("p9b-no-transitions")?.remove());
 }
 
-async function catchBrowser(app: CairnApp): Promise<void> {
-  await app.evaluate((electron) => {
-    const g = globalThis as unknown as { __opened: string[] };
-    g.__opened = [];
-    (electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } }).shell.openExternal = async (url: string) => {
-      g.__opened.push(url);
-    };
-  });
-}
 async function lastOpened(app: CairnApp): Promise<string> {
   let url: string | undefined;
   await expect
@@ -170,7 +161,7 @@ function flaky(folder: string, name: string, code: string, flag: string) {
 test("the draft dialog's two buttons: nothing sent before a click; “Draft only” waits, “Send and publish” is published unverified (light and dark)", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await addFakeAccount(page, fake);
   await openMcp(page);
   await signIn(app, page, "on");
@@ -230,7 +221,7 @@ test("the draft dialog's two buttons: nothing sent before a click; “Draft only
 test("the sharing question after the first sign-in; the switch with its deal; “Unlimited while you share”; off restores the quota (light and dark)", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await page.keyboard.press("Control+J");
   await openMcp(page);
   await signIn(app, page, "leave");
@@ -260,7 +251,7 @@ test("the sharing question after the first sign-in; the switch with its deal; �
 test("the Sent lessons page: states, “Take off the site” and “Drop”, each asked first (light and dark)", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await page.keyboard.press("Control+J");
   await openMcp(page);
   await signIn(app, page, "off");
@@ -299,7 +290,7 @@ test("the Sent lessons page: states, “Take off the site” and “Drop”, eac
 test("“No lessons from this project”: the switch on the page; a solved error there drafts nothing and the session says so (light and dark)", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await addFakeAccount(page, fake);
   await openMcp(page);
   await signIn(app, page, "on");

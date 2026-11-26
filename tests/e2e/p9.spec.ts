@@ -1,7 +1,7 @@
 /**
  * P9 — UpFork inside Cairn, in the installed app. UpFork is the fake (tests/e2e/upfork-fake.ts, 7312, with UpFork's real
  * tool names); a server the person adds is built with the official MCP server SDK (7311); every model reply comes from
- * the scripted fake provider (7313). The system browser is the test: main's `shell.openExternal` is replaced so the test
+ * the scripted fake provider (7313). The test captures the system browser handoff so it
  * reads the address Cairn opened, plays UpFork's consent page, and loads Cairn's loopback address as the browser would.
  *
  *  1. The MCP page, light and dark: sign-in through the browser on a slow link, UpFork's locked rows, a group setting,
@@ -20,7 +20,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
 import { addFakeAccount, answerFolderDialog, calls, revealInTranscript, say, script } from "./live.js";
-import { FAKE_ERROR, FAKE_LESSON, UpForkFake } from "./upfork-fake.js";
+import { FAKE_ERROR, FAKE_LESSON, catchUpForkBrowser, UpForkFake } from "./upfork-fake.js";
 import { McpFake } from "./mcp-fake.js";
 
 const OUT = "artifacts/p9";
@@ -98,16 +98,6 @@ async function shoot(app: CairnApp, page: Page, name: string, at?: Locator): Pro
   await page.evaluate(() => document.getElementById("p9-no-transitions")?.remove());
 }
 
-/** Main's `shell.openExternal` is the test: every address Cairn opens is kept in `globalThis.__opened`. */
-async function catchBrowser(app: CairnApp): Promise<void> {
-  await app.evaluate((electron) => {
-    const g = globalThis as unknown as { __opened: string[] };
-    g.__opened = [];
-    (electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } }).shell.openExternal = async (url: string) => {
-      g.__opened.push(url);
-    };
-  });
-}
 async function lastOpened(app: CairnApp): Promise<string> {
   let url: string | undefined;
   await expect
@@ -182,7 +172,7 @@ async function newSession(app: CairnApp, page: Page, folder: string, text: strin
 test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a server the person adds (light and dark)", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   // The right panel closed (Ctrl+J), so the page has the window's width, as on Claude's connector page.
   await page.keyboard.press("Control+J");
   await openMcp(page);
@@ -251,7 +241,7 @@ test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a
 test("a session: the error's lesson with its trust word, Helped sent on the person's word, products before a component, the draft sent, the blocked tool refused", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await addFakeAccount(page, fake);
   await openMcp(page);
   await signIn(app, page);
@@ -322,7 +312,7 @@ test("a dropped link mid-sign-in says so and the next try works; UpFork blocked 
   temp.push(dataDir);
   current = await launch([], dataDir);
   let { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await addFakeAccount(page, fake);
   await openMcp(page);
   upfork.dropNextToken = true;
@@ -355,7 +345,7 @@ test("a dropped link mid-sign-in says so and the next try works; UpFork blocked 
 test("the master switch off: the 'knowledge off' mark, and nothing reached UpFork during the session", async () => {
   current = await launch();
   const { app, page } = current;
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   await addFakeAccount(page, fake);
   await openMcp(page);
   await signIn(app, page);

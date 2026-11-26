@@ -18,7 +18,7 @@ import { openAndMigrate, SettingsService } from "@cairn/db";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
 import { FAKE_KEY, addFakeAccount, seedSession } from "./live.js";
-import { UpForkFake } from "./upfork-fake.js";
+import { catchUpForkBrowser, UpForkFake } from "./upfork-fake.js";
 
 const OUT = "artifacts/st1";
 const DAY = 86_400_000;
@@ -66,15 +66,6 @@ async function capture(app: CairnApp, file: string): Promise<void> {
   writeFileSync(join(OUT, file), Buffer.from(png, "base64"));
 }
 
-async function catchBrowser(app: CairnApp): Promise<void> {
-  await app.evaluate((electron) => {
-    const g = globalThis as unknown as { __opened: string[] };
-    g.__opened = [];
-    (electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } }).shell.openExternal = async (url: string) => {
-      g.__opened.push(url);
-    };
-  });
-}
 
 /** The system's save and open dialogs, answered by the test (main calls them through the module at call time). */
 async function answerFileDialogs(app: CairnApp, save: string, open: string): Promise<void> {
@@ -138,7 +129,7 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
     }
   };
   await addFakeAccount(page, fake);
-  await catchBrowser(app);
+  await catchUpForkBrowser(app);
   const list = page.getByTestId("session-list");
   await expect(list.getByTestId("session-row")).toHaveCount(5, { timeout: 30_000 }); // four, the pinned one twice
   await expect(page.getByTestId("pinned-list").getByTestId("session-row")).toHaveCount(1);

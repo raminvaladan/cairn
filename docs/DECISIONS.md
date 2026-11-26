@@ -1719,3 +1719,7 @@ File contents and source code blocks keep their original characters.
 **D-P19-03. The guided review uses one local Node test.** A simulated provider carries the scripted task through the
 installed first run, a manual edit approval, the diff, and the real test verdict. The review build uses the normal
 unsigned distribution configuration. The inspector-enabled package is reserved for automation.
+
+**D-P19-04. Windows opens UpFork sign-in in Chrome, Firefox, then the system default.** Cairn tries executables in
+the standard install folders and Windows App Paths. It passes the already validated authorization URL as one argument.
+If an executable cannot start, Cairn tries the next candidate. Other external links use the system default.

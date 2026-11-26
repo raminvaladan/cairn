@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { closeApp, expectCleanMachine, launch, logLines, type Launched } from "./app.js";
 import { answerFolderDialog, FAKE_KEY, say, script } from "./live.js";
-import { UpForkFake } from "./upfork-fake.js";
+import { catchUpForkBrowser, UpForkFake } from "./upfork-fake.js";
 import { PORTABLE } from "./paths.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -120,13 +120,9 @@ test("optional sign-in shows the account sharing choice in first run", async () 
   mkdirSync(profile);
   running = await launch([], profile, { verifyProjectChoice: true });
   const { app, page } = running;
-  await app.evaluate((electron) => {
-    const state = globalThis as unknown as { p17Browser?: string };
-    const shell = (electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } }).shell;
-    shell.openExternal = async (url) => { state.p17Browser = url; };
-  });
+  await catchUpForkBrowser(app);
   await page.getByTestId("first-run").getByRole("button", { name: "Sign in to UpFork" }).click();
-  const browserUrl = () => app.evaluate(() => (globalThis as unknown as { p17Browser?: string }).p17Browser ?? "");
+  const browserUrl = () => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened.at(-1) ?? "");
   await expect.poll(browserUrl).toContain("/oauth/authorize?");
   expect((await fetch(upfork.consent(await browserUrl()))).status).toBe(200);
   const question = page.getByTestId("sharing-question");

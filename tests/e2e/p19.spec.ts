@@ -6,7 +6,7 @@ import { expect, test, type CDPSession, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { closeApp, findPage, launch, type CairnApp, type Launched } from "./app.js";
 import { answerFolderDialog, calls, contract, FAKE_KEY, revealInTranscript, say, script } from "./live.js";
-import { UpForkFake } from "./upfork-fake.js";
+import { catchUpForkBrowser, UpForkFake } from "./upfork-fake.js";
 
 const OUT = "artifacts/p19/screens";
 const PROJECT = "Node پروژهٔ نمونه";
@@ -202,13 +202,9 @@ test("P19 review journey from fresh setup through Persian task, Changes and pass
       await expect(page.getByTestId("lesson-search-dialog")).toBeVisible();
       await captureBoth(app, page, "page-lesson-search");
       await page.keyboard.press("Escape");
-      await app.evaluate((electron) => {
-        const state = globalThis as unknown as { p19Browser?: string };
-        const shell = (electron as unknown as { shell: { openExternal: (url: string) => Promise<void> } }).shell;
-        shell.openExternal = async (url) => { state.p19Browser = url; };
-      });
+      await catchUpForkBrowser(app);
       await page.getByRole("button", { name: "Sign in to UpFork" }).click();
-      const browserUrl = () => app.evaluate(() => (globalThis as unknown as { p19Browser?: string }).p19Browser ?? "");
+      const browserUrl = () => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened.at(-1) ?? "");
       await expect.poll(browserUrl).toContain("/oauth/authorize?");
       expect((await fetch(upfork.consent(await browserUrl()))).status).toBe(200);
       const sharing = page.getByTestId("sharing-question");
