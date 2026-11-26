@@ -6261,3 +6261,8 @@ Reviewed `artifacts/p7/light-02-folder-opened.png` and `artifacts/sp1/dark-03-co
 | Final Vitest and distribution startup smoke | 19:40 | 19:52 |
 | Full local installed Playwright | 19:52:48 | 20:36:29 |
 
+
+### P18 supervisor verification — 2026-11-26
+
+Independent NARSIS build and installed-app suite on de5299f passed 81/81 in 37.8 minutes. No leftover processes, tasks, listeners, or installation. P18 accepted; the external P17 release checks remain open.
+
