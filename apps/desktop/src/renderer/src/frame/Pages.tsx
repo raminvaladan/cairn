@@ -16,6 +16,8 @@ import { ChecksCard } from "./ChecksCard";
 import { when } from "./Sidebar";
 import { HomeGit } from "./Git";
 import { HomeArchitecture } from "./Architecture";
+import { blockDirection, persianLetters } from "../lib/bidi";
+import { LoadError } from "../ui/notice";
 
 const STATE_WORDS: Record<SessionState, string> = {
   new: "New",
@@ -43,8 +45,8 @@ function SessionLine({ s, onOpen, showEnv = false }: { s: SessionSummary; onOpen
       <button type="button" onClick={() => onOpen(s.id)} data-testid="page-session-row" data-session={s.id} data-state={s.state} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-1.5 text-left transition-colors hover:bg-muted/60">
         <StateIcon state={state} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium" dir="auto">
-            {s.title}
+          <span className="block truncate text-[13px] font-medium" dir={blockDirection(s.title)}>
+            {persianLetters(s.title)}
           </span>
           <span className="block truncate text-[12px] text-muted-foreground">
             {STATE_WORDS[s.state]}
@@ -83,22 +85,30 @@ const OPEN_STATES = new Set<SessionState>(["running", "waiting", "interrupted", 
 export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmentId: string; onOpenSession: (id: string) => void; onNewIn: (folder: string) => void }) {
   const store = useLive();
   const [home, setHome] = useState<{ home: HomeView; sessions: SessionSummary[] } | undefined>(undefined);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState(false);
   const folder = home?.home.folders[0];
   const confirmedAt = folder ? store.checks.get(folder)?.confirmedAt : undefined;
   useEffect(() => {
-    store.op({ op: "home", environmentId }).then(
+    let active = true;
+    void store.op({ op: "home", environmentId }).then(
       (r) => {
+        if (!active) return;
+        setFailed(false);
         setHome({ home: r.home, sessions: r.sessions });
         if (r.home.folders[0]) store.checks.set(r.home.folders[0], r.home.checks);
       },
-      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      () => { if (active) setFailed(true); },
     );
+    return () => { active = false; };
     // Read again when the session list changes (a run ended, a card was written) or the checks were confirmed.
-  }, [environmentId, store, store.sessions, confirmedAt]);
-  if (error) return <Quiet>{error}</Quiet>;
-  if (!home) return <Quiet>Reading the project…</Quiet>;
+  }, [environmentId, store, store.sessions, confirmedAt, attempt]);
+  const reload = () => { setFailed(false); setAttempt((value) => value + 1); };
+  const loadError = failed && (
+    <LoadError message={home ? "Cairn couldn’t refresh this project. Showing the last loaded details." : "Cairn couldn’t open the project overview."} retry={reload} />
+  );
+  if (!home) return <div className="mx-auto max-w-[46rem] px-6 py-6">{loadError || <p role="status" className="text-[12.5px] text-muted-foreground">Reading the project…</p>}</div>;
   const h = home.home;
   const checks = (folder ? store.checks.get(folder) : undefined) ?? h.checks;
   const sessions = [...home.sessions].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
@@ -107,12 +117,13 @@ export function HomePage({ environmentId, onOpenSession, onNewIn }: { environmen
   return (
     <div className="h-full overflow-y-auto" data-testid="home-page">
       <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
+        {loadError}
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
             <FolderGit2 aria-hidden className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em]">{h.name}</h2>
+            <h2 className="truncate text-left text-[17px] font-semibold tracking-[-0.015em]" dir={blockDirection(h.name)}>{persianLetters(h.name)}</h2>
             <p className="truncate font-mono text-[12px] text-muted-foreground" title={h.folders.join(", ")}>
               {h.folders.join(", ")}
             </p>

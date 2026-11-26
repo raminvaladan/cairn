@@ -2,6 +2,7 @@ import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cx, useLayer, usePresence, useScrim } from "../ui/presence";
+import { blockDirection, persianLetters } from "../lib/bidi";
 
 export interface Command {
   id: string;
@@ -54,8 +55,8 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
     };
   }, [open]);
 
-  const q = query.trim().toLowerCase();
-  const shown = q === "" ? commands : commands.filter((c) => `${c.label} ${c.group} ${c.keywords ?? ""}`.toLowerCase().includes(q));
+  const q = persianLetters(query.trim()).toLowerCase();
+  const shown = q === "" ? commands : commands.filter((c) => persianLetters(`${c.label} ${c.group} ${c.keywords ?? ""}`).toLowerCase().includes(q));
   const run = (c: Command | undefined) => {
     if (!c) return;
     latestClose.current();
@@ -79,7 +80,7 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
   if (!presence.mounted) return null;
   let lastGroup = "";
   return createPortal(
-    <div className="fixed inset-0 z-60 flex justify-center px-4 pt-[12vh]">
+    <div className={cx("fixed inset-0 z-60 flex justify-center px-4 pt-[12vh]", !open && "pointer-events-none")} inert={!open}>
       {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
       <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <div
@@ -98,6 +99,7 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
           <input
             ref={input}
             value={query}
+            dir="auto"
             onChange={(e) => {
               setQuery(e.target.value);
               setActive(0);
@@ -135,8 +137,8 @@ export function Palette({ open, onClose, commands }: { open: boolean; onClose: (
                   className={cx("flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-100", i === active && "bg-accent")}
                 >
                   <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{c.icon}</span>
-                  <span className="min-w-0 flex-1 truncate" dir="auto">
-                    {c.label}
+                  <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(c.label)}>
+                    {persianLetters(c.label)}
                   </span>
                   {c.shortcut && <kbd aria-hidden className="shrink-0 font-sans text-[11px] text-muted-foreground">{c.shortcut}</kbd>}
                   {i === active && <CornerDownLeft aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}

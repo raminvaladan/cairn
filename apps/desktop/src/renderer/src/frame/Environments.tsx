@@ -9,6 +9,8 @@ import { Eye, EyeOff, FolderGit2, FolderOpen, GitBranch, KeyRound, Laptop, Plus,
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EnvironmentView, FolderView, RemovalPlan, WorktreeView } from "@cairn/protocol";
 import { useLive } from "../live/store";
+import { blockDirection, persianLetters } from "../lib/bidi";
+import { LoadError } from "../ui/notice";
 import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
@@ -74,12 +76,17 @@ function Tick({ on, disabled, onChange, label, testId }: { on: boolean; disabled
 export function EnvironmentsPage({ onEdit, onNew }: { onEdit: (id: string) => void; onNew: () => void }) {
   const store = useLive();
   const [query, setQuery] = useState("");
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    store.refreshEnvironments().catch((e: unknown) => setError(words(e)));
-  }, [store]);
-  const q = query.trim().toLowerCase();
-  const shown = store.environments.filter((e) => q === "" || `${e.name} ${e.folders.map((f) => f.path).join(" ")} ${e.variables.join(" ")}`.toLowerCase().includes(q));
+    let active = true;
+    store.refreshEnvironments().catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [store, attempt]);
+  const q = persianLetters(query.trim()).toLowerCase();
+  const shown = store.environments.filter((e) => q === "" || persianLetters(`${e.name} ${e.folders.map((f) => f.path).join(" ")} ${e.variables.join(" ")}`).toLowerCase().includes(q));
   return (
     <div className="h-full overflow-y-auto" data-testid="environments-page">
       <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
@@ -96,11 +103,15 @@ export function EnvironmentsPage({ onEdit, onNew }: { onEdit: (id: string) => vo
         <label className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 shadow-xs focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/15">
           <Search aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
           <span className="sr-only">Search environments</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name, folder or variable" className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle-foreground" data-testid="environment-search" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} dir="auto" placeholder="Search by name, folder or variable" className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle-foreground" data-testid="environment-search" />
         </label>
-        {error && <p className="text-[12.5px] text-danger">{error}</p>}
-        {!error && store.environmentsLoaded && shown.length === 0 && (
-          <p className="px-1 text-[12.5px] text-muted-foreground">{q ? "No environment matches." : "No environment yet. Opening a folder makes one; or make one with several folders and variables."}</p>
+        {failed && <LoadError message="Cairn couldn’t load the environments." retry={() => { setFailed(false); setAttempt((value) => value + 1); }} />}
+        {!failed && !store.environmentsLoaded && <p role="status" className="px-1 text-[12.5px] text-muted-foreground">Loading environments…</p>}
+        {!failed && store.environmentsLoaded && shown.length === 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
+            <p role="status" className="min-w-0 flex-1 break-words text-[12.5px] text-muted-foreground">{q ? <>No environment matches “<bdi>{query}</bdi>”.</> : "Open a folder to create an environment, or use New environment to set up folders and variables together."}</p>
+            {q && <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Clear search</Button>}
+          </div>
         )}
         <ul className="flex flex-col gap-2" data-testid="environment-list">
           {shown.map((e) => (
@@ -116,7 +127,7 @@ export function EnvironmentsPage({ onEdit, onNew }: { onEdit: (id: string) => vo
                   <FolderGit2 aria-hidden className="size-4" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13.5px] font-medium">{e.name}</span>
+                  <span className="block truncate text-[13.5px] font-medium" dir={blockDirection(e.name)}>{persianLetters(e.name)}</span>
                   <span className="block truncate font-mono text-[11.5px] text-muted-foreground" title={e.folders.map((f) => f.path).join(", ")}>
                     {e.folders.length === 0 ? "No folder yet" : e.folders.map((f) => f.path).join(", ")}
                   </span>
@@ -302,7 +313,7 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
       <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em]">{loaded ? loaded.name : "New environment"}</h2>
+            <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em]" dir={loaded ? blockDirection(loaded.name) : "ltr"}>{loaded ? persianLetters(loaded.name) : "New environment"}</h2>
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{loaded ? `${plural(loaded.sessions, "session")} · made ${loaded.createdAt.slice(0, 10)}` : "Name it, add its folders, and give its commands the variables they need."}</p>
           </div>
           {loaded && (
@@ -317,7 +328,7 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
               Name
-              <input className={FIELD} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Shop website" data-testid="environment-name-input" />
+              <input className={FIELD} value={name} dir="auto" onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Shop website" data-testid="environment-name-input" />
             </label>
             <div className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
               Runs in

@@ -470,12 +470,12 @@ moved to another phase is struck through here and added there, with a line in `d
 
 ## P19 — Polish and review build
 
-- [ ] Motion, empty states, error states, copy, both themes, Persian content on every screen
-- [ ] In-app help
-- [ ] README and user documentation
-- [ ] Review build for Ramin with a short guided journey
-- [ ] Proof: contact sheets of every screen in both themes, opened
-- [ ] Proof: guided journey run start to finish in the packaged build
+- [x] Motion, empty states, error states, copy, both themes, Persian content on every screen
+- [x] In-app help
+- [x] README and user documentation
+- [x] Review build for Ramin with a short guided journey
+- [x] Proof: contact sheets of every screen in both themes, opened
+- [x] Proof: guided journey run start to finish in the packaged build
 
 ## P20 — Launch pieces (only on Ramin's word)
 

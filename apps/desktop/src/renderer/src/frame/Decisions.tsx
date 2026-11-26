@@ -10,6 +10,8 @@ import type { OpenDecision } from "@cairn/protocol";
 import { useLive } from "../live/store";
 import { Button } from "../ui/controls";
 import { cx } from "../ui/presence";
+import { LoadError } from "../ui/notice";
+import { blockDirection, persianLetters } from "../lib/bidi";
 
 const KIND: Record<OpenDecision["kind"], { word: string; icon: ReactNode }> = {
   question: { word: "Question", icon: <MessageCircleQuestion aria-hidden className="size-4 text-info" /> },
@@ -23,29 +25,33 @@ export function waitingCount(list: readonly OpenDecision[]): number {
   return list.filter((d) => d.kind !== "assumption").length;
 }
 
-export function useDecisions(): OpenDecision[] | undefined {
+export function useDecisions() {
   const store = useLive();
   const [list, setList] = useState<OpenDecision[] | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const key = store.sessions.map((s) => `${s.id}:${s.state}:${s.updatedAt}:${s.asking ?? 0}`).join("|");
   useEffect(() => {
     let live = true;
-    store.op({ op: "decisions" }).then(
+    void store.op({ op: "decisions" }).then(
       (r) => {
-        if (live) setList(r.decisions);
+        if (!live) return;
+        setList(r.decisions);
+        setFailed(false);
       },
       () => {
-        if (live) setList([]);
+        if (live) setFailed(true);
       },
     );
     return () => {
       live = false;
     };
-  }, [store, key]);
-  return list;
+  }, [store, key, attempt]);
+  return { list, failed, retry: () => { setFailed(false); setAttempt((value) => value + 1); } };
 }
 
 export function DecisionsPage({ onOpenSession, onOpenSettings }: { onOpenSession: (id: string) => void; onOpenSettings: () => void }) {
-  const list = useDecisions();
+  const { list, failed, retry } = useDecisions();
   const stopped = list?.filter((d) => d.stopped) ?? [];
   const going = list?.filter((d) => !d.stopped) ?? [];
   return (
@@ -58,8 +64,11 @@ export function DecisionsPage({ onOpenSession, onOpenSettings }: { onOpenSession
           </p>
         </div>
         <AskSettings onOpenSettings={onOpenSettings} />
-        <Group title="The work stopped for these" icon={<CirclePause aria-hidden className="size-4 text-warning" />} rows={stopped} empty="Nothing has stopped for you." onOpen={onOpenSession} testId="decisions-stopped" loading={list === undefined} />
-        <Group title="The work goes on meanwhile" icon={<MessageCircleQuestion aria-hidden className="size-4 text-info" />} rows={going} empty="No open question or assumption while work goes on." onOpen={onOpenSession} testId="decisions-going" loading={list === undefined} />
+        {failed && <LoadError message="Cairn couldn’t refresh the decisions for your sessions." retry={retry} />}
+        {(!failed || list) && <>
+          <Group title="The work stopped for these" icon={<CirclePause aria-hidden className="size-4 text-warning" />} rows={stopped} empty="Nothing has stopped for you." onOpen={onOpenSession} testId="decisions-stopped" loading={list === undefined} />
+          <Group title="The work goes on meanwhile" icon={<MessageCircleQuestion aria-hidden className="size-4 text-info" />} rows={going} empty="No open question or assumption while work goes on." onOpen={onOpenSession} testId="decisions-going" loading={list === undefined} />
+        </>}
       </div>
     </div>
   );
@@ -102,7 +111,7 @@ function Group({ title, icon, rows, empty, onOpen, testId, loading }: { title: s
         <span className="text-[12px] text-muted-foreground tabular-nums">{rows.length}</span>
       </header>
       {loading ? (
-        <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">Reading every session…</p>
+        <p role="status" className="px-3.5 py-3 text-[12.5px] text-muted-foreground">Reading every session…</p>
       ) : rows.length === 0 ? (
         <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">{empty}</p>
       ) : (
@@ -118,11 +127,11 @@ function Group({ title, icon, rows, empty, onOpen, testId, loading }: { title: s
               >
                 <span className="mt-0.5 shrink-0">{KIND[d.kind].icon}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px]" dir="auto">
-                    {d.text}
+                  <span className="block truncate text-[13px]" dir={blockDirection(d.text)}>
+                    {persianLetters(d.text)}
                   </span>
-                  <span className="block truncate text-[11.5px] text-muted-foreground" dir="auto">
-                    {KIND[d.kind].word} · {d.sessionTitle}
+                  <span className="block truncate text-[11.5px] text-muted-foreground">
+                    {KIND[d.kind].word} · <bdi dir={blockDirection(d.sessionTitle)}>{persianLetters(d.sessionTitle)}</bdi>
                   </span>
                 </span>
               </button>

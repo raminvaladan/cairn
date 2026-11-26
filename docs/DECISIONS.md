@@ -1706,3 +1706,16 @@ artifacts keep the inspector fuse disabled and can be used for the release start
 **D-P18-04. Existing budgets are executable gates.** The package checksum step rejects an installer over 120 MiB or
 a portable executable over 110 MiB. The direct offline startup test asserts the 2.5-second first-ping limit from
 D-P1-15. The 5,000-event scroll and idle memory and CPU checks keep their existing measurement rules.
+
+## P19 — Polish and review build
+
+**D-P19-01. Help ships inside the app.** The top-bar question mark and command palette open the same offline guide.
+The guide covers first setup, permissions, the change and check views, keyboard navigation, and connection recovery.
+
+**D-P19-02. Persian labels are normalized at display and search time.** Sessions and environments keep the original
+input in their records and editors. Their display uses Persian letter forms, and search accepts either keyboard form.
+File contents and source code blocks keep their original characters.
+
+**D-P19-03. The guided review uses one local Node test.** A simulated provider carries the scripted task through the
+installed first run, a manual edit approval, the diff, and the real test verdict. The review build uses the normal
+unsigned distribution configuration. The inspector-enabled package is reserved for automation.

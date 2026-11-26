@@ -8,6 +8,7 @@ import { Menu } from "../ui/menu";
 import { useLive } from "../live/store";
 import { cx } from "../ui/presence";
 import { ConnectionRow, CoreStatusRow } from "./CoreStatus";
+import { blockDirection, persianLetters } from "../lib/bidi";
 
 /** UpFork's side-menu row (frontend/src/components/sidebar/sidebar-parts.tsx): icon and label on a soft pill when current. */
 const ROW = "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] font-medium tracking-[-0.01em] transition-colors duration-150";
@@ -83,9 +84,8 @@ function SessionRow({ session, active, onOpen, child = false, actions }: { sessi
         )}
       >
         <SessionDot state={session.state} />
-        {/* A Persian title keeps its own letter order (dir=auto) but lines up with the English ones (left). */}
-        <span className="min-w-0 flex-1 truncate text-left" dir="auto">
-          {session.title}
+        <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(session.title)}>
+          {persianLetters(session.title)}
         </span>
         {archived && (
           <span className="flex h-4 shrink-0 items-center rounded-full border px-1.5 text-[10.5px] font-normal text-muted-foreground" data-testid="archived-mark">
@@ -180,15 +180,15 @@ export function Sidebar({
   onDeleted?: (id: string) => void;
   activePage: { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" } | undefined;
 }) {
-  const decisions = useDecisions();
+  const { list: decisions } = useDecisions();
   const waitingNow = decisions ? waitingCount(decisions) : 0;
   const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
+  const q = persianLetters(query.trim()).toLowerCase();
   const sorted = useMemo(() => [...sessions].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0)), [sessions]);
   // ST1 (item 31.1): an archived session leaves the sidebar but is still found by search, marked as archived.
-  const matching = q === "" ? sorted.filter((s) => !s.archived) : sorted.filter((s) => `${s.title} ${s.environmentName} ${s.folders.join(" ")}`.toLowerCase().includes(q));
+  const matching = q === "" ? sorted.filter((s) => !s.archived) : sorted.filter((s) => persianLetters(`${s.title} ${s.environmentName} ${s.folders.join(" ")}`).toLowerCase().includes(q));
   const archivedCount = q === "" ? sorted.filter((s) => s.archived).length : 0;
   const store = useLive();
   const toast = useToast();
@@ -320,6 +320,7 @@ export function Sidebar({
                 setQuery("");
               }
             }}
+            dir="auto"
             placeholder="Search sessions"
             data-testid="session-search"
             className="h-8 w-full rounded-lg bg-transparent pr-8 pl-8 text-[13px] text-foreground transition-colors outline-offset-[-2px] placeholder:text-muted-foreground hover:bg-muted/60 focus:bg-muted/60"
@@ -338,8 +339,13 @@ export function Sidebar({
 
       <div className="fade-y min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-3 [--fade:10px]" data-testid="session-list">
         {error && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">Sessions could not be read: {error}</p>}
-        {!error && sessions.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No sessions yet. Start one with New session.</p>}
-        {q !== "" && matching.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No session matches “{query}”.</p>}
+        {!error && q === "" && sessions.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No sessions yet. Start one with New session.</p>}
+        {!error && q !== "" && matching.length === 0 && (
+          <div className="space-y-1 px-2 py-2">
+            <p role="status" className="break-words text-[12.5px] text-muted-foreground">No session matches “<bdi>{query}</bdi>”.</p>
+            <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Clear search</Button>
+          </div>
+        )}
         {!error && sessions.length > 0 && matching.length === 0 && q === "" && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">Every session is archived. Search finds them.</p>}
         {pinned.length > 0 && (
           <>
@@ -370,7 +376,7 @@ export function Sidebar({
                     className={cx(ROW, "flex-1 text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
                   >
                     <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{env.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(env.name)}>{persianLetters(env.name)}</span>
                     <ChevronDown aria-hidden className={cx("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200", !open && "-rotate-90")} />
                   </button>
                   {env.id !== "none" && (

@@ -1,5 +1,15 @@
 import type { Notice } from "@cairn/protocol";
+import { Button } from "./controls";
 import { cx } from "./presence";
+
+export function LoadError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
+      <p role="alert" className="min-w-0 flex-1 text-[12.5px] text-danger">{message}</p>
+      <Button size="sm" onClick={retry}>Retry</Button>
+    </div>
+  );
+}
 
 /**
  * The warning rule (P14b; Ramin, 2026-11-13): a warning says what happened (the caller shows it as the title), why

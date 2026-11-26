@@ -85,7 +85,7 @@ export function Dialog({
 
   if (!presence.mounted) return null;
   return createPortal(
-    <div className="fixed inset-0 z-60 flex items-center justify-center p-6" data-testid={testId}>
+    <div className={cx("fixed inset-0 z-60 flex items-center justify-center p-6", !open && "pointer-events-none")} inert={!open} data-testid={testId}>
       {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
       <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <div

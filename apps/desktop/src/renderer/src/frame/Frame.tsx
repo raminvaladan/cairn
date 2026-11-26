@@ -1,4 +1,4 @@
-import { Boxes, Brain, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -21,6 +21,8 @@ import { McpPage } from "./Mcp";
 import { MemoryPage } from "./Memory";
 import { ProjectKnowledgePage } from "./Project";
 import { FirstRun, ProjectLessons } from "./FirstRun";
+import { Help } from "./Help";
+import { blockDirection, persianLetters } from "../lib/bidi";
 
 /** A page shown in the centre instead of a session (P8). */
 type Page = { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
@@ -47,7 +49,7 @@ function Drawer({ side, open, onClose, label, children }: { side: "left" | "righ
   useScrim(open);
   if (!presence.mounted) return null;
   return (
-    <div className="absolute inset-0 z-40">
+    <div className={cx("absolute inset-0 z-40", !open && "pointer-events-none")} inert={!open}>
       {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
       <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
       <aside
@@ -141,6 +143,7 @@ export function Frame() {
   const [panelDrawer, setPanelDrawer] = useState(false);
   const [tab, setTab] = useState("changes");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SectionId | undefined>(undefined);
   const openSettings = (section?: SectionId) => {
@@ -362,6 +365,7 @@ export function Frame() {
       { id: "knowing", group: "Actions", label: "Open project knowledge", icon: <MapIcon aria-hidden className="size-4" />, run: () => setPage({ kind: "knowing" }) },
       { id: "mcp", group: "Actions", label: "Open MCP servers and UpFork", icon: <Plug aria-hidden className="size-4" />, run: () => setPage({ kind: "mcp" }) },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => openSettings() },
+      { id: "help", group: "Actions", label: "Open Cairn help", keywords: "guide getting started keyboard shortcuts troubleshooting", icon: <CircleHelp aria-hidden className="size-4" />, run: () => setHelpOpen(true) },
       {
         id: "ping",
         group: "Actions",
@@ -455,12 +459,12 @@ export function Frame() {
               </span>
             </>
           )}
-          <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir="auto" data-testid="session-title">
-            {title}
+          <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir={blockDirection(title)} data-testid="session-title">
+            {persianLetters(title)}
           </h2>
           {session && !page && (
-            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
-              {session.environmentName}
+            <span className="hidden min-w-0 max-w-40 truncate text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
+              <bdi dir={blockDirection(session.environmentName)}>{persianLetters(session.environmentName)}</bdi>
             </span>
           )}
           {session && !page && timeline?.knowledgeOff && (
@@ -497,6 +501,9 @@ export function Frame() {
           {status && <SessionStatus state={status} />}
           <span className="flex-1" />
           <div className="app-no-drag flex items-center gap-0.5">
+            <IconButton label="Cairn help" onClick={() => setHelpOpen(true)}>
+              <CircleHelp aria-hidden className="size-4" />
+            </IconButton>
             <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
               <Search aria-hidden className="size-4" />
             </IconButton>
@@ -605,7 +612,7 @@ export function Frame() {
       >
         <p className="mb-3 break-all text-muted-foreground">{projectParent}</p>
         <label className="flex flex-col gap-1">Project name
-          <input className="rounded-lg border bg-background px-3 py-2" value={projectName} maxLength={80} onChange={(e) => setProjectName(e.target.value)} />
+          <input className="rounded-lg border bg-background px-3 py-2" dir="auto" value={projectName} maxLength={80} onChange={(e) => setProjectName(e.target.value)} />
         </label>
         {folderError && <p role="alert" className="mt-2 text-danger">{folderError}</p>}
       </Dialog>
@@ -644,6 +651,7 @@ export function Frame() {
           className="h-9 w-full rounded-lg border border-input bg-background px-3 text-[13px] outline-none transition-[border-color,box-shadow] focus:border-ring focus:ring-4 focus:ring-ring/15 focus-visible:outline-none"
         />
       </Dialog>
+      <Help open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

@@ -2223,3 +2223,42 @@ env: cleanEnv(env)
 - fix: Resolve the executable path once in the shared Playwright paths module.
 - check: The same forward-slash override returned live process counts and passed the first-ping and zero-outbound checks.
 - evidence: `artifacts/p18/release-smoke-before.log`, `artifacts/p18/release-smoke.log` and `artifacts/p18/release-smoke-metrics.json`
+
+## P19.1 — A fake provider can repeat a task reply as the Learning mode explanation
+
+- kind: my-mistake
+- rule: With Learning mode on, script distinct task and explanation replies. Scope content checks to the corresponding transcript row.
+- applies_to: other: Cairn scripted review tasks with Learning mode
+- packages: @cairn/providers (workspace), @playwright/test@1.65.0
+- assumed: One scripted written reply would produce one transcript row with that content.
+- happened: `strict mode violation` reported two paragraphs with the same Persian reply after the real check and proof passed.
+- why: Learning mode asks for an additional explanation. The fake defaults to repeating its final turn after the script runs out.
+- fix: Script a separate explanation and assert markup inside the completed task reply outside the learning row.
+- check: The focused rebuilt walkthrough reached Changes after checking one RTL task paragraph, its LTR inline code, and its RTL table.
+- evidence: `tests/e2e/p19.spec.ts` and `artifacts/p19/screens/dark-10-persian-transcript.png`.
+
+## P19.2 — A CSS reduced-motion rule leaves explicit smooth scrolling in JavaScript
+
+- kind: my-mistake
+- rule: When navigation passes `behavior: "smooth"` to `scrollIntoView`, check reduced motion at the call site and use `"instant"` for that preference.
+- applies_to: other: Chromium settings navigation
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: The app-wide reduced-motion CSS rule (`scroll-behavior: auto`) also controlled the Settings section buttons.
+- happened: The Settings click handler still explicitly requested smooth scrolling for every user.
+- why: The API's `behavior` argument selects the scroll behavior. The computed CSS behavior is used for `auto`.
+- fix: Keep smooth navigation for ordinary motion and use an immediate jump when the preference is reduced.
+- check: In the installed P19 walkthrough, a Settings nav click moved the scroller before returning under reduced motion. The same run checked Help's 220 ms regular entrance and 1 ms reduced entrance.
+- evidence: `tests/e2e/p19.spec.ts` and `artifacts/p19/installed-focused.log`.
+
+## P19.3 — A passing 10,000-file fixture can still fail while Windows deletes it
+
+- kind: tools
+- rule: If the test body passes and its filesystem cleanup times out, repeat the whole suite without Windows packaging alongside it before changing the hook timeout.
+- applies_to: other: large temporary filesystem fixtures on the shared Windows build laptop
+- packages: vitest@5.1.0, electron-builder@26.18.0
+- assumed: Windows compression and the full unit suite could overlap without affecting the temporary-file fixture.
+- happened: `Hook timed out in 10000ms.` pointed to `afterAll(() => rmSync(...))` in `measure.test.ts`. The run reported 994 passing tests and one failed file. A CPU snapshot while both jobs were active showed 100%.
+- why: The failure occurred in fixture teardown. CPU and filesystem contention are consistent with the evidence. The repeat also used fewer Vitest workers.
+- fix: Finish packaging before running the suite again and cap Vitest at four workers for the rerun.
+- check: The full rerun passed 92 files and all 994 enabled tests. The cleanup hook and its timeout were unchanged.
+- evidence: `artifacts/p19/full-unit.log` and `artifacts/p19/full-unit-serial.log`.

@@ -6266,3 +6266,82 @@ Reviewed `artifacts/p7/light-02-folder-opened.png` and `artifacts/sp1/dark-03-co
 
 Independent NARSIS build and installed-app suite on de5299f passed 81/81 in 37.8 minutes. No leftover processes, tasks, listeners, or installation. P18 accepted; the external P17 release checks remain open.
 
+## P19 — Polish and review build (2026-11-26)
+
+Started on clean `main` at `6c2bdf1` on the reference laptop. The question-mark button and command palette open
+the same offline help. It covers setup, permissions, Changes, Proof, keyboard navigation, and connection recovery.
+
+- Dialogs, drawers and the command palette finish their exit animations without taking focus or clicks. Settings
+  navigation uses immediate scrolling when Windows asks for reduced motion.
+- Project home, Environments, Waiting for you and Skills offer an inline retry when the initial read fails. Project
+  home and Waiting for you can show the last loaded records after a failed refresh. Session and environment searches
+  show how to clear an empty result.
+- Persian session and environment labels use their content's direction. Display and matching accept Arabic keyboard
+  forms of Persian letters. The stored label and edit field keep the original characters.
+- The [user guide](USER-GUIDE.md) explains setup and the workspace. The [guided review](REVIEW-P19.md) uses a small
+  Node project, a Persian prompt, a manual edit approval, a diff and a real passing check.
+
+### Preflight and lessons
+
+UpFork preflight returned L-BZHV, L-D68F, L-TPZF, L-GATW, L-GPEG, L-EMF2, L-PBXW, L-NCZ9, L-VPZW and L-0XVJ.
+The existing Vitest configuration already applies L-VPZW's 20-second default under machine load. L-TPZF concerns
+high-volume Playwright assertions. The review uses a small fixture and asserts the specific items the user sees.
+The other returns concerned package, image or animation mechanisms outside this change. The duplicate-reply search
+returned L-TGAH, which concerns duplicate HTML landmarks. The search for explicit smooth scrolling under reduced
+motion had no applicable result.
+
+### Review build and focused evidence
+
+The unsigned review installer and portable build are in `apps/desktop/release/p19-review/`. The test installer is in
+`apps/desktop/release/test/`. The `app.asar` SHA-256 agreed between the two. The Node inspector fuse was enabled in the
+test executable and disabled in the review executable. All six files matched the package checksums. The review
+installer is 110.94 MiB and the portable file is 100.99 MiB.
+
+The installed P19 walkthrough passed from welcome to Proof. The scripted fake supplied replies, while Cairn edited
+`greet.cjs` after permission and ran the real `npm run test` check. Proof showed one passing test and exit code `0`.
+The walkthrough exercised both theme controls, showed an invalid provider key and its recovery, verified a mixed
+Persian reply, inline code, a table and unchanged code-block characters, and checked normalized environment search
+against the unaltered stored name. The focused run took 2.5 minutes including install and uninstall. Isolation found
+no Cairn processes or listeners left and no writes to the user's own profile.
+
+Lessons P19.1 and P19.2 record the extra Learning mode reply and the separate reduced-motion policy for explicit
+scrolling. The screenshot proof saves all 46 views in both themes, including the six panel tabs and 14 Settings sections.
+All 12 contact sheets under `artifacts/p19/contact/` were opened and reviewed from the installed focused run.
+
+### Checks
+
+| Check | Result |
+|---|---|
+| Focused bidi and Markdown Vitest | 23/23 across two files. |
+| Packaged walkthrough, final installed build | 1/1. The test installer was removed and the isolation report was clean. |
+| Typecheck, lint, build and documentation links | Passed. Dependencies and the lockfile are unchanged. |
+| First full Vitest | 994 passed, 15 skipped. The run exited 1 because the 10,000-file measurement fixture's cleanup exceeded the 10 s hook limit during concurrent package work. CPU measured 100% while both jobs were active. |
+| Final full Vitest | 994 passed, 15 skipped, zero failures in 563.12 s. Packaging was finished before this run. `pnpm test --maxWorkers 4` reduced local contention without changing any timeout or coverage. |
+| Full installed Playwright | 82/82 in 44.9 minutes, including the P19 walkthrough again. The laptop was on mains and machine CPU was 40% before the suite. The uninstaller removed the test installation. Isolation found no Cairn processes or ports left and no writes to the user's own profile. Evidence is in `artifacts/p19/full-desktop/`. |
+| Installed idle and scroll budgets | In-use memory for no session, 120 events and 5,000 events was 232.5, 273.1 and 276.6 MiB. Idle CPU was 0.4%, 0.3% and 0.4% of one core. The laptop was on mains with CPU at 11%, 10% and 13% before the samples. The 5,000-event scroll measured 17.1 ms p95 across 1,199 frames and mounted at most 38 rows, with zero dropped frames and zero long tasks. It was on mains with 11% machine CPU before and 9% after. |
+
+Lesson P19.3 records the distinction between the test body's result and the cleanup hook's result. An UpFork search
+for the exact timeout returned no applicable lesson.
+
+### Handover
+
+The reviewer can use the normal setup or portable file and the [guided review](REVIEW-P19.md). The screenshots and
+checksum verification are local under `artifacts/p19/`. The test installer can replay the walkthrough with a fake
+provider and a temporary project. The independent NARSIS review remains open. No NARSIS job was started in P19.
+
+### Open items for Ramin
+
+P19 added no product decision. Release signing, the signed update and recovery checks on a clean Windows user,
+hosting and Microsoft submission remain open under P17 and P20. P20 requires release authorization.
+
+### Stage times (Tehran)
+
+| Stage | Start | End |
+|---|---|---|
+| Handover, UpFork preflight and focused bidi checks | About 09:50 | 09:52 |
+| Renderer changes, copy, docs and preview runs | 09:52 | 10:07 |
+| Final build and Windows packages | 10:07 | 10:23 |
+| Installed focused review and open both-theme contact sheets | 10:24 | 10:30 |
+| Full Vitest rerun without packaging | 10:26:46 | 10:36:09 |
+| Full installed Playwright | 10:36:12 | 11:21:09 |
+

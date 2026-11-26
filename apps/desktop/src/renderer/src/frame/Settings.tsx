@@ -15,7 +15,7 @@ import { useLive } from "../live/store";
 import { Button, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Picker, PICKER_TRIGGER, TriggerLabel } from "../ui/menu";
-import { cx } from "../ui/presence";
+import { cx, prefersReducedMotion } from "../ui/presence";
 import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { GitHubSettingsRow } from "./Git";
 import { Switch } from "./Skills";
@@ -101,7 +101,7 @@ export function SettingsDialog({ open, onClose, projectId, onOpenPage, section: 
   const projectName = store.environments.find((e) => e.id === project)?.name;
   const go = (id: SectionId) => {
     setSection(id);
-    content.current?.querySelector(`[data-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    content.current?.querySelector(`[data-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "instant" : "smooth" });
   };
   const open_ = (page: SettingsPage) => {
     onClose();
@@ -652,12 +652,12 @@ export function AddKeyForm({ onDone, fail }: { onDone: () => void; fail: (e: unk
     <div className="mt-2 flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-[12.5px]" data-testid="setting-add-key-form">
       <Segmented label="Provider" testId="setting-add-provider" value={provider} onChange={setProvider} options={PROVIDERS.map((x) => ({ value: x.id, label: x.label }))} />
       <div className="flex flex-wrap gap-2">
-        <label className="visually-hidden" htmlFor={`${id}-label`}>Name</label>
-        <input id={`${id}-label`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={p.label} className={cx(FIELD, "w-44")} />
+        <label className="visually-hidden" htmlFor={`${id}-label`}>Provider name (optional)</label>
+        <input id={`${id}-label`} value={label} onChange={(e) => setLabel(e.target.value)} dir="auto" placeholder={provider === "custom" ? "Provider name" : p.label} className={cx(FIELD, "w-44 max-w-full")} />
         {provider === "custom" && (
           <>
             <label className="visually-hidden" htmlFor={`${id}-base`}>Base address</label>
-            <input id={`${id}-base`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" className={cx(FIELD, "w-64")} data-testid="setting-add-base" />
+            <input id={`${id}-base`} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" className={cx(FIELD, "w-64 max-w-full")} data-testid="setting-add-base" />
           </>
         )}
         <label className="visually-hidden" htmlFor={`${id}-key`}>Key</label>

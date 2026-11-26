@@ -11,6 +11,8 @@ import { Badge, Button } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 import { when } from "./Sidebar";
+import { blockDirection, persianLetters } from "../lib/bidi";
+import { LoadError } from "../ui/notice";
 
 /** A themed on/off switch (never a native checkbox). */
 export function Switch({ on, label, onChange, testId }: { on: boolean; label: string; onChange: (on: boolean) => void; testId?: string }) {
@@ -41,7 +43,7 @@ function SkillRow({ s, onToggle, onRemove }: { s: SkillView; onToggle: (on: bool
           {s.origin === "bundled" ? <Badge tone="info">Bundled</Badge> : <Badge>Installed by you</Badge>}
           {!s.enabled && <Badge tone="warning">Off</Badge>}
         </p>
-        <p className="mt-0.5 text-[12.5px] text-muted-foreground">{s.description}</p>
+        <p className="mt-0.5 text-[12.5px] text-muted-foreground" dir={blockDirection(s.description)}>{persianLetters(s.description)}</p>
         <p className="mt-1 truncate text-[11.5px] text-subtle-foreground" title={s.from}>
           {s.origin === "bundled" ? "Ships with Cairn Code" : `From ${s.from}`}
           {s.installedAt ? ` · added ${when(s.installedAt)}` : ""}
@@ -65,18 +67,21 @@ export function SkillsPage() {
   const store = useLive();
   const toast = useToast();
   const [skills, setSkills] = useState<SkillView[] | undefined>(undefined);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<SkillPreview | undefined>(undefined);
   const [removing, setRemoving] = useState<SkillView | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const fail = useCallback((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }), [toast]);
 
   useEffect(() => {
-    store.op({ op: "skills.list" }).then(
-      (r) => setSkills(r.skills),
-      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    let active = true;
+    void store.op({ op: "skills.list" }).then(
+      (r) => { if (active) setSkills(r.skills); },
+      () => { if (active) setFailed(true); },
     );
-  }, [store]);
+    return () => { active = false; };
+  }, [store, attempt]);
 
   const pick = async () => {
     const reply = await window.cairn?.sessions.pickFolder();
@@ -133,8 +138,8 @@ export function SkillsPage() {
           </Button>
         </div>
 
-        {error && <p className="text-[12.5px] text-danger">{error}</p>}
-        {!skills && !error && <p className="text-[12.5px] text-muted-foreground">Reading the skills…</p>}
+        {failed && <LoadError message="Cairn couldn’t load the skills list." retry={() => { setFailed(false); setAttempt((value) => value + 1); }} />}
+        {!skills && !failed && <p role="status" className="text-[12.5px] text-muted-foreground">Loading skills…</p>}
         {skills && (
           <>
             <section className="rounded-xl border bg-card shadow-xs" data-testid="skills-bundled">
