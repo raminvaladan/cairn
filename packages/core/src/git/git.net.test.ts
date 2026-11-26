@@ -94,6 +94,16 @@ function start(text: string, mode: Mode, onEvent?: (e: StoredEvent) => void) {
 }
 
 describe("P12 proof 1 — commit, push, pull request end to end", () => {
+  it("reads local Git while signed out and leaves hosted pull requests behind sign-in", async () => {
+    fake.load({ turns: [calls({ name: "git_status", args: {} }), say("I checked the local repository.")] });
+    const result = await start("Check the local Git branch", "bypass");
+    const output = kit.opened.events.read(result.sessionId).find((event) => event.type === "tool.result");
+    expect(output?.payload).toMatchObject({ ok: true, output: expect.stringContaining("Local Git status (read from this computer)\nOn branch ") });
+    expect(fake.requests.filter(({ path }) => path.endsWith("/chat/completions")).at(-1)?.body).toContain("Label facts from local Git as local.");
+    const hosted = await kit.git.op({ op: "github.pr", target: { sessionId: result.sessionId } });
+    expect(hosted).toMatchObject({ op: "github.pr", view: { pr: null, why: "Sign in to GitHub to see and open pull requests." } });
+    expect(standin.calls()).toEqual([]);
+  });
   it("a scripted session branches, commits, pushes, opens a PR, commits again, pushes and updates it", async () => {
     await signIn();
     fake.load({

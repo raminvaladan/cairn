@@ -477,6 +477,7 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Proof: contact sheets of every screen in both themes, opened
 - [x] Proof: guided journey run start to finish in the packaged build
 - [x] Follow-up: Windows UpFork sign-in browser order and fallback verified. A new unsigned review installer built.
+- [x] Manual review follow-up: composer attachments, transcript activity and retries, Copy, local Git and GitHub, Windows tray, relevant UpFork lessons and reference, MCP access, and orchestration in new projects. Rebuilt the Windows review package and ran the focused proofs.
 
 ## P20 — Launch pieces (only on Ramin's word)
 

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mode, StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
-import { detectShell } from "@cairn/tools";
+import { classifyCommand, detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { allValid, bodies, calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { bundledSkillsDir } from "../skills/service.js";
@@ -59,6 +59,30 @@ const ANSWERS = [
 ];
 
 describe("P13 the architecture gate", () => {
+  it("answers an orchestration question in a new project without a questionnaire or CLI dependency", async () => {
+    await gateKit({ passport: { tier: "fast" } });
+    load(
+      calls({ name: "run_command", args: { command: process.platform === "win32" ? "Get-Command cairn*" : "which cairn" } }),
+      calls({ name: "run_command", args: { command: "npm init -y" } }),
+      say("This model cannot lead an orchestra."),
+    );
+    const events: StoredEvent[] = [];
+    const result = await run("How does Cairn orchestration work in this session?", "auto", events);
+    expect(result.outcome.status).toBe("done");
+    expect(classifyCommand("Get-Command cairn*").readOnly).toBe(true);
+    expect(classifyCommand("npm init -y").readOnly).toBe(false);
+    expect(events.filter((event) => event.type === "tool.started")).toHaveLength(1);
+    expect(events.find((event) => event.type === "tool.result" && event.payload.code === "denied")?.payload).toMatchObject({ output: expect.stringContaining("Answer the question using read-only information.") });
+    expect(events.some((event) => event.type === "architecture.required")).toBe(false);
+    expect(existsSync(join(work, "package.json"))).toBe(false);
+    const request = bodies(fake)[0]!;
+    const system = JSON.stringify(request.messages.filter(({ role }) => role === "system"));
+    expect(system).toContain("Cairn live orchestration access");
+    expect(system).toContain("The active model's tier cannot lead an orchestra.");
+    expect(system).toContain("For an informational question, answer from this status");
+    expect(JSON.stringify(request)).not.toContain('"name":"spawn_worker"');
+  });
+
   it("detects new and existing projects conservatively", () => {
     expect(projectKind(work).isNew).toBe(true);
     writeFileSync(join(work, "README.md"), "# Idea\n");

@@ -36,6 +36,7 @@ afterAll(async () => {
 beforeEach(() => {
   resetCallIds();
   upfork.log.length = 0;
+  upfork.preflightLessons = [PREFLIGHT_LESSON];
   upfork.blocked = false;
   upfork.delayMs = 0;
   upfork.dropNextToken = false;
@@ -157,7 +158,7 @@ describe("P9 sign-in", () => {
     expect(acc.refresh).toMatchObject({ ok: false });
     expect(acc.refresh!.words).toContain("You stay signed in");
     load(say("Done without UpFork."));
-    const r = await start("Say hello.");
+    const r = await start("Run the widget build.");
     expect(r.outcome.status).toBe("done");
     const checked = of(read(r.sessionId), "knowledge.checked");
     expect(checked[0]!.payload).toMatchObject({ trigger: "preflight", outcome: "skipped", state: "unreachable" });
@@ -184,6 +185,60 @@ describe("P9 sign-in", () => {
 });
 
 describe("P9 the knowledge engine", () => {
+  it("skips explanatory preflight, supplies the official reference, and filters mixed technical results", async () => {
+    await setup();
+    await signIn();
+    const css = { ...PREFLIGHT_LESSON, number: "L-P9CC", title: "CSS grid columns overflow when tracks use auto minimums", rule: "For CSS grid overflow, use minmax(0, 1fr) for the columns." };
+    upfork.preflightLessons = [PREFLIGHT_LESSON, css];
+    load(say("UpFork builds Cairn."), say("I found the CSS rule."));
+    const question = await start("What is the relationship between UpFork and Cairn, and how do I use UpFork?");
+    expect(upfork.calls()).toEqual([]);
+    expect(of(read(question.sessionId), "lesson.applied")).toEqual([]);
+    const first = JSON.stringify(bodies(fake)[0]);
+    expect(first).toContain("UpFork makes Cairn Code");
+    expect(first).toContain("https://upfork.dev/docs/mcp");
+    expect(first).toContain("search_lessons");
+    expect(first).not.toContain(css.rule);
+    const task = await kit.agent.run({ action: "send", sessionId: question.sessionId, text: "Fix CSS grid overflow in the layout." }, { onQuestion: "stop" });
+    expect(upfork.calls().map(({ tool }) => tool)).toEqual(["preflight"]);
+    expect(of(read(task.sessionId), "lesson.applied").map(({ payload }) => payload.lessonNumber)).toEqual([css.number]);
+    expect(JSON.stringify(bodies(fake).at(-1))).toContain(css.rule);
+    expect(JSON.stringify(bodies(fake).at(-1))).not.toContain(PREFLIGHT_LESSON.rule);
+  });
+
+  it("exposes an allowed MCP tool to an existing turn, then reports connected tools without project or permission access", async () => {
+    await setup();
+    load(say("Hello."));
+    const session = await start("Say hello.");
+    const service = kit.upfork!;
+    await signIn();
+    await service.hub.tools(UPFORK_SERVER);
+    const added = await service.hub.add("Notes", notes.url);
+    const name = modelName(added.id, "list_notes");
+    expect(added.state).toBe("connected");
+    load(calls({ name, args: {} }), say("I read the notes."));
+    await kit.agent.run({ action: "send", sessionId: session.sessionId, text: "Check access and call the Notes MCP tool." }, { onQuestion: "stop" });
+    const first = JSON.stringify(bodies(fake)[0]);
+    expect(first).toContain("UpFork account: signed_in. Global knowledge: on. Project knowledge: on.");
+    expect(first).toContain(`Server ${added.id}: connected. Exposed to this model: 3`);
+    expect(first).toContain(`${name} (allowed)`);
+    expect(first).not.toContain(notes.url);
+    expect(notes.called.map(({ tool }) => tool)).toEqual(["list_notes"]);
+
+    const env = kit.agent.view(session.sessionId).created!.environmentId;
+    service.knowledge.setProject(env, false);
+    await service.hub.setLevel(added.id, "block", { group: "read" });
+    await service.hub.setLevel(added.id, "block", { group: "write" });
+    load(calls({ name, args: {} }), calls({ name: modelName(UPFORK_SERVER, "get_lesson"), args: { number: "L-P9AA" } }), say("The connected servers are unavailable."));
+    await kit.agent.run({ action: "send", sessionId: session.sessionId, text: "Check MCP and UpFork access after the settings change." }, { onQuestion: "stop" });
+    const last = JSON.stringify(bodies(fake)[0]);
+    expect(last).toContain("Project knowledge: off. Eligibility: project_off.");
+    expect(last).toContain("Server upfork: connected. Exposed to this model: 0");
+    expect(last).toContain(`Server ${added.id}: connected. Exposed to this model: 0; approval required: 0; blocked by permission: 3`);
+    expect(notes.called.map(({ tool }) => tool)).toEqual(["list_notes"]);
+    expect(upfork.calls().map(({ tool }) => tool)).not.toContain("get_lesson");
+  });
+
   it("a scripted error with a lesson gets that lesson (data, with its trust word), records it, and helped is sent only on the person's word", async () => {
     await setup();
     await signIn();

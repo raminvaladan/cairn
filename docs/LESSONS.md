@@ -2301,3 +2301,86 @@ env: cleanEnv(env)
 - fix: Check for a running copy before invoking the installer. The existing `CAIRN_E2E_EXE` option exercises the built application without invoking NSIS.
 - check: The install's first log lines show the existing PIDs, and `allowOnlyOneInstallerInstance.nsh` shows the name-based match and silent `IDOK`.
 - evidence: `artifacts/p19/windows-signin-e2e.log` and electron-builder's NSIS template.
+## P19.7 — A reasoning-only retry can leave the old Thinking row active
+
+- kind: my-mistake
+- rule: Abandon an attempt when either visible reasoning or answer text was emitted before a stream restart.
+- applies_to: other: Cairn's streaming attempt lifecycle
+- packages: @cairn/core, @cairn/desktop
+- assumed: The answer buffer told us whether the attempt had shown anything.
+- happened: A reasoning-only stream ended, retried with a new message ID, and left the first Thinking row active.
+- why: Reasoning used a separate buffer. The reset path checked answer text alone, so it omitted the old attempt's abandonment event.
+- fix: Track emitted reasoning in the core. End the current Thinking row on retry, completion or turn end in the renderer, including when replaying older logs.
+- check: Focused fake-router and timeline regressions passed. The first attempt contains only Thinking, its abandonment refers to its original message ID, and the retry notice remains.
+- evidence: `packages/core/src/session/agent.net.test.ts` and `apps/desktop/src/renderer/src/lib/timeline.test.ts`.
+- snippet: `if (shown || showedThinking) writeAbandoned(messageId)`.
+
+## P19.8 — An MCP connection can be healthy while its tools are unavailable to a session
+
+- kind: design
+- rule: When reporting MCP access, use Cairn's connection state, effective permission and actual request tool definitions together.
+- applies_to: other: Cairn's MCP client
+- packages: @modelcontextprotocol/client@2.4.0, @cairn/core
+- assumed: A connected server in Settings was enough for the model to identify its MCP access.
+- happened: The model searched for `.mcp.json`, which cannot report Cairn-managed connections, project switches or model tool exposure.
+- why: Discovery and exposure were separate paths. The model saw the final definitions without the reasons some tools were absent.
+- fix: Supply a local status summary and refresh discovery on account changes. Enforce project and model restrictions again when an unavailable tool name is called.
+- check: A fake MCP server received an allowed call in an existing session. The same session reported two connected servers with zero exposed tools after project and tool restrictions changed.
+- evidence: `packages/core/src/upfork/p9-upfork.net.test.ts`.
+- snippet: `available = listed.filter(tool => exposed.has(tool.name))`.
+
+## P19.9 — The shell's command inventory cannot report desktop orchestration access
+
+- kind: design
+- rule: Answer orchestration capability questions from the active model passport, settings and worker eligibility. Keep the architecture write guard independent of the questionnaire.
+- applies_to: other: Cairn's orchestration and architecture gates
+- packages: @cairn/core, @cairn/tools
+- assumed: The model could infer why orchestra tools were missing and stop after a local shell check.
+- happened: A capability question in an empty project led to the architecture questionnaire. The exact abbreviated command from the report, `Get-Command cairn*`, was already classified read-only in the existing policy.
+- why: The tool list omitted the eligibility reason. The architecture gate opened the questionnaire on a refused write regardless of the person's request.
+- fix: Inject the real desktop status for capability questions. Refuse writes without opening the questionnaire for an informational request and use the existing read-only classifier.
+- check: The Windows fake-provider regression let the classifier-proven command start, refused `npm init -y`, recorded no questionnaire event, and reported the fast-tier restriction to the model.
+- evidence: `packages/core/src/architecture/architecture.net.test.ts`.
+- snippet: `if (gated && informational) return refuseWithoutQuestionnaire()`.
+
+## P19.10 — A renderer can show Copy while Chromium rejects the clipboard write
+
+- kind: tools
+- rule: In a hardened Electron window, keep browser clipboard permissions denied and use a trusted, focused main-frame IPC endpoint for explicit text copies.
+- applies_to: electron@45.3.1
+- packages: electron@45.3.1
+- assumed: The existing `navigator.clipboard.writeText` convenience function would work for a button clicked in the conversation.
+- happened: The packaged Playwright test clicked Copy on the user's message. The system clipboard still read an empty string.
+- why: Cairn rejects page permission requests, including clipboard requests. The renderer's existing copy code could not write through that policy.
+- fix: Add a bounded, write-only text call in preload and main. Require the trusted, focused app frame and keep the browser permission policy.
+- check: The unpacked Windows test passed. Both copy buttons delivered the exact text to the instrumented Electron clipboard API.
+- evidence: `tests/e2e/manual-review-fixes.spec.ts`.
+- snippet: `if (trustedMainFrame && focused) clipboard.writeText(checkedText)`.
+
+## P19.11 — Base64 screenshot bytes can exhaust a model budget before a request is sent
+
+- kind: my-mistake
+- rule: Estimate vision input by a visual allowance per image. Base64 transport length is independent of the provider's visual token count.
+- applies_to: other: Cairn's provider request budgeting
+- packages: @cairn/core
+- assumed: Counting the serialized provider request was an adequate approximation for all parts.
+- happened: The estimate treated two MiB of encoded screenshot data as roughly half a million ASCII text tokens.
+- why: The estimator counted image transport bytes alongside text. A vision model receives image tiles or patches.
+- fix: Size text as before, remove image bytes from the estimate, and count a separate approximate allowance per image.
+- check: The focused test measured the same request estimate for the tiny PNG and a two-MiB encoded body with one image part.
+- evidence: `packages/core/src/session/agent.net.test.ts` and `packages/core/src/context/tokens.ts`.
+- snippet: `return textEstimate + images * 4096`.
+
+## P19.12 — Unrelated capability guidance can overflow a compacted request
+
+- kind: my-mistake
+- rule: Put task-specific capability guidance in the relevant request layer. Keep the fixed prompt within the established minimum supported context.
+- applies_to: other: Cairn's context budget and prompt layers
+- packages: @cairn/core
+- assumed: A few instructions about Git provenance and attachments would fit in the shared system prompt.
+- happened: The 60-turn proof stopped at turn 3 with an estimated 3,109 tokens after compaction against a 3,000-token budget.
+- why: Unconditional instructions raised the fixed cost and affected the room and timing for compaction, including sessions with neither feature.
+- fix: Add Git instructions after a Git question or tool call, and attachment safety instructions when the session carries attachments.
+- check: The same proof completed all 60 turns and 120 requests with both pins present. The largest estimate was 2,718 tokens and the fake's largest reported input was 2,811.
+- evidence: `artifacts/p19/manual-review/vitest.log` and `focused-final.log`.
+- snippet: `if (usedGit || questionAboutGit) layers.slow.push(gitProvenance)`.

@@ -6,6 +6,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   Channel,
+  ClipboardWriteRequest,
   CoreStatus,
   PROTOCOL_VERSION,
   PingResult,
@@ -129,6 +130,10 @@ const bridge: CairnBridge = {
 
   async getTheme() {
     return checkedTheme(await ipcRenderer.invoke(Channel.getTheme));
+  },
+
+  writeClipboardText(text) {
+    return call(Channel.clipboardWrite, ClipboardWriteRequest, { v: PROTOCOL_VERSION, text }, DoneReply);
   },
 
   async setTheme(choice) {

@@ -94,7 +94,9 @@ export class UpForkService {
       onChanged: () => {
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
-        void this.hub.forget(UPFORK_SERVER);
+        void this.hub.forget(UPFORK_SERVER).then(() => {
+          if (o.background && this.auth.signedIn) this.warm();
+        });
         if (o.background && this.auth.signedIn) this.config.start();
         else this.config.stop();
         o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
@@ -143,8 +145,25 @@ export class UpForkService {
 
   /** Lists the tools of every server in the background, so a strong model has them from its first request. */
   warm(): void {
-    if (!this.knowledge.enabled) return;
-    void this.hub.views().catch(() => undefined);
+    void this.hub.warm(new Set(this.knowledge.skip(undefined) ? [UPFORK_SERVER] : []));
+  }
+
+  mcpStatus(environmentId: string | undefined, exposed: ReadonlySet<string>, restriction?: string): string {
+    const skip = this.knowledge.skip(environmentId);
+    const lines = [
+      "## Cairn live MCP access",
+      "Use these facts and this request's tool definitions to answer access questions. Cairn owns these connections. A project's files do not establish this session's MCP access.",
+      `UpFork account: ${this.auth.account().state}. Global knowledge: ${this.knowledge.enabled ? "on" : "off"}. Project knowledge: ${!environmentId || this.knowledge.projectEnabled(environmentId) ? "on" : "off"}. Eligibility: ${skip?.state ?? "enabled"}.`,
+    ];
+    if (restriction) lines.push(`Model exposure: ${restriction}.`);
+    for (const server of this.hub.accessSummary()) {
+      const available = server.tools.filter(({ name }) => exposed.has(name));
+      const approval = available.filter(({ level }) => level === "ask").length;
+      const blocked = server.tools.filter(({ level }) => level === "block").length;
+      const names = available.slice(0, 16).map(({ name, level }) => `${name} (${level === "ask" ? "approval required" : "allowed"})`);
+      lines.push(`Server ${server.id}: ${server.state}. Exposed to this model: ${available.length}; approval required: ${approval}; blocked by permission: ${blocked}; app-managed lookup tools: ${server.appOnly}.${names.length ? ` Tools: ${names.join(", ")}.` : ""}`);
+    }
+    return lines.join("\n");
   }
 
   close(): void {
@@ -175,9 +194,11 @@ export class UpForkService {
       }
       case "knowledge.set":
         this.knowledge.setEnabled(op.enabled);
+        if (op.enabled) this.warm();
         return { op: "knowledge.set", knowledge: this.knowledge.view() };
       case "knowledge.project":
         this.knowledge.setProject(op.environmentId, op.enabled);
+        if (op.enabled) this.warm();
         return { op: "knowledge.project", environmentId: op.environmentId, enabled: this.knowledge.projectEnabled(op.environmentId) };
       case "knowledge.search": {
         const r = await this.knowledge.manualSearch(op.query);

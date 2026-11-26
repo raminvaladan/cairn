@@ -57,6 +57,7 @@ interface Connection {
   client?: Client;
   connecting?: Promise<Client>;
   tools?: McpTool[];
+  listing?: Promise<McpTool[]>;
   state: McpServerView["state"];
   words?: string;
 }
@@ -209,7 +210,8 @@ export class McpHub {
   async #disconnect(serverId: string): Promise<void> {
     const c = this.#conns.get(serverId);
     this.#conns.delete(serverId);
-    await c?.client?.close().catch(() => undefined);
+    const client = c?.client ?? await c?.connecting?.catch(() => undefined);
+    await client?.close().catch(() => undefined);
   }
 
   async close(): Promise<void> {
@@ -224,6 +226,26 @@ export class McpHub {
       out.push(this.view(r.id));
     }
     return out;
+  }
+
+  /** List configured servers for the model without handing it URLs, descriptions, or account information. */
+  accessSummary(): { id: string; state: string; tools: { name: string; level: McpLevel }[]; appOnly: number }[] {
+    return this.#records().slice(0, 20).map(({ id }) => {
+      const connection = this.#conns.get(id);
+      const locks = id === UPFORK_SERVER ? this.#o.locks() : undefined;
+      const listed = connection?.tools ?? [];
+      return {
+        id,
+        state: connection?.state ?? "not connected",
+        tools: listed.filter((tool) => !locks || (!locks.hidden.includes(tool.name) && tool.name !== "preflight"))
+          .map((tool) => ({ name: modelName(id, tool.name), level: this.levelFor(id, tool) })),
+        appOnly: listed.filter((tool) => locks?.fixed.includes(tool.name)).length,
+      };
+    });
+  }
+
+  async warm(exclude: ReadonlySet<string>): Promise<void> {
+    await Promise.allSettled(this.#records().filter(({ id }) => !exclude.has(id)).map(({ id }) => this.tools(id)));
   }
 
   view(serverId: string): McpServerView {
@@ -259,8 +281,13 @@ export class McpHub {
   async tools(serverId: string): Promise<McpTool[]> {
     const c = this.#conn(serverId);
     if (c.tools) return c.tools;
-    const client = await this.#client(serverId);
+    c.listing ??= this.#list(serverId, c).finally(() => { delete c.listing; });
+    return c.listing;
+  }
+
+  async #list(serverId: string, c: Connection): Promise<McpTool[]> {
     try {
+      const client = await this.#client(serverId);
       const listed: McpTool[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < 20; page++) {
@@ -282,13 +309,14 @@ export class McpHub {
       delete c.words;
       return listed;
     } catch (error) {
-      this.#failed(serverId, error);
+      this.#failed(serverId, c, error);
       throw error;
     }
   }
 
   /** Calls a tool. A refusal from the server comes back as `ok: false` with its words; a closed path throws. */
   async call(serverId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ ok: boolean; text: string; structured?: unknown }> {
+    const c = this.#conn(serverId);
     const client = await this.#client(serverId);
     try {
       const res = await client.callTool({ name: tool, arguments: args }, signal ? { signal } : undefined);
@@ -302,7 +330,7 @@ export class McpHub {
       if (quota) throw quota;
       const cause = upforkCause(error);
       if (cause) {
-        if (cause.closedPath) this.#failed(serverId, cause);
+        if (cause.closedPath) this.#failed(serverId, c, cause);
         throw cause;
       }
       // A JSON-RPC error from the server (an unknown tool, bad arguments): its words, as data.
@@ -319,8 +347,8 @@ export class McpHub {
     return c;
   }
 
-  #failed(serverId: string, error: unknown): void {
-    const c = this.#conn(serverId);
+  #failed(serverId: string, c: Connection, error: unknown): void {
+    if (this.#conns.get(serverId) !== c) return;
     const cause = upforkCause(error);
     c.state = "failed";
     c.words = (cause?.message ?? (error instanceof Error ? error.message : String(error))).slice(0, 800);
@@ -328,6 +356,7 @@ export class McpHub {
     void c.client?.close().catch(() => undefined);
     delete c.client;
     delete c.connecting;
+    delete c.tools;
   }
 
   async #client(serverId: string): Promise<Client> {
@@ -343,7 +372,7 @@ export class McpHub {
         await client.connect(transport);
       } catch (error) {
         delete c.connecting;
-        this.#failed(serverId, error);
+        this.#failed(serverId, c, error);
         throw upforkCause(error) ?? new UpForkError("network", `Cairn could not connect to ${r.name}: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
       }
       c.client = client;
@@ -404,7 +433,7 @@ export class McpHub {
     for (const r of this.#records()) {
       if (exclude.has(r.id) || (r.id === UPFORK_SERVER && !this.#o.upforkSignedIn())) continue;
       const c = this.#conns.get(r.id);
-      if (!c?.tools) continue;
+      if (!c?.tools || c.state !== "connected") continue;
       const locks = r.id === UPFORK_SERVER ? this.#o.locks() : undefined;
       for (const t of c.tools) {
         if (locks && (locks.hidden.includes(t.name) || t.name === "preflight")) continue;

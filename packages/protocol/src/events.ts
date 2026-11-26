@@ -11,7 +11,7 @@
  * {@link parseStoredEvent} does both and returns a fully-typed {@link StoredEvent}.
  */
 import { z } from "zod";
-import { ContentPart, ProviderFailure } from "./model.js";
+import { ContentPart, ImageMediaType, ProviderFailure } from "./model.js";
 
 // ─── Shared scalars ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -41,6 +41,8 @@ export const Attachment = z.strictObject({
   kind: z.enum(["file", "folder", "image", "url"]),
   ref: z.string().min(1).max(2048),
   name: z.string().max(256).optional(),
+  mediaType: ImageMediaType.optional(),
+  stored: z.literal(true).optional(),
 });
 
 /** A task-list item (brief §6.3); exactly one is `in_progress` while a session works. */

@@ -3,9 +3,9 @@
  * context meter (principle 2), and one quiet line under it: the honest forecast before work starts (principle 5), the
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
-import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Square, Target, X } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Paperclip, Square, Target, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { CheckKind, CheckSpec, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
+import type { CheckKind, CheckSpec, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
@@ -48,7 +48,8 @@ export interface ComposerProps {
   onMode: (mode: Mode) => void;
   context: ContextSnapshot | undefined;
   onOpenContext: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments: MessageAttachment[]) => Promise<void>;
+  effectiveModel?: PickModel | undefined;
   onStop: () => void;
   onContinue?: (() => void) | undefined;
   modelName: (id: string) => string;
@@ -71,6 +72,19 @@ export interface ComposerProps {
  * new session's view, which made a fresh composer and lost what was typed before the folder dialog answered.
  */
 let draftText = "";
+let draftFiles: File[] = [];
+
+function readAttachment(file: File): Promise<MessageAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Cairn could not read “${file.name}”. Choose the file again.`));
+    reader.onload = () => {
+      const encoded = String(reader.result);
+      resolve({ name: file.name, data: encoded.slice(encoded.indexOf(",") + 1) });
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 /** "Done when" (brief §5.7): which confirmed checks must pass for a task to be done; a themed menu, one tick per check. */
 function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
@@ -112,6 +126,19 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
 
 export function Composer(p: ComposerProps) {
   const [text, setTextState] = useState(() => (p.timeline ? "" : draftText));
+  const [files, setFilesState] = useState(() => p.timeline ? [] : draftFiles);
+  const [sending, setSending] = useState(false);
+  const sendPending = useRef(false);
+  const [sendError, setSendError] = useState("");
+  const filePicker = useRef<HTMLInputElement>(null);
+  const setFiles = (next: File[]) => {
+    if (!p.timeline) draftFiles = next;
+    setFilesState(next);
+    setSendError("");
+  };
+  const attachmentWarning = files.some((file) => /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp)$/i.test(file.name)) && p.effectiveModel && !p.effectiveModel.vision
+    ? "This model cannot read images. Choose a model that reads images or remove the image."
+    : "";
   const setText = (t: string) => {
     if (!p.timeline) draftText = t;
     setTextState(t);
@@ -140,9 +167,18 @@ export function Composer(p: ComposerProps) {
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   };
   const noModel = p.models.length === 0;
-  const canSend = text.trim() !== "" && !p.running && !noModel && p.folder !== null;
-  const canQueue = text.trim() !== "" && p.running && p.onQueue !== undefined;
-  const send = () => {
+  const canSend = (text.trim() !== "" || files.length > 0) && !p.running && !sending && !attachmentWarning && !noModel && p.folder !== null;
+  const canQueue = text.trim() !== "" && files.length === 0 && p.running && p.onQueue !== undefined;
+  const addFiles = (added: File[]) => {
+    if (added.length === 0) return;
+    const next = [...files, ...added];
+    if (next.length > 5 || next.reduce((sum, file) => sum + file.size, 0) > 3 * 1024 * 1024) {
+      setSendError("Choose up to five attachments totaling 3 MiB per message.");
+      return;
+    }
+    setFiles(next);
+  };
+  const send = async () => {
     if (canQueue) {
       p.onQueue!(text.trim(), takesMidWork ? when : "after");
       setWhen("after");
@@ -150,16 +186,28 @@ export function Composer(p: ComposerProps) {
       requestAnimationFrame(grow);
       return;
     }
-    if (!canSend) return;
-    p.onSend(text.trim());
-    setText("");
-    requestAnimationFrame(grow);
+    if (!canSend || sendPending.current) return;
+    sendPending.current = true;
+    setSending(true);
+    setSendError("");
+    try {
+      const attachments = await Promise.all(files.map(readAttachment));
+      await p.onSend(text.trim() || "Please review the attachments.", attachments);
+      setText("");
+      setFiles([]);
+      requestAnimationFrame(grow);
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "Cairn could not send the message. Try again.");
+    } finally {
+      sendPending.current = false;
+      setSending(false);
+    }
   };
   const queue = p.timeline?.queue ?? [];
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      send();
+      void send();
     } else if (event.key === "Escape" && p.running) {
       event.preventDefault();
       p.onStop();
@@ -215,6 +263,7 @@ export function Composer(p: ComposerProps) {
           ref={area}
           rows={2}
           value={text}
+          readOnly={sending}
           dir="auto"
           onChange={(e) => {
             setText(e.target.value);
@@ -224,7 +273,30 @@ export function Composer(p: ComposerProps) {
           placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
           className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
         />
+        {files.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5 px-3 py-1" aria-label="Attachments">
+            {files.map((file, index) => (
+              <li key={index} className="flex min-w-0 max-w-full items-center gap-1 rounded-lg border px-2 text-xs">
+                <span className="truncate" title={file.name}>{file.name}</span>
+                <IconButton size="sm" label={`Remove ${file.name}`} disabled={sending} onClick={() => setFiles(files.filter((_, i) => i !== index))}>
+                  <X aria-hidden className="size-3" />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        )}
+        {(sendError || attachmentWarning || (p.running && files.length > 0)) && (
+          <p role="alert" className="px-3 py-1 text-xs text-danger">{sendError || attachmentWarning || "Send attachments when the current turn finishes."}</p>
+        )}
+        {sending && !p.running && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Sending message…</p>}
         <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
+          <input ref={filePicker} type="file" multiple hidden aria-label="Choose attachments" onChange={(e) => {
+            addFiles(Array.from(e.currentTarget.files ?? []));
+            e.currentTarget.value = "";
+          }} />
+          <IconButton size="sm" label="Attach images or files" disabled={p.running || sending} onClick={() => filePicker.current?.click()}>
+            <Paperclip aria-hidden className="size-4" />
+          </IconButton>
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
             {p.environmentPicker ? (
               p.environmentPicker

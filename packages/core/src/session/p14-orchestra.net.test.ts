@@ -90,6 +90,19 @@ const read = (id: string) => kit.opened.events.read(id);
 const lastCard = (events: readonly StoredEvent[]) => of(events, "proof.card").at(-1)?.payload;
 
 describe("P14 a leader and two workers finish a three-part task (proof 1)", () => {
+  it("reports available desktop orchestration in a capability question without starting any worker", async () => {
+    await setup();
+    load(say("This session can split work when you ask."));
+    const events: StoredEvent[] = [];
+    const result = await start("How does orchestration work in this session?", "manual", events);
+    expect(result.outcome.status).toBe("done");
+    const request = JSON.parse(fake.requests.find((entry) => entry.path.endsWith("/chat/completions"))!.body) as { messages: unknown[]; tools: { function: { name: string } }[] };
+    expect(JSON.stringify(request.messages)).toContain("The split_task and spawn_worker tools are available.");
+    expect(request.tools.map((tool) => tool.function.name)).toEqual(expect.arrayContaining(["split_task", "spawn_worker"]));
+    expect(of(events, "orchestra.offered")).toEqual([]);
+    expect(of(events, "tool.started")).toEqual([]);
+  });
+
   it("offers three ways with forecasts, starts two workers in fresh child sessions, judges each by its checks, and ends with a true card", async () => {
     await setup();
     load(

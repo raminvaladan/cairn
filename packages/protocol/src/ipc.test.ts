@@ -15,6 +15,7 @@ const rendererSchemas = {
   networkGet: [ipc.EmptyRequest, ipc.NetworkReply], networkSet: [ipc.NetworkSetRequest, ipc.NetworkReply],
   sessionOp: [ipc.SessionOpRequest, ipc.SessionOpReply], sessionRun: [ipc.SessionRunRequest, ipc.SessionRunReply],
   sessionCancel: [ipc.SessionCancelRequest, ipc.DoneReply], pickFolder: [ipc.EmptyRequest, ipc.PickFolderReply],
+  clipboardWrite: [ipc.ClipboardWriteRequest, ipc.DoneReply],
   settingsExport: [ipc.EmptyRequest, ipc.SettingsExportReply], settingsImport: [ipc.EmptyRequest, ipc.SettingsImportReply],
   openExternal: [ipc.OpenExternalRequest, ipc.DoneReply], sessionStream: [ipc.SessionStreamBatch],
   browserShow: [ipc.BrowserShowRequest], browserHide: [ipc.BrowserHideRequest],

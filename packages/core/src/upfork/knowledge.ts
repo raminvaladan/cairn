@@ -328,7 +328,9 @@ export function parseLessons(value: unknown): LessonHit[] {
   const list = (value as { lessons?: unknown[] } | undefined)?.lessons ?? [];
   const out: LessonHit[] = [];
   for (const raw of list.slice(0, 20)) {
+    if (!raw || typeof raw !== "object") continue;
     const l = raw as Record<string, unknown>;
+    if (l["match"] === "partial") continue;
     const trust = TrustWord.safeParse(l["trust"] ?? "published");
     const hit = LessonHit.safeParse({
       number: String(l["number"] ?? ""),

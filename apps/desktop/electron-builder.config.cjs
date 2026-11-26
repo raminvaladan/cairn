@@ -60,7 +60,7 @@ module.exports = {
   // The ripgrep binary, outside the asar, so grep can execute it (brief §5.4, D-P6-10).
   // The bundled, approved skills (P13): read by the core from <resources>/skills; questions.json there is the
   // architecture questionnaire, editable without touching code (D-P13-02).
-  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }, { from: join(__dirname, "..", "..", "packages", "core", "skills"), to: "skills" }, { from: "out/distribution", to: "distribution" }],
+  extraResources: [{ from: RG_PATH, to: `ripgrep/${RG_NAME}` }, { from: join(__dirname, "..", "..", "packages", "core", "skills"), to: "skills" }, { from: "out/distribution", to: "distribution" }, { from: "build/icon.ico", to: "cairn-tray.ico" }],
   asar: true,
   electronVersion: ELECTRON_VERSION,
   electronDist: ELECTRON_DIST,

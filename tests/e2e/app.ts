@@ -44,7 +44,8 @@ interface Rect {
 
 /** The members of Electron's main-process module the tests use. Typed here: `electron` is not resolvable from tests/. */
 export interface ElectronMain {
-  app: { quit(): void };
+  app: { quit(): void; emit(event: "second-instance", info: object, argv: string[]): void };
+  clipboard: { readText(): string; writeText(text: string): void };
   nativeTheme: { themeSource: "system" | "light" | "dark"; readonly shouldUseDarkColors: boolean };
   screen: {
     getPrimaryDisplay(): { workAreaSize: { width: number; height: number } };
@@ -60,6 +61,10 @@ export interface ElectronMain {
       center(): void;
       show(): void;
       hide(): void;
+      close(): void;
+      minimize(): void;
+      isMinimized(): boolean;
+      isVisible(): boolean;
       moveTop(): void;
       setAlwaysOnTop(flag: boolean): void;
       webContents: {

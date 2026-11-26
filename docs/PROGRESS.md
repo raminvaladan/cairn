@@ -6420,3 +6420,70 @@ opened and reviewed. No NARSIS job, UpFork deployment, or real OAuth sign-in was
 **Handover.** Use the new unsigned review installer for this browser change. The live OAuth acceptance check
 will require an UpFork release containing the Cairn client. Release decisions and deployment remain with Ramin.
 
+### Manual review follow-up (2026-11-26)
+
+Started from `a3c0f88`. The review uses loopback stand-ins, synthetic attachments and a separate Windows data folder.
+The installed personal Cairn was open. The packaged Playwright proof therefore launches the unpacked test executable
+with its own data folder, since running the NSIS test installer can close an existing Cairn process (P19.6).
+
+| Acceptance | Proof |
+|---|---|
+| Attach a screenshot and a text file from the composer. A non-vision model explains the image restriction. A fake vision provider receives both contents. Errors retain the draft. | `manual-review-fixes.spec.ts`; `agent.net.test.ts` checks the recorded references, capability rejection, history and the image budget. |
+| A transcript status shows initial wait, tool execution, the next model wait, retry, elapsed time and terminal errors. At most one attempt has a live Thinking row. | `timeline.test.ts`, fake reasoning-only restart in `agent.net.test.ts`, and the transcript in the packaged review. |
+| An explanatory UpFork question sends no automatic lesson search. A CSS layout repair receives the directly relevant lesson and excludes an unrelated hit. | Mixed fake preflight and provider body assertions in `p9-upfork.net.test.ts`. |
+| Cairn supplies the relevant official UpFork references and account/workflow context to the model. | Same signed-out or fake signed-in request path uses the bundled map. The explanatory case asserts the official links and tool names. |
+| Copy below a user or model message writes the exact message text. | Packaged review captures the final Electron clipboard call in the isolated process. |
+| Local Git works signed out. GitHub pull requests still require the corresponding account. | `git.net.test.ts` asserts the local result, sign-in message and zero hosted calls. |
+| Windows minimizes normally. Closing an active window hides it, and the same main-process restore path serves tray open and second-instance launch. | Packaged review checks tray setup, minimize, active close and restoration. |
+| A connected MCP server exposes and accepts an allowed tool in an existing session. The same session reports zero exposure when blocked or when its UpFork project knowledge is off. | `p9-upfork.net.test.ts` checks the actual provider definitions, safe status and calls received by the servers. |
+| A capability question in an empty project does not start the architecture questionnaire. The read-only command can run, a write is still denied, and the model learns the actual orchestration reason. | `architecture.net.test.ts`, plus positive eligibility in `p14-orchestra.net.test.ts`. |
+
+UpFork preflight with 33 pinned development dependencies returned L-BZHV, L-D68F, L-TPZF, L-GATW, L-GPEG,
+L-EMF2, L-VPZW, L-0XVJ, L-TGAH and L-AJE7 as version matches. The searches for the architecture message,
+picker interception, selector ambiguity, clipboard refusal and Git setup timeout returned no directly applicable
+lesson. Local lessons P19.7–P19.12 capture the observed retry, MCP, orchestration, clipboard and context behavior.
+
+The initial UI proof hit the asynchronous project-privacy dialog while opening the model picker. Resolving the
+privacy choice before opening the picker fixed the fixture. Once the attachment list selector matched its exact
+role and name, the proof exposed the disabled browser clipboard path. The latest proof passed with bounded
+text-only clipboard IPC and the browser permission checks intact.
+
+The final unpacked Windows proofs passed 3/3 in 4.1 min, covering attachments, clipboard, activity and tray
+lifecycle, the existing Persian guided journey, and the lesson error, review and permission flow. There were
+no test Cairn processes, listeners or personal-profile writes after the run. Opened the attachment screenshots
+in both themes and the in-transcript wait screenshot under `artifacts/p19/manual-review/`. The Windows shell
+decides whether to place the tray icon in the main area or overflow.
+
+The first whole Vitest run overlapped Windows packaging and ended with 1,011 passed, 15 skipped and two failed.
+The 10,000-memory recall proof measured a 12.65 ms median against a 10 ms limit (p95 28.83 ms and max 43.55 ms).
+The separate 3,000-token session proof stopped at turn 3 with a 3,109-token estimate after the Git and attachment
+instructions were added unconditionally. The final code limits those instructions to relevant turns and sessions.
+All 12 focused cases passed on the resulting code. The unchanged context proof finished 60 turns and 120 requests
+with both pins intact. Its largest estimated request was 2,718 tokens. The original timing limits remain in place.
+
+Final verification passed typecheck, lint and the workspace build. The second whole Vitest run passed 1,013 tests
+with 15 skipped and zero failures in 621.60 s. It started at 31% CPU load with the laptop on mains. Packaging and
+Playwright had finished before this run started. The memory and context proofs both passed within their original
+limits. The logs are in `artifacts/p19/manual-review/`.
+
+The unsigned review installer is `apps/desktop/release/p19-manual-review/Cairn-Code-Setup-0.1.0-x64.exe`.
+It is 110.95 MiB with SHA-256 `79599c1139a98f74d1a179ab0c3bde19d3747d2610e38c966d58ea12dbb7d064`.
+The final test and review `resources/app.asar` hashes match at
+`f2c28450be543c50298f0b2291c19da754b4a28dc091608c4ba7d45b60aaf981`. The Node Inspector fuse is disabled
+in the review executable and enabled in the test executable.
+
+| Stage (Tehran) | Recorded time |
+|---|---|
+| Attachment transport proof on the fake provider | 19:47 |
+| Retry, Git, lesson, reference and MCP regressions | 19:55 |
+| Empty-project architecture and orchestration proof | 19:58 |
+| Latest packaged Windows review, including native clipboard call | 20:10 |
+| Whole Vitest run with the first version of the capability instructions | 20:10–20:27 |
+| Rebuilt Windows package and final focused Vitest and Playwright proofs | 20:24–20:33 |
+| Whole Vitest on final code with packaging and Playwright complete | 20:33–20:43 |
+
+**Handover.** Use the unsigned review installer and the proof matrix above for independent acceptance.
+The interactive tray menu, installation over a user's existing profile, and real-provider behavior remain for an
+independent run. This phase used fake providers and an isolated Windows data directory. The UpFork deployment,
+public release and NARSIS run remain outside this review.
+

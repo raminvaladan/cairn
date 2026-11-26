@@ -122,6 +122,11 @@ export const CoreThemeSet = z.strictObject({
 
 const sessionId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 const modelRef = z.strictObject({ accountId, modelKey: z.string().min(1).max(200) });
+const messageAttachments = z.array(z.strictObject({
+  name: z.string().min(1).max(256),
+  data: z.base64().max(4 * 1024 * 1024),
+})).max(5).optional();
+export type MessageAttachment = NonNullable<z.infer<typeof messageAttachments>>[number];
 
 /**
  * What to do with a session. `start` opens one and runs its first turn; `send` is a new message; `continue` goes on
@@ -138,8 +143,9 @@ export const SessionAction = z.discriminatedUnion("action", [
     environmentId: z.string().min(1).max(64).optional(),
     mode: Mode,
     text: z.string().min(1).max(1_000_000),
+    attachments: messageAttachments,
   }),
-  z.strictObject({ action: z.literal("send"), sessionId, text: z.string().min(1).max(1_000_000) }),
+  z.strictObject({ action: z.literal("send"), sessionId, text: z.string().min(1).max(1_000_000), attachments: messageAttachments }),
   z.strictObject({ action: z.literal("continue"), sessionId, switchTo: modelRef.optional(), reason: z.string().max(2000).optional() }),
   z.strictObject({ action: z.literal("answer"), sessionId, text: z.string().max(100_000) }),
   z.strictObject({ action: z.literal("resume"), sessionId }),
@@ -754,6 +760,7 @@ export const Channel = {
   sessionRun: "cairn:session-run",
   sessionCancel: "cairn:session-cancel",
   pickFolder: "cairn:pick-folder",
+  clipboardWrite: "cairn:clipboard-write-text",
   /** ST1 (item 30): save the settings file where the person chooses, and read one back (main shows the dialogs). */
   settingsExport: "cairn:settings-export",
   settingsImport: "cairn:settings-import",
@@ -836,6 +843,7 @@ export type ScrimRequest = z.infer<typeof ScrimRequest>;
 
 /** A request with nothing in it but the protocol version. */
 export const EmptyRequest = z.strictObject({ v });
+export const ClipboardWriteRequest = z.strictObject({ v, text: z.string().max(2_000_000) });
 /** A schema as the boundaries use it, so a package without its own Zod (desktop) can name one. */
 export type Parser<T> = { safeParse(value: unknown): z.ZodSafeParseResult<T> };
 
@@ -910,6 +918,7 @@ export interface CairnBridge {
   onCoreStatus(listener: (status: CoreStatus) => void): () => void;
   getTheme(): Promise<ThemeState>;
   setTheme(choice: ThemeChoice): Promise<ThemeState>;
+  writeClipboardText(text: string): Promise<DoneReply>;
   /** Returns a function that stops listening. */
   onTheme(listener: (state: ThemeState) => void): () => void;
   /** Tells main a modal scrim is shown or hidden (fire and forget). */

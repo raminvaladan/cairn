@@ -8,6 +8,7 @@ import { useToast } from "./dialog";
 /** Copies text, or says plainly that it could not. */
 export async function copyText(text: string): Promise<boolean> {
   try {
+    if (window.cairn) return (await window.cairn.writeClipboardText(text)).ok;
     await navigator.clipboard.writeText(text);
     return true;
   } catch {

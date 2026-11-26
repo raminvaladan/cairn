@@ -21,6 +21,7 @@ import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
 import { createProject, EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
+import { AttachmentError } from "./session/attachments.js";
 import { ensureLock } from "./environments/lock.js";
 import { git } from "./environments/git.js";
 import { privateFolderKey } from "./environments/project-layout.js";
@@ -208,7 +209,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         ...(opts.upfork?.timeouts ? { timeouts: opts.upfork.timeouts } : {}),
       });
       upforks.set(dir, u);
-      if (u.auth.signedIn) u.warm();
+      u.warm();
     }
     return u;
   }
@@ -261,6 +262,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           products: (task, environmentId, signal) => upfork(dir).knowledge.products(task, environmentId, signal),
           modelTools: (environmentId) => upfork(dir).modelTools(environmentId),
           upforkOpen: (environmentId) => upfork(dir).knowledge.skip(environmentId) === undefined,
+          mcpStatus: (environmentId, exposed, restriction) => upfork(dir).mcpStatus(environmentId, exposed, restriction),
           lessonsEnabled: (environmentId) => upfork(dir).knowledge.lessonsEnabled(environmentId),
         },
         ...(browser ? { browser } : {}),
@@ -421,7 +423,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
             });
             send({ v, kind: "session.outcome", replyTo: msg.id, sessionId: done.sessionId, outcome: done.outcome });
           } catch (error) {
-            if (error instanceof SessionBusyError || error instanceof EnvironmentError || (error instanceof Error && /^(No such session|Nothing in this session|No such model|This session)/.test(error.message))) {
+            if (error instanceof SessionBusyError || error instanceof EnvironmentError || error instanceof AttachmentError || (error instanceof Error && /^(No such session|Nothing in this session|No such model|This session)/.test(error.message))) {
               opts.log.warn("session run refused", { reason: error.message });
               send({ v, kind: "error", replyTo: msg.id, code: "internal", message: error.message.slice(0, 500) });
               return;
@@ -595,8 +597,6 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       }),
       context: (sessionId) => agent(dir).knowledgeContext(sessionId),
     }));
-    // Signed in or out: list the servers' tools again, so a strong model has the right ones from its next request.
-    if (result && (op.op === "upfork.signin.poll" || op.op === "upfork.signout") && u.auth.signedIn) u.warm();
     return result;
   }
 

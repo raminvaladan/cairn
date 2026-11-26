@@ -230,7 +230,7 @@ export class GitService {
     const cap = (s: string): string => (s.length > TOOL_CHARS ? `${s.slice(0, TOOL_CHARS)}\n[… cut at ${TOOL_CHARS} characters …]` : s);
     switch (name) {
       case "git_status":
-        return { ok: true, output: statusText(await repo.status()) };
+        return { ok: true, output: `Local Git status (read from this computer)\n${statusText(await repo.status())}` };
       case "git_diff": {
         const d = await repo.diff(i["staged"] === true, typeof i["path"] === "string" ? i["path"] : undefined);
         return { ok: true, output: cap(d.text || (i["staged"] === true ? "Nothing is staged." : "No changes.")) };

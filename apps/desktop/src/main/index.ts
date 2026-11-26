@@ -7,8 +7,8 @@ import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
-import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
+import { BrowserWindow, Menu, Notification, Tray, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ClipboardWriteRequest, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
 import { NetworkWatch } from "./network-watch.js";
 import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
@@ -136,11 +136,7 @@ app.on("open-url", (event, url) => {
 app.on("second-instance", (_event, argv) => {
   const link = callbackFromArgv(argv);
   if (link) onSchemeLink(link);
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
+  showMainWindow();
 });
 
 // ─── Every web contents, whoever creates it ────────────────────────────────────────────────────────────────────
@@ -187,6 +183,42 @@ let supervisor: CoreSupervisor | undefined;
 /** The browser panes (P10). Nothing of a pane exists until it is first opened. */
 let panes: BrowserPanes | undefined;
 let mainWindow: BrowserWindow | undefined;
+let tray: Tray | undefined;
+
+function showMainWindow(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** Electron's Windows tray API, reviewed 2026-11-26. Windows decides whether it shows in the overflow area. */
+function startTray(win: BrowserWindow, core: CoreSupervisor): void {
+  if (process.platform !== "win32") return;
+  try {
+    tray = new Tray(app.isPackaged ? join(process.resourcesPath, "cairn-tray.ico") : join(here, "../../build/icon.ico"));
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Open Cairn Code", click: showMainWindow },
+      { type: "separator" },
+      { label: "Quit Cairn Code", click: () => app.quit() },
+    ]));
+    tray.on("click", showMainWindow);
+    const setStatus = (count: number) => tray?.setToolTip(count > 0 ? `Cairn Code · ${count} active ${count === 1 ? "session" : "sessions"}` : "Cairn Code · Idle");
+    setStatus(core.running);
+    core.onRuns(setStatus);
+    win.on("close", (event) => {
+      if (quitting || core.running === 0 || !tray || tray.isDestroyed()) return;
+      event.preventDefault();
+      win.hide();
+    });
+    log.info("Windows tray ready");
+  } catch (error) {
+    tray?.destroy();
+    tray = undefined;
+    log.warn("Windows tray unavailable", { error });
+  }
+}
 
 async function onReady(): Promise<void> {
   log.info("app ready", {
@@ -232,6 +264,7 @@ async function onReady(): Promise<void> {
   // The chosen theme is applied before any window exists, so the first paint is already in it (D-P2b-05).
   await loadThemeChoice(supervisor);
   mainWindow = createWindow("index.html");
+  startTray(mainWindow, supervisor);
   if (returningProfile) {
     let running = 0;
     supervisor.onRuns((count) => { running = count; });
@@ -479,6 +512,16 @@ function watchNetwork(core: CoreSupervisor): void {
 }
 
 function registerIpc(core: CoreSupervisor): void {
+  ipcMain.handle(Channel.clipboardWrite, (event, raw: unknown) => {
+    const v = PROTOCOL_VERSION;
+    if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER) || event.senderFrame !== event.sender.mainFrame || !event.sender.isFocused()) {
+      return { v, ok: false, error: "Only the focused Cairn window can copy text." };
+    }
+    const request = ClipboardWriteRequest.safeParse(raw);
+    if (!request.success) return { v, ok: false, error: "That text is too large to copy." };
+    clipboard.writeText(request.data.text);
+    return { v, ok: true };
+  });
   ipcMain.handle(Channel.ping, async (event, raw: unknown) => {
     if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER)) {
       log.warn("rejected call from an untrusted frame", { channel: Channel.ping });
@@ -911,6 +954,8 @@ let quitting = false;
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
+  tray?.destroy();
+  tray = undefined;
   log.info("quitting");
   panes?.closeAll();
   if (!supervisor) return;

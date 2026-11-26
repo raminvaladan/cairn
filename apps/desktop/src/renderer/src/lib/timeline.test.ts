@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredEvent } from "@cairn/protocol";
-import { Timeline, formatCost, formatDuration, shortPath, toolSubject, toolTitle, type ToolRow } from "./timeline";
+import { Timeline, formatCost, formatDuration, shortPath, toolSubject, toolTitle, turnActivity, type ToolRow } from "./timeline";
 import { forecast } from "./forecast";
 import { autoChoice, mineModels } from "./models";
 
@@ -12,6 +12,37 @@ function ev(type: string, payload: unknown, extra: Partial<StoredEvent> = {}, at
 const created = () => ev("session.created", { environmentId: SID, folders: ["C:/p"], title: "t", mode: "manual", modelId: "m1" });
 
 describe("Timeline", () => {
+  it("stops old Thinking on a retry even for logs without an abandonment event", () => {
+    seq = 0;
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);
+    expect(turnActivity(t, true)?.label).toBe("Waiting for the model’s first response");
+    const active = () => t.rows.filter((row) => row.kind === "thinking" && row.streaming).map((row) => row.id);
+    t.apply(ev("thinking.delta", { text: "First attempt", modelId: "m1" }, { stepId: "M1" }));
+    expect(active()).toEqual(["t:M1"]);
+    t.apply(ev("error", { where: "provider", code: "idle", message: "The stream stopped.", retryable: true }));
+    expect(t.retrying).toBe(true);
+    expect(turnActivity(t, true)?.label).toBe("Retrying the model request");
+    expect(active()).toEqual([]);
+    t.apply(ev("thinking.delta", { text: "Next attempt", modelId: "m1" }, { stepId: "M2" }));
+    expect(active()).toEqual(["t:M2"]);
+    expect(t.retrying).toBe(false);
+    t.apply(ev("turn.ended", { reason: "error", detail: "The stream stopped.", steps: 1 }));
+    expect(active()).toEqual([]);
+    expect(turnActivity(t, true)).toBeUndefined();
+    expect(t.rows.filter((row) => row.kind === "notice").map((row) => row.icon)).toEqual(["retry", "failed"]);
+  });
+
+  it("shows the current tool and then waits for the next model response", () => {
+    seq = 0;
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);
+    t.apply(ev("message.model.completed", { messageId: "M1", modelId: "m1", stopReason: "tool_use", content: [] }));
+    t.apply(ev("tool.call.requested", { callId: "c1", tool: "read_file", input: { path: "example.txt" } }));
+    t.apply(ev("tool.started", { callId: "c1" }));
+    expect(turnActivity(t, true)).toMatchObject({ label: "Tool running · Read file", since: t.openTurn?.startedAt });
+    t.apply(ev("tool.result", { callId: "c1", ok: true, output: "file", durationMs: 10 }));
+    expect(turnActivity(t, true)?.label).toBe("Waiting for the model’s next response");
+  });
+
   it("streams a reply, then replaces it with the completed text; speed is measured from the stream", () => {
     seq = 0;
     const t = new Timeline();

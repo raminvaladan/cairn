@@ -14,6 +14,7 @@ export interface UserEntry {
   id: string;
   seq: number;
   text: string;
+  attachments?: EventPayload<"message.user">["attachments"];
   lang: string;
   turnId: string | null;
 }
@@ -516,13 +517,16 @@ Their comment: ${e.payload.text}]`,
         this.partial = undefined;
         return;
       case "message.user":
-        this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId });
+        this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId, ...(e.payload.attachments.length ? { attachments: e.payload.attachments } : {}) });
         if (e.payload.source !== "checks" && e.payload.source !== "learning") this.lang = e.payload.lang;
         if (e.payload.source === "learning" && this.task) this.task.learningAsked = true;
         return;
       case "message.model.delta":
         if (!this.partial || this.partial.messageId !== e.stepId) this.partial = { messageId: e.stepId ?? "", text: "", turnId: e.turnId };
         this.partial.text += e.payload.text;
+        return;
+      case "thinking.delta":
+        if (!this.partial || this.partial.messageId !== e.stepId) this.partial = { messageId: e.stepId ?? "", text: "", turnId: e.turnId };
         return;
       case "message.model.completed": {
         const content = e.payload.content ?? [];

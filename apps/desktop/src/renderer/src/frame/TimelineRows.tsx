@@ -5,7 +5,7 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, Compass, Gauge, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Check, Copy, Paperclip, Compass, Gauge, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { KnowledgeRowView } from "./Knowledge";
@@ -19,7 +19,8 @@ import { ContractCard } from "./Contract";
 import { AskCard, AssumptionCard } from "./Ask";
 import { HeldCard } from "./Held";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
-import { Content } from "../ui/content";
+import { Content, copyText } from "../ui/content";
+import { useToast } from "../ui/dialog";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
 import { cx } from "../ui/presence";
@@ -227,6 +228,25 @@ function RewindButton({ onRewind, what }: { onRewind?: (() => void) | undefined;
   );
 }
 
+function CopyMessage({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const toast = useToast();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button size="sm" variant="ghost" aria-label="Copy message" onClick={async () => {
+      if (await copyText(text)) setCopied(true);
+      else toast("Could not copy the message. Select its text and press Ctrl+C.", { tone: "danger" });
+    }}>
+      {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
+      <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+    </Button>
+  );
+}
+
 function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) | undefined }) {
   const dir = blockDirection(row.text);
   return (
@@ -249,7 +269,13 @@ function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) 
         )}
         <div className="rounded-2xl bg-muted px-3.5 py-2" dir={dir}>
           <Content text={row.text} />
+          {row.attachments?.length ? (
+            <ul aria-label="Attachments" className="mt-1 space-y-1 text-xs text-muted-foreground">
+              {row.attachments.map((file, i) => <li className="flex items-center gap-1 break-all" key={i}><Paperclip aria-hidden className="size-3 shrink-0" /><bdi>{file.name ?? "Attachment"}</bdi></li>)}
+            </ul>
+          ) : null}
         </div>
+        <CopyMessage text={row.text} />
       </div>
     </div>
   );
@@ -266,6 +292,7 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
             What was done, and why
           </p>
           <Content text={row.text} />
+          <CopyMessage text={row.text} />
           <p className="mt-2 border-t border-info/20 pt-2 text-[12px] text-muted-foreground" data-testid="lessons-used">
             {lessons && lessons.length > 0 ? `Lessons used in this session: ${lessons.join(", ")}.` : "Lessons used: none recorded in this session's log."}
           </p>
@@ -276,6 +303,7 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
   return (
     <div className={cx(COLUMN, "py-2")} data-row="assistant" data-streaming={row.streaming || undefined}>
       <Content text={row.text} />
+      {!row.streaming && <CopyMessage text={row.text} />}
       {row.cut && <p className="mt-1 text-[12px] text-muted-foreground">Stopped here by you.</p>}
     </div>
   );

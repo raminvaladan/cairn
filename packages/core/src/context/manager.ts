@@ -15,7 +15,7 @@
  */
 import type { ChatMessage, ContentPart, NewEvent } from "@cairn/protocol";
 import type { Origin } from "@cairn/tools";
-import { canonical, toolCalls, type AssistantEntry, type Entry, type ResultEntry, type SessionView, type Summary } from "../session/view.js";
+import { canonical, toolCalls, type AssistantEntry, type Entry, type ResultEntry, type SessionView, type Summary, type UserEntry } from "../session/view.js";
 import { estimateTokens } from "./tokens.js";
 
 export interface ContextLimits {
@@ -100,7 +100,7 @@ function pinnedBlock(entry: Entry, view: SessionView, state: CompactionState, or
 export const SUMMARY_HEADER = "[Cairn: a summary of the earlier part of this session, written by Cairn from the session log. It is not a message from the person.]";
 
 /** The conversation sent to the model, from the log and a compaction state. */
-export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string): ChatMessage[] {
+export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string, attachmentParts?: (refs: NonNullable<UserEntry["attachments"]>) => ContentPart[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const add = (role: "user" | "assistant", parts: ContentPart[]): void => {
     if (parts.length === 0) return;
@@ -110,8 +110,12 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
   };
   const cut = state.summary?.coversBeforeSeq ?? 0;
   if (state.summary) {
-    const pinned = view.entries.filter((e) => e.seq < cut && view.pins.has(e.id)).map((e) => pinnedBlock(e, view, state, originOf));
+    const pinnedEntries = view.entries.filter((e) => e.seq < cut && view.pins.has(e.id));
+    const pinned = pinnedEntries.map((e) => pinnedBlock(e, view, state, originOf));
     add("user", [{ type: "text", text: `${SUMMARY_HEADER}\n${state.summary.text}${pinned.length > 0 ? `\n\n[Pinned items, kept in full:]\n\n${pinned.join("\n\n")}` : ""}` }]);
+    for (const entry of pinnedEntries) {
+      if (entry.kind === "user" && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
+    }
   }
   let note = 0;
   const notesBefore = (seq: number): void => {
@@ -129,6 +133,7 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
     const dropped = state.dropped.has(entry.id) && !view.pins.has(entry.id);
     if (entry.kind === "user") {
       add("user", [{ type: "text", text: dropped ? "[A message from the person was dropped from context by them.]" : entry.text }]);
+      if (!dropped && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
     } else if (entry.kind === "assistant") {
       add("assistant", assistantParts(entry, dropped));
     } else {

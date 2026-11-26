@@ -102,12 +102,12 @@ export function GitTab({ sessionId }: { sessionId: string }) {
   };
 
   if (error) return <Quiet>{error}</Quiet>;
-  if (!status) return <Quiet>Reading the repository…</Quiet>;
+  if (!status) return <Quiet>Reading local Git…</Quiet>;
   if (!status.repo)
     return (
       <div className="flex flex-col items-center gap-2 px-6 py-10 text-center" data-testid="git-none">
         <GitBranch aria-hidden className="size-5 text-muted-foreground" />
-        <p className="text-[13px] font-medium">No repository</p>
+        <p className="text-[13px] font-medium">No local Git repository</p>
         <p className="max-w-[18rem] text-[12.5px] text-muted-foreground">{status.why}</p>
       </div>
     );
@@ -120,6 +120,7 @@ export function GitTab({ sessionId }: { sessionId: string }) {
     <div className="flex flex-col gap-3 p-3" data-testid="git-tab">
       {/* Branch, where it stands, push. */}
       <div className="rounded-xl border bg-card p-3 shadow-xs">
+        <h3 className="mb-1 text-xs font-medium text-muted-foreground">Local Git</h3>
         <div className="flex items-center gap-2">
           <Picker
             label="Switch branch"
@@ -412,7 +413,7 @@ export function PullRequestCard({ sessionId, view, onChanged }: { sessionId: str
     <section className="rounded-xl border bg-card shadow-xs" data-testid="git-pr">
       <h3 className="flex h-10 items-center gap-2 border-b px-3 text-[13px] font-medium">
         <GitPullRequest aria-hidden className="size-4 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">Pull request</span>
+        <span className="min-w-0 flex-1 truncate">GitHub pull request</span>
         {pr && <Badge tone={PR_TONE[pr.state]}>{pr.state === "open" ? (pr.draft ? "Draft" : "Open") : pr.state === "merged" ? "Merged" : "Closed"}</Badge>}
       </h3>
       <div className="p-3">

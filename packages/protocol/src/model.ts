@@ -10,9 +10,10 @@ import { z } from "zod";
 // ─── Content ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export const TextPart = z.strictObject({ type: z.literal("text"), text: z.string() });
+export const ImageMediaType = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 export const ImagePart = z.strictObject({
   type: z.literal("image"),
-  mediaType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  mediaType: ImageMediaType,
   /** Base64, no data-URL prefix. */
   data: z.string(),
 });

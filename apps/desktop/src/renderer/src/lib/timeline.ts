@@ -27,6 +27,7 @@ interface RowBase {
 export interface UserRow extends RowBase {
   kind: "user";
   text: string;
+  attachments?: EventPayload<"message.user">["attachments"];
   /** Sent from the queue the person filled earlier, or the "address my comments" request (P8). */
   source?: "queue" | "comments";
   /** Q1 (item 28): sent while the model worked and read at a safe point ("now"), or after stopping its step ("stop"). */
@@ -333,6 +334,8 @@ export class Timeline {
   usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false, unpriced: 0 };
   openTurn: { turnId: string; startedAt: number; steps: number; cost: number; tokensOut: number } | undefined;
   lastTurnEnd: { reason: string; detail?: string } | undefined;
+  retrying = false;
+  #activeThinking: string | undefined;
   turns: TurnStat[] = [];
   /** The call waiting on the person, if any. */
   waiting: { callId: string; kind: "permission" | "question" } | undefined;
@@ -442,6 +445,8 @@ export class Timeline {
         this.parentSessionId = e.payload.parentSessionId ?? undefined;
         return true;
       case "turn.started":
+        this.#endThinking(at, e.seq);
+        this.retrying = false;
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
         // A new task (the person's message, a queued one) starts with no contract of its own.
         if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") this.contract = undefined;
@@ -449,6 +454,8 @@ export class Timeline {
         this.pendingComments = 0;
         return true;
       case "turn.ended": {
+        this.#endThinking(at, e.seq);
+        this.retrying = false;
         const turn = this.openTurn;
         if (turn) this.turns.push({ steps: e.payload.steps, durationMs: Math.max(0, at - turn.startedAt), cost: turn.cost, tokensOut: turn.tokensOut });
         this.openTurn = undefined;
@@ -471,7 +478,7 @@ export class Timeline {
         else if (source === "learning") {
           this.#learningNext = true;
           this.#notice(e, at, "learning", "info", "Learning mode: Cairn asked the model to explain what it did and why.", undefined);
-        } else this.#push({ kind: "user", id: `u:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text, ...(source === "queue" || source === "comments" ? { source } : {}) });
+        } else this.#push({ kind: "user", id: `u:${e.id}`, seq: e.seq, lastSeq: e.seq, at, text: e.payload.text, ...(e.payload.attachments.length ? { attachments: e.payload.attachments } : {}), ...(source === "queue" || source === "comments" ? { source } : {}) });
         return true;
       }
       case "done.defined":
@@ -781,6 +788,8 @@ export class Timeline {
         return true;
       }
       case "message.model.delta": {
+        this.retrying = false;
+        this.#endThinking(at, e.seq);
         const id = `a:${e.stepId ?? e.id}`;
         const row = this.#get<AssistantRow>(id);
         if (row) this.#set({ ...row, text: row.text + e.payload.text, lastSeq: e.seq });
@@ -790,13 +799,18 @@ export class Timeline {
         return true;
       }
       case "thinking.delta": {
+        this.retrying = false;
         const id = `t:${e.stepId ?? e.id}`;
+        if (this.#activeThinking !== id) this.#endThinking(at, e.seq);
+        this.#activeThinking = id;
         const row = this.#get<ThinkingRow>(id);
-        if (row) this.#set({ ...row, text: row.text + e.payload.text, endAt: at, lastSeq: e.seq });
+        if (row) this.#set({ ...row, text: row.text + e.payload.text, streaming: true, endAt: at, lastSeq: e.seq });
         else this.#push({ kind: "thinking", id, seq: e.seq, lastSeq: e.seq, at, text: e.payload.redacted ? "" : e.payload.text, streaming: true, endAt: at });
         return true;
       }
       case "message.model.completed": {
+        this.retrying = false;
+        this.#endThinking(at, e.seq);
         const id = `a:${e.payload.messageId}`;
         const text = (e.payload.content ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
         const row = this.#get<AssistantRow>(id);
@@ -807,13 +821,12 @@ export class Timeline {
           this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
         }
         if (text.trim() !== "") this.#learningNext = false;
-        const thinking = this.#get<ThinkingRow>(`t:${e.payload.messageId}`);
-        if (thinking) this.#set({ ...thinking, streaming: false, endAt: at, lastSeq: e.seq });
         if (this.openTurn) this.openTurn.steps++;
         this.#endStreaming(at);
         return true;
       }
       case "message.model.abandoned": {
+        if (this.#activeThinking === `t:${e.payload.messageId}`) this.#endThinking(at, e.seq);
         this.#remove(`a:${e.payload.messageId}`);
         this.#remove(`t:${e.payload.messageId}`);
         if (this.streaming?.id === `a:${e.payload.messageId}`) this.streaming = undefined;
@@ -852,6 +865,7 @@ export class Timeline {
         this.#call(e.payload.callId, e.seq, (r) => ({ ...r, refused: { guard: e.payload.guard, reason: e.payload.reason } }));
         return true;
       case "tool.started":
+        this.retrying = false;
         this.#call(e.payload.callId, e.seq, (r) => ({ ...r, state: "running", startedAt: at, ...(e.payload.expectedMs !== undefined ? { expectedMs: e.payload.expectedMs, expectedRuns: e.payload.expectedRuns ?? 1 } : {}) }));
         return true;
       case "tool.output.delta":
@@ -937,6 +951,10 @@ export class Timeline {
         return true;
       }
       case "error":
+        if (e.payload.where === "provider") {
+          this.retrying = e.payload.retryable;
+          this.#endThinking(at, e.seq);
+        }
         if (e.payload.retryable && e.payload.notice) this.#notice(e, at, "retry", "warning", e.payload.notice.what, undefined, { notice: e.payload.notice });
         else if (e.payload.retryable) this.#notice(e, at, "retry", "warning", "A model call failed; Cairn is trying again by itself.", e.payload.message);
         else this.#stopNotice = e.payload.notice;
@@ -973,6 +991,12 @@ export class Timeline {
   /** Tasks in the order given, with the one in progress. */
   get currentTask(): TaskView | undefined {
     return this.tasks.find((t) => t.state === "in_progress");
+  }
+
+  #endThinking(at: number, seq: number): void {
+    const row = this.#activeThinking ? this.#get<ThinkingRow>(this.#activeThinking) : undefined;
+    this.#activeThinking = undefined;
+    if (row) this.#set({ ...row, streaming: false, endAt: at, lastSeq: seq });
   }
 
   #notice(e: StoredEvent, at: number, icon: NoticeRow["icon"], tone: Tone, text: string, detail: string | undefined, extra: { to?: string; notice?: Notice } = {}): void {
@@ -1092,6 +1116,25 @@ const TOOL_TITLES: Record<string, string> = {
 
 export function toolTitle(row: Pick<ToolRow, "tool">): string {
   return TOOL_TITLES[row.tool] ?? row.tool.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+}
+
+export function turnActivity(timeline: Timeline | undefined, running: boolean): { label: string; since: number; paused: boolean } | undefined {
+  const turn = timeline?.openTurn;
+  if (!running || !timeline || !turn) return undefined;
+  const tool = timeline.rows.findLast((row) => row.kind === "tool" && row.state === "running");
+  const lastRow = timeline.rows.at(-1);
+  const paused = !!(timeline.waiting || timeline.stoppedFor || timeline.heldOpen || timeline.connection);
+  const label = timeline.waiting || timeline.stoppedFor ? "Waiting for your input"
+    : timeline.heldOpen ? "Waiting to run a check"
+    : timeline.connection ? "Waiting for the connection"
+    : timeline.retrying ? "Retrying the model request"
+    : timeline.checking?.state === "running" ? "Running checks"
+    : tool?.kind === "tool" ? `Tool running · ${toolTitle(tool)}`
+    : timeline.streaming ? "Receiving the model’s response"
+    : lastRow?.kind === "thinking" && lastRow.streaming ? "The model is reasoning"
+    : turn.steps > 0 ? "Waiting for the model’s next response"
+    : "Waiting for the model’s first response";
+  return { label, since: turn.startedAt, paused };
 }
 
 /** A path shown under the session's folder when it is inside it (`src\\app.ts`), else as given. */

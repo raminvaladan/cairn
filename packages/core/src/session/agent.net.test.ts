@@ -11,6 +11,7 @@ import type { RunOutcome, StoredEvent } from "@cairn/protocol";
 import { PERSIAN_PARAGRAPH } from "../prompt/system.js";
 import { POLICY_DRAFT } from "../prompt/policy.draft.js";
 import { buildMessages, currentState } from "../context/manager.js";
+import { estimateRequest } from "../context/tokens.js";
 import { SessionView } from "./view.js";
 import { createCoreServer } from "../server.js";
 import { allValid, ask, assertValidConversation, bodies, calls, makeKit, resetCallIds, say, types, type Kit } from "../__test__/kit.js";
@@ -49,6 +50,67 @@ function consistent(k: Kit, sessionId: string): SessionView {
 }
 
 describe("the loop", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+WVp0AAAAASUVORK5CYII=";
+  const attached = [{ name: "screen.png", data: png }, { name: "notes.txt", data: Buffer.from("unique fixture content").toString("base64") }];
+
+  it("sends image bytes and file text to the fake provider and keeps only references in the log", async () => {
+    const k = await kit({ realTools: true, passport: { vision: true } });
+    fake.load({ turns: [say("First turn."), say("Received the files."), say("Still there.")] });
+    const { sessionId } = await start(k, "Say hello");
+    const send = await k.agent.run({ action: "send", sessionId, text: "Read these", attachments: attached }, { onQuestion: "stop" });
+    expect(send.outcome.status).toBe("done");
+    await k.restart().run({ action: "send", sessionId, text: "What did I attach?" }, { onQuestion: "stop" });
+    for (const body of bodies(fake).slice(1)) {
+      const user = body.messages.filter((message) => message.role === "user");
+      expect(user.some((message) => Array.isArray(message.content) && message.content.some((part) => part.image_url?.url === `data:image/png;base64,${png}`))).toBe(true);
+      expect(JSON.stringify(user)).toContain("unique fixture content");
+    }
+    const stored = k.opened.events.read(sessionId).find((event) => event.type === "message.user" && event.payload.attachments.length > 0);
+    expect(stored?.payload).toMatchObject({ attachments: [{ name: "screen.png", kind: "image", stored: true }, { name: "notes.txt", kind: "file", stored: true }] });
+    expect(JSON.stringify(stored)).not.toContain("unique fixture content");
+    expect(JSON.stringify(stored)).not.toContain(png);
+  });
+
+  it("rejects images before accepting a text-only session or calling the provider", async () => {
+    const k = await kit({ realTools: true, passport: { vision: false } });
+    fake.load({ turns: [say("Unexpected.")] });
+    await expect(k.agent.run({ action: "start", title: "t", model: { accountId: k.accountId, modelKey: "fake-model" }, folders: ["C:/work/demo"], mode: "manual", text: "Read it", attachments: attached }, { onQuestion: "stop" })).rejects.toThrow("This model cannot read images");
+    expect(bodies(fake)).toHaveLength(0);
+  });
+
+  it("budgets a screenshot by visual allowance independently of its base64 size", () => {
+    const estimate = (data: string) => estimateRequest({
+      system: [],
+      tools: [],
+      maxOutputTokens: 1024,
+      messages: [{ role: "user", content: [{ type: "image", mediaType: "image/png", data }] }],
+    });
+    expect(estimate(png)).toBeGreaterThan(0);
+    expect(estimate("A".repeat(2 * 1024 * 1024))).toBe(estimate(png));
+  });
+
+  it("abandons a reasoning-only attempt before a restarted stream writes new reasoning", async () => {
+    const k = await kit();
+    fake.load({
+      dialect: "router",
+      turns: [
+        { reply: { kind: "text", thinking: "First thought without an answer.", text: "This never arrives." }, delivery: { endAfterEvents: 2 } },
+        { reply: { kind: "text", thinking: "Second thought.", text: "Recovered." } },
+      ],
+    });
+    const result = await start(k, "Say hello");
+    expect(result.outcome).toMatchObject({ status: "done", lastText: "Recovered." });
+    const events = k.opened.events.read(result.sessionId);
+    const attempts = events.filter((event) => event.type === "thinking.delta");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]!.stepId).not.toBe(attempts[1]!.stepId);
+    expect(events.find((event) => event.type === "message.model.abandoned")).toMatchObject({
+      stepId: attempts[0]!.stepId,
+      payload: { messageId: attempts[0]!.stepId, reason: "restart" },
+    });
+    expect(events.find((event) => event.type === "error")).toMatchObject({ payload: { retryable: true } });
+  });
+
   it("runs a turn: user message, model text, done", async () => {
     const k = await kit();
     fake.load({ acceptKeys: [], turns: [say("Hello there, the work is done.")] });
