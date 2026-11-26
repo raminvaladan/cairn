@@ -6345,3 +6345,29 @@ hosting and Microsoft submission remain open under P17 and P20. P20 requires rel
 | Full Vitest rerun without packaging | 10:26:46 | 10:36:09 |
 | Full installed Playwright | 10:36:12 | 11:21:09 |
 
+### Independent review follow-up (2026-11-26)
+
+NARSIS completed 81/82 tests on `f399bf0` in 38.4 minutes. The failure in `p9b.spec.ts:170` was at the second
+draft's open assertion. Playwright reported two matches immediately. The earlier dialog was still mounted for its
+exit animation and inert. The second dialog was active. The strict query matched both wrappers.
+
+The draft form now uses instance-specific field IDs, so a label reaches its own input while two portal trees share
+the document. A first local repeat with the role and name alone passed four times and reproduced the ambiguity once.
+Playwright's role query included the inert dialog marked `closed`. The final query intersects the same role and name
+with the `open` state. It verifies each draft's error, the title by its accessible label, and distinct title IDs.
+The original assertions for what is sent and which option
+was chosen remain in place. On the previous installed package, the strengthened test failed on the repeated
+`draft-title` ID. See P19.4 in [Lessons](LESSONS.md) and the logs under `artifacts/p19/`.
+
+The exact-error UpFork search returned L-TGAH about a duplicate main landmark. This failure was a dialog lifecycle
+collision. The follow-up preflight supplied no directly applicable fix.
+
+| Follow-up check | Result |
+|---|---|
+| Build, typecheck and lint | Passed, including the final test selector. |
+| Installed draft regression | 5/5 in 2.5 minutes. Log in `artifacts/p19/draft-after-five.log`. |
+| Installed `p9`, `p9b` and `p19` specs | 9/9 in 4.6 minutes. Both runs uninstalled cleanly, left no Cairn processes or listeners, and left the user's profile untouched. Log in `artifacts/p19/draft-related.log`. |
+| Corrected unsigned review build | Setup 110.94 MiB in `apps/desktop/release/p19-review-draft-fix/`. SHA-256 `72eb8879828f12bbc846cf6be8c295fcccb8aabe61a63633ee4032ba27b0b6bf`. The test and review builds have identical `app.asar` hashes. Node Inspector is disabled in the review build. |
+
+NARSIS remains reserved for the independent rerun on the fix. P20 remains open.
+

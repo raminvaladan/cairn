@@ -2262,3 +2262,16 @@ env: cleanEnv(env)
 - fix: Finish packaging before running the suite again and cap Vitest at four workers for the rerun.
 - check: The full rerun passed 92 files and all 994 enabled tests. The cleanup hook and its timeout were unchanged.
 - evidence: `artifacts/p19/full-unit.log` and `artifacts/p19/full-unit-serial.log`.
+
+## P19.4 — Successive dialogs can share the DOM during an exit animation
+
+- kind: tools
+- rule: If an inert exit dialog still matches a Playwright role query, intersect the dialog's role and name with its open state. Give each form instance unique label and field IDs.
+- applies_to: other: animated dialogs with an inert exit
+- packages: react@19.3.1, electron@45.3.1, @playwright/test@1.65.0
+- assumed: A dialog test ID picked out the single lesson draft the person could read and edit.
+- happened: The second open on NARSIS reported `getByTestId('draft-dialog') resolved to 2 elements`. An inert closing portal and an open portal also both matched `getByRole('dialog')` in the fourth local repetition. Both original forms used `draft-title`.
+- why: Exit presence keeps the previous portal and its dialog role in the DOM briefly. HTML IDs must be unique across both portals.
+- fix: Intersect the named dialog with its explicit open state, find the title by its label, and generate a field ID prefix per draft with React `useId`.
+- check: The strengthened test failed on the old installed build because both title IDs were `draft-title`. With the fix, five focused installed repetitions and all nine related tests passed.
+- evidence: The NARSIS log and `artifacts/p19/draft-before.log`, `artifacts/p19/draft-role-only-error.md`.

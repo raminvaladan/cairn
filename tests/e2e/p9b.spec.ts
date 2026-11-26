@@ -188,14 +188,19 @@ test("the draft dialog's two buttons: nothing sent before a click; “Draft only
 
   // The first: read (the scrubbed project path listed), then "Draft only".
   await drafts.nth(0).getByTestId("draft-open").click();
-  const dialog = page.getByTestId("draft-dialog");
+  // The previous dialog can still be playing its exit, and Playwright's role locator can match the inert portal.
+  const dialog = page.getByRole("dialog", { name: "Send this lesson to UpFork?", exact: true }).and(page.locator('[data-state="open"]'));
+  const title = dialog.getByRole("textbox", { name: "The surprise, in a line", exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("draft-replaced")).toContainText("<project>");
-  await expect(page.getByTestId("draft-dialog-note")).toContainText("labelled “unverified”");
+  await expect(dialog.getByTestId("draft-dialog-note")).toContainText("labelled “unverified”");
   await expect(dialog.getByTestId("draft-only")).toBeVisible();
   await expect(dialog.getByTestId("draft-publish")).toBeVisible();
-  await page.getByTestId("draft-field-title").fill("The gauge check needs gauge.flag before it passes");
-  await page.getByTestId("draft-field-topic").fill("testing");
+  await expect(dialog.getByTestId("draft-field-happened")).toHaveValue(/GA-2201/);
+  await expect(title).toHaveAttribute("id", /\S/);
+  const firstTitleId = await title.getAttribute("id");
+  await title.fill("The gauge check needs gauge.flag before it passes");
+  await dialog.getByTestId("draft-field-topic").fill("testing");
   await page.waitForTimeout(300);
   await shoot(app, page, "draft-dialog-buttons");
   await dialog.getByTestId("draft-replaced").scrollIntoViewIfNeeded();
@@ -208,8 +213,11 @@ test("the draft dialog's two buttons: nothing sent before a click; “Draft only
   // The second: "Send and publish".
   await drafts.nth(1).getByTestId("draft-open").click();
   await expect(dialog).toBeVisible();
-  await page.getByTestId("draft-field-title").fill("The meter check needs meter.flag before it passes");
-  await page.getByTestId("draft-field-topic").fill("testing");
+  await expect(dialog.getByTestId("draft-field-happened")).toHaveValue(/ME-3302/);
+  await expect(title).toHaveAttribute("id", /\S/);
+  expect(await title.getAttribute("id")).not.toBe(firstTitleId);
+  await title.fill("The meter check needs meter.flag before it passes");
+  await dialog.getByTestId("draft-field-topic").fill("testing");
   await dialog.getByTestId("draft-publish").click();
   await expect(drafts.nth(1)).toHaveAttribute("data-state", "published", { timeout: 30_000 });
   await expect(drafts.nth(1).getByTestId("draft-outcome")).toContainText("Unverified");

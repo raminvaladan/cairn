@@ -8,7 +8,7 @@
  * Everything a lesson or a product says is data from UpFork, shown as text, never acted on.
  */
 import { BookOpen, CircleSlash, ExternalLink, Gauge, Lightbulb, Package, PenLine, PowerOff, ThumbsDown, ThumbsUp, WifiOff } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { LessonDraftFields, TrustWord } from "@cairn/protocol";
 import type { KnowledgeRow } from "../lib/timeline";
 import { useLive } from "../live/store";
@@ -252,6 +252,7 @@ type Refusal = { words: string; reason?: string };
 function DraftCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string }) {
   const store = useLive();
   const toast = useToast();
+  const fieldId = useId();
   const d = row.draft!;
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...d.fields }));
@@ -380,13 +381,13 @@ function DraftCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string })
           </div>
           {DRAFT_FIELDS.map((f) => (
             <div key={f.key}>
-              <label className="text-[12px] font-medium text-muted-foreground" htmlFor={`draft-${f.key}`}>
+              <label className="text-[12px] font-medium text-muted-foreground" htmlFor={`${fieldId}-${f.key}`}>
                 {f.label}
               </label>
               {f.rows === 1 ? (
-                <input id={`draft-${f.key}`} className={cx(FIELD, "mt-1 h-8 py-0")} value={fields[f.key] ?? ""} maxLength={f.max} placeholder={f.hint} onChange={(e) => setFields((x) => ({ ...x, [f.key]: e.target.value }))} data-testid={`draft-field-${f.key}`} spellCheck={false} />
+                <input id={`${fieldId}-${f.key}`} className={cx(FIELD, "mt-1 h-8 py-0")} value={fields[f.key] ?? ""} maxLength={f.max} placeholder={f.hint} onChange={(e) => setFields((x) => ({ ...x, [f.key]: e.target.value }))} data-testid={`draft-field-${f.key}`} spellCheck={false} />
               ) : (
-                <textarea id={`draft-${f.key}`} className={cx(FIELD, "mt-1 resize-y font-[inherit]", f.key === "snippet" || f.key === "happened" || f.key === "evidence" ? "font-mono text-[12px]" : "")} rows={f.rows} value={fields[f.key] ?? ""} maxLength={f.max} onChange={(e) => setFields((x) => ({ ...x, [f.key]: e.target.value }))} data-testid={`draft-field-${f.key}`} />
+                <textarea id={`${fieldId}-${f.key}`} className={cx(FIELD, "mt-1 resize-y font-[inherit]", f.key === "snippet" || f.key === "happened" || f.key === "evidence" ? "font-mono text-[12px]" : "")} rows={f.rows} value={fields[f.key] ?? ""} maxLength={f.max} onChange={(e) => setFields((x) => ({ ...x, [f.key]: e.target.value }))} data-testid={`draft-field-${f.key}`} />
               )}
             </div>
           ))}
