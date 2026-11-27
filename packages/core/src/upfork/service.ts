@@ -77,8 +77,11 @@ export class UpForkService {
   readonly hub: McpHub;
   readonly knowledge: KnowledgeEngine;
   readonly lessons: LessonIntake;
+  readonly #background: boolean;
+  #warmedAt = 0;
 
   constructor(o: UpForkServiceOptions) {
+    this.#background = o.background === true;
     this.baseUrl = o.baseUrl ?? upforkUrl();
     this.http = new UpForkHttp({ network: o.network, systemProxy: o.systemProxy, ...(o.interrupt ? { interrupt: o.interrupt } : {}), ...(o.route ? { route: o.route } : {}) });
     this.config = new RemoteConfig({ opened: o.opened, http: this.http, baseUrl: this.baseUrl, log: o.log, appVersion: o.appVersion });
@@ -95,7 +98,8 @@ export class UpForkService {
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
         void this.hub.forget(UPFORK_SERVER).then(() => {
-          if (o.background && this.auth.signedIn) this.warm();
+          // Signed in or out: the new list (a member's or a guest's) is read at once (D-P19-10).
+          if (o.background) this.warm();
         });
         if (o.background && this.auth.signedIn) this.config.start();
         else this.config.stop();
@@ -139,13 +143,30 @@ export class UpForkService {
    */
   modelTools(environmentId: string | undefined): Tool<unknown>[] {
     const exclude = new Set<string>();
-    if (this.knowledge.skip(environmentId)) exclude.add(UPFORK_SERVER);
+    if (!this.knowledge.toolsOpen(environmentId)) exclude.add(UPFORK_SERVER);
+    // A server whose listing failed or never ran (offline at start, a sign-in change) is listed again in the
+    // background, at most every 30 s, so the next request has its tools instead of none for the whole session.
+    if (this.#background && this.hub.unlisted(exclude).length > 0 && Date.now() - this.#warmedAt > 30_000) this.warm();
     return this.hub.modelTools(exclude);
   }
 
   /** Lists the tools of every server in the background, so a strong model has them from its first request. */
   warm(): void {
-    void this.hub.warm(new Set(this.knowledge.skip(undefined) ? [UPFORK_SERVER] : []));
+    this.#warmedAt = Date.now();
+    void this.hub.warm(new Set(this.knowledge.toolsOpen(undefined) ? [] : [UPFORK_SERVER]));
+  }
+
+  /**
+   * Lists any unlisted server now, bounded (D-P19-10): the first request of a session waits up to `ms` for it rather
+   * than going out without the tools; a slow server is left to finish in the background.
+   */
+  async ready(environmentId: string | undefined, ms = 3_000): Promise<void> {
+    const exclude = new Set<string>(this.knowledge.toolsOpen(environmentId) ? [] : [UPFORK_SERVER]);
+    if (this.hub.unlisted(exclude).length === 0) return;
+    this.#warmedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.hub.warm(exclude), new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+    if (timer) clearTimeout(timer);
   }
 
   mcpStatus(environmentId: string | undefined, exposed: ReadonlySet<string>, restriction?: string): string {
@@ -155,6 +176,11 @@ export class UpForkService {
       "Use these facts and this request's tool definitions to answer access questions. Cairn owns these connections. A project's files do not establish this session's MCP access.",
       `UpFork account: ${this.auth.account().state}. Global knowledge: ${this.knowledge.enabled ? "on" : "off"}. Project knowledge: ${!environmentId || this.knowledge.projectEnabled(environmentId) ? "on" : "off"}. Eligibility: ${skip?.state ?? "enabled"}.`,
     ];
+    const signedIn = this.auth.signedIn;
+    const open = this.knowledge.toolsOpen(environmentId);
+    lines.push(
+      `Four separate facts. 1) UpFork account: ${signedIn ? "signed in" : "signed out"}. 2) Server connections: listed below with their state. 3) Project permission for UpFork tools: ${open ? "allowed" : "not allowed (UpFork knowledge is off globally or for this project)"}. 4) Tools actually exposed in this request: the counts below${open && !signedIn ? "; UpFork's are its guest list while signed out" : ""}. Automatic lessons (Eligibility) need sign-in; the tools do not.`,
+    );
     if (restriction) lines.push(`Model exposure: ${restriction}.`);
     for (const server of this.hub.accessSummary()) {
       const available = server.tools.filter(({ name }) => exposed.has(name));

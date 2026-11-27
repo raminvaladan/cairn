@@ -136,8 +136,10 @@ export interface AgentKnowledge {
   products(task: string, environmentId: string | undefined, signal: AbortSignal): Promise<KnowledgeAnswer<ProductHit[]>>;
   /** The MCP servers' tools as model tools (only those already listed). */
   modelTools(environmentId: string | undefined): Tool<unknown>[];
-  /** Whether UpFork's own tools may reach the model in this project now (its knowledge on, signed in, quota left). */
+  /** Whether UpFork's own tools may reach the model in this project now (its knowledge on here; a guest's list when signed out). */
   upforkOpen(environmentId: string | undefined): boolean;
+  /** Lists any MCP server not yet listed, bounded, before a task's first request (D-P19-10). */
+  ready?(environmentId: string | undefined): Promise<void>;
   mcpStatus?(environmentId: string | undefined, exposed: ReadonlySet<string>, restriction?: string): string;
   /** P9b: whether this project drafts and sends lessons ("no lessons from this project" turns it off). */
   lessonsEnabled(environmentId: string | undefined): boolean;
@@ -2607,6 +2609,8 @@ export class Agent {
       // P9: at the start of a task (the person's message), the lessons for this project and task, once per turn.
       if (turn.steps === 0 && turn.trigger === "user" && this.#o.knowledge && !v.knowledgeTurns.has(turn.turnId) && run.knowledgeAsked !== turn.turnId && !v.parentSessionId) {
         run.knowledgeAsked = turn.turnId;
+        // D-P19-10: a server not yet listed is listed now, bounded, so this task's first request carries its tools.
+        if (this.#o.knowledge.ready) await this.#o.knowledge.ready(v.created?.environmentId).catch(() => undefined);
         await this.#knowledgeAtStart(run);
         continue;
       }

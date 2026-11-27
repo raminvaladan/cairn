@@ -244,6 +244,17 @@ export class McpHub {
     });
   }
 
+  /** Servers not excluded that have no tool list and are not being listed now (a failed or never-made listing). */
+  unlisted(exclude: ReadonlySet<string>): string[] {
+    return this.#records()
+      .filter(({ id }) => !exclude.has(id))
+      .filter(({ id }) => {
+        const c = this.#conns.get(id);
+        return !c || (!c.tools && !c.listing);
+      })
+      .map(({ id }) => id);
+  }
+
   async warm(exclude: ReadonlySet<string>): Promise<void> {
     await Promise.allSettled(this.#records().filter(({ id }) => !exclude.has(id)).map(({ id }) => this.tools(id)));
   }
@@ -431,7 +442,8 @@ export class McpHub {
   modelTools(exclude: ReadonlySet<string>): Tool<unknown>[] {
     const out: Tool<unknown>[] = [];
     for (const r of this.#records()) {
-      if (exclude.has(r.id) || (r.id === UPFORK_SERVER && !this.#o.upforkSignedIn())) continue;
+      // Signed out, UpFork's server lists what a guest may use, and those are offered too (D-P19-10).
+      if (exclude.has(r.id)) continue;
       const c = this.#conns.get(r.id);
       if (!c?.tools || c.state !== "connected") continue;
       const locks = r.id === UPFORK_SERVER ? this.#o.locks() : undefined;

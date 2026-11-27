@@ -132,6 +132,14 @@ export class KnowledgeEngine {
     this.#o.log.info("upfork knowledge quota spent", { renewsAt: quota?.renewsAt ?? null });
   }
 
+  /**
+   * Whether UpFork's MCP tools may be offered to the model here (D-P19-10): knowledge on, globally and for this project.
+   * Signed out, the model gets the tools UpFork lists for a guest; the automatic calls ({@link skip}) still need sign-in.
+   */
+  toolsOpen(environmentId: string | undefined): boolean {
+    return this.enabled && (!environmentId || this.projectEnabled(environmentId));
+  }
+
   /** Whether the automatic calls may run for this project, and if not, why. */
   skip(environmentId: string | undefined): { state: KnowledgeSkip; words: string; renewsAt?: string } | undefined {
     if (!this.enabled) return { state: "off", words: "UpFork knowledge is off (Settings → MCP servers). Cairn sends nothing to UpFork for this task; you can still search lessons by hand." };

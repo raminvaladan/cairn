@@ -239,6 +239,21 @@ describe("P9 the knowledge engine", () => {
     expect(upfork.calls().map(({ tool }) => tool)).not.toContain("get_lesson");
   });
 
+  it("signed out, the first request lists UpFork's guest tools, states the four access facts, and one allowed call reaches the server", async () => {
+    await setup();
+    expect(kit.upfork!.auth.account().state).toBe("signed_out");
+    const tool = modelName(UPFORK_SERVER, "get_lesson");
+    load(calls({ name: tool, args: { number: "L-P9AA" } }), say("I read the lesson."));
+    await start("Use the UpFork MCP tool get_lesson to read lesson L-P9AA before changing the TypeScript build.");
+    const first = JSON.stringify(bodies(fake)[0]);
+    expect(first).toContain(`"name":"${tool}"`);
+    expect(first).not.toContain(`"name":"${modelName(UPFORK_SERVER, "sign_in")}"`);
+    expect(first).toContain("1) UpFork account: signed out.");
+    expect(first).toContain("3) Project permission for UpFork tools: allowed");
+    expect(first).toContain("Server upfork: connected.");
+    expect(upfork.calls().map(({ tool: t }) => t)).toContain("get_lesson");
+  });
+
   it("a scripted error with a lesson gets that lesson (data, with its trust word), records it, and helped is sent only on the person's word", async () => {
     await setup();
     await signIn();

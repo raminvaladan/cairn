@@ -1758,3 +1758,10 @@ Clone and open asks for a parent folder in the system dialog (main refuses a par
 folder it made when the clone fails. The token reaches git only as the per-host extra header in the environment
 (D-P12-05): never in the URL, on a command line or in `.git/config`. The new folder then opens through the same path
 as a picked folder (the project-privacy choice, then a session).
+
+**D-P19-10. UpFork's MCP tools reach the model whenever UpFork knowledge is on for the project.** Signed out, the
+model gets the tools UpFork lists for a guest (the hidden and level locks still apply); automatic lessons still need
+sign-in. The hub is listed at start and after every sign-in change, a server without a list is listed again in the
+background at most every 30 s, and a task's first request waits up to 3 s for an unlisted server instead of going out
+with none. The MCP status the model reads states four separate facts: the UpFork account, each server's connection,
+the project's permission, and the tools exposed in that request.

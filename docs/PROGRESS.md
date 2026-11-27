@@ -6540,3 +6540,17 @@ token only in the per-host header environment and opens the folder through the e
 | Typecheck and lint | Passed |
 
 Known gap: the dialog has no packaged Playwright proof yet; the GitHub stand-in does not serve Git over HTTP.
+
+### P19 follow-up: UpFork MCP tools reach the model (2026-11-27)
+
+The model lost UpFork's tools while signed out, and for a whole session when the startup listing failed. Now the
+guest list is offered while signed out, an unlisted server is listed in the background or, before a task's first
+request, for up to 3 s, and the MCP status states account, connections, project permission and exposed tools
+separately (D-P19-10). This leader session itself had no MCP status block and no Git-account line although its
+message named both, which suggests the installed build predates `090aba9`.
+
+| Check | Result |
+|---|---|
+| `packages/core/src/upfork` (including the new signed-out guest-tool proof) | 45 passed, 13 skipped |
+| `packages/core/src/session` | 200 passed, 2 skipped, 1 failed: `samples.net.test.ts` Next.js sample stops at `pnpm install --offline` with `ERR_PNPM_NO_OFFLINE_META` (the local pnpm store lacks that metadata; unrelated to this change) |
+| Typecheck and lint | Passed |
