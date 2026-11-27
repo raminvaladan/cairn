@@ -10,9 +10,9 @@
  *
  * Where GitHub is: `https://github.com` and `https://api.github.com`, unless the app was started with
  * `CAIRN_GITHUB_WEB_URL` / `CAIRN_GITHUB_API_URL` (the recorded stand-in in tests). An override must be https, or http
- * to this machine only, so a token is never sent in clear across a network. Sign-in needs a GitHub OAuth app's client
- * id (`CAIRN_GITHUB_CLIENT_ID`); which app UpFork registers is Ramin's to decide (D-P12-04), so a build without one
- * says so instead of signing in.
+ * to this machine only, so a token is never sent in clear across a network. Sign-in uses the public client id of the
+ * OAuth app Ramin registered ({@link BUNDLED_GITHUB_CLIENT_ID}, D-P19-08, superseding D-P12-04); the device flow needs
+ * no client secret. `CAIRN_GITHUB_CLIENT_ID` overrides it (tests and stand-ins).
  */
 import { randomUUID } from "node:crypto";
 import type { CheckRun as CheckRunT, DeviceFlowPoll, DeviceFlowStart, GitHubAccount, PullRequest } from "@cairn/protocol";
@@ -25,6 +25,8 @@ export const ACCOUNT_KEY = "github.account";
 export const API_VERSION = "2026-03-10";
 /** Scopes asked for: `repo`, needed to open pull requests and read check runs on private repositories. */
 export const SCOPES = "repo";
+/** The public client id of Cairn Code's GitHub OAuth app (D-P19-08). Public by design: the device flow has no secret. */
+export const BUNDLED_GITHUB_CLIENT_ID = "Ov23lirbvD2rE9OUA2BX";
 
 export interface GitHubConfig {
   webUrl: string;
@@ -49,7 +51,7 @@ export function gitHubConfig(env: NodeJS.ProcessEnv = process.env): GitHubConfig
   return {
     webUrl: safe(env["CAIRN_GITHUB_WEB_URL"], "https://github.com"),
     apiUrl: safe(env["CAIRN_GITHUB_API_URL"], "https://api.github.com"),
-    clientId: clientId && /^[A-Za-z0-9._-]{4,100}$/.test(clientId) ? clientId : undefined,
+    clientId: clientId && /^[A-Za-z0-9._-]{4,100}$/.test(clientId) ? clientId : BUNDLED_GITHUB_CLIENT_ID,
   };
 }
 

@@ -62,5 +62,7 @@ export function relevantToolNames(allNames: readonly string[], context: { tier: 
   if (/\b(browser|localhost|127\.0\.0\.1|web ?page|page|screenshot|console|click)\b/i.test(context.firstMessage)) for (const n of ["browser_open", "browser_read", "browser_click", "browser_type", "browser_console", "browser_network", "browser_screenshot"]) core.add(n);
   // Git and GitHub (P12) only when the task is about them.
   if (/\b(git|commit|branch|push|pull request|PR|github|stage|diff)\b/i.test(context.firstMessage)) for (const n of ["git_status", "git_diff", "git_log", "git_stage", "git_unstage", "git_commit", "git_branch", "git_push", "github_pr_view", "github_pr_open", "github_pr_update"]) core.add(n);
+  // Other repositories of the account (P19 follow-up), in English or Persian.
+  if (/\b(github|repos?|repository|repositories)\b/i.test(context.firstMessage) || /گیت[‌ -]?هاب|ریپو|مخزن/u.test(context.firstMessage)) for (const n of ["github_repos", "github_repo_tree", "github_repo_file", "github_search_code"]) core.add(n);
   return allNames.filter((n) => core.has(n)).sort();
 }

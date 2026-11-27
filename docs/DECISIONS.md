@@ -1741,3 +1741,12 @@ window exits. Quit in the tray menu always starts the existing core shutdown flo
 passport and effective permissions to explain MCP or orchestration access. Existing MCP tier restrictions and
 orchestration approval rules still apply. An informational request may read a new project and does not open its
 architecture questionnaire when a tool attempts a blocked write.
+
+**D-P19-08. GitHub sign-in ships with Cairn Code's public OAuth client id; the model reads any repository the
+account reaches.** Supersedes D-P12-04. Ramin registered the OAuth app; its client id `Ov23lirbvD2rE9OUA2BX` is
+public and the device flow uses no client secret, so it is bundled (`BUNDLED_GITHUB_CLIENT_ID`) and
+`CAIRN_GITHUB_CLIENT_ID` only overrides it. The scope stays `repo`: an OAuth app cannot read private repositories
+with less. Four read-only tools (`github_repos`, `github_repo_tree`, `github_repo_file`, `github_search_code`) read
+other repositories on GitHub through the same Authorization header, never asking, so a project such as Cairn can be
+built with the code of a sibling repository (UpFork) in view. On Git-related turns the model is told Cairn's own
+GitHub account state and that local Git, the gh CLI and Cairn's sign-in are separate.

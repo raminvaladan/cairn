@@ -783,7 +783,7 @@ export function GitHubSettingsRow() {
       <div className="min-w-0">
         <p className="text-[13.5px] font-medium">GitHub</p>
         <p className="truncate text-[12.5px] text-muted-foreground" data-testid="settings-github-state">
-          {!account ? "Reading…" : !account.configured ? "Sign-in is not set up in this build." : account.signedIn ? `Signed in as ${account.login ?? "an unknown account"} on ${account.host}.` : "Not signed in. Needed to open pull requests."}
+          {!account ? "Reading…" : !account.configured ? "Sign-in is not set up in this build." : account.signedIn ? `Signed in as ${account.login ?? "an unknown account"} on ${account.host}.` : "Not signed in. Needed for pull requests and for reading your other repositories."}
         </p>
       </div>
       {account?.signedIn ? (

@@ -189,7 +189,7 @@ export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount
   const environments = new EnvironmentService({ opened, secrets: () => secrets, dataDir: dir, isRunning: (id) => agentRef?.isRunning(id) ?? false, log });
   const envExtras = o.environments ? { dataDir: dir, variables: (id: string) => environments.variablesFor(id) } : {};
   const git = new GitService({ opened, agent: () => agentRef!, github: new GitHubService({ opened, secrets: () => secrets, log, ...(o.github ? { config: o.github } : {}) }), providers: () => providers, variables: (id) => environments.variablesFor(id), log });
-  const gitExtras = o.github ? { git: (sid: string) => git.hostFor(sid) } : {};
+  const gitExtras = o.github ? { git: (sid: string) => git.hostFor(sid), githubAccount: () => git.account() } : {};
   const skillsDir = o.skillsDir ?? bundledSkillsDir();
   const skills = new SkillService({ opened, dataDir: dir, bundledDir: skillsDir, log });
   const architecture = new ArchitectureService({ opened, providers: () => providers, agent: () => agentRef!, bundledDir: () => skillsDir, log });

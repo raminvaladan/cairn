@@ -18,6 +18,7 @@ import type { ProviderService } from "../providers.js";
 import { samePath } from "../environments/git.js";
 import { GitRepo } from "./repo.js";
 import { GitHubError, GitHubService, toPullRequest } from "./github.js";
+import { listRepos, repoFile, repoTree, reposText, searchCode, type GitHubGet, type RepoSummary } from "./repos-read.js";
 
 export interface GitServiceOptions {
   opened: OpenedDatabase;
@@ -225,6 +226,7 @@ export class GitService {
   }
 
   async #tool(sessionId: string, name: string, i: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; output: string }> {
+    if (REPO_READERS.has(name)) return this.#readRepo(name, i, signal);
     const target = { sessionId };
     const repo = this.repoFor(target);
     const cap = (s: string): string => (s.length > TOOL_CHARS ? `${s.slice(0, TOOL_CHARS)}\n[… cut at ${TOOL_CHARS} characters …]` : s);
@@ -270,10 +272,41 @@ export class GitService {
     }
   }
 
+  /** The repository readers (any repository the account reaches, read on GitHub; never the session's folder). */
+  async #readRepo(name: string, i: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; output: string }> {
+    const account = this.#o.github.account();
+    if (!account.signedIn) return { ok: false, output: "Cairn is not signed in to GitHub, so other repositories cannot be read. Sign in to GitHub in Cairn: Settings, GitHub. (Local git and the gh command line have their own separate sign-ins.)" };
+    const get: GitHubGet = (path, s) => this.#o.github.api("GET", path, undefined, s);
+    const str = (k: string): string | undefined => (typeof i[k] === "string" ? (i[k] as string) : undefined);
+    try {
+      switch (name) {
+        case "github_repos": {
+          const repos = await listRepos(get, { ...(str("query") ? { query: str("query")! } : {}), ...(typeof i["max"] === "number" ? { max: i["max"] } : {}) }, signal);
+          return { ok: true, output: reposText(account, repos) };
+        }
+        case "github_repo_tree":
+          return { ok: true, output: await repoTree(get, str("repo") ?? "", str("ref"), str("path"), signal) };
+        case "github_repo_file":
+          return { ok: true, output: await repoFile(get, str("repo") ?? "", str("path") ?? "", str("ref"), signal) };
+        default:
+          return { ok: true, output: await searchCode(get, str("query") ?? "", str("repo"), signal) };
+      }
+    } catch (error) {
+      return { ok: false, output: error instanceof Error ? error.message.slice(0, 2000) : "GitHub could not be read." };
+    }
+  }
+
+  /** The repositories for the window's list (the same call as the model's `github_repos`). */
+  async repos(query?: string): Promise<RepoSummary[]> {
+    return listRepos((path, s) => this.#o.github.api("GET", path, undefined, s), { ...(query ? { query } : {}), max: 300 });
+  }
+
   account(): GitHubAccount {
     return this.#o.github.account();
   }
 }
+
+const REPO_READERS = new Set(["github_repos", "github_repo_tree", "github_repo_file", "github_search_code"]);
 
 function words(r: { ok: boolean; message: string }): { ok: boolean; output: string } {
   return { ok: r.ok, output: r.message };

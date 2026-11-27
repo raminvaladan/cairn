@@ -243,6 +243,8 @@ export interface AgentOptions {
   variables?: (environmentId: string) => Record<string, string>;
   /** Git and GitHub for a session's folder (P12): the model's git tools call it. Absent: the git tools say so. */
   git?: (sessionId: string) => GitHost;
+  /** Cairn's own GitHub sign-in (not local git, not the gh CLI), for the model's account facts. Absent: not told. */
+  githubAccount?: () => { configured: boolean; signedIn: boolean; login: string | null; host: string };
   /**
    * The installed, enabled skills (P13). A lower-tier model is given the one that matches the task; a strong model the
    * list and `load_skill`. Text only: nothing here reaches the mode, the rules or the guards (U6).
@@ -2867,8 +2869,18 @@ export class Agent {
         (call.tool === "run_command" && typeof command === "string" && /\bgit(?:\.exe)?\s/i.test(command))
       );
     });
-    if (usedGit || /\bgit(?:hub)?\b|گیت(?:[‌ -]?هاب)?/iu.test(latestText)) {
+    if (usedGit || /\bgit(?:hub)?\b|\brepo(?:s|sitory|sitories)?\b|گیت(?:[‌ -]?هاب)?|ریپو|مخزن/iu.test(latestText)) {
       layers.slow.push("Label facts from local Git as local. A configured remote is local Git data. Verify GitHub account, checks and pull requests through GitHub, and report if sign-in is required.");
+      let gh: ReturnType<NonNullable<AgentOptions["githubAccount"]>> | undefined;
+      try {
+        gh = this.#o.githubAccount?.();
+      } catch {
+        gh = undefined;
+      }
+      if (gh) {
+        const state = gh.signedIn ? `signed in as ${gh.login ?? "(unknown login)"} on ${gh.host}; github_repos, github_repo_tree, github_repo_file and github_search_code read any repository this account reaches` : gh.configured ? `signed out on ${gh.host}; the person signs in at Settings, GitHub` : "not available in this build";
+        layers.slow.push(`Cairn GitHub account (from Cairn itself): ${state}. Local Git, the gh command line and Cairn's GitHub sign-in are three separate things; answer account questions from this line, not from gh or git.`);
+      }
     }
     const settings = new SettingsService(this.#o.opened.db);
     const privateFolders = created.folders
@@ -3804,7 +3816,7 @@ interface CheckOutcome {
 }
 
 /** Git tools that only read (P12): never held back by the architecture gate. */
-const READ_GIT = new Set(["git_status", "git_diff", "git_log", "github_pr_view"]);
+const READ_GIT = new Set(["git_status", "git_diff", "git_log", "github_pr_view", "github_repos", "github_repo_tree", "github_repo_file", "github_search_code"]);
 
 /** A call that can create or change something: a file write, a command that is not read-only, a git write (P13). */
 export function writesSomething(tool: Tool<unknown>, input: unknown): boolean {

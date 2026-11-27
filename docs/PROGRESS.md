@@ -6506,3 +6506,23 @@ UpFork preflight returned only version matches. Exact-error searches found no di
 See P19.13 and P19.14 in [Lessons](LESSONS.md). Logs and before-fix error contexts are under
 `artifacts/p19/independent-follow-up/`.
 
+
+### P19 follow-up: GitHub client id and repository tools (2026-11-27)
+
+Started from `789ecfe`. Two cheaper workers ended without a change on disk, so the leader did this part.
+
+- `gitHubConfig()` falls back to the bundled public client id `Ov23lirbvD2rE9OUA2BX` (D-P19-08). The environment
+  variable still overrides it. The running personal Cairn did not have `CAIRN_GITHUB_CLIENT_ID` in its process
+  environment although the Windows user setting holds it: it was started before the setting, so an installed build
+  needs the bundled id.
+- Four read-only model tools read any repository the signed-in account reaches: `github_repos` (all pages of
+  `/user/repos`, owner, collaborator and organisation), `github_repo_tree`, `github_repo_file` and
+  `github_search_code`. They never ask, refuse when Cairn is signed out, and mark the content as data.
+- On Git or repository turns the model receives Cairn's own GitHub account state and is told that local Git, the
+  gh CLI and Cairn's sign-in are separate.
+
+| Check | Result |
+|---|---|
+| `github-repos.test.ts` | 5/5 |
+| `packages/core/src/git`, `packages/tools/src`, `proofs.net.test.ts` | All passed (guards: 25 tool kinds x 5 modes) |
+| Typecheck and lint | Passed |

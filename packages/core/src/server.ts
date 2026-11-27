@@ -243,6 +243,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         dataDir: dir,
         variables: (environmentId) => environments(dir).variablesFor(environmentId),
         git: (sessionId) => gits(dir).hostFor(sessionId),
+        githubAccount: () => gits(dir).account(),
         // P13: skills (text only, U6) and the architecture gate in front of the write tools.
         skills: skills(dir),
         architecture: { blocked: (environmentId, folder) => architectures(dir).blocked(environmentId, folder) },
