@@ -110,7 +110,9 @@ export type TestState = "passed" | "failed" | "skipped";
  */
 export function testResults(output: string): { name: string; state: TestState }[] {
   const out: { name: string; state: TestState }[] = [];
-  for (const raw of output.split(/\r?\n/)) {
+  // Colour codes (a runner that thinks it has a terminal) are dropped first (P19 follow-up).
+  // eslint-disable-next-line no-control-regex
+  for (const raw of output.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/)) {
     const line = raw.replace(/\s+$/, "");
     const tap = /^\s*(not ok|ok)\s+\d+\s+-\s+(.+?)(?:\s+#\s*(SKIP|TODO)\b.*)?$/i.exec(line);
     if (tap) {
@@ -119,7 +121,8 @@ export function testResults(output: string): { name: string; state: TestState }[
     }
     const mark = /^\s*(✓|√|✔|×|✗|✖|✕|↓|﹣)\s+(.+)$/.exec(line);
     if (!mark) continue;
-    let name = mark[2]!.replace(/\s+\(?\d+(?:\.\d+)?\s*m?s\)?$/, "").trim();
+    // A Vitest workspace names the project before the file: "|unit| src/a.test.ts > …" or, coloured, " unit  src/…".
+    let name = mark[2]!.replace(/\s+\(?\d+(?:\.\d+)?\s*m?s\)?$/, "").trim().replace(/^(?:\|[^|\s]{1,40}\||[A-Za-z0-9_-]{1,40}\s{2,})\s*(?=\S+\.[cm]?[jt]sx?\s+>\s)/, "");
     // A file's own summary line (" ✓ src/a.test.ts (3 tests) 5ms") is not a test.
     if (/\(\d+ tests?(?:\s*\|[^)]*)?\)$/.test(name) || name.length === 0) continue;
     name = name.replace(/\s+\[skipped\]$/i, "");

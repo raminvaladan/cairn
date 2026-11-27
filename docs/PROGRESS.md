@@ -6576,3 +6576,10 @@ The Next.js sample in `samples.net.test.ts` failed only when Vitest was started 
 folder. The same environment reached the workers' checks, which is one reason their runs counted one failure. The
 child environment now inherits Windows' per-user and program folder variables (lesson P19.15). The fix reaches the
 installed app only after reinstalling.
+
+### P19 follow-up: criteria tests in a Vitest workspace (2026-11-27)
+
+The contract read no criterion test of this repository as passed although each passed: Vitest's workspace prints the
+project before the file (`|unit| packages/…` or, coloured, ` unit  packages/…`), so the file part never matched.
+`testResults` now drops colour codes and the project badge. `contract.test.ts` proves both forms; the installed app
+reads them after reinstalling.

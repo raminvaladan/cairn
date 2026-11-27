@@ -60,6 +60,19 @@ describe("SP2 contract, pure", () => {
     expect(resultFor([...t, { name: "a code is not applied twice", state: "failed" }], { file: "x.test.js", name: "a code is not applied twice" })).toBe("failed");
   });
 
+  it("reads Vitest workspace projects' verbose lines, with their project badge and colour codes", () => {
+    const esc = "\u001b";
+    const out = [
+      ` ${esc}[32m✓${esc}[39m ${esc}[30m${esc}[42m unit ${esc}[49m${esc}[39m packages/core/src/git/clone.test.ts${esc}[2m > ${esc}[22mcloning a repository${esc}[2m > ${esc}[22mclones into parent/name${esc}[33m 365${esc}[2mms${esc}[22m${esc}[39m`,
+      " ✓ |net| packages/core/src/upfork/p9.net.test.ts > P9 > signed out, UpFork's guest tools 439ms",
+      " × |unit| src/a.test.ts > group > breaks 3ms",
+    ].join("\n");
+    const r = testResults(out);
+    expect(resultFor(r, { file: "packages/core/src/git/clone.test.ts", name: "clones into parent/name" })).toBe("passed");
+    expect(resultFor(r, { file: "packages/core/src/upfork/p9.net.test.ts", name: "signed out, UpFork's guest tools" })).toBe("passed");
+    expect(resultFor(r, { file: "src/a.test.ts", name: "breaks" })).toBe("failed");
+  });
+
   it("runs Vitest with only the criteria's files and the verbose reporter, through npm or pnpm as measured; node:test as it is; others not at all", () => {
     const dir = mkdtempSync(join(tmpdir(), "cairn-sp2-plan-"));
     try {
