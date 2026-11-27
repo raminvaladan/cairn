@@ -98,12 +98,12 @@ async function shoot(app: CairnApp, page: Page, name: string, at?: Locator): Pro
   await page.evaluate(() => document.getElementById("p9-no-transitions")?.remove());
 }
 
-async function lastOpened(app: CairnApp): Promise<string> {
+async function lastOpened(app: CairnApp, previous?: string): Promise<string> {
   let url: string | undefined;
   await expect
     .poll(async () => {
       url = await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened.at(-1));
-      return url ?? "";
+      return url === previous ? "" : (url ?? "");
     }, { timeout: 20_000 })
     .toMatch(/\/oauth\/authorize\?/);
   return url!;
@@ -317,12 +317,13 @@ test("a dropped link mid-sign-in says so and the next try works; UpFork blocked 
   await openMcp(page);
   upfork.dropNextToken = true;
   await page.getByTestId("upfork-signin").first().click();
-  const back = upfork.consent(await lastOpened(app));
+  const authorize = await lastOpened(app);
+  const back = upfork.consent(authorize);
   expect((await fetch(back)).status).toBe(400);
   await expect(page.getByTestId("upfork-signin-dialog")).toContainText("link dropped after the code was sent", { timeout: 20_000 });
   await shoot(app, page, "signin-dropped");
   await page.getByTestId("upfork-signin-retry").click();
-  const back2 = upfork.consent(await lastOpened(app));
+  const back2 = upfork.consent(await lastOpened(app, authorize));
   expect((await fetch(back2)).status).toBe(200);
   await expect(page.getByTestId("upfork-account")).toHaveAttribute("data-state", "signed_in", { timeout: 30_000 });
   await answerSharing(page);
@@ -336,7 +337,8 @@ test("a dropped link mid-sign-in says so and the next try works; UpFork blocked 
   await openMcp(page);
   await expect(page.getByTestId("upfork-account")).toHaveAttribute("data-state", "signed_in");
   script(fake, [say("Done with your own key, without UpFork.")]);
-  await newSession(app, page, project(), "Say hello.");
+  // A concrete task attempts preflight, so the blocked fake must produce the unreachable notice.
+  await newSession(app, page, project(), "Debug the TypeScript export in src/values.ts.");
   await expect(page.locator('[data-testid="knowledge-state"][data-state="unreachable"]')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("Done with your own key, without UpFork.")).toBeVisible({ timeout: 60_000 });
   await shoot(app, page, "blocked-works");

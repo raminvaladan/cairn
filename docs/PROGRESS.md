@@ -6487,3 +6487,22 @@ The interactive tray menu, installation over a user's existing profile, and real
 independent run. This phase used fake providers and an isolated Windows data directory. The UpFork deployment,
 public release and NARSIS run remain outside this review.
 
+### Independent review test corrections (2026-11-26)
+
+The supervisor's NARSIS table for `090aba9` recorded 81/83 on the 17:23:27 UTC job. The remote host could
+not be resolved when this follow-up tried to read the original report, so the supervisor's table and a local
+reproduction supplied the evidence. Both failures reproduced with the unchanged inspector-enabled 090aba9
+package and separate test data directories.
+
+- The P9 flow passed the first OAuth failure, retried sign-in and reopened signed in, then missed
+  `knowledge-state=unreachable`. The page already showed the reply from the person's configured test provider.
+  `Say hello.` is intentionally ineligible for automatic preflight. The reopened session now sends a concrete
+  TypeScript task and still must show the unreachable notice and the reply. The retry must open a new OAuth URL.
+- The renderer's `typeof process` was already `undefined`. The next exact-equality assertion rejected the new
+  `writeClipboardText` key. The explicit bridge inventory now includes that one method and asserts it is callable.
+  The Node-global proofs, browser permissions and app code are unchanged.
+
+UpFork preflight returned only version matches. Exact-error searches found no directly relevant lesson.
+See P19.13 and P19.14 in [Lessons](LESSONS.md). Logs and before-fix error contexts are under
+`artifacts/p19/independent-follow-up/`.
+

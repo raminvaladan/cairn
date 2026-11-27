@@ -105,9 +105,12 @@ test.describe("the renderer cannot reach past its sandbox", () => {
   test("process is not defined", async () => {
     current = await launch();
     expect(await current.page.evaluate(() => typeof (globalThis as { process?: unknown }).process)).toBe("undefined");
-    // The bridge is the only thing exposed, and it holds only named functions (P2b added the theme and scrim calls, P7
-    // the sessions group, P10 the browser pane's chrome).
-    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual(["browser", "connection", "getCoreStatus", "getTheme", "network", "onCoreStatus", "onTheme", "ping", "power", "protocolVersion", "providers", "sessions", "setScrim", "setTheme"]); // P14b: connection, power
+    // Keep the full bridge allowlist explicit, including the write-only clipboard method.
+    expect(await current.page.evaluate(() => Object.keys(window.cairn).sort())).toEqual([
+      "browser", "connection", "getCoreStatus", "getTheme", "network", "onCoreStatus", "onTheme", "ping", "power",
+      "protocolVersion", "providers", "sessions", "setScrim", "setTheme", "writeClipboardText",
+    ]);
+    expect(await current.page.evaluate(() => typeof window.cairn.writeClipboardText)).toBe("function");
   });
 
   test("navigating to another origin is blocked", async () => {

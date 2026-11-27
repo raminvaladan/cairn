@@ -2384,3 +2384,31 @@ env: cleanEnv(env)
 - check: The same proof completed all 60 turns and 120 requests with both pins present. The largest estimate was 2,718 tokens and the fake's largest reported input was 2,811.
 - evidence: `artifacts/p19/manual-review/vitest.log` and `focused-final.log`.
 - snippet: `if (usedGit || questionAboutGit) layers.slow.push(gitProvenance)`.
+
+## P19.13 — A greeting no longer exercises a blocked UpFork preflight
+
+- kind: my-mistake
+- rule: When a feature gates a network call by task intent, use an eligible task in the version of the test that expects its network failure.
+- applies_to: other: Cairn's automatic lessons and packaged sign-in recovery test
+- packages: @cairn/core, @playwright/test@1.65.0
+- assumed: The signed-in recovery test could still send `Say hello.` and observe an unreachable UpFork notice.
+- happened: After recovering sign-in and reopening while blocked, the personal-key reply rendered but the unreachable notice did not appear.
+- why: The approved lesson filter skips automatic preflight for conversational prompts. The test never attempted the call whose failure it asserted.
+- fix: Give the reopened session a concrete TypeScript task. Require a fresh authorization URL for the retry and keep the HTTP, account, unreachable and personal-key assertions.
+- check: The old fixture failed locally on the 090aba9 package. The corrected case passed against the same executable with the unreachable selector and timeout unchanged.
+- evidence: `artifacts/p19/independent-follow-up/before.log` and `repeat-five.log`.
+- snippet: `newSession(app, page, project(), "Debug the TypeScript export in src/values.ts.")`.
+
+## P19.14 — A renderer sandbox test can fail on an outdated bridge allowlist
+
+- kind: my-mistake
+- rule: When you add a named preload capability, update the packaged test's exact allowlist and preserve the independent checks for Node globals.
+- applies_to: electron@45.3.1
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: The renderer sandbox proof would still pass after adding a trusted-frame clipboard write.
+- happened: The `process` assertion passed. The next assertion showed one additional key, `writeClipboardText`.
+- why: The packaged proof owns a separate, exhaustive inventory of the only permitted bridge surface.
+- fix: Add the single write-only clipboard method to that fixed inventory and assert it is a function.
+- check: The old exact inventory failed on 090aba9. The amended proof passed on the same package with the exact equality and the `process` assertion intact.
+- evidence: `artifacts/p19/independent-follow-up/before.log` and `repeat-five.log`.
+- snippet: `expect(Object.keys(bridge).sort()).toEqual([...allowedKeys, "writeClipboardText"])`.
