@@ -2412,3 +2412,18 @@ env: cleanEnv(env)
 - check: The old exact inventory failed on 090aba9. The amended proof passed on the same package with the exact equality and the `process` assertion intact.
 - evidence: `artifacts/p19/independent-follow-up/before.log` and `repeat-five.log`.
 - snippet: `expect(Object.keys(bridge).sort()).toEqual([...allowedKeys, "writeClipboardText"])`.
+
+## P19.15 — pnpm --offline fails with ERR_PNPM_NO_OFFLINE_META when LOCALAPPDATA is missing from a child's environment
+- kind: not-in-docs
+- rule: If `pnpm install --offline` fails with ERR_PNPM_NO_OFFLINE_META naming `%USERPROFILE%\.pnpm-cache`, check the child gets LOCALAPPDATA: without it pnpm looks for its cache there.
+- applies_to: pnpm@>=11 on Windows; other: any allowlisted child environment
+- packages: pnpm@12.8.1
+- assumed: An allowlist of PATH, TEMP, USERPROFILE and the system folders was enough for package managers.
+- happened: `Failed to resolve next@16.4.3 in package mirror "C:\Users\RAMIN\.pnpm-cache\v11/metadata\https%3A+registry.npmjs.org\next.jsonl"`; that folder did not exist. The same test passed when Vitest was started from a shell that had LOCALAPPDATA.
+- why: run_command's INHERITED_ENV had no APPDATA, LOCALAPPDATA or ProgramData; pnpm falls back to a home-folder cache.
+- fix: Inherit Windows' per-user and program folder variables (no secrets) in childEnvironment.
+- check: `pnpm exec vitest run packages/tools/src/run-command-env.test.ts` passes; `$env:LOCALAPPDATA` was empty inside Cairn's own commands before the fix.
+- evidence: artifacts/p19-followup-vitest.log
+- snippet: ```ts
+export const INHERITED_ENV = [..., "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", ...];
+```

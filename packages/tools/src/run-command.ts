@@ -33,7 +33,10 @@ const BACKGROUND_GRACE_MS = 400;
 // B1: PSExecutionPolicyPreference is the person's own process-scope PowerShell execution policy, when they set one;
 // dropping it made Windows PowerShell refuse npm.ps1 in Cairn's commands where the person's own shell runs it. Cairn
 // never sets it itself.
-export const INHERITED_ENV = ["PSExecutionPolicyPreference", "PATH", "Path", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec", "TEMP", "TMP", "TMPDIR", "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SHELL", "TERM"];
+// P19 follow-up: Windows' per-user and program folders (no secrets) are inherited too. Without LOCALAPPDATA pnpm looked
+// for its metadata cache in %USERPROFILE%\.pnpm-cache, so `pnpm install --offline` failed in Cairn's commands where the
+// person's own shell succeeds; npm, git and the .NET tools read APPDATA, ProgramData and ProgramFiles the same way.
+export const INHERITED_ENV = ["PSExecutionPolicyPreference", "PATH", "Path", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec", "TEMP", "TMP", "TMPDIR", "HOME", "HOMEDRIVE", "HOMEPATH", "USERPROFILE", "USERNAME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SHELL", "TERM", "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "PUBLIC", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
 
 export function childEnvironment(services: ToolContext["services"], source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};

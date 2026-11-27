@@ -6568,3 +6568,11 @@ kind. A non-vision model gets a plain refusal for images and PDFs and the draft 
 | Typecheck and lint | Passed |
 
 Known gap: paste and drop have no packaged Playwright proof yet, and no real provider received a PDF.
+
+### P19 follow-up: commands lacked LOCALAPPDATA (2026-11-27)
+
+The Next.js sample in `samples.net.test.ts` failed only when Vitest was started from a command Cairn ran: Cairn's
+`run_command` passed no APPDATA, LOCALAPPDATA or ProgramData, so pnpm looked for its offline cache in the wrong
+folder. The same environment reached the workers' checks, which is one reason their runs counted one failure. The
+child environment now inherits Windows' per-user and program folder variables (lesson P19.15). The fix reaches the
+installed app only after reinstalling.
