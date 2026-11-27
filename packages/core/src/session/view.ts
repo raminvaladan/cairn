@@ -537,10 +537,18 @@ Their comment: ${e.payload.text}]`,
         if (text) this.lastText = text;
         return;
       }
-      case "message.model.abandoned":
+      case "message.model.abandoned": {
         if (this.partial?.messageId === e.payload.messageId) this.partial = undefined;
+        // P19 follow-up: a completed reply cut at the output limit is abandoned after the fact and leaves the
+        // conversation (it was already counted as a step).
+        const i = this.entries.findIndex((x) => x.kind === "assistant" && x.messageId === e.payload.messageId);
+        if (i >= 0) {
+          this.entries.splice(i, 1);
+          return;
+        }
         if (e.payload.reason === "failed" && this.openTurn) this.openTurn.steps++;
         return;
+      }
       case "tool.call.requested": {
         const call: CallState = { callId: e.payload.callId, tool: e.payload.tool, input: e.payload.input, turnId: e.turnId, stepId: e.stepId, requestedEventId: e.id, started: false };
         this.calls.set(call.callId, call);

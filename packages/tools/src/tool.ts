@@ -39,6 +39,8 @@ export interface BackupTaken {
 export interface ToolServices {
   /** Guard 1 roots: the environment's folders. Confinement canonicalizes these; a file tool may touch nothing else. */
   roots: readonly string[];
+  /** Adds a folder outside the project the person allowed (`request_folder_access`, D-P19-12). Absent: none can be added. */
+  grantFolder?: (path: string) => void;
   /** Working directory for `run_command` and for a relative path a tool is given. Always inside {@link roots}. */
   cwd: string;
   /** Guard 2: store a file's current bytes before it is overwritten or deleted. Returns its content address. */

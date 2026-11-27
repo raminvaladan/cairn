@@ -1773,3 +1773,15 @@ PDF needs the model's vision capability, as an image does; otherwise the draft s
 of any extension up to 256 KiB is accepted. Five files and 10 MiB per message keep every request (which carries the
 history) well under both providers' request limits. The composer also accepts a pasted screenshot or file and files
 dropped on it. The context estimate counts a PDF as about 4,500 tokens per 50 KiB instead of its base64 length.
+
+**D-P19-12. Folders outside the project open with the person's permission (Ramin's decision, 2026-11-27).** Guard 1
+still confines the file tools to the session's folders. A new tool, `request_folder_access`, names one folder and why;
+the gate asks in every mode, Bypass included, at high risk, and never stores the answer as a rule. Once allowed, the
+folder is one of the session's folders until the core stops. Nothing is closed for good: `.ssh` can be opened to deploy,
+and a credentials-looking file in an opened folder is still asked about before it is read (§5.8). A whole drive is
+refused: the person opens a folder, not a disk. Commands were never confined (§5.6) and keep their own questions.
+
+**D-P19-13. A reply cut at the output limit is asked again, not taken as the end.** A completed message with
+`max_tokens` and no tool call is abandoned, and the next request tells the model to think briefly and write large files
+in parts. Three cuts in a row end the turn with that reason. Before this, two orchestra workers ended their turn on a
+thinking-only cut reply and were judged by their checks with nothing written.

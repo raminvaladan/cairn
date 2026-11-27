@@ -2427,3 +2427,18 @@ env: cleanEnv(env)
 - snippet: ```ts
 export const INHERITED_ENV = [..., "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", ...];
 ```
+
+## P19.16 — A thinking-only reply cut at max_tokens looks like "the model is done" to a loop that checks for tool calls
+- kind: my-mistake
+- rule: If a worker ends its turn having written nothing, check the last reply's stop reason: `max_tokens` with only thinking means the budget ran out, not that it finished. Ask again and say to be brief.
+- applies_to: other: any agent loop over Anthropic Messages or Chat Completions with extended thinking
+- packages: none (Cairn's own loop)
+- assumed: A completed reply without a tool call is the model's final answer.
+- happened: Two orchestra workers' last replies had `stopReason: max_tokens`, content `[{type: thinking, text: ""}]`; the loop wrote `turn.ended` reason `stop` and ran the checks on an unchanged tree.
+- why: The loop branched on "no tool calls" alone and never looked at the stop reason.
+- fix: Abandon such a reply, ask again with a note to think briefly and write large files in parts; stop after three cuts.
+- check: `pnpm exec vitest run packages/core/src/session/output-limit.net.test.ts` passes 2/2.
+- evidence: the two sessions' events in the person's cairn.db, read with permission (PROGRESS, P19 follow-up).
+- snippet: ```ts
+if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason === "max_tokens") { /* abandon, ask again */ }
+```

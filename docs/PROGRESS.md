@@ -6583,3 +6583,22 @@ The contract read no criterion test of this repository as passed although each p
 project before the file (`|unit| packages/…` or, coloured, ` unit  packages/…`), so the file part never matched.
 `testResults` now drops colour codes and the project badge. `contract.test.ts` proves both forms; the installed app
 reads them after reinstalling.
+
+### P19 follow-up: why the orchestra's workers failed, and folders outside the project (2026-11-27)
+
+Ramin allowed reading the two worker sessions (`01M8E0HAHKBPY2VKMMX6F5P0P0`, `01M8E15XYYVTPZS2PBZWAYY0E2`) in his
+Cairn database (read-only, `artifacts/worker-diagnosis.mjs`). Both ended the same way:
+
+| | Steps | Last model reply | Then |
+|---|---|---|---|
+| Worker 1 | 20 | `stopReason: max_tokens`, thinking only, no text, no tool call | `turn.ended` reason `stop`; checks ran on an unchanged tree; test 653/1 (the `LOCALAPPDATA` sample, P19.15) |
+| Worker 2 | 10 | the same | the same |
+
+Neither reached a step ceiling nor was refused a write. Each spent its whole output budget reasoning about a large
+change, and the loop read a reply without a call as "done" (D-P19-13). The single failing test in their checks was the
+environment bug fixed in `25e9441`, so even a correct worker would have been judged failed. Worker 1 also met a
+credentials question in Bypass for `git.net.test.ts` (it holds placeholder tokens), which is the guard working.
+
+Fixes: a cut reply is abandoned and asked again with a note to be brief, three times at most
+(`output-limit.net.test.ts`, 2/2). `request_folder_access` opens a folder outside the project with the person's
+answer in every mode (D-P19-12, `folder-access.test.ts`, 2/2).

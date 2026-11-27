@@ -126,7 +126,7 @@ export class Confiner {
     for (const root of this.roots) {
       if (inside(real, root)) return { ok: true, real, existed };
     }
-    return { ok: false, reason: this.roots.length === 0 ? "This session has no project folder, so no file can be read or written." : `"${input}" resolves to ${real}, which is outside the project folder${this.roots.length > 1 ? "s" : ""}.` };
+    return { ok: false, reason: this.roots.length === 0 ? "This session has no project folder, so no file can be read or written." : `"${input}" resolves to ${real}, which is outside the project folder${this.roots.length > 1 ? "s" : ""}. To work there, call request_folder_access with that folder and why: the person decides.` };
   }
 
   /** Walk up from a non-existent path to the nearest existing ancestor, canonicalize it, and re-append the missing tail. */

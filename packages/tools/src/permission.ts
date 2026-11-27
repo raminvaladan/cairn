@@ -19,6 +19,7 @@ import type { Mode, Risk } from "@cairn/protocol";
 import { Confiner, underRoot } from "./confine.js";
 import { REWRITE_PUSH_CONSEQUENCE, classifyCommand } from "./destructive.js";
 import { looksLikeCredentials } from "./secrets.js";
+import { REQUEST_FOLDER_ACCESS, folderAccessAsk } from "./folder-access.js";
 import { isLocalAddress } from "./browser-tools.js";
 import type { GateAsk, GateDecision, GateRequest, PermissionGate, Tool } from "./tool.js";
 import { closeSync, fstatSync, readSync } from "node:fs";
@@ -79,6 +80,9 @@ export class PermissionEngine implements PermissionGate {
       const danger = gitDanger(tool.name, input, this.#gitBranch);
       if (danger) return { ask: dangerousAsk(danger.reason, danger.consequence, danger.detail) };
     }
+
+    // ── D-P19-12: a folder outside the project is the person's to open, in every mode, never by a stored rule. ──
+    if (tool.name === REQUEST_FOLDER_ACCESS) return { ask: folderAccessAsk(input) };
 
     // ── P9: an MCP tool's level (the MCP page), before any stored rule or mode, so neither can loosen it. ──
     if (tool.kind === "mcp") return mcpDecision(tool, input, mode);

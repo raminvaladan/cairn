@@ -21,7 +21,8 @@ export const FakeErrorKind = z.enum(["auth", "rate_limited", "quota", "context_t
 const ReasoningDetail = z.record(z.string(), z.unknown());
 
 export const FakeReply = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("text"), text: z.string(), thinking: z.string().optional(), reasoningDetails: z.array(ReasoningDetail).optional() }),
+  /** `cutAtLimit`: the reply stops at the output-token limit (Anthropic `max_tokens`, OpenAI `length`). */
+  z.strictObject({ kind: z.literal("text"), text: z.string(), thinking: z.string().optional(), reasoningDetails: z.array(ReasoningDetail).optional(), cutAtLimit: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("tool_calls"), text: z.string().optional(), calls: z.array(ToolCall).min(1), thinking: z.string().optional(), reasoningDetails: z.array(ReasoningDetail).optional() }),
   z.strictObject({ kind: z.literal("refusal"), text: z.string() }),
   z.strictObject({ kind: z.literal("empty") }),

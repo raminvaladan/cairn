@@ -149,7 +149,7 @@ function anthropic(reply: Exclude<FakeReply, { kind: "fixture" | "error" | "stre
   const cached = tokens(ctx.cachedChars);
   const fresh = Math.max(0, tokens(ctx.inputChars) - cached);
   const out = tokens(outputChars(reply));
-  const stopReason = reply.kind === "tool_calls" ? "tool_use" : reply.kind === "refusal" ? "refusal" : "end_turn";
+  const stopReason = reply.kind === "tool_calls" ? "tool_use" : reply.kind === "refusal" ? "refusal" : reply.kind === "text" && reply.cutAtLimit ? "max_tokens" : "end_turn";
   const stopDetails = reply.kind === "refusal" ? { type: "refusal", category: null, explanation: reply.text } : null;
   const usageStart = { input_tokens: fresh, cache_creation_input_tokens: 0, cache_read_input_tokens: cached, output_tokens: 1 };
   const blocks: Record<string, unknown>[] = [];
@@ -212,7 +212,7 @@ function openai(reply: Exclude<FakeReply, { kind: "fixture" | "error" | "stream_
   const router = ctx.dialect === "router";
   const thinking = router && (reply.kind === "text" || reply.kind === "tool_calls") ? (reply.thinking ?? "") : "";
   const details = router && (reply.kind === "text" || reply.kind === "tool_calls") ? (reply.reasoningDetails ?? []) : [];
-  const finish = reply.kind === "tool_calls" ? "tool_calls" : "stop";
+  const finish = reply.kind === "tool_calls" ? "tool_calls" : reply.kind === "text" && reply.cutAtLimit ? "length" : "stop";
   const text = reply.kind === "text" || reply.kind === "tool_calls" ? (reply.text ?? "") : "";
   const calls = reply.kind === "tool_calls" ? reply.calls.map((c, i) => ({ id: c.id ?? `call_fake_${ctx.requestNumber}_${i}`, name: c.name, arguments: c.arguments })) : [];
   const headers = { "x-request-id": `req_fake_${ctx.requestNumber}` };
