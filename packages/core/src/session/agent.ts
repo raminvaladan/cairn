@@ -43,7 +43,7 @@ import { mergePauses, pausesOf, proofCard } from "./proof.js";
 import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts, largeLimits, type LargeLimits } from "./contract.js";
 import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
-import { CHECK_TIMEOUT_MS, checkEnvironment, runCheck } from "../checks/run.js";
+import { CHECK_TIMEOUT_MS, checkEnvironment, checkTimeoutFor, runCheck, timeoutWords } from "../checks/run.js";
 import { affectedPlan, bailPlan, failureExcerpt, runnerOf, type AffectedPlan, type BailPlan } from "../checks/fast.js";
 import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
@@ -1847,14 +1847,15 @@ export class Agent {
             ? { bailWhy: plan.why.slice(0, 300) }
             : {};
       this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: c.kind, command: c.command, round, ...(expected && !useAffected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}), ...bailFields, ...scopeFields, ...fingerprintWhy, ...(machine ? { machine } : {}) } }]);
-      let r = await runCheck({ command: ranCommand, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+      const limitMs = checkTimeoutFor(useAffected ? undefined : expected?.ms, this.#limits.checkTimeoutMs);
+      let r = await runCheck({ command: ranCommand, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: limitMs, env });
       let bail = useAffected ? "--bail=1" : "command" in plan ? plan.flag : undefined;
       let bailRerun = false;
       // SP1: Vitest 5.1.0 with --bail=1 can exit 1 reporting no failure at all when several files fail at once
       // (LESSONS SP1.2). A failed run with the flag whose output shows no failure Cairn can find is run again whole.
       if (bail && !r.stopped && r.exitCode !== 0 && !failureExcerpt(c.kind, stripAnsi(r.output).replace(/\r\n/g, "\n"))) {
         this.#o.log.info("a check stopped at its first failure but reported none; running it again without the flag", { kind: c.kind, flag: bail });
-        r = await runCheck({ command: useAffected ? useAffected.command.replace(" --bail=1", "") : c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+        r = await runCheck({ command: useAffected ? useAffected.command.replace(" --bail=1", "") : c.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: limitMs, env });
         bail = undefined;
         bailRerun = true;
       }
@@ -1887,7 +1888,8 @@ export class Agent {
           this.#o.log.warn("a check's green state could not be stored", { reason: error instanceof Error ? error.message : String(error) });
         }
       }
-      const tail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
+      const cleanTail = clean.length > FEEDBACK_TAIL_CHARS ? clean.slice(clean.length - FEEDBACK_TAIL_CHARS) : clean;
+      const tail = r.stopped === "timeout" ? `${timeoutWords(limitMs)}\n${cleanTail}` : cleanTail;
       const excerpt = ok || !savers ? undefined : failureExcerpt(c.kind, clean);
       this.#write(run, [
         {
@@ -2618,7 +2620,8 @@ export class Agent {
         return after;
       }
       const model = this.#o.providers.modelById(v.modelId);
-      const ceiling = this.#limits.stepCeiling ?? STEP_CEILINGS[model.passport.tier];
+      // D-P19-14: a worker gets at least a strong model's step budget, like its leader.
+      const ceiling = this.#limits.stepCeiling ?? (v.parentSessionId ? Math.max(STEP_CEILINGS[model.passport.tier], STEP_CEILINGS.strong) : STEP_CEILINGS[model.passport.tier]);
       if (turn.steps >= ceiling) {
         return this.#close(
           run,
@@ -2936,11 +2939,14 @@ export class Agent {
     if (privateFolders.length) {
       layers.slow.push(`## Private project folders\n\n${privateFolders.map((folder) => `- ${folder}`).join("\n")}\n\nThese folders are outside the repositories and outside your tool access. Keep sensitive files and private notes out of the repositories. Ask the person to put any such files in the private folder when needed.`);
     }
-    const lowTier = passport.tier === "fast" || passport.tier === "unknown";
+    // D-P19-14: an orchestra worker gets the leader's tool set whatever its tier (Ramin: what the leader can do, a worker
+    // can do). Its permission mode and the guards still apply; only starting workers of its own stays the leader's.
+    const worker = !!v.parentSessionId;
+    const lowTier = !worker && (passport.tier === "fast" || passport.tier === "unknown");
     // A small model is shown only the tools relevant to the task (brief §5.4, D-P6): chosen by code from the first
     // message, stable for the session so the cache holds. A strong model is shown every tool.
     const firstMessage = v.entries.find((e) => e.kind === "user")?.text ?? "";
-    const keep = new Set(relevantToolNames(this.#tools.names, { tier: passport.tier, firstMessage }));
+    const keep = new Set(relevantToolNames(this.#tools.names, { tier: worker ? "strong" : passport.tier, firstMessage }));
     // P13: skills. A lower-tier model gets the one matching skill whole; a strong one the list and load_skill (D-P13-03).
     const skills = this.#skillsFor(v, passport.tier, firstMessage);
     if (skills.text) layers.slow.push(skills.text);
@@ -2959,12 +2965,16 @@ export class Agent {
       const card = memText(v.memoryCard.ids, "card");
       if (card) layers.slow.push(card);
     }
-    if (memOff || lowTier || v.parentSessionId) {
+    if (memOff || lowTier) {
       keep.delete(RECALL);
       keep.delete(REMEMBER);
     }
+    // A worker reads memory but files none: the leader's task is what gets remembered.
+    if (worker) keep.delete(REMEMBER);
     // M2: the project's map, its approved notes (read from the store now) and what changed, in the slow layer.
-    const knowOn = !!this.#o.knowing && !!v.known && !this.#o.knowing.off(v.created?.environmentId) && !v.parentSessionId;
+    const knowOn = !!this.#o.knowing && !!v.known && !this.#o.knowing.off(v.created?.environmentId) && !worker;
+    // A worker has no map of its own, but finds definitions in the project's index like its leader.
+    const knowTools = knowOn || (worker && !!this.#o.knowing && !this.#o.knowing.off(v.created?.environmentId));
     if (knowOn && v.known) {
       if (v.known.map) layers.slow.push(v.known.map);
       let notes: string;
@@ -2980,7 +2990,7 @@ export class Agent {
     // through the task (the cache), before any command of it runs.
     const times = this.#timesBlock(v);
     if (times) layers.slow.push(times);
-    if (!knowOn) for (const t of KNOW_TOOL_NAMES) keep.delete(t);
+    if (!knowTools) for (const t of KNOW_TOOL_NAMES) keep.delete(t);
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     const orchestraUnavailable = this.#orchestraUnavailable(v, passport);
     if (orchestraUnavailable) for (const t of ORCHESTRA_TOOLS) keep.delete(t);

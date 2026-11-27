@@ -6615,3 +6615,13 @@ Not run: the packaging step failed twice, so the end-to-end specs were skipped a
 Packaging (pnpm package:test) failed twice with the same error: `EBUSY: resource busy or locked, unlink
 'C:\Ramin\Cairn\Cairn\apps\desktop\release\test\win-unpacked\resources\app.asar'`. The build steps before it passed. A
 search for processes whose command line or executable path matched `release\test` found none, so nothing was stopped.
+
+### P19 follow-up: the orchestra for real, workers like their leader, check time limits (2026-11-27)
+
+First real orchestra on the fixed build: worker 1 wrote the notice close buttons (`b84ec18`; its checks 1,034 passed,
+0 failed). Worker 2 ran the P9 and Shell specs' packaging and stopped on the `EBUSY` lock of
+`release/test/win-unpacked/resources/app.asar` (`5b7a9ad`); the lock holder was not found and no process runs from there.
+The leader's own whole run then failed in Cairn although a direct run passed (1,034 passed, 15 skipped, 592.65 s):
+the check was killed at the flat 600 s limit mid-run (D-P19-15). Workers now get the leader's tools and step budget
+(D-P19-14). Focused runs: orchestra, proofs, memory, knowing, P9 and the new limit tests 109/109; typecheck and lint pass.
+P9 and Shell end-to-end remain unrun (the lock); NARSIS is available for them.

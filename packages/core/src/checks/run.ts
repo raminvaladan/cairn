@@ -11,6 +11,24 @@ import { childEnvironment, killTree } from "@cairn/tools";
 /** A check that runs longer than this is stopped (D-P8-03): ten minutes covers a cold build on this laptop. */
 export const CHECK_TIMEOUT_MS = 600_000;
 const MAX_CAPTURE = 5_000_000;
+/** The longest a check may ever run, whatever its measured time. */
+export const CHECK_TIMEOUT_CEILING_MS = 60 * 60_000;
+
+/**
+ * The limit for one run of a check (P19 follow-up): ten minutes, or three times what this command took here before,
+ * up to an hour. This repository's whole Vitest run takes close to ten minutes on a busy laptop and was killed at the
+ * flat limit, mid-run, reported as a failed test run. An explicit limit (tests) wins.
+ */
+export function checkTimeoutFor(expectedMs: number | undefined, override?: number): number {
+  if (override !== undefined) return override;
+  if (expectedMs === undefined || !Number.isFinite(expectedMs)) return CHECK_TIMEOUT_MS;
+  return Math.min(CHECK_TIMEOUT_CEILING_MS, Math.max(CHECK_TIMEOUT_MS, Math.round(expectedMs * 3)));
+}
+
+/** The line a check stopped at its time limit starts with, so nobody reads it as a failing test. */
+export function timeoutWords(limitMs: number): string {
+  return `[This check was stopped by Cairn after ${Math.round(limitMs / 60_000)} min, its time limit: this is not a test failure. The output below ends where it was stopped.]`;
+}
 
 /** Beyond `run_command`'s list: where npm, pnpm and yarn keep their own config and caches on Windows. */
 const EXTRA_ENV = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"];

@@ -1785,3 +1785,11 @@ refused: the person opens a folder, not a disk. Commands were never confined (§
 `max_tokens` and no tool call is abandoned, and the next request tells the model to think briefly and write large files
 in parts. Three cuts in a row end the turn with that reason. Before this, two orchestra workers ended their turn on a
 thinking-only cut reply and were judged by their checks with nothing written.
+
+**D-P19-14. A worker can do what its leader can (Ramin's decision, 2026-11-27).** Whatever its tier, a worker gets the
+full tool set (MCP, GitHub, browser, find_definition, recall), at least a strong model's step budget, and the same
+permission mode and guards. It does not file memories and does not start workers of its own (no nested orchestras).
+
+**D-P19-15. A check's time limit follows its measured time.** Ten minutes, or three times what that command took in
+this project, up to an hour. A check stopped at its limit says so at the top of its output, so it is never read as a
+failing test. This repository's whole Vitest run (about 10 min under load) was being killed mid-run at the flat limit.
