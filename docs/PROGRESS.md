@@ -6625,3 +6625,10 @@ The leader's own whole run then failed in Cairn although a direct run passed (1,
 the check was killed at the flat 600 s limit mid-run (D-P19-15). Workers now get the leader's tools and step budget
 (D-P19-14). Focused runs: orchestra, proofs, memory, knowing, P9 and the new limit tests 109/109; typecheck and lint pass.
 P9 and Shell end-to-end remain unrun (the lock); NARSIS is available for them.
+
+### P19 follow-up: P9 and Shell on NARSIS (2026-11-27)
+
+`f6fabbe` (the `.asar` walk fix by a worker) on NARSIS: `p9.spec.ts` and `shell.spec.ts`, 15/15 passed in 2.1 min, CPU 16 %
+before, on mains. The script exited 1 only for its leftover check: `%APPDATA%\Cairn` exists on NARSIS after the run
+(no process, listener, task, shortcut or uninstall entry left). Whether the run made it or it was there before was not
+checked. Results: `artifacts/b1/narsis/2026-11-27T13-28-34/`.
