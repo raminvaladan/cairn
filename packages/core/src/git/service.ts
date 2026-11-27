@@ -18,7 +18,9 @@ import type { ProviderService } from "../providers.js";
 import { samePath } from "../environments/git.js";
 import { GitRepo } from "./repo.js";
 import { GitHubError, GitHubService, toPullRequest } from "./github.js";
-import { listRepos, repoFile, repoTree, reposText, searchCode, type GitHubGet, type RepoSummary } from "./repos-read.js";
+import { listRepos, repoFile, repoTree, reposText, searchCode, validRepo, type GitHubGet, type RepoSummary } from "./repos-read.js";
+import { cloneInto } from "./clone.js";
+import { isAbsolute } from "node:path";
 
 export interface GitServiceOptions {
   opened: OpenedDatabase;
@@ -113,6 +115,11 @@ export class GitService {
         return { op: "github.pr.open", view: await this.openPull(g.target, { title: g.title, body: g.body, base: g.base }) };
       case "github.pr.update":
         return { op: "github.pr.update", view: await this.updatePull(g.target, g.number, { ...(g.title !== undefined ? { title: g.title } : {}), ...(g.body !== undefined ? { body: g.body } : {}), ...(g.base !== undefined ? { base: g.base } : {}) }) };
+      case "github.repos":
+        if (!this.#o.github.account().signedIn) throw new GitHubError("Sign in to GitHub first (Settings, GitHub).", 401);
+        return { op: "github.repos", repos: await this.repos(g.query) };
+      case "github.clone":
+        return { op: "github.clone", path: await this.clone(g.fullName, g.parent) };
     }
   }
 
@@ -299,6 +306,20 @@ export class GitService {
   /** The repositories for the window's list (the same call as the model's `github_repos`). */
   async repos(query?: string): Promise<RepoSummary[]> {
     return listRepos((path, s) => this.#o.github.api("GET", path, undefined, s), { ...(query ? { query } : {}), max: 300 });
+  }
+
+  /**
+   * Clones owner/name from the GitHub host into `parent/name` (D-P19-09). The URL is built on the configured host, never
+   * taken from a reply, so the token's header is only ever sent there.
+   */
+  async clone(fullName: string, parent: string): Promise<string> {
+    if (!validRepo(fullName)) throw new Error("That is not a repository name (owner/name).");
+    if (!isAbsolute(parent)) throw new Error("Choose where to put the clone in the folder dialog.");
+    const web = new URL(this.#o.github.config.webUrl);
+    const url = `${web.origin}${web.pathname.replace(/\/+$/, "")}/${fullName}.git`;
+    const path = await cloneInto({ url, parent, name: fullName.split("/")[1]!, env: pushEnvFor(this.#o.github.token(), web, url) });
+    this.#o.log.info("github clone", { host: web.host });
+    return path;
   }
 
   account(): GitHubAccount {

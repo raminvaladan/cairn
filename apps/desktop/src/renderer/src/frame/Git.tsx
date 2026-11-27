@@ -8,8 +8,8 @@
  * model and shown in fields the person reads and edits before anything is sent.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpFromLine, Check, Copy, ExternalLink, GitBranch, GitCommitHorizontal, GitPullRequest, LogIn, Minus, Plus, RefreshCw, Sparkles } from "lucide-react";
-import type { DeviceFlowStart, GitFile, GitHubAccount, GitStatus, GitTarget, PullRequestView } from "@cairn/protocol";
+import { ArrowUpFromLine, Check, Copy, ExternalLink, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest, LogIn, Minus, Plus, RefreshCw, Sparkles } from "lucide-react";
+import type { DeviceFlowStart, GitFile, GitHubAccount, GitHubRepo, GitStatus, GitTarget, PullRequestView } from "@cairn/protocol";
 import { useLive } from "../live/store";
 import { Badge, Button, IconButton, StateIcon } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
@@ -777,6 +777,7 @@ export function GitHubSettingsRow() {
   const store = useLive();
   const { account, reload } = useGitHubAccount();
   const [signIn, setSignIn] = useState(false);
+  const [repos, setRepos] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
     <div className="flex items-center justify-between gap-4" data-testid="settings-github" data-signed-in={account?.signedIn ?? false}>
@@ -786,6 +787,13 @@ export function GitHubSettingsRow() {
           {!account ? "Reading…" : !account.configured ? "Sign-in is not set up in this build." : account.signedIn ? `Signed in as ${account.login ?? "an unknown account"} on ${account.host}.` : "Not signed in. Needed for pull requests and for reading your other repositories."}
         </p>
       </div>
+      <div className="flex flex-none items-center gap-2">
+      {account?.signedIn && (
+        <Button size="sm" onClick={() => setRepos(true)} data-testid="settings-github-repos">
+          <FolderGit2 aria-hidden className="size-3.5" />
+          Repositories
+        </Button>
+      )}
       {account?.signedIn ? (
         <Button
           variant="danger"
@@ -808,6 +816,8 @@ export function GitHubSettingsRow() {
           Sign in
         </Button>
       )}
+      </div>
+      <RepositoriesDialog open={repos} onClose={() => setRepos(false)} />
       <SignInDialog
         open={signIn}
         onClose={() => setSignIn(false)}
@@ -817,6 +827,105 @@ export function GitHubSettingsRow() {
         }}
       />
     </div>
+  );
+}
+
+// ─── The account's repositories ───────────────────────────────────────────────────────────────────────────────
+
+const SEARCH = "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none transition-[border-color,box-shadow] focus:border-ring focus:ring-4 focus:ring-ring/15";
+
+/**
+ * The signed-in account's repositories (P19 follow-up, D-P19-09): search, then clone one into a folder the person
+ * chooses and open it as a project. The window sees names only; the clone runs in the core with the token there.
+ */
+export function RepositoriesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const store = useLive();
+  const [repos, setRepos] = useState<GitHubRepo[] | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setRepos(undefined);
+    setError(undefined);
+    store.op({ op: "github.repos" }).then(
+      (r) => live && setRepos(r.repos),
+      (e: unknown) => live && setError(message(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, store, n]);
+  const q = query.trim().toLowerCase();
+  const shown = (repos ?? []).filter((r) => !q || r.fullName.toLowerCase().includes(q) || r.description.toLowerCase().includes(q));
+  const cloneAndOpen = async (repo: GitHubRepo) => {
+    if (busy) return;
+    setError(undefined);
+    try {
+      const reply = await window.cairn?.sessions.pickFolder();
+      if (reply && !reply.ok) throw new Error(reply.error);
+      if (!reply?.path) return;
+      setBusy(repo.fullName);
+      const r = await store.op({ op: "github.clone", fullName: repo.fullName, parent: reply.path });
+      window.dispatchEvent(new CustomEvent("cairn:open-project", { detail: { folder: r.path } }));
+      onClose();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Your GitHub repositories"
+      description="Choose a repository to clone into a folder on this computer and open it as a project. The model can also read any of them on GitHub without cloning."
+      width="md"
+      testId="github-repos-dialog"
+      actions={<Button onClick={onClose}>Close</Button>}
+    >
+      <div className="flex flex-col gap-2.5">
+        <input className={SEARCH} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or description" aria-label="Search repositories" data-testid="github-repos-search" spellCheck={false} />
+        {error && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-danger-soft px-3 py-2 text-[12.5px] text-danger" role="alert" data-testid="github-repos-error">
+            <span className="min-w-0">{error}</span>
+            {!repos && (
+              <Button size="sm" onClick={() => setN((x) => x + 1)}>
+                <RefreshCw aria-hidden className="size-3.5" />
+                Retry
+              </Button>
+            )}
+          </div>
+        )}
+        {!repos && !error && <Quiet>Reading your repositories…</Quiet>}
+        {repos && shown.length === 0 && <Quiet>{q ? "No repository matches. Clear the search to see all of them." : "This account has no repositories yet."}</Quiet>}
+        {repos && shown.length > 0 && (
+          <ul className="max-h-[22rem] overflow-y-auto overflow-x-hidden rounded-lg border" data-testid="github-repos-list">
+            {shown.map((r) => (
+              <li key={r.fullName} className="flex items-center justify-between gap-3 border-b px-3 py-2 last:border-b-0" data-testid="github-repo-row" data-repo={r.fullName}>
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 truncate text-[13px] font-medium">
+                    <span className="truncate">{r.fullName}</span>
+                    <Badge tone={r.private ? "warning" : "neutral"}>{r.private ? "Private" : "Public"}</Badge>
+                  </p>
+                  {r.description && (
+                    <p className="truncate text-[12px] text-muted-foreground" dir="auto">
+                      {r.description}
+                    </p>
+                  )}
+                </div>
+                <Button size="sm" variant="primary" disabled={busy !== undefined} onClick={() => void cloneAndOpen(r)} data-testid="github-repo-clone">
+                  {busy === r.fullName ? "Cloning…" : "Clone and open"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

@@ -142,6 +142,21 @@ export type PullRequestView = z.infer<typeof PullRequestView>;
 export const PullRequestDraft = z.strictObject({ title: z.string().max(1000), body: z.string().max(65_536), modelId: z.string().max(200) });
 export type PullRequestDraft = z.infer<typeof PullRequestDraft>;
 
+/** owner/name, as GitHub lists it. */
+export const RepoFullName = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/).max(200);
+
+/** One repository of the signed-in account, for the window's list (no URL with credentials, nothing secret). */
+export const GitHubRepo = z.strictObject({
+  fullName: RepoFullName,
+  name: z.string().max(200),
+  private: z.boolean(),
+  defaultBranch: z.string().max(200),
+  description: z.string().max(400),
+  updatedAt: z.string().max(40),
+  cloneUrl: z.string().max(500),
+});
+export type GitHubRepo = z.infer<typeof GitHubRepo>;
+
 /** The git and GitHub ops of the window (P12); answered asynchronously by the core. */
 export const GitOps = [
   z.strictObject({ op: z.literal("git.status"), target: GitTarget }),
@@ -160,6 +175,8 @@ export const GitOps = [
   z.strictObject({ op: z.literal("github.pr.draft"), sessionId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("github.pr.open"), target: GitTarget, title: z.string().trim().min(1).max(1000), body: z.string().max(65_536), base: z.string().trim().min(1).max(400) }),
   z.strictObject({ op: z.literal("github.pr.update"), target: GitTarget, number: z.number().int().positive(), title: z.string().trim().min(1).max(1000).optional(), body: z.string().max(65_536).optional(), base: z.string().trim().min(1).max(400).optional() }),
+  z.strictObject({ op: z.literal("github.repos"), query: z.string().trim().max(200).optional() }),
+  z.strictObject({ op: z.literal("github.clone"), fullName: RepoFullName, parent: z.string().min(1).max(32768) }),
 ] as const;
 
 export const GitOpResults = [
@@ -179,4 +196,6 @@ export const GitOpResults = [
   z.strictObject({ op: z.literal("github.pr.draft"), draft: PullRequestDraft }),
   z.strictObject({ op: z.literal("github.pr.open"), view: PullRequestView }),
   z.strictObject({ op: z.literal("github.pr.update"), view: PullRequestView }),
+  z.strictObject({ op: z.literal("github.repos"), repos: z.array(GitHubRepo).max(300) }),
+  z.strictObject({ op: z.literal("github.clone"), path: z.string().max(32768) }),
 ] as const;

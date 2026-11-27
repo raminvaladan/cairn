@@ -6526,3 +6526,17 @@ Started from `789ecfe`. Two cheaper workers ended without a change on disk, so t
 | `github-repos.test.ts` | 5/5 |
 | `packages/core/src/git`, `packages/tools/src`, `proofs.net.test.ts` | All passed (guards: 25 tool kinds x 5 modes) |
 | Typecheck and lint | Passed |
+
+### P19 follow-up: GitHub repository list and clone (2026-11-27)
+
+Settings, GitHub shows a Repositories button once signed in. Its dialog lists the account's repositories (the same
+call as `github_repos`), searches them and offers Clone and open. The core clones into `<parent>/<name>` with the
+token only in the per-host header environment and opens the folder through the existing project path (D-P19-09).
+
+| Check | Result |
+|---|---|
+| `clone.test.ts` (clone, no token header in `.git/config`, non-empty refusal, bad name) | 1/1 |
+| Protocol and desktop main tests | 110/110 |
+| Typecheck and lint | Passed |
+
+Known gap: the dialog has no packaged Playwright proof yet; the GitHub stand-in does not serve Git over HTTP.

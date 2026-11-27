@@ -250,6 +250,17 @@ export function Frame() {
       .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }))
       .finally(() => { folderLock.current = false; });
   }, [checkProject, showDraft, toast]);
+  // A repository cloned from Settings → GitHub opens as a project, the same way as a picked folder.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const folder = (e as CustomEvent<{ folder?: unknown }>).detail?.folder;
+      if (typeof folder !== "string" || !folder) return;
+      setSettingsOpen(false);
+      newSession(folder);
+    };
+    window.addEventListener("cairn:open-project", onOpen);
+    return () => window.removeEventListener("cairn:open-project", onOpen);
+  }, [newSession]);
   const pickFolder = useCallback(async (create = false) => {
     if (folderLock.current) return;
     folderLock.current = true;

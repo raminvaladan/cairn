@@ -1750,3 +1750,11 @@ with less. Four read-only tools (`github_repos`, `github_repo_tree`, `github_rep
 other repositories on GitHub through the same Authorization header, never asking, so a project such as Cairn can be
 built with the code of a sibling repository (UpFork) in view. On Git-related turns the model is told Cairn's own
 GitHub account state and that local Git, the gh CLI and Cairn's sign-in are separate.
+
+**D-P19-09. Settings → GitHub lists the account's repositories and clones one into a project.** The list uses the
+same `/user/repos` call as the model (up to 300, newest first) and searches by name or description in the window.
+Clone and open asks for a parent folder in the system dialog (main refuses a parent it did not see picked), clones
+`<host>/<owner>/<name>.git` into `<parent>/<name>` with git and no shell, refuses a non-empty target and removes a
+folder it made when the clone fails. The token reaches git only as the per-host extra header in the environment
+(D-P12-05): never in the URL, on a command line or in `.git/config`. The new folder then opens through the same path
+as a picked folder (the project-privacy choice, then a session).

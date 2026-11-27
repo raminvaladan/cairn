@@ -664,6 +664,9 @@ function registerIpc(core: CoreSupervisor): void {
           case "project.create":
             if (!isAbsolute(op.parent) || !pickedFolders.has(folderKey(op.parent))) throw new Error("Choose where to create the project in the system folder dialog.");
             break;
+          case "github.clone":
+            if (!isAbsolute(op.parent) || !pickedFolders.has(folderKey(op.parent))) throw new Error("Choose where to put the clone in the system folder dialog.");
+            break;
           case "environment.save":
             await requireFolders(op.environment.folders.map((folder) => folder.path));
             break;
@@ -677,7 +680,7 @@ function registerIpc(core: CoreSupervisor): void {
             break;
         }
         const result = await core.sessionOp(dir, op);
-        if (result.op === "project.create") pickedFolders.add(folderKey(result.path));
+        if (result.op === "project.create" || result.op === "github.clone") pickedFolders.add(folderKey(result.path));
         if (result.op === "environment.save") knownEnvironments.add(result.environment.id);
         if (result.op === "environments") for (const env of result.environments) knownEnvironments.add(env.id);
         if (result.op === "list") for (const s of result.sessions) if (s.environmentId) knownEnvironments.add(s.environmentId);
