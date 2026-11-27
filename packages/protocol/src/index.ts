@@ -124,7 +124,8 @@ const sessionId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 const modelRef = z.strictObject({ accountId, modelKey: z.string().min(1).max(200) });
 const messageAttachments = z.array(z.strictObject({
   name: z.string().min(1).max(256),
-  data: z.base64().max(4 * 1024 * 1024),
+  // Base64 of one file: up to 10 MiB of bytes (D-P19-11).
+  data: z.base64().max(14 * 1024 * 1024),
 })).max(5).optional();
 export type MessageAttachment = NonNullable<z.infer<typeof messageAttachments>>[number];
 

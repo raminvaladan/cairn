@@ -136,8 +136,9 @@ export function Composer(p: ComposerProps) {
     setFilesState(next);
     setSendError("");
   };
-  const attachmentWarning = files.some((file) => /^image\//.test(file.type) || /\.(png|jpe?g|gif|webp)$/i.test(file.name)) && p.effectiveModel && !p.effectiveModel.vision
-    ? "This model cannot read images. Choose a model that reads images or remove the image."
+  const visual = files.some((file) => /^image\//.test(file.type) || file.type === "application/pdf" || /\.(png|jpe?g|gif|webp|pdf)$/i.test(file.name));
+  const attachmentWarning = visual && p.effectiveModel && !p.effectiveModel.vision
+    ? "This model cannot read images or PDFs. Choose a model that reads images, or remove the image or PDF."
     : "";
   const setText = (t: string) => {
     if (!p.timeline) draftText = t;
@@ -172,11 +173,27 @@ export function Composer(p: ComposerProps) {
   const addFiles = (added: File[]) => {
     if (added.length === 0) return;
     const next = [...files, ...added];
-    if (next.length > 5 || next.reduce((sum, file) => sum + file.size, 0) > 3 * 1024 * 1024) {
-      setSendError("Choose up to five attachments totaling 3 MiB per message.");
+    // D-P19-11: five files, 10 MiB in all; the core checks the kind (PDF, image, UTF-8 text up to 256 KiB).
+    if (next.length > 5 || next.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
+      setSendError("Choose up to five attachments totaling 10 MiB per message: PDFs, images, or text files up to 256 KiB.");
       return;
     }
     setFiles(next);
+  };
+  /** A pasted screenshot or copied file arrives as clipboard files; text pastes stay text. */
+  const onPaste = (e: React.ClipboardEvent) => {
+    const pasted = Array.from(e.clipboardData.files);
+    if (pasted.length === 0 || p.running || sending) return;
+    e.preventDefault();
+    addFiles(pasted.map((file, i) => (file.name && file.name !== "image.png" ? file : new File([file], `pasted-${Date.now()}-${i + 1}.${(file.type.split("/")[1] ?? "png").replace("jpeg", "jpg")}`, { type: file.type }))));
+  };
+  const [dragging, setDragging] = useState(false);
+  const onDrop = (e: React.DragEvent) => {
+    setDragging(false);
+    const dropped = Array.from(e.dataTransfer.files);
+    if (dropped.length === 0) return;
+    e.preventDefault();
+    if (!p.running && !sending) addFiles(dropped);
   };
   const send = async () => {
     if (canQueue) {
@@ -254,7 +271,17 @@ export function Composer(p: ComposerProps) {
           )}
         </div>
       )}
-      <div className="rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15">
+      <div
+        className={cx("rounded-2xl border bg-card shadow-composer transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-ring has-[textarea:focus]:ring-4 has-[textarea:focus]:ring-ring/15", dragging && "border-ring ring-4 ring-ring/15")}
+        onDragOver={(e) => {
+          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+        data-testid="composer-box"
+      >
         <label className="visually-hidden" htmlFor="composer">
           Message
         </label>
@@ -270,6 +297,7 @@ export function Composer(p: ComposerProps) {
             grow();
           }}
           onKeyDown={onKey}
+          onPaste={onPaste}
           placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
           className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
         />
@@ -277,6 +305,7 @@ export function Composer(p: ComposerProps) {
           <ul className="flex flex-wrap gap-1.5 px-3 py-1" aria-label="Attachments">
             {files.map((file, index) => (
               <li key={index} className="flex min-w-0 max-w-full items-center gap-1 rounded-lg border px-2 text-xs">
+                <span className="shrink-0 text-muted-foreground">{/\.pdf$/i.test(file.name) || file.type === "application/pdf" ? "PDF" : /^image\//.test(file.type) ? "Image" : "Text"}</span>
                 <span className="truncate" title={file.name}>{file.name}</span>
                 <IconButton size="sm" label={`Remove ${file.name}`} disabled={sending} onClick={() => setFiles(files.filter((_, i) => i !== index))}>
                   <X aria-hidden className="size-3" />
@@ -294,7 +323,7 @@ export function Composer(p: ComposerProps) {
             addFiles(Array.from(e.currentTarget.files ?? []));
             e.currentTarget.value = "";
           }} />
-          <IconButton size="sm" label="Attach images or files" disabled={p.running || sending} onClick={() => filePicker.current?.click()}>
+          <IconButton size="sm" label="Attach PDFs, images or text files (you can also paste or drop them)" disabled={p.running || sending} onClick={() => filePicker.current?.click()}>
             <Paperclip aria-hidden className="size-4" />
           </IconButton>
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">

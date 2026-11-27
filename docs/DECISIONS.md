@@ -1765,3 +1765,11 @@ sign-in. The hub is listed at start and after every sign-in change, a server wit
 background at most every 30 s, and a task's first request waits up to 3 s for an unlisted server instead of going out
 with none. The MCP status the model reads states four separate facts: the UpFork account, each server's connection,
 the project's permission, and the tools exposed in that request.
+
+**D-P19-11. PDFs attach natively; text files up to 256 KiB; 10 MiB per message.** Amends D-P19-05. A file that
+starts with `%PDF-` is stored like an image and sent as Anthropic's base64 `document` block or Chat Completions'
+`file` part with a `data:application/pdf` URL (both docs read 2026-11-27). OpenAI parses PDFs with page images, so a
+PDF needs the model's vision capability, as an image does; otherwise the draft stays with a plain message. UTF-8 text
+of any extension up to 256 KiB is accepted. Five files and 10 MiB per message keep every request (which carries the
+history) well under both providers' request limits. The composer also accepts a pasted screenshot or file and files
+dropped on it. The context estimate counts a PDF as about 4,500 tokens per 50 KiB instead of its base64 length.

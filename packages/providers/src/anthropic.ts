@@ -42,6 +42,10 @@ function block(part: ContentPart): Record<string, unknown> | undefined {
       return part.text === "" ? undefined : { type: "text", text: part.text }; // text blocks have minLength 1
     case "image":
       return { type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } };
+    case "document":
+      // PDF support page (platform.claude.com/docs/en/build-with-claude/pdf-support, read 2026-11-27): a `document`
+      // block with a base64 source of media type application/pdf.
+      return { type: "document", source: { type: "base64", media_type: part.mediaType, data: part.data } };
     case "thinking":
       // Thinking blocks travel back unchanged, signature and all (a modified block is a 400). Reasoning state from
       // another format (L1: an OpenAI-compatible router's `details`, no Anthropic signature) is that provider's: not sent.

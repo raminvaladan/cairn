@@ -43,6 +43,14 @@ function imagePart(p: Extract<ContentPart, { type: "image" }>): Record<string, u
   return { type: "image_url", image_url: { url: `data:${p.mediaType};base64,${p.data}` } };
 }
 
+/**
+ * A PDF in Chat Completions (developers.openai.com/api/docs/guides/file-inputs, read 2026-11-27): a `file` part with
+ * `filename` and `file_data` as a data URL; Chat Completions accepts only application/pdf there.
+ */
+function documentPart(p: Extract<ContentPart, { type: "document" }>): Record<string, unknown> {
+  return { type: "file", file: { filename: p.name || "attachment.pdf", file_data: `data:${p.mediaType};base64,${p.data}` } };
+}
+
 /** One internal message can become several wire messages: tool results are `tool` messages of their own. */
 function wireMessages(m: ChatMessage): Record<string, unknown>[] {
   if (m.role === "assistant") {
@@ -85,7 +93,7 @@ function wireMessages(m: ChatMessage): Record<string, unknown>[] {
       role: "user",
       content: onlyText
         ? rest.map((p) => (p.type === "text" ? p.text : "")).join("")
-        : rest.flatMap((p) => (p.type === "text" ? [{ type: "text", text: p.text }] : p.type === "image" ? [imagePart(p)] : [])),
+        : rest.flatMap((p) => (p.type === "text" ? [{ type: "text", text: p.text }] : p.type === "image" ? [imagePart(p)] : p.type === "document" ? [documentPart(p)] : [])),
     });
   }
   return out;

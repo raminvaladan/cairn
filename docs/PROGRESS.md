@@ -6554,3 +6554,17 @@ message named both, which suggests the installed build predates `090aba9`.
 | `packages/core/src/upfork` (including the new signed-out guest-tool proof) | 45 passed, 13 skipped |
 | `packages/core/src/session` | 200 passed, 2 skipped, 1 failed: `samples.net.test.ts` Next.js sample stops at `pnpm install --offline` with `ERR_PNPM_NO_OFFLINE_META` (the local pnpm store lacks that metadata; unrelated to this change) |
 | Typecheck and lint | Passed |
+
+### P19 follow-up: PDF, pasted and dropped attachments (2026-11-27)
+
+PDFs attach and reach Anthropic as a `document` block and OpenAI-compatible providers as a `file` part. Text files
+may be 256 KiB, a message 10 MiB. The composer takes a pasted screenshot and dropped files, and each chip names its
+kind. A non-vision model gets a plain refusal for images and PDFs and the draft stays (D-P19-11).
+
+| Check | Result |
+|---|---|
+| `attachments.test.ts` (PDF stored and sent, refusal, 256 KiB text, both adapter shapes) and provider units | 23/23 |
+| `agent.net.test.ts`, context tests, desktop unit tests | 179/179 |
+| Typecheck and lint | Passed |
+
+Known gap: paste and drop have no packaged Playwright proof yet, and no real provider received a PDF.

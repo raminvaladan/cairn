@@ -52,7 +52,17 @@ export const ToolResultPart = z.strictObject({
   isError: z.boolean().optional(),
 });
 
-export const ContentPart = z.discriminatedUnion("type", [TextPart, ImagePart, ThinkingPart, ToolCallPart, ToolResultPart]);
+/** A user-attached PDF (P19 follow-up): sent natively as a document (Anthropic) or a file part (OpenAI). */
+export const DocumentPart = z.strictObject({
+  type: z.literal("document"),
+  mediaType: z.literal("application/pdf"),
+  /** Base64, no data-URL prefix. */
+  data: z.string(),
+  name: z.string().max(256),
+});
+export type DocumentPart = z.infer<typeof DocumentPart>;
+
+export const ContentPart = z.discriminatedUnion("type", [TextPart, ImagePart, DocumentPart, ThinkingPart, ToolCallPart, ToolResultPart]);
 export type TextPart = z.infer<typeof TextPart>;
 export type ImagePart = z.infer<typeof ImagePart>;
 export type ThinkingPart = z.infer<typeof ThinkingPart>;

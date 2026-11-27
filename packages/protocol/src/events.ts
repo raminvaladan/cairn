@@ -41,7 +41,7 @@ export const Attachment = z.strictObject({
   kind: z.enum(["file", "folder", "image", "url"]),
   ref: z.string().min(1).max(2048),
   name: z.string().max(256).optional(),
-  mediaType: ImageMediaType.optional(),
+  mediaType: z.union([ImageMediaType, z.literal("application/pdf")]).optional(),
   stored: z.literal(true).optional(),
 });
 
