@@ -467,6 +467,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       {sessionId && timeline?.standing?.state === "granted" && (
         <div className={cx(COLUMN, "pb-2")}>
           <StandingBanner
+            sessionId={sessionId}
             permission={timeline.standing}
             onRevoke={() => {
               store

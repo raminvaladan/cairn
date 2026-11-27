@@ -1,6 +1,7 @@
-import { Coffee } from "lucide-react";
+import { Coffee, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ConnectionStatus, PowerState } from "@cairn/protocol";
+import { dismissKey, useDismissed } from "../lib/dismissed";
 import { IconButton } from "../ui/controls";
 import { NoticeParts } from "../ui/notice";
 import { cx } from "../ui/presence";
@@ -46,18 +47,24 @@ export function KeepAwakeToggle() {
 export function SignInEndsSoon({ status, withinMs = 2 * 3_600_000 }: { status: ConnectionStatus | null | undefined; withinMs?: number }) {
   const now = Date.now();
   const soon = status?.providers.find((p) => p.signInEndsAt !== undefined && p.signInEndsAt - now < withinMs);
-  if (!soon || soon.signInEndsAt === undefined) return null;
+  const [hidden, hide] = useDismissed(dismissKey("signin-ends", String(soon?.signInEndsAt ?? "")));
+  if (!soon || soon.signInEndsAt === undefined || hidden) return null;
   const mins = Math.max(0, Math.round((soon.signInEndsAt - now) / 60_000));
   return (
-    <div className="rounded-xl border border-warning/30 bg-warning-soft px-3 py-2.5 text-[12.5px]" data-testid="sign-in-ends-soon" role="status">
-      <p className="font-medium text-foreground">Your sign-in to {soon.label} ends in about {mins} min.</p>
-      <NoticeParts
-        notice={{
-          what: "",
-          doing: "If a task is running then, Cairn pauses it at that point and keeps everything; it goes on after you sign in again.",
-          can: "Sign in again now before a long task, or let it pause and sign in when you are back.",
-        }}
-      />
+    <div className="flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning-soft px-3 py-2.5 text-[12.5px]" data-testid="sign-in-ends-soon" role="status">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-foreground">Your sign-in to {soon.label} ends in about {mins} min.</p>
+        <NoticeParts
+          notice={{
+            what: "",
+            doing: "If a task is running then, Cairn pauses it at that point and keeps everything; it goes on after you sign in again.",
+            can: "Sign in again now before a long task, or let it pause and sign in when you are back.",
+          }}
+        />
+      </div>
+      <IconButton label="Hide this notice" size="sm" data-testid="signin-ends-hide" onClick={hide}>
+        <X aria-hidden className="size-3.5" />
+      </IconButton>
     </div>
   );
 }

@@ -4,10 +4,11 @@
  * the way to take it back (D-P14-01), the result that sets the forecast beside the real cost split by model, and a
  * worker session's line back to its leader. Everything drawn here comes from the log's own events.
  */
-import { ArrowUpRight, Network, ShieldCheck, Users } from "lucide-react";
+import { ArrowUpRight, Network, ShieldCheck, Users, X } from "lucide-react";
 import type { EventPayload, OrchestraSetting } from "@cairn/protocol";
+import { dismissKey, useDismissed } from "../lib/dismissed";
 import { shortPath, type ResultRow, type ToolRow } from "../lib/timeline";
-import { Badge, Button, StateIcon } from "../ui/controls";
+import { Badge, Button, IconButton, StateIcon } from "../ui/controls";
 import { Picker } from "../ui/menu";
 import { cx } from "../ui/presence";
 import { PausesLine } from "./ProofCard";
@@ -227,7 +228,9 @@ function Figure({ label, value, testId }: { label: string; value: string; testId
 }
 
 /** The standing permission while it is in force (D-P14-01): what it covers, and the way to take it back. */
-export function StandingBanner({ permission, onRevoke }: { permission: EventPayload<"orchestra.permission">; onRevoke: () => void }) {
+export function StandingBanner({ permission, onRevoke, sessionId }: { permission: EventPayload<"orchestra.permission">; onRevoke: () => void; sessionId?: string }) {
+  const [hidden, hide] = useDismissed(dismissKey("standing", `${sessionId ?? ""}:${permission.covers}`));
+  if (hidden) return null;
   return (
     <div className="flex min-w-0 items-start gap-2.5 rounded-xl border border-info/25 bg-info-soft px-3 py-2.5" data-testid="standing-permission" role="status">
       <ShieldCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-info" />
@@ -238,6 +241,9 @@ export function StandingBanner({ permission, onRevoke }: { permission: EventPayl
       <Button size="sm" onClick={onRevoke} data-testid="standing-revoke">
         Take it back
       </Button>
+      <IconButton label="Hide this notice" size="sm" data-testid="standing-hide" onClick={hide}>
+        <X aria-hidden className="size-3.5" />
+      </IconButton>
     </div>
   );
 }
