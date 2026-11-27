@@ -6602,3 +6602,16 @@ credentials question in Bypass for `git.net.test.ts` (it holds placeholder token
 Fixes: a cut reply is abandoned and asked again with a note to be brief, three times at most
 (`output-limit.net.test.ts`, 2/2). `request_folder_access` opens a folder outside the project with the person's
 answer in every mode (D-P19-12, `folder-access.test.ts`, 2/2).
+
+### P19 follow-up: P9 and Shell end-to-end on b84ec18 (2026-11-27)
+
+Not run: the packaging step failed twice, so the end-to-end specs were skipped as the brief says.
+
+| Spec | Passed | Failed | Duration | First error line |
+|---|---|---|---|---|
+| tests/e2e/p9.spec.ts | not run | not run | not run | packaging failed (see below) |
+| tests/e2e/shell.spec.ts | not run | not run | not run | packaging failed (see below) |
+
+Packaging (pnpm package:test) failed twice with the same error: `EBUSY: resource busy or locked, unlink
+'C:\Ramin\Cairn\Cairn\apps\desktop\release\test\win-unpacked\resources\app.asar'`. The build steps before it passed. A
+search for processes whose command line or executable path matched `release\test` found none, so nothing was stopped.
