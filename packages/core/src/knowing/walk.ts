@@ -119,6 +119,12 @@ async function fromWalk(folder: string, signal?: AbortSignal): Promise<Walk> {
     }
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const rel = dir ? `${dir}/${e.name}` : e.name;
+      // An .asar archive is never descended into or read (Electron keeps it locked on Windows).
+      if (/\.asar$/i.test(e.name)) {
+        skipped.ignored++;
+        if (!dir) top.add(e.name);
+        continue;
+      }
       if (e.isDirectory()) {
         if (ALWAYS_SKIPPED.has(e.name) || rules.ignored(rel, true)) {
           skipped.ignored++;

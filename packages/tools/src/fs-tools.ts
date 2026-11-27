@@ -259,6 +259,8 @@ function walk(dir: string, base: string, c: Confiner, re: RegExp, hits: { path: 
   }
   for (const e of entries) {
     const full = join(dir, e.name);
+    // An .asar archive is never descended into or read (Electron keeps it locked on Windows).
+    if (/\.asar$/i.test(e.name)) continue;
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
       walk(full, base, c, re, hits, depth + 1);

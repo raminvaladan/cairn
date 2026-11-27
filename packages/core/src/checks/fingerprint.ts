@@ -49,6 +49,11 @@ async function walkStats(root: string, rel: string, out: string[], budget: { lef
   for (const e of entries) {
     if (--budget.left < 0) return false;
     const r = `${rel}/${e.name}`;
+    // An .asar archive is never read or stat'ed inside (Electron opens it and keeps it locked): its name only.
+    if (/\.asar$/i.test(e.name)) {
+      out.push(`${r}\tasar`);
+      continue;
+    }
     if (e.isDirectory()) {
       if (!(await walkStats(root, r, out, budget))) return false;
     } else {
