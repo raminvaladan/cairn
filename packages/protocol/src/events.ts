@@ -171,6 +171,7 @@ export const EventPayloads = {
     title: z.string().max(400),
     mode: Mode,
     modelId: z.string().max(200),
+    autoModel: z.boolean().optional(),
     parentSessionId: Ulid.nullable().optional(),
     brief: z.string().max(100_000).optional(),
     /**

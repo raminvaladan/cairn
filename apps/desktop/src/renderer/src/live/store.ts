@@ -44,7 +44,6 @@ export class LiveStore {
   readonly outcomes = new Map<string, RunOutcome>();
   readonly contexts = new Map<string, ContextSnapshot>();
   /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
-  readonly followsAuto = new Map<string, boolean>();
   /** A new session's choices before it starts: kept while its folder is picked (the view is rebuilt then). */
   draft: { model: string; mode: Mode } = { model: "auto", mode: "manual" };
 
@@ -272,11 +271,6 @@ export class LiveStore {
     this.#changed();
   }
 
-  setFollowsAuto(sessionId: string, on: boolean): void {
-    this.followsAuto.set(sessionId, on);
-    this.#changed();
-  }
-
   async cancel(sessionId: string): Promise<void> {
     const reply = await bridge()?.sessions.cancel(sessionId);
     if (reply && !reply.ok) throw new Error(reply.error);
@@ -325,9 +319,7 @@ export class LiveStore {
     for (const [sessionId, events] of bySession) {
       const timeline = this.timelines.get(sessionId);
       if (!timeline) continue;
-      const choseReplacement = events.some((e) => e.seq > timeline.lastSeq && e.type === "model.switched" && e.payload.by === "user" && e.payload.withdrawn);
       timeline.applyAll(events);
-      if (choseReplacement) this.followsAuto.set(sessionId, false);
       // An event arrived out of order (the read and the stream overlapped): read the log again.
       if (timeline.gap) void this.open(sessionId, true);
       if (events.some((e) => e.type === "tool.result" || e.type === "message.model.completed" || e.type.startsWith("context."))) this.#contextSoon(sessionId);

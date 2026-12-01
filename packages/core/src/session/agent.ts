@@ -582,11 +582,11 @@ export class Agent {
     const model = this.#o.providers.modelFor(to.accountId, to.modelKey);
     if (active) {
       if (by !== "user") throw new SessionBusyError();
-      if (model.id !== target.view.modelId) active.nextModel = { id: model.id, reason };
+      if (model.id !== target.view.modelId || target.view.autoModel) active.nextModel = { id: model.id, reason };
       else delete active.nextModel;
       return [];
     }
-    if (model.id === target.view.modelId) return [];
+    if (model.id === target.view.modelId && target.view.autoModel === (by === "auto")) return [];
     return this.#write(target, [{ type: "model.switched", payload: { from: target.view.modelId, to: model.id, by, reason } }]);
   }
 
@@ -1171,7 +1171,7 @@ export class Agent {
     if (choice !== null && !selected) throw new Error("Choose a model with a stored key, or enter the exact ID of an enabled model. If two accounts have that ID, choose an account in Settings first.");
     const from = target.view.modelId;
     const events: NewEvent[] = [{ type: "ask.answered", turnId: ask.turnId, payload: { askId: ask.askId, answers: [answer], by: "user", remember: false } }];
-    if (selected && selected.id !== from) events.push({ type: "model.switched", turnId: ask.turnId, payload: { from, to: selected.id, by: "user", withdrawn: true, reason: "You chose a replacement for the withdrawn model." } });
+    if (selected && selected.id !== from) events.push({ type: "model.switched", turnId: ask.turnId, payload: { from, to: selected.id, by: "user", ...(target.view.autoModel ? { withdrawn: true } : {}), reason: "You chose a replacement after the provider could not serve the selected model." } });
     const written = this.#write(target, events);
     const run = this.#active.get(target.sessionId);
     if (run) {
@@ -2372,7 +2372,7 @@ export class Agent {
     const turnId = this.#ulid();
     const view = new SessionView();
     this.#write({ sessionId: session.id, view, opts: { onQuestion: "stop" } }, [
-      { type: "session.created", payload: { environmentId: env.id, folders, title: action.title, mode: action.mode, modelId: model.id, ...(worktrees.length > 0 ? { worktrees } : {}) } },
+      { type: "session.created", payload: { environmentId: env.id, folders, title: action.title, mode: action.mode, modelId: model.id, ...(action.autoModel ? { autoModel: true } : {}), ...(worktrees.length > 0 ? { worktrees } : {}) } },
       { type: "turn.started", turnId, payload: { trigger: "user" } },
       { type: "message.user", turnId, payload: { text: action.text, attachments, lang: detectLang(action.text) } },
       ...this.#doneEvents(undefined, env.id, turnId),
@@ -3300,7 +3300,7 @@ export class Agent {
     delete run.nextModel;
     const model = this.#eligibleModels().find((m) => m.id === next.id);
     const from = run.view.modelId;
-    if (model && model.id !== from) this.#write(run, [{ type: "model.switched", turnId, payload: { from, to: model.id, by: "user", reason: next.reason } }]);
+    if (model && (model.id !== from || run.view.autoModel)) this.#write(run, [{ type: "model.switched", turnId, payload: { from, to: model.id, by: "user", reason: next.reason } }]);
   }
 
   #eligibleModels(): ConfiguredModel[] {
@@ -3318,7 +3318,8 @@ export class Agent {
       return [offer.prices ? { ...model, passport: { ...model.passport, prices: { currency: "USD" as const, ...offer.prices } } } : model];
     });
     const backup = run.opts.reviewing ? undefined : models.find((m) => m.id === settings.get(BACKUP_MODEL_KEY));
-    const choice = settings.get(AUTO_REPLACE_KEY) === false ? undefined : backup ?? replacementFor(original, models, this.#o.providers.accountBaseUrl(original.providerAccountId));
+    const automatic = run.view.autoModel || run.opts.reviewing;
+    const choice = automatic && settings.get(AUTO_REPLACE_KEY) !== false ? backup ?? replacementFor(original, models, this.#o.providers.accountBaseUrl(original.providerAccountId)) : undefined;
     run.mustCall = true;
     if (choice) {
       run.busyRounds = 0;
@@ -3327,22 +3328,22 @@ export class Agent {
     }
     if (run.opts.reviewing) return this.#close(run, "error", `The provider withdrew ${original.displayName} and no eligible replacement was available for the checker.`);
     const cost = (m: ConfiguredModel): number => m.passport.prices ? m.passport.prices.inputPerMTok + m.passport.prices.outputPerMTok : Infinity;
-    const offered = models.sort((a, b) => Number(b.providerAccountId === original.providerAccountId) - Number(a.providerAccountId === original.providerAccountId) || cost(a) - cost(b) || a.displayName.localeCompare(b.displayName)).slice(0, 3);
+    const offered = models.sort((a, b) => Number(b.providerAccountId === original.providerAccountId) - Number(a.providerAccountId === original.providerAccountId) || cost(a) - cost(b) || a.displayName.localeCompare(b.displayName)).slice(0, automatic ? 3 : 2);
     const options = offered.map((m) => {
       const warning = isRoutedFree({ modelKey: m.modelKey, prices: m.passport.prices, accountBaseUrl: this.#o.providers.accountBaseUrl(m.providerAccountId) });
       return { label: `${m.displayName} · ${this.#o.providers.accountLabel(m.providerAccountId)}`.slice(0, 120), consequence: `${replacementCost(m.passport.prices)}${warning ? ` ${ROUTED_FREE_NOTE}` : ""}` };
     });
     const ids: (string | null)[] = offered.map((m) => m.id);
-    if (options.length === 0) {
+    if (!automatic || options.length === 0) {
       ids.push(original.id);
-      options.push({ label: "Check the original model again", consequence: "Try again if the provider has restored the model. You can also enable a model in Settings and enter its exact ID here." });
+      options.push({ label: "Check the original model again", consequence: "Retry on the same model. You can also enable a model in Settings and enter its exact ID here." });
     }
     options.push({ label: "Stop this task", consequence: "Keep the work done so far." });
     ids.push(null);
     const askId = this.#ulid();
     this.#write(run, [{ type: "ask.opened", turnId, payload: {
       askId, callId: askId, title: "Choose a replacement model", going: true, blocks: [], others: 0, replacementModels: ids,
-      questions: [{ id: "model", text: `The provider withdrew ${original.displayName}. Which model should Cairn use to continue?`.slice(0, 400), options, recommended: 0, reversible: false,
+      questions: [{ id: "model", text: `The provider returned 503 for ${original.displayName}, and its current list omits that model. Choose how to continue.`.slice(0, 400), options, recommended: 0, reversible: false,
         reason: offered[0]?.providerAccountId === original.providerAccountId ? "This model uses the same account and key." : offered[0] ? "This is the lowest listed estimate among your other accounts. Compare the costs before choosing." : "There is no other enabled model to choose yet." }],
     } }]);
     return undefined;

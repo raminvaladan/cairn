@@ -1665,6 +1665,12 @@ question card lists up to three configured models with estimated token costs. It
 answered and leaves other sessions available. When there are no choices, the original can be retried or the task
 stopped. The UpFork-managed inference path remains in P15/P16. ST2 applies these rules to provider-account calls.
 
+**ST2 follow-up.** Auto replacement in a user session requires Auto in the session picker. A manual model keeps its
+selection when a 503 is followed by a list that omits its exact ID. The question card describes those two observations
+and lets the person retry the same model, choose a replacement, or stop. The picker choice is replayed from the session
+log, including a change between Auto and manual on the same model ID. Older logs without a recorded Auto choice default
+to manual.
+
 **D-ST2-03. L1 tiers and independence.** The three L1 free offers are provisionally Strong and Kimi carries Slow.
 The classification also applies when reading an existing stored passport for those exact offers. Catalog passports
 have precedence. A separate checker uses the person's configured model if enabled, distinct and same-tier or

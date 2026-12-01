@@ -161,6 +161,7 @@ export class SessionView {
   created: { title: string; folders: string[]; mode: string; modelId: string; environmentId: string; date: string; worktrees: { source: string; path: string; branch: string; base: string }[] } | undefined;
   /** The model row id the session uses now (after any switch). */
   modelId = "";
+  autoModel = false;
   /** The permission mode now: the session's first, then the latest `mode.changed` (P7). */
   mode = "manual";
   /**
@@ -300,6 +301,7 @@ export class SessionView {
       case "session.created":
         this.created = { title: e.payload.title, folders: e.payload.folders, mode: e.payload.mode, modelId: e.payload.modelId, environmentId: e.payload.environmentId, date: e.ts.slice(0, 10), worktrees: e.payload.worktrees ?? [] };
         this.modelId = e.payload.modelId;
+        this.autoModel = e.payload.autoModel ?? false;
         this.mode = e.payload.mode;
         this.parentSessionId = e.payload.parentSessionId ?? undefined;
         return;
@@ -316,6 +318,7 @@ export class SessionView {
       }
       case "model.switched":
         this.modelId = e.payload.to;
+        if (e.payload.by !== "fallback") this.autoModel = e.payload.by === "auto";
         return;
       case "turn.started":
         this.openTurn = { turnId: e.turnId ?? e.id, trigger: e.payload.trigger, startedSeq: e.seq, steps: 0 };

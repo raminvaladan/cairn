@@ -139,6 +139,7 @@ export const SessionAction = z.discriminatedUnion("action", [
     action: z.literal("start"),
     title: z.string().min(1).max(400),
     model: modelRef,
+    autoModel: z.boolean().optional(),
     folders: z.array(z.string().min(1).max(4096)).max(64),
     /** P11: run in this environment (its folders, worktrees and variables); `folders` is then ignored. */
     environmentId: z.string().min(1).max(64).optional(),

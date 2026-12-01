@@ -329,6 +329,7 @@ export class Timeline {
   environmentId = "";
   mode = "manual";
   modelId = "";
+  autoModel = false;
   createdAt = 0;
   tasks: TaskView[] = [];
   usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false, unpriced: 0 };
@@ -441,6 +442,7 @@ export class Timeline {
         this.environmentId = e.payload.environmentId;
         this.mode = e.payload.mode;
         this.modelId = e.payload.modelId;
+        this.autoModel = e.payload.autoModel ?? false;
         this.createdAt = at;
         this.parentSessionId = e.payload.parentSessionId ?? undefined;
         return true;
@@ -920,12 +922,13 @@ export class Timeline {
       }
       case "model.switched":
         this.modelId = e.payload.to;
+        if (e.payload.by !== "fallback") this.autoModel = e.payload.by === "auto";
         this.withdrawnModels.delete(e.payload.to);
         if (e.payload.by === "fallback" || e.payload.withdrawn) this.withdrawnModels.add(e.payload.from);
         this.replacement = e.payload.by === "fallback" ? { to: e.payload.to, reason: e.payload.reason } : undefined;
         if (e.payload.by === "user") {
           this.autoSwitch = undefined;
-          this.#notice(e, at, "model", "neutral", "Model switched by you. The conversation is kept.", undefined, { to: e.payload.to });
+          if (e.payload.from !== e.payload.to) this.#notice(e, at, "model", "neutral", "Model switched by you. The conversation is kept.", undefined, { to: e.payload.to });
         } else if (e.payload.by === "fallback") {
           if (this.autoSwitch?.to === e.payload.from) this.autoSwitch = { to: e.payload.to, reason: e.payload.reason, seq: e.seq };
           this.#notice(e, at, "fallback", "info", "Cairn continued on a replacement model", e.payload.reason, { to: e.payload.to });

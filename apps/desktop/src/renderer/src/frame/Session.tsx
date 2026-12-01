@@ -186,14 +186,13 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     store.open(sessionId).catch((e: unknown) => setLoadError(e instanceof Error ? e.message : String(e)));
   }, [sessionId, store]);
 
-  // The picker's value. A session follows Auto while its model is the one Auto last chose; a new one starts on Auto.
+  // A draft starts on Auto. An existing session replays its picker choice from the log.
   const draftModel = store.draft.model;
   const draftMode = store.draft.mode;
   const setDraftModel = (model: string) => store.setDraft({ model });
   const setDraftMode = (mode: Mode) => store.setDraft({ mode });
   const current = timeline ? models.find((m) => m.id === timeline.modelId) : undefined;
-  const followsAuto = sessionId ? (store.followsAuto.get(sessionId) ?? (timeline?.autoSwitch !== undefined && timeline.autoSwitch.to === timeline.modelId)) : false;
-  const setSessionAuto = (id: string, on: boolean) => store.setFollowsAuto(id, on);
+  const followsAuto = timeline?.autoModel ?? false;
   const modelValue = sessionId ? (followsAuto ? AUTO : (current?.ref ?? "")) : draftModel;
   const mode = (timeline?.mode ?? draftMode) as Mode;
 
@@ -212,12 +211,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     try {
       if (value === AUTO) {
         const choice = currentAutoChoice();
-        setSessionAuto(sessionId, true);
-        if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
+        if (choice) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
       } else {
         const m = models.find((x) => x.ref === value);
         if (!m) return;
-        setSessionAuto(sessionId, false);
         await store.op({ op: "model", sessionId, model: { accountId: m.accountId, modelKey: m.modelKey }, by: "user", reason: "Switched by the person." });
       }
     } catch (e) {
@@ -229,7 +226,6 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     const selected = models.find((m) => m.ref === value);
     if (!sessionId || !selected) return;
     void store.op({ op: "model", sessionId, model: { accountId: selected.accountId, modelKey: selected.modelKey }, by: "user", reason: "Switched by the person." }).then(() => {
-      store.setFollowsAuto(sessionId, false);
       if (running) toast("Cairn will switch models before the next step.");
     }).catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" }));
   }, [models, running, sessionId, store, toast]);
@@ -254,8 +250,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       const model = resolve(draftModel);
       if ((!folder && !environmentId) || !model) throw new Error("Choose a project and model before sending.");
       const title = text.split("\n")[0]!.trim().slice(0, 80) || "New session";
-      const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, ...message });
-      if (draftModel === AUTO) setSessionAuto(id, true);
+      const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
       onStarted(id);
       return;
     }

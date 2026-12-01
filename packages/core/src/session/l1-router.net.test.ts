@@ -41,8 +41,8 @@ async function setup(withConnectivity = true, models?: string[]): Promise<Kit> {
   return kit;
 }
 const load = (...turns: Turn[]) => fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "fake-model" }], turns });
-const start = (k: Kit, text: string, events: StoredEvent[]) =>
-  k.agent.run({ action: "start", title: "Router", model: { accountId: k.accountId, modelKey: "fake-model" }, folders: [folder], mode: "accept_edits", text }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+const start = (k: Kit, text: string, events: StoredEvent[], autoModel = false) =>
+  k.agent.run({ action: "start", title: "Router", autoModel, model: { accountId: k.accountId, modelKey: "fake-model" }, folders: [folder], mode: "accept_edits", text }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
 const chats = () => fake.requests.filter((r) => r.method === "POST").length;
 
 describe("L1 the router's failures through the loop", () => {
@@ -141,7 +141,7 @@ describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)"
     expect(r.outcome.status).toBe("needs_user");
     expect(of(events, "connection.waiting")).toEqual([]);
     expect(of(events, "ask.opened")).toHaveLength(1);
-    expect(of(events, "ask.opened")[0]!.payload.questions[0]!.text).toContain("withdrew fake-model");
+    expect(of(events, "ask.opened")[0]!.payload.questions[0]!.text).toContain("returned 503 for fake-model");
     expect(listings()).toBe(1);
     expect(chats()).toBe(1);
   }, 60_000);
@@ -150,7 +150,7 @@ describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)"
     const k = await setup(true, ["fake-model", "substitute"]);
     fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello on the backup.")] });
     const events: StoredEvent[] = [];
-    const r = await start(k, "Say hello", events);
+    const r = await start(k, "Say hello", events, true);
     expect(r.outcome).toMatchObject({ status: "done", lastText: "Hello on the backup." });
     expect(chats()).toBe(2);
     expect(listings()).toBe(1);
@@ -168,7 +168,7 @@ describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)"
     new SettingsService(k.opened.db).set("models.autoReplace", false);
     fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello after choosing.")] });
     const events: StoredEvent[] = [];
-    const r = await start(k, "Say hello", events);
+    const r = await start(k, "Say hello", events, true);
     expect(r.outcome.status).toBe("needs_user");
     const card = of(events, "ask.opened")[0]!.payload;
     expect(card.questions[0]!.options[0]?.consequence).toContain("$0 per 1,000 input");
@@ -189,9 +189,41 @@ describe("B1 a 503 that may mean the model was withdrawn (L1's open question 3)"
     new SettingsService(k.opened.db).set("models.backup", backup.id);
     fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }], turns: [busy, say("Hello.")] });
     const events: StoredEvent[] = [];
-    const r = await start(k, "Say hello", events);
+    const r = await start(k, "Say hello", events, true);
     expect(r.outcome.status).toBe("done");
     expect(of(events, "model.switched")[0]!.payload).toMatchObject({ to: backup.id, by: "fallback", reason: expect.stringContaining("configured backup") });
+  });
+
+  it("keeps the manually pinned model after replay until the person opts into a replacement", async () => {
+    const k = await setup(true, ["fake-model", "substitute", "z-second", "z-third"]);
+    load(say("First answer."));
+    const events: StoredEvent[] = [];
+    const initial = await start(k, "Say hello", events, true);
+    expect(initial.outcome.status).toBe("done");
+    const backup = k.providers.modelFor(k.accountId, "substitute");
+    new SettingsService(k.opened.db).set("models.backup", backup.id);
+
+    // The picker can pin the same physical model that Auto chose.
+    k.agent.switchModel(initial.sessionId, { accountId: k.accountId, modelKey: "fake-model" }, "user", "Pinned by the person.");
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "substitute" }, { id: "z-second" }, { id: "z-third" }], turns: [busy, say("Hello after opting in.")] });
+    const sent = await k.agent.run({ action: "send", sessionId: initial.sessionId, text: "Hello again" }, { onQuestion: "stop" });
+    expect(sent.outcome.status).toBe("needs_user");
+    let history = k.opened.events.read(initial.sessionId);
+    expect(of(history, "model.switched").map((e) => e.payload.by)).toEqual(["user"]);
+    expect(bodies(fake).map((b) => b.model)).toEqual(["fake-model"]);
+    expect(listings()).toBe(1);
+    const card = of(history, "ask.opened").at(-1)!.payload;
+    expect(card.questions[0]!.text).toContain("its current list omits that model");
+    expect(card.questions[0]!.options.map((o) => o.label)).toContain("Check the original model again");
+
+    k.agent.answerAsk(initial.sessionId, card.askId, [{ questionId: "model", option: 0 }], false);
+    const resumed = await k.agent.run({ action: "resume", sessionId: initial.sessionId }, { onQuestion: "stop" });
+    expect(resumed.outcome).toMatchObject({ status: "done", lastText: "Hello after opting in." });
+    history = k.opened.events.read(initial.sessionId);
+    expect(of(history, "model.switched").at(-1)!.payload).toMatchObject({ by: "user", to: backup.id });
+    expect(of(history, "model.switched").at(-1)!.payload.withdrawn).toBeUndefined();
+    expect(bodies(fake).map((b) => b.model)).toEqual(["fake-model", "substitute"]);
+    expect(bodies(fake)[1]!.messages).toEqual(bodies(fake)[0]!.messages);
   });
 
   it("the model still listed: the session waits as before, and the list is read once in the run, not at every round", async () => {

@@ -6654,3 +6654,16 @@ applicable match. P19.17 records the observed cross-test usage leak and the work
 | Installer SHA-256 | `d61af7846afac188d7adf349aff08f5200dc09fec3155ce7afe5797d9c82b73b` |
 
 This follow-up used focused checks. The installer was built and inspected on disk without running it.
+
+### P19 follow-up: keep explicit model choices after a router 503 (2026-12-01)
+
+Two manual model selections in the read-only local event history were followed by ST2 fallback events. The sanitized
+core log recorded 346 offers on both refreshes. The catalog contents were not retained. A 503 followed by a list
+omission now pauses a manual session on the selected model and shows the observed failure, retry, replacement and stop
+options. The fake router verifies no replacement request before opt-in. Auto continues to use its existing fallback
+policy. See D-ST2-02 for replay behavior on older sessions.
+
+Focused verification: 34/34 Vitest tests, typecheck, lint, workspace build and 1/1 packaged Playwright ST2 test.
+The first Playwright attempt timed out on a redundant submit click after the card had already accepted the option.
+The rerun uses the card's one-click answer. Playwright used the unpacked test build to keep the personal install open.
+UpFork preflight and the timeout search had no applicable lesson. No live provider was used.

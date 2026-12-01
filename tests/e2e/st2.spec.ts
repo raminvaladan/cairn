@@ -33,7 +33,7 @@ async function capture(app: CairnApp, page: Page, label: string): Promise<void> 
   }
 }
 
-test("ST2 settings, model withdrawal, contract estimate and a one-click timing decision", async () => {
+test("ST2 settings, model withdrawal, contract estimate and a one-click timing decision and explicit model choice", async () => {
   project = mkdtempSync(join(tmpdir(), "cairn-st2-"));
   writeFileSync(join(project, "package.json"), JSON.stringify({ name: "st2-checks", private: true, scripts: { test: "node --test" } }));
   writeFileSync(join(project, "latency.test.cjs"), "require('node:test')('latency example', () => {});");
@@ -105,4 +105,25 @@ test("ST2 settings, model withdrawal, contract estimate and a one-click timing d
   await page.getByTestId("send-button").click();
   await expect(page.getByText("The criteria cover the project tests.", { exact: true })).toBeVisible();
   expect(fake.requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body) as { model: string }).model)).toEqual([first.id, second.id, second.id, second.id]);
+
+  // Pin the same model Auto already picked, then simulate the reported GLM-to-DeepSeek sequence.
+  await expect(page.getByTestId("stop-button")).toBeHidden();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId(`model-option-${second.id}`).click();
+  await expect(page.getByTestId("auto-chip")).toBeHidden();
+  await expect(page.getByTestId("model-picker")).toContainText(second.displayName);
+  fake.load({
+    dialect: "router", acceptKeys: [FAKE_KEY], models: [first],
+    turns: [{ reply: { kind: "error", error: "provider_unavailable" } }, say("Hello on the model you chose.")],
+  });
+  await page.locator("#composer").fill("Hello.");
+  await page.getByTestId("send-button").click();
+  const replacement = page.getByTestId("ask-card").filter({ hasText: "Choose a replacement model" });
+  await expect(replacement).toContainText("its current list omits that model");
+  const sentModels = () => fake.requests.filter((r) => r.method === "POST").map((r) => (JSON.parse(r.body) as { model: string }).model);
+  expect(sentModels()).toEqual([second.id]);
+  await expect(page.getByTestId("model-picker")).toContainText(second.displayName);
+  await replacement.getByTestId("ask-option").filter({ hasText: first.displayName }).click();
+  await expect(page.getByText("Hello on the model you chose.", { exact: true })).toBeVisible();
+  expect(sentModels()).toEqual([second.id, first.id]);
 });
