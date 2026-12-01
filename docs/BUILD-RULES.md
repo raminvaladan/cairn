@@ -121,6 +121,8 @@ another process holds one of those ports, and names it (S1).
 Run `pnpm package:test` to build the unsigned Playwright artifacts under `apps/desktop/release/test`.
 `pnpm package` produces distribution artifacts with the Node inspector fuse disabled.
 
+**Tester installers.** Before packaging a new fix build for testers, increment the patch version in `apps/desktop/package.json` (the next tester installer is `0.1.1`). Verify that the installer filename and the version reported by the app match. A Git commit suffix may identify the source revision in the filename.
+
 **Whole runs on NARSIS** (B1, Ramin's decision after S1). The whole e2e runs of record run on NARSIS, Ramin's second
 laptop, where nobody types or moves the mouse; a phase's own specs, its unit tests and anything it iterates on run here.
 One command from this laptop: `pnpm test:e2e:narsis [N]` (default 2 runs; `tests/e2e/narsis.mjs`) ships the current
