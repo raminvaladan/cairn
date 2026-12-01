@@ -6632,3 +6632,25 @@ P9 and Shell end-to-end remain unrun (the lock); NARSIS is available for them.
 before, on mains. The script exited 1 only for its leftover check: `%APPDATA%\Cairn` exists on NARSIS after the run
 (no process, listener, task, shortcut or uninstall entry left). Whether the run made it or it was there before was not
 checked. Results: `artifacts/b1/narsis/2026-11-27T13-28-34/`.
+
+### P19 follow-up: personal model compatibility (2026-12-01)
+
+On `fa53aa8`, the label exclusion is in the historical live-test policy. The synthetic OpenAI-compatible provider lists
+`synthetic/demo-uncensored` and `synthetic/demo-abliterated`. The core admits both with explicit opt-in, probes tool
+support, and sends each exact model ID and a harmless prompt to the configured endpoint. All 21 focused tests passed.
+No runtime change was justified by this reproduction. To investigate a specific failure, capture the app version, provider
+and API format, exact model ID, sanitized model-list response, and the first failing action with its status or error.
+No live provider or personal credentials were used.
+
+UpFork preflight returned no lesson applicable to this path. Searching for the usage-count assertion also yielded no
+applicable match. P19.17 records the observed cross-test usage leak and the workspace isolation that resolved it.
+
+| Check | Result |
+|---|---|
+| Focused Vitest | 21/21 across provider service, discovery, model policy, and picker helpers |
+| Typecheck and lint | Passed |
+| Workspace build | Passed |
+| Windows x64 NSIS review installer | `apps/desktop/release/personal-model-review-2026-12-01/Cairn-Code-Setup-0.1.0-x64.exe`, Authenticode `NotSigned` |
+| Installer SHA-256 | `d61af7846afac188d7adf349aff08f5200dc09fec3155ce7afe5797d9c82b73b` |
+
+This follow-up used focused checks. The installer was built and inspected on disk without running it.

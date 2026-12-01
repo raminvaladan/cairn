@@ -37,6 +37,49 @@ function core(withKey = true) {
 }
 
 describe("provider service", () => {
+  it("discovers, probes and routes personal model IDs with arbitrary labels", async () => {
+    const modelKeys = ["synthetic/demo-uncensored", "synthetic/demo-abliterated"];
+    const prompt = "Name a primary color.";
+    const modelDir = mkdtempSync(join(dir, "labeled-"));
+    fake.load({
+      acceptKeys: [KEY],
+      models: modelKeys.map((id) => ({ id })),
+      turns: modelKeys.flatMap(() => [
+        { reply: { kind: "tool_calls" as const, calls: [{ name: "cairn_probe", arguments: '{"word":"cairn"}' }] } },
+        { reply: { kind: "text" as const, text: "Blue." } },
+      ]),
+    });
+    const { server, sent, ready } = core();
+    try {
+      await ready;
+      await server.handle({ v: 1, kind: "providers.add", id: "labeled", dir: modelDir, input: { provider: "custom", format: "openai", label: "Local", baseUrl: fake.baseUrl, apiKey: KEY } });
+      const added = sent.at(-1);
+      if (added?.kind !== "providers.add.result" || !added.outcome.ok) throw new Error("The custom account was not added.");
+      const { account } = added.outcome;
+      expect(account.models.map((model) => model.modelKey).sort()).toEqual([...modelKeys].sort());
+      expect(account.models.every((model) => !model.enabled)).toBe(true);
+      await server.handle({ v: 1, kind: "providers.models.set", id: "enable-labeled", dir: modelDir, accountId: account.id, modelKeys });
+
+      const service = server.providers(modelDir);
+      for (const modelKey of modelKeys) {
+        expect(service.modelFor(account.id, modelKey).enabled).toBe(true);
+        const probe = await service.probe(account.id, modelKey);
+        expect(probe.passport.tools.supported).toBe("yes");
+        expect(JSON.parse(fake.requests.at(-1)!.body)).toMatchObject({ model: modelKey });
+
+        const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: prompt }] }];
+        const events = [];
+        for await (const event of service.chat({ accountId: account.id, modelKey, request: { system: [], tools: [], messages, maxOutputTokens: 64 } })) {
+          events.push(event);
+        }
+        expect(events.at(-1)).toMatchObject({ type: "done", result: { message: { content: [{ type: "text", text: "Blue." }] } } });
+        expect(JSON.parse(fake.requests.at(-1)!.body)).toMatchObject({ model: modelKey, messages: [{ role: "user", content: prompt }] });
+      }
+    } finally {
+      server.close();
+    }
+  });
+
   it("refuses to store a key before secure storage is unlocked, in plain words", async () => {
     fake.load({ acceptKeys: [KEY], models: [{ id: "m1" }] });
     const { server, sent } = core(false);

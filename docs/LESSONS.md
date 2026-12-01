@@ -2442,3 +2442,17 @@ export const INHERITED_ENV = [..., "APPDATA", "LOCALAPPDATA", "ProgramData", "Pr
 - snippet: ```ts
 if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason === "max_tokens") { /* abandon, ask again */ }
 ```
+
+## P19.17 — Personal-model chat adds usage rows to a shared test workspace
+
+- kind: tools
+- rule: Give each provider test that creates chat usage its own workspace when another test asserts workspace-wide usage totals.
+- applies_to: other: Cairn provider integration tests
+- packages: vitest@5.1.0
+- assumed: Closing the core after the labeled-model test would isolate the next test.
+- happened: AssertionError: expected 6 to be 4. The next test counted both synthetic chats in its month-wide query.
+- why: Both cores opened the same on-disk workspace database.
+- fix: Open a unique temporary workspace for the labeled-model test and let suite teardown remove it.
+- check: The four focused model suites passed all 21 tests with the isolated workspace.
+- evidence: `packages/core/src/providers.net.test.ts`, labeled personal model regression.
+- snippet: `const modelDir = mkdtempSync(join(dir, "labeled-"));`
