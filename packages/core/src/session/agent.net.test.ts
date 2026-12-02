@@ -163,7 +163,8 @@ describe("the loop", () => {
         say("Planned."),
       ],
     });
-    const { sessionId } = await start(k, "Plan it");
+    const { sessionId, outcome } = await start(k, "Plan it");
+    expect(outcome).toMatchObject({ status: "failed", reason: "error", detail: expect.stringMatching(/tracked items.*continue/i) });
     const events = k.opened.events.read(sessionId);
     const results = events.filter((e) => e.type === "tool.result").map((e) => e.payload);
     expect(results[0]).toMatchObject({ ok: false });
@@ -177,6 +178,10 @@ describe("the loop", () => {
     expect(reqs[1]).not.toContain("your task list as it stands");
     expect(reqs[2]).toContain("your task list as it stands");
     expect(reqs[2]).toContain("[>] 1. Read the code");
+    fake.load({ turns: [say("Still working.")] });
+    const continued = await k.agent.run({ action: "continue", sessionId }, { onQuestion: "stop" });
+    expect(continued.outcome).toMatchObject({ status: "failed", reason: "error", detail: expect.stringMatching(/tracked items.*continue/i) });
+    expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["in_progress", "pending"]);
   });
 
   it("does not put the task list back for a strong model", async () => {

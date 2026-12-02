@@ -190,6 +190,7 @@ describe("Q1 item 32.4: the work goes on while a card is open, by code", () => {
       list(["Choose the database", "completed"], ["Write the README", "in_progress"]),
       calls({ name: "echo", args: { text: "readme" } }),
       say("The README is written; waiting for your database choice."),
+      calls({ name: "task_list", args: { items: [{ text: "Choose the database", state: "completed" }, { text: "Write the README", state: "completed" }] } }),
       say("Used SQLite as you chose."),
     );
     const r = await live(k, "Set up the app");
@@ -212,7 +213,8 @@ describe("Q1 item 32.4: the work goes on while a card is open, by code", () => {
     const note = of(events, "midwork.delivered").find((e) => e.payload.what === "answer")!;
     expect(note.payload.text).toMatch(/"Which database should the app use\?" → SQLite/);
     expect(note.payload.text).toMatch(/opens no permission/);
-    expect(JSON.stringify(bodies(fake).at(-1)?.messages)).toContain("arrived while you worked");
+    expect(JSON.stringify(bodies(fake).find((b) => JSON.stringify(b.messages).includes("arrived while you worked"))?.messages)).toContain("arrived while you worked");
+    expect(of(events, "tasklist.changed").at(-1)?.payload.items.map((item) => item.state)).toEqual(["completed", "completed"]);
   });
 
   it("no task list, a fast model, or the person's 'every question stops the work': the card stops the work", async () => {

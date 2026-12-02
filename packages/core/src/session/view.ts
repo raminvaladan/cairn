@@ -179,6 +179,7 @@ export class SessionView {
   /** The message being streamed: deltas written, not completed or abandoned yet. */
   partial: { messageId: string; text: string; turnId: string | null } | undefined;
   taskList: TaskItem[] = [];
+  taskListTurnId: string | null = null;
   readonly pins = new Set<string>();
   /** Items the person dropped, and tool results dropped as stale (`r:<callId>`). */
   readonly dropped = new Set<string>();
@@ -603,6 +604,7 @@ Their comment: ${e.payload.text}]`,
         return;
       case "tasklist.changed":
         this.taskList = e.payload.items;
+        this.taskListTurnId = e.turnId;
         return;
       case "context.item.pinned":
         this.pins.add(e.payload.itemId);

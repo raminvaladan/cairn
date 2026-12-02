@@ -586,3 +586,9 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Let the model's size estimate tighten the existing thresholds, show its reason, and record the actual file count and classification.
 - [x] Suggest the timing-sensitive mark from check evidence or the model, and keep the person's decision for the confirmed command.
 - [ ] Apply the always-automatic replacement policy to UpFork-managed calls when the P15/P16 inference path is available.
+
+### P0 Phase 0 checkpoint — 2026-12-02
+
+- [x] Bound repeated `NETWORK_CHANGED` retries; focused provider recovery suite passed 23/23.
+- [x] Prevent tool-free replies from reporting completion with unfinished task-list work; preserve resumable incomplete outcome across `continue`; focused core agent suite passed 26/26.
+- [x] Supervisor: typecheck, lint, build and whole Vitest passed on final combined tree (1,039 passed, 15 skipped).

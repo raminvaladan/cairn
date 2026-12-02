@@ -6667,3 +6667,22 @@ Focused verification: 34/34 Vitest tests, typecheck, lint, workspace build and 1
 The first Playwright attempt timed out on a redundant submit click after the card had already accepted the option.
 The rerun uses the card's one-click answer. Playwright used the unpacked test build to keep the personal install open.
 UpFork preflight and the timeout search had no applicable lesson. No live provider was used.
+
+### P0 follow-up: provider recovery and truthful task completion (2026-12-02)
+
+The provider runner's network-change path decremented its retry counter, allowing repeated `NETWORK_CHANGED` interruptions to evade the configured attempt bound. The retry now consumes an attempt; the deterministic local recovery regression verifies the bound and immediate caller Abort. The OpenAI-compatible SSE adapter accepts a clean stream end only after a finish reason, keeping an unterminated stream distinguishable as transport failure.
+
+A local scripted response that created an open task list and then returned text without tools reproduced false `Done`. Session view now records which turn last changed the list. A tool-free stop with unfinished items changed in this turn, or an explicit `continue`/`resume` of an existing open list, returns a resumable error outcome; ordinary chat and ordinary `send` with an older list are outside that guard. The regression also verifies the list survives continuation.
+
+| Focused check | Result |
+|---|---|
+| `pnpm exec vitest run packages/core/src/session/agent.net.test.ts` | 26/26 passed |
+| `pnpm exec vitest run packages/providers/src/recovery.net.test.ts` | 23/23 passed |
+| Whole checks (`pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`) | Passed on the final tree. Vitest 1,039 passed and 15 skipped. |
+| Git review | Complete. Provider recovery, core behavior, and updated Q1 fixture reviewed. |
+
+Sanitized live sample reported by the supervisor: authenticated Numes catalog request returned HTTP 200; tiny DeepSeek V4.1 Flash free-stream sample completed 2/3 requests in roughly 2.7–3.1 seconds and returned HTTP 429 once. This is rate limiting, distinct from a transport cut. No network cut was reproduced in the short direct sample; long-session interruption behavior remains unmeasured. No secrets or raw credential material recorded.
+
+UpFork lessons: not run for this follow-up. No new lesson recorded. The first whole run found that the Q1 fake stopped without updating its task list. The fixture now completes both items after the answer, preserves the earlier denied action and delivered-answer assertions, and confirms both completed states. Focused Q1 passed 23/23, then the whole run passed. Handover: preserve the phase 0 semantics while consolidating transient status in Phase 2.
+
+The supervisor also exercised the built Cairn provider runner against the same free model with short prompts and a two-attempt cap. One request completed on its first attempt in 3.52 s. The second stopped after two HTTP 429 responses in 2.04 s, classified as rate limited. These samples cover live transport and rate-limit handling. They do not reproduce the reported long-session stream cut.

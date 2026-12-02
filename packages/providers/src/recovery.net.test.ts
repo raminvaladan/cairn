@@ -174,6 +174,26 @@ describe.each(FORMATS)("recovery: %s", (format) => {
     measured.push(`${format}: cancel → failed(cancelled) in ${stopMs.toFixed(1)} ms; server saw the client leave; no timer left`);
   });
 
+  it("repeated network changes are bounded and Stop aborts immediately", async () => {
+    const changed = new AbortController();
+    changed.abort();
+    let interruptions = 0;
+    const bounded = await collect(options(format, {
+      retry: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 1, maxRetryAfterMs: 10 },
+      interrupt: () => { interruptions++; return changed.signal; },
+    }));
+    if (bounded.end.type !== "failed") throw new Error("Expected bounded network-change retry to fail.");
+    expect(bounded.end.attempts).toHaveLength(3);
+    expect(interruptions).toBe(3);
+
+    const stop = new AbortController();
+    stop.abort();
+    const stopped = await collect(options(format, { signal: stop.signal, interrupt: () => changed.signal }));
+    if (stopped.end.type !== "failed") throw new Error("Expected Stop to fail the request.");
+    expect(stopped.end.failure.kind).toBe("cancelled");
+    expect(stopped.end.attempts).toHaveLength(1);
+  });
+
   it("delivers a 1,000-chunk stream whole and in order (timings: scripts/measure-stream.mjs, server in its own process)", async () => {
     const text = Array.from({ length: 1_000 }, (_, i) => String(i % 10).repeat(4)).join("");
     fake.load({ turns: [{ reply: { kind: "text", text }, chunkChars: 4 }] });

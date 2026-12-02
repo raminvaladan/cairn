@@ -339,11 +339,14 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
       const prefillRefused = prefill !== undefined && error.kind === "bad_request";
       // P14b: the network changed under the call: the old connection is gone; ask again at once, from the start.
       if (error.extra.code === NETWORK_CHANGED && !opts.signal?.aborted) {
+        if (attempt >= policy.maxAttempts) {
+          yield { type: "failed", failure, partial: kept, attempts };
+          return;
+        }
         yield { type: "retry", attempt, failure, waitMs: 0, kept };
         request = opts.request;
         prefill = undefined;
         if (kept.content.length > 0) yield { type: "resumed", attempt: attempt + 1, mode: "restart" };
-        attempt--;
         continue;
       }
       const withdrawn = failure.status === 503 && !opts.signal?.aborted && await opts.stopOn503?.();
