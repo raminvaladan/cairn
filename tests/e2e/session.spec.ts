@@ -285,6 +285,8 @@ test("screenshots of every new surface, in both themes", async () => {
     await page.getByRole("tab", { name: "Output" }).click();
     await settle(page);
     shots.push(await capture(app, `${theme}-12-output-panel.png`));
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("panel")).toHaveCount(0);
 
     await page.locator("#composer").fill("Now add a test for c");
     await settle(page);

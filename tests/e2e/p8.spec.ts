@@ -211,7 +211,8 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
   await both("04-learning-explanation");
 
   // ─── The Changes tab: one diff per file across steps, a line comment, a hunk revert ───
-  await page.getByRole("tab", { name: "Changes" }).click();
+  await page.getByTestId("proof-review").last().click();
+  await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
   const changed = page.getByTestId("change-file").first();
   await expect(changed).toHaveAttribute("data-status", "modified");
   await expect(changed.getByTestId("hunk")).toHaveCount(2);
@@ -243,6 +244,9 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
   await expect(page.getByTestId("proof-panel").getByTestId("proof-card")).toHaveCount(2);
   await both("07-proof-tab");
 
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("panel")).toHaveCount(0);
+
   // ─── Defect c: a refused .env read in the Context tab ───
   load(fake, [calls({ name: "read_file", args: { path: ".env" } }), say("I did not read the file.")]);
   await page.locator("#composer").fill("Read the env file");
@@ -256,6 +260,9 @@ test("P8 in the packaged app: checks detected and confirmed once, a broken test 
   await expect(panel).toContainText(".env · not read");
   await expect(panel).not.toContainText(/File\s*\.env/);
   await both("08-context-refused-read");
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("panel")).toHaveCount(0);
 
   // ─── The "done when" menu ───
   await page.getByRole("button", { name: "Checks that define done" }).click();

@@ -1799,3 +1799,27 @@ permission mode and guards. It does not file memories and does not start workers
 **D-P19-15. A check's time limit follows its measured time.** Ten minutes, or three times what that command took in
 this project, up to an hour. A check stopped at its limit says so at the top of its output, so it is never read as a
 failing test. This repository's whole Vitest run (about 10 min under load) was being killed mid-run at the flat limit.
+
+## Desktop redesign phase 1 — Navigation, theme and Session details (2026-12-02)
+
+**D-R1-01. Use a named navigation rail and a persistent window title bar.** The sidebar defaults to compact
+below 960 CSS px. Its destination buttons retain their accessible names, and compact search opens the command
+palette with session results. File, Edit, View and Help reuse existing commands. F10 reaches the menu row.
+Alt plus a menu initial opens it. Paste uses the focused Electron renderer's paste action without an IPC reply
+containing clipboard contents. Windows supplies the existing caption buttons.
+
+**D-R1-02. Keep one conversation mounted beneath Session details.** The details surface opens to the right,
+and the same surface expands across the workspace for Changes or Browser. The underlying conversation retains
+its measurements, scroll and draft while it is inert. Escape returns focus to the entry point when possible.
+A verification deep link goes to the originating proof card, and a Changes deep link selects the session diff.
+Model Browser activity can select its tab while details are open. Opening details remains a user action.
+
+**D-R1-03. Use authenticated profile data and fall back to initials.** The sidebar reads the cached local
+UpFork profile without recalculating knowledge quotas. A bounded optional PNG, JPEG or WebP data thumbnail can
+arrive in the authenticated profile response. The renderer never requests a URL to find an avatar. The current
+UpFork Cairn profile contract has no thumbnail field, so current production sign-ins use initials until the
+account API supplies a thumbnail. The fixture supplies the optional image field through the normal sign-in path.
+
+**D-R1-04. Use a darker light-mode muted foreground.** The reference #6b7280 measured 4.23–4.44:1 for
+muted text on tinted surfaces in the packaged window. Cairn uses #606875 for that token and the light window
+caption symbols. Near-black, white and the cool blue active state remain the shared palette.

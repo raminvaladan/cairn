@@ -256,6 +256,7 @@ test("P11: an environment with two folders and a variable, a worktree, a scripte
 
   // ── Its browser gets storage, then the environment is removed ──
   await startStoragePage();
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
   await page.getByRole("tab", { name: "Browser" }).click();
   await expect(page.getByTestId("browser-tab")).toBeVisible();
   await page.getByTestId("browser-address").fill("http://127.0.0.1:7311/");
@@ -312,6 +313,7 @@ test("P11: an environment with two folders and a variable, a worktree, a scripte
   // The session stays, with its history; its browser tab says the browser went with the environment.
   await page.getByTestId("session-row").first().click();
   await expect(page.getByTestId("session")).toHaveAttribute("data-session", sessionId);
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
   await page.getByRole("tab", { name: "Browser" }).click();
   await expect(page.getByText("This session's environment was removed, and its browser with it.")).toBeVisible();
   expect(existsSync(wt.path)).toBe(false);

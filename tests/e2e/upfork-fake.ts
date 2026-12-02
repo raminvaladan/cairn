@@ -120,6 +120,7 @@ export class UpForkFake {
   /** Knowledge quota: calls left this window. */
   quotaLimit = 50;
   quotaUsed = 0;
+  avatarData: string | undefined;
   /** What draft_lesson received (the person's edited draft). */
   readonly drafts: Record<string, unknown>[] = [];
   readonly ratings: { tool: string; args: Record<string, unknown> }[] = [];
@@ -299,7 +300,7 @@ export class UpForkFake {
     }
     if (url.pathname.startsWith("/api/cairn/v1/")) {
       if (!signedIn) return json(401, { error: "invalid_token", error_description: "Sign in again." }, { "www-authenticate": 'Bearer realm="cairn", error="invalid_token"' });
-      if (url.pathname === "/api/cairn/v1/me") return json(200, { id: "00000000-0000-4000-8000-000000000009", email: "member@example.test", displayName: "Test Member", session: { id: "fake-session", deviceName: "TEST-PC", current: true } });
+      if (url.pathname === "/api/cairn/v1/me") return json(200, { id: "00000000-0000-4000-8000-000000000009", email: "member@example.test", displayName: "Test Member", avatarData: this.avatarData, session: { id: "fake-session", deviceName: "TEST-PC", current: true } });
       if (url.pathname === "/api/cairn/v1/quota") return json(200, { quotas: [this.#quota()], sharing: this.#sharing() });
       if (url.pathname === "/api/cairn/v1/sharing" && req.method === "GET") return json(200, this.#sharing());
       if (url.pathname === "/api/cairn/v1/sharing" && req.method === "PUT") {

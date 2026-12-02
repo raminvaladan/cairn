@@ -152,7 +152,7 @@ export interface SessionProps {
   /** P11: a new session in this environment (from the composer's picker), and the editor for a new one. */
   onPickEnvironment: (environmentId: string, folder: string | null) => void;
   onNewEnvironment: () => void;
-  onOpenTab: (tab: string) => void;
+  onOpenTab: (tab: string, proofId?: string) => void;
   onConnect?: () => void;
   welcome?: ReactNode;
 }

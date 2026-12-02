@@ -52,12 +52,16 @@ export const QuotaView = z.strictObject({
 });
 export type QuotaView = z.infer<typeof QuotaView>;
 
+/** An optional, bounded raster thumbnail from the authenticated account response. */
+export const UpForkAvatarData = z.string().max(96_000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/);
+
 /** The UpFork account on this computer. Never a token: those stay in secure storage in the core. */
 export const UpForkAccount = z.strictObject({
   state: z.enum(["signed_out", "signed_in", "needs_sign_in"]),
   /** Where the account lives (upfork.dev, or the local API in tests). */
   host: text(200),
   displayName: text(200).optional(),
+  avatarData: UpForkAvatarData.optional(),
   email: text(320).optional(),
   deviceName: text(64).optional(),
   signedInAt: iso.optional(),
@@ -195,6 +199,8 @@ const serverId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
 
 export const UpForkOps = [
   z.strictObject({ op: z.literal("upfork.account") }),
+  /** Local profile for the sidebar, without refreshing knowledge or quotas. */
+  z.strictObject({ op: z.literal("upfork.profile") }),
   z.strictObject({ op: z.literal("upfork.signin.start") }),
   z.strictObject({ op: z.literal("upfork.signin.poll"), flowId: z.string().min(1).max(64) }),
   z.strictObject({ op: z.literal("upfork.signin.cancel"), flowId: z.string().min(1).max(64) }),
@@ -240,6 +246,7 @@ export type SignInPoll = z.infer<typeof SignInPoll>;
 
 export const UpForkOpResults = [
   z.strictObject({ op: z.literal("upfork.account"), account: UpForkAccount, knowledge: KnowledgeView }),
+  z.strictObject({ op: z.literal("upfork.profile"), account: UpForkAccount }),
   z.strictObject({ op: z.literal("upfork.signin.start"), start: SignInStart }),
   z.strictObject({ op: z.literal("upfork.signin.poll"), poll: SignInPoll }),
   z.strictObject({ op: z.literal("upfork.signin.cancel") }),

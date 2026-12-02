@@ -1,12 +1,12 @@
-import { Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { BadgeCheck, FileDiff, Maximize2, Minimize2, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
 import { useLive } from "../live/store";
 import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
-import { bridge, cx, useLayer, usePresence, useScrim } from "../ui/presence";
+import { bridge, cx, useLayer, usePresence } from "../ui/presence";
 import { PANEL_TABS, Panel } from "./Panel";
 import { Palette, type Command } from "./Palette";
 import { Session, folderName, type SessionTarget } from "./Session";
@@ -22,14 +22,13 @@ import { MemoryPage } from "./Memory";
 import { ProjectKnowledgePage } from "./Project";
 import { FirstRun, ProjectLessons } from "./FirstRun";
 import { Help } from "./Help";
+import { DesktopMenus } from "./DesktopMenus";
 import { blockDirection, persianLetters } from "../lib/bidi";
 
 /** A page shown in the centre instead of a session (P8). */
 type Page = { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
 
-/** Below these widths a column stops sharing the row and opens over the session instead (a drawer). */
-const SIDEBAR_INLINE_MIN = 920;
-const PANEL_INLINE_MIN = 1240;
+const SIDEBAR_INLINE_MIN = 960;
 
 function useWindowWidth(): number {
   const [width, setWidth] = useState(() => window.innerWidth);
@@ -39,35 +38,6 @@ function useWindowWidth(): number {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   return width;
-}
-
-/** A column that opens over the session on a narrow window: it slides in from its side and closes on Escape or a press outside. */
-function Drawer({ side, open, onClose, label, children }: { side: "left" | "right"; open: boolean; onClose: () => void; label: string; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const presence = usePresence(open, 180);
-  useLayer(open, [ref], onClose);
-  useScrim(open);
-  if (!presence.mounted) return null;
-  return (
-    <div className={cx("absolute inset-0 z-40", !open && "pointer-events-none")} inert={!open}>
-      {/* Over the whole window, top bar included; main dims the caption buttons' backdrop to match (D-P2b-06). */}
-      <div aria-hidden data-state={presence.state} data-anim="fade" className="app-no-drag absolute inset-0 bg-scrim" />
-      <aside
-        ref={ref}
-        data-drawer
-        aria-label={label}
-        data-state={presence.state}
-        data-side={side}
-        onAnimationEnd={(e) => e.target === e.currentTarget && presence.onAnimationEnd()}
-        className={cx(
-          "drawer absolute inset-y-0 flex flex-col bg-background shadow-dialog",
-          side === "left" ? "left-0 w-72 max-w-[85vw] border-r" : "right-0 w-[26rem] max-w-[90vw] border-l",
-        )}
-      >
-        {children}
-      </aside>
-    </div>
-  );
 }
 
 /** What the header says a session is doing; the motions are the mark's eight (D-P2b-10), mapped to real events (D-P7-07). */
@@ -124,24 +94,52 @@ function SessionStatus({ state }: { state: HeaderState }) {
   );
 }
 
-/**
- * The frame of brief §6.1, with mock data: the left sidebar (environments, sessions, search, pinned), the session in
- * the centre, the right panel with its six tabs, the composer with its pickers and context meter, and the command
- * palette over everything. Every column has a 44 px header on one hairline; Windows draws its caption buttons over the
- * top right (titleBarOverlay, main/theme.ts), in the page's own colours.
- *
- * Narrow windows: under 1,240 px the right panel opens over the session instead of beside it, under 920 px the
- * sidebar does too, so nothing ever scrolls sideways down to the minimum window size (800 × 560).
- */
+/** The shared desktop frame and the current session's on-demand tools. */
 export function Frame() {
   const width = useWindowWidth();
   const sidebarInline = width >= SIDEBAR_INLINE_MIN;
-  const panelInline = width >= PANEL_INLINE_MIN;
-  const [sidebarWanted, setSidebarWanted] = useState(true);
-  const [panelWanted, setPanelWanted] = useState(true);
-  const [sidebarDrawer, setSidebarDrawer] = useState(false);
-  const [panelDrawer, setPanelDrawer] = useState(false);
+  const [sidebarWanted, setSidebarWanted] = useState<boolean>();
+  const showSidebar = sidebarWanted ?? sidebarInline;
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsWide, setDetailsWide] = useState(false);
   const [tab, setTab] = useState("changes");
+  const [proofId, setProofId] = useState<string>();
+  const [changesEntry, setChangesEntry] = useState(0);
+  const detailsRef = useRef<HTMLElement>(null);
+  const sessionHeader = useRef<HTMLElement>(null);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const detailsReturnFocus = useRef<HTMLElement | null>(null);
+  const detailsFocused = useRef(false);
+  const detailsPresence = usePresence(detailsOpen, 180);
+  const closeDetails = useCallback(() => setDetailsOpen(false), []);
+  const openTab = useCallback((id?: string, proofTarget?: string) => {
+    if (!detailsFocused.current) {
+      detailsReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setDetailsWide(false);
+    }
+    if (id) setTab(id);
+    setProofId(proofTarget);
+    if (id === "changes") setChangesEntry((entry) => entry + 1);
+    setDetailsOpen(true);
+  }, []);
+  const togglePanel = useCallback(() => {
+    if (detailsOpen) closeDetails();
+    else openTab();
+  }, [detailsOpen, closeDetails, openTab]);
+  const toggleSidebar = useCallback(() => setSidebarWanted((v) => !(v ?? sidebarInline)), [sidebarInline]);
+  useLayer(detailsOpen, [detailsRef, sessionHeader], closeDetails);
+  useLayoutEffect(() => {
+    if (detailsOpen && !detailsFocused.current) {
+      detailsFocused.current = true;
+      detailsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    } else if (!detailsOpen && detailsFocused.current) {
+      detailsFocused.current = false;
+      const previous = detailsReturnFocus.current;
+      detailsReturnFocus.current = null;
+      if (previous?.isConnected && previous !== document.body && previous.getClientRects().length > 0) previous.focus({ preventScroll: true });
+      else detailsButton.current?.focus({ preventScroll: true });
+    }
+  }, [detailsOpen]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -170,7 +168,10 @@ export function Frame() {
   useEffect(() => {
     const b = window.cairn as Window["cairn"] | undefined;
     if (!b) return;
-    const start = () => void store.init().then(() => store.refreshList());
+    const start = () => {
+      void store.init().then(() => store.refreshList());
+      void store.op({ op: "upfork.profile" }).catch(() => undefined);
+    };
     start();
     // Keys can be added from elsewhere (another window, the CLI): the picker's models are read again on focus.
     const onFocus = () => void store.refreshAccounts();
@@ -202,16 +203,10 @@ export function Frame() {
   const homeName = page?.kind === "home" ? (store.sessions.find((s) => s.environmentId === page.environmentId)?.environmentName ?? "Project") : undefined;
   const envName = page?.kind === "environment" ? (page.id ? (store.environments.find((e) => e.id === page.id)?.name ?? "Environment") : "New environment") : undefined;
   const title = page?.kind === "decisions" ? "Waiting for you" : page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
-  const showSidebar = sidebarInline && sidebarWanted;
-  const showPanel = panelInline && panelWanted;
-
-  const toggleSidebar = useCallback(() => (sidebarInline ? setSidebarWanted((v) => !v) : setSidebarDrawer((v) => !v)), [sidebarInline]);
-  const togglePanel = useCallback(() => (panelInline ? setPanelWanted((v) => !v) : setPanelDrawer((v) => !v)), [panelInline]);
   const openSession = (id: string) => {
     placed.current = true;
     setPage(undefined);
     setTarget({ kind: "session", id });
-    setSidebarDrawer(false);
   };
   const focusDraft = useRef(false);
   const showDraft = useCallback((folder: string | null, environmentId?: string) => {
@@ -219,7 +214,6 @@ export function Frame() {
     focusDraft.current = true;
     setPage(undefined);
     setTarget(environmentId ? { kind: "draft", folder, environmentId } : { kind: "draft", folder });
-    setSidebarDrawer(false);
   }, []);
   useEffect(() => {
     if (target.kind !== "draft" || !focusDraft.current) return;
@@ -313,23 +307,23 @@ export function Frame() {
       folderLock.current = false;
     }
   };
-  const openTab = (id: string) => {
-    setTab(id);
-    if (panelInline) setPanelWanted(true);
-    else setPanelDrawer(true);
-  };
-  // When the model uses the browser pane of the session on screen, its tab comes to the front, so the person sees
-  // what the model does (P10). A drawer is not opened over the person's work: on a narrow window the tab is only
-  // selected.
+  // Browser activity takes the Browser tab to the front while the user has details open.
   const environmentId = timeline?.environmentId;
   useEffect(() => {
-    const off = bridge()?.browser.onReveal((r) => {
-      if (!environmentId || r.environmentId !== environmentId) return;
-      setTab("browser");
-      if (panelInline) setPanelWanted(true);
+    if (!detailsOpen) return;
+    const browser = bridge()?.browser;
+    const stopReveal = browser?.onReveal((r) => {
+      if (environmentId && r.environmentId === environmentId) setTab("browser");
     });
-    return off;
-  }, [environmentId, panelInline]);
+    const stopDismiss = browser?.onDismiss((r) => {
+      if (environmentId && r.environmentId === environmentId) closeDetails();
+    });
+    return () => { stopReveal?.(); stopDismiss?.(); };
+  }, [environmentId, detailsOpen, closeDetails]);
+
+  useEffect(() => {
+    if (page) closeDetails();
+  }, [page, closeDetails]);
 
   // Window-wide shortcuts. Each is also a command in the palette.
   useEffect(() => {
@@ -343,7 +337,9 @@ export function Frame() {
       const key = event.key.toLowerCase();
       if (key === "k") setPaletteOpen((o) => !o);
       else if (key === "b" && !event.shiftKey) toggleSidebar();
-      else if (key === "j" || (key === "b" && event.shiftKey)) togglePanel();
+      else if (key === "j" || (key === "b" && event.shiftKey)) {
+        if (!page) togglePanel();
+      }
       else if (key === ",") openSettings();
       else if (key === "n") newSession();
       else return;
@@ -351,7 +347,7 @@ export function Frame() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [toggleSidebar, togglePanel, newSession]);
+  }, [toggleSidebar, togglePanel, newSession, page]);
 
   const commands = useMemo<Command[]>(
     () => [
@@ -359,7 +355,7 @@ export function Frame() {
       { id: "open", group: "Actions", label: "Open a folder…", icon: <FolderOpen aria-hidden className="size-4" />, run: () => void pickFolder() },
       { id: "project-new", group: "Actions", label: "New project…", icon: <Plus aria-hidden className="size-4" />, run: () => void pickFolder(true) },
       { id: "sidebar", group: "Actions", label: "Toggle the sidebar", shortcut: "Ctrl B", icon: <PanelLeft aria-hidden className="size-4" />, run: toggleSidebar },
-      { id: "panel", group: "Actions", label: "Toggle the right panel", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel },
+      ...(!page ? [{ id: "panel", group: "Actions", label: "Toggle Session details", shortcut: "Ctrl J", icon: <PanelRight aria-hidden className="size-4" />, run: togglePanel }] : []),
       { id: "board", group: "Actions", label: "Show the overnight board", icon: <Moon aria-hidden className="size-4" />, run: () => setPage({ kind: "board" }) },
       { id: "environments", group: "Actions", label: "Show environments", keywords: "worktree variables folders", icon: <Boxes aria-hidden className="size-4" />, run: () => setPage({ kind: "environments" }) },
       { id: "environment-new", group: "Actions", label: "New environment…", keywords: "worktree variables folders", icon: <Boxes aria-hidden className="size-4" />, run: () => setPage({ kind: "environment", id: null }) },
@@ -384,15 +380,16 @@ export function Frame() {
         icon: <RefreshCw aria-hidden className="size-4" />,
         run: () => document.querySelector<HTMLButtonElement>("[data-testid=ping-button]")?.click(),
       },
-      ...PANEL_TABS.map((t) => ({ id: `tab-${t.id}`, group: "Panel", label: `Show ${t.label}`, icon: t.icon, run: () => openTab(t.id) })),
+      ...(!page ? PANEL_TABS : []).map((t) => ({ id: `tab-${t.id}`, group: "Panel", label: `Show ${t.label}`, icon: t.icon, run: () => openTab(t.id) })),
       ...store.sessions.map((s) => ({ id: `go-${s.id}`, group: "Sessions", label: s.title, keywords: s.environmentName, icon: <MessageSquare aria-hidden className="size-4" />, run: () => openSession(s.id) })),
     ],
-    // openTab and openSession close over setters and panelInline only.
-    [toggleSidebar, togglePanel, newSession, pickFolder, panelInline, store.sessions, store.learning, session],
+    [toggleSidebar, togglePanel, newSession, pickFolder, openTab, store.sessions, store.learning, session, page],
   );
 
   const sidebar = (
     <Sidebar
+      compact={!showSidebar}
+      onAccount={() => openSettings("account")}
       sessions={store.sessions}
       activeSession={activeSession}
       error={store.error}
@@ -400,208 +397,195 @@ export function Frame() {
       onNewSession={() => newSession()}
       onNewIn={(folder, environmentId) => newSession(folder, environmentId)}
       onPalette={() => setPaletteOpen(true)}
-      onEnvironments={() => {
-        setPage({ kind: "environments" });
-        setSidebarDrawer(false);
-      }}
+      onEnvironments={() => setPage({ kind: "environments" })}
       onSettings={() => openSettings()}
       onDeleted={(id) => {
         if (activeSession === id) newSession();
       }}
-      onSkills={() => {
-        setPage({ kind: "skills" });
-        setSidebarDrawer(false);
-      }}
-      onMcp={() => {
-        setPage({ kind: "mcp" });
-        setSidebarDrawer(false);
-      }}
-      onMemory={() => {
-        setPage({ kind: "memory" });
-        setSidebarDrawer(false);
-      }}
-      onKnowing={() => {
-        setPage({ kind: "knowing" });
-        setSidebarDrawer(false);
-      }}
-      onBoard={() => {
-        setPage({ kind: "board" });
-        setSidebarDrawer(false);
-      }}
-      onDecisions={() => {
-        setPage({ kind: "decisions" });
-        setSidebarDrawer(false);
-      }}
-      onHome={(environmentId) => {
-        setPage({ kind: "home", environmentId });
-        setSidebarDrawer(false);
-      }}
+      onSkills={() => setPage({ kind: "skills" })}
+      onMcp={() => setPage({ kind: "mcp" })}
+      onMemory={() => setPage({ kind: "memory" })}
+      onKnowing={() => setPage({ kind: "knowing" })}
+      onBoard={() => setPage({ kind: "board" })}
+      onDecisions={() => setPage({ kind: "decisions" })}
+      onHome={(environmentId) => setPage({ kind: "home", environmentId })}
       activePage={page}
     />
   );
-  const panel = <Panel tab={tab} onTab={setTab} sessionId={activeSession} />;
-  const panelTitle = PANEL_TABS.find((t) => t.id === tab)?.label ?? "";
+  const latestProof = timeline?.cards.at(-1);
+  const lastProof = latestProof?.card;
+  const changedFiles = lastProof?.files.length ?? 0;
+  const checks = lastProof?.checks.filter((check) => typeof check.result === "object") ?? [];
+  const checksPassed = checks.length > 0 && checks.every((check) => typeof check.result === "object" && check.result.ok);
+  const checksFailed = checks.some((check) => typeof check.result === "object" && !check.result.ok);
 
   return (
-    <div className="relative flex h-full min-w-0 overflow-hidden bg-background" data-testid="frame">
-      {showSidebar && (
-        <aside aria-label="Sidebar" className="flex w-64 shrink-0 flex-col border-r" data-testid="sidebar">
-          <div className="app-drag flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3.5">
-            <Wordmark opening={opening} onOpened={endOpening} />
-            <span className="flex-1" />
-            <IconButton label="Hide the sidebar (Ctrl+B)" onClick={toggleSidebar} className="app-no-drag" aria-keyshortcuts="Control+B">
+    <div className="relative flex h-full min-w-0 flex-col overflow-hidden bg-background" data-testid="frame">
+      <div className="app-drag caption-gap flex h-11 shrink-0 items-center gap-5 border-b pl-4">
+        <Wordmark opening={opening} onOpened={endOpening} />
+        <DesktopMenus commands={commands} detailsOpen={detailsOpen} sidebarOpen={showSidebar} onPalette={() => setPaletteOpen(true)} />
+        <span className="min-w-2 flex-1" />
+      </div>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <aside aria-label="Sidebar" inert={detailsOpen && detailsWide} className="workspace-sidebar flex shrink-0 flex-col border-r" data-testid="sidebar" data-compact={!showSidebar || undefined}>
+          <div className="flex h-12 shrink-0 items-center gap-2 px-2.5">
+            <IconButton label={showSidebar ? "Hide the sidebar (Ctrl+B)" : "Show the sidebar (Ctrl+B)"} onClick={toggleSidebar} aria-keyshortcuts="Control+B" aria-expanded={showSidebar} aria-controls="workspace-navigation">
               <PanelLeft aria-hidden className="size-4" />
             </IconButton>
+            {showSidebar && <span className="text-xs font-medium text-muted-foreground">Workspace</span>}
           </div>
-          <div className="min-h-0 flex-1">{sidebar}</div>
+          <div className="min-h-0 flex-1" id="workspace-navigation">{sidebar}</div>
         </aside>
-      )}
 
-      <main className="flex min-w-0 flex-1 flex-col" aria-label="Session">
-        <header className={cx("app-drag flex h-11 shrink-0 items-center gap-2 border-b pl-3", showPanel ? "pr-2" : "caption-gap")}>
-          {!showSidebar && (
-            <>
-              <IconButton label="Show the sidebar (Ctrl+B)" onClick={toggleSidebar} className="app-no-drag" aria-keyshortcuts="Control+B">
-                <PanelLeft aria-hidden className="size-4" />
-              </IconButton>
-              <Wordmark opening={opening} onOpened={endOpening} className="ml-0.5" />
-              <span aria-hidden className="text-foreground/25">
-                /
-              </span>
-            </>
-          )}
-          <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir={blockDirection(title)} data-testid="session-title">
-            {persianLetters(title)}
-          </h2>
-          {session && !page && (
-            <span className="hidden min-w-0 max-w-40 truncate text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
-              <bdi dir={blockDirection(session.environmentName)}>{persianLetters(session.environmentName)}</bdi>
-            </span>
-          )}
-          {session && !page && timeline?.knowledgeOff && (
-            // P9: the small "knowledge off" mark: this task started with UpFork knowledge switched off.
-            <span className="hidden shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-5 text-muted-foreground sm:inline-flex" title="UpFork knowledge is off: Cairn sent nothing to UpFork for this task." data-testid="knowledge-off-mark">
-              Knowledge off
-            </span>
-          )}
-          {session && !page && timeline?.memoryOff && (
-            // M1: the small "memory off" mark: memory read and wrote nothing for this session.
-            <span
-              className="hidden shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-5 text-muted-foreground sm:inline-flex"
-              title={timeline.memoryOff === "unavailable" ? "Memory is unavailable: secure storage is locked, so Cairn read and wrote no memory here." : timeline.memoryOff === "project_off" ? "Memory is off for this project: Cairn read and wrote no memory here." : "Memory is off: Cairn read and wrote no memory here."}
-              data-testid="memory-off-mark"
-              data-off={timeline.memoryOff}
-            >
-              Memory off
-            </span>
-          )}
-          {session && !page && session.environmentId !== null && session.branches?.some(Boolean) && (
-            <span className="hidden min-w-0 shrink items-center gap-1 truncate font-mono text-[11.5px] text-muted-foreground lg:inline-flex" title={`Works in its own worktree: ${session.folders.join(", ")}`} data-testid="session-worktree">
-              <GitBranch aria-hidden className="size-3.5 shrink-0" />
-              <span className="min-w-0 truncate">{session.branches.filter(Boolean).join(", ")}</span>
-            </span>
-          )}
-          {target.kind === "draft" && !page && target.environmentId && (
-            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline">{store.environments.find((e) => e.id === target.environmentId)?.name ?? ""}</span>
-          )}
-          {target.kind === "draft" && !target.environmentId && target.folder && (
-            <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={target.folder}>
-              {folderName(target.folder)}
-            </span>
-          )}
-          {status && <SessionStatus state={status} />}
-          <span className="flex-1" />
-          <div className="app-no-drag flex items-center gap-0.5">
-            <IconButton label="Cairn help" onClick={() => setHelpOpen(true)}>
-              <CircleHelp aria-hidden className="size-4" />
-            </IconButton>
-            <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
-              <Search aria-hidden className="size-4" />
-            </IconButton>
+        <main className="flex min-w-0 flex-1 flex-col" aria-label="Session">
+          <header ref={sessionHeader} className="session-header flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
+            <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir={blockDirection(title)} data-testid="session-title">
+              {persianLetters(title)}
+            </h2>
             {session && !page && (
-            <Menu
-              label="Session actions"
-              align="end"
-              triggerClassName="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-              trigger={<MoreHorizontal aria-hidden className="size-4" />}
-              items={[
-                { id: "rename", label: "Rename…", onSelect: () => setRenameOpen(true) },
-                {
-                  id: "pin",
-                  label: session.pinned ? "Unpin" : "Pin",
-                  onSelect: () =>
-                    void store
-                      .op({ op: "pin", sessionId: session.id, pinned: !session.pinned })
-                      .then(() => store.refreshList())
-                      .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })),
-                },
-              ]}
-            />
+              <span className="hidden min-w-0 max-w-40 truncate text-[12.5px] text-muted-foreground sm:inline" title={session.folders.join(", ")}>
+                <bdi dir={blockDirection(session.environmentName)}>{persianLetters(session.environmentName)}</bdi>
+              </span>
             )}
-            {!showPanel && (
-              <IconButton label="Show the panel (Ctrl+J)" onClick={togglePanel} aria-keyshortcuts="Control+J">
-                <PanelRight aria-hidden className="size-4" />
+            {session && !page && timeline?.knowledgeOff && (
+              // P9: the small "knowledge off" mark: this task started with UpFork knowledge switched off.
+              <span className="hidden shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-5 text-muted-foreground sm:inline-flex" title="UpFork knowledge is off: Cairn sent nothing to UpFork for this task." data-testid="knowledge-off-mark">
+                Knowledge off
+              </span>
+            )}
+            {session && !page && timeline?.memoryOff && (
+              // M1: the small "memory off" mark: memory read and wrote nothing for this session.
+              <span
+                className="hidden shrink-0 items-center rounded-md border px-1.5 text-[11px] leading-5 text-muted-foreground sm:inline-flex"
+                title={timeline.memoryOff === "unavailable" ? "Memory is unavailable: secure storage is locked, so Cairn read and wrote no memory here." : timeline.memoryOff === "project_off" ? "Memory is off for this project: Cairn read and wrote no memory here." : "Memory is off: Cairn read and wrote no memory here."}
+                data-testid="memory-off-mark"
+                data-off={timeline.memoryOff}
+              >
+                Memory off
+              </span>
+            )}
+            {session && !page && session.environmentId !== null && session.branches?.some(Boolean) && (
+              <span className="hidden min-w-0 shrink items-center gap-1 truncate font-mono text-[11.5px] text-muted-foreground lg:inline-flex" title={`Works in its own worktree: ${session.folders.join(", ")}`} data-testid="session-worktree">
+                <GitBranch aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{session.branches.filter(Boolean).join(", ")}</span>
+              </span>
+            )}
+            {target.kind === "draft" && !page && target.environmentId && (
+              <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline">{store.environments.find((e) => e.id === target.environmentId)?.name ?? ""}</span>
+            )}
+            {target.kind === "draft" && !target.environmentId && target.folder && (
+              <span className="hidden shrink-0 text-[12.5px] text-muted-foreground sm:inline" title={target.folder}>
+                {folderName(target.folder)}
+              </span>
+            )}
+            {status && <SessionStatus state={status} />}
+            <span className="flex-1" />
+            <div className="app-no-drag flex items-center gap-0.5">
+              <IconButton label="Cairn help" onClick={() => setHelpOpen(true)}>
+                <CircleHelp aria-hidden className="size-4" />
               </IconButton>
+              <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
+                <Search aria-hidden className="size-4" />
+              </IconButton>
+              {session && !page && (
+              <Menu
+                label="Session actions"
+                align="end"
+                triggerClassName="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+                trigger={<MoreHorizontal aria-hidden className="size-4" />}
+                items={[
+                  { id: "rename", label: "Rename…", onSelect: () => setRenameOpen(true) },
+                  {
+                    id: "pin",
+                    label: session.pinned ? "Unpin" : "Pin",
+                    onSelect: () =>
+                      void store
+                        .op({ op: "pin", sessionId: session.id, pinned: !session.pinned })
+                        .then(() => store.refreshList())
+                        .catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })),
+                  },
+                ]}
+              />
+              )}
+              {!page && (
+                <>
+                  {changedFiles > 0 && <button type="button" className="session-summary hidden lg:inline-flex" onClick={() => openTab("changes")}>
+                    <FileDiff aria-hidden className="size-3.5" />{changedFiles} {changedFiles === 1 ? "file" : "files"} changed
+                  </button>}
+                  {(checksPassed || checksFailed) && <button type="button" className={cx("session-summary hidden xl:inline-flex", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
+                    <BadgeCheck aria-hidden className="size-3.5" />{checksPassed ? "Checks passed" : "Checks failed"}
+                  </button>}
+                  <button ref={detailsButton} type="button" className="session-details-trigger" onClick={togglePanel} aria-label="Session details" aria-expanded={detailsOpen} aria-controls={detailsOpen ? "session-details" : undefined} aria-keyshortcuts="Control+J" title="Session details (Ctrl+J)">
+                    <PanelRight aria-hidden className="size-4" />
+                    <span>Session details</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </header>
+          <div className="min-h-0 flex-1" inert={detailsOpen}>
+            {page?.kind === "decisions" ? (
+              <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
+            ) : page?.kind === "board" ? (
+              <BoardPage onOpenSession={openSession} />
+            ) : page?.kind === "skills" ? (
+              <SkillsPage />
+            ) : page?.kind === "mcp" ? (
+              <McpPage />
+            ) : page?.kind === "memory" ? (
+              <MemoryPage onOpenSession={openSession} />
+            ) : page?.kind === "knowing" ? (
+              <ProjectKnowledgePage />
+            ) : page?.kind === "environments" ? (
+              <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
+            ) : page?.kind === "environment" ? (
+              <EnvironmentEditor
+                key={page.id ?? "new"}
+                id={page.id}
+                onClose={() => setPage({ kind: "environments" })}
+                onNewSession={(environmentId) => newSession(store.environments.find((e) => e.id === environmentId)?.folders[0]?.path ?? null, environmentId)}
+              />
+            ) : page?.kind === "home" ? (
+              <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
+            ) : (
+              // Folder selection updates the draft in place so the composer keeps its input and selection.
+              <Session key={target.kind === "session" ? `session:${target.id}` : "draft"} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
+                welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
             )}
           </div>
-        </header>
-        <div className="min-h-0 flex-1">
-          {page?.kind === "decisions" ? (
-            <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
-          ) : page?.kind === "board" ? (
-            <BoardPage onOpenSession={openSession} />
-          ) : page?.kind === "skills" ? (
-            <SkillsPage />
-          ) : page?.kind === "mcp" ? (
-            <McpPage />
-          ) : page?.kind === "memory" ? (
-            <MemoryPage onOpenSession={openSession} />
-          ) : page?.kind === "knowing" ? (
-            <ProjectKnowledgePage />
-          ) : page?.kind === "environments" ? (
-            <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
-          ) : page?.kind === "environment" ? (
-            <EnvironmentEditor
-              key={page.id ?? "new"}
-              id={page.id}
-              onClose={() => setPage({ kind: "environments" })}
-              onNewSession={(environmentId) => newSession(store.environments.find((e) => e.id === environmentId)?.folders[0]?.path ?? null, environmentId)}
-            />
-          ) : page?.kind === "home" ? (
-            <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
-          ) : (
-            // Folder selection updates the draft in place so the composer keeps its input and selection.
-            <Session key={target.kind === "session" ? `session:${target.id}` : "draft"} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
-              welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
-          )}
-        </div>
-      </main>
+        </main>
 
-      {showPanel && (
-        <aside aria-label="Panel" className="flex w-[26rem] shrink-0 flex-col border-l" data-testid="panel">
-          <div className="min-h-0 flex-1">
-            <PanelWithClose title={panelTitle} onClose={togglePanel}>
-              {panel}
-            </PanelWithClose>
-          </div>
-        </aside>
-      )}
-
-      {!sidebarInline && (
-        <Drawer side="left" label="Sidebar" open={sidebarDrawer} onClose={() => setSidebarDrawer(false)}>
-          <div className="app-drag flex h-11 shrink-0 items-center border-b px-3.5">
-            <Wordmark as="h2" />
-          </div>
-          <div className="min-h-0 flex-1">{sidebar}</div>
-        </Drawer>
-      )}
-      {!panelInline && (
-        <Drawer side="right" label="Panel" open={panelDrawer} onClose={() => setPanelDrawer(false)}>
-          <PanelWithClose title={panelTitle} onClose={() => setPanelDrawer(false)}>
-            {panel}
-          </PanelWithClose>
-        </Drawer>
-      )}
+        {detailsPresence.mounted && (
+          <aside
+            ref={detailsRef}
+            id="session-details"
+            aria-label="Session details"
+            inert={!detailsOpen}
+            data-testid="panel"
+            data-state={detailsPresence.state}
+            data-wide={detailsWide || undefined}
+            className="session-details absolute bottom-0 right-0 top-12 z-30 flex min-w-0 flex-col bg-card"
+            onAnimationEnd={(event) => {
+              if (event.target === event.currentTarget) detailsPresence.onAnimationEnd();
+            }}
+          >
+            <div className="flex h-12 shrink-0 items-center gap-1 border-b pl-4 pr-2.5">
+              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Session details</h2>
+              {(tab === "changes" || tab === "browser" || detailsWide) && (
+                <IconButton label={detailsWide ? "Restore details width" : "Expand details to full width"} onClick={() => setDetailsWide((wide) => !wide)} aria-pressed={detailsWide}>
+                  {detailsWide ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}
+                </IconButton>
+              )}
+              <IconButton label="Close Session details (Ctrl+J)" onClick={closeDetails} aria-keyshortcuts="Control+J">
+                <X aria-hidden className="size-4" />
+              </IconButton>
+            </div>
+            <div className="min-h-0 flex-1" data-region="panel">
+              <Panel tab={tab} onTab={(id) => { setTab(id); setProofId(undefined); }} sessionId={activeSession} active={detailsOpen} proofId={proofId} changesEntry={changesEntry} />
+            </div>
+          </aside>
+        )}
+      </div>
 
       <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
 
@@ -610,10 +594,7 @@ export function Frame() {
         section={settingsSection}
         onClose={() => setSettingsOpen(false)}
         projectId={page?.kind === "home" ? page.environmentId : (session?.environmentId ?? (target.kind === "draft" ? target.environmentId : undefined) ?? undefined)}
-        onOpenPage={(p) => {
-          setPage({ kind: p });
-          setSidebarDrawer(false);
-        }}
+        onOpenPage={(p) => setPage({ kind: p })}
       />
 
       {project && <ProjectLessons folder={project.folder} parentInGit={project.parentInGit} busy={folderBusy} error={folderError} onClose={() => { if (!folderLock.current) setProject(undefined); }} onChoose={(on) => void saveProjectChoice(on)} />}
@@ -667,26 +648,6 @@ export function Frame() {
   );
 }
 
-/**
- * The panel's own 44 px header, on the window's top-bar line: what it shows, and the button that hides it, with room
- * on the right for Windows' caption buttons. The tabs sit on the row below, where nothing covers them.
- */
-function PanelWithClose({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="app-drag flex h-11 shrink-0 items-center gap-2 border-b pl-4 caption-gap">
-        <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium tracking-[-0.01em]">{title}</h2>
-        <IconButton label="Hide the panel (Ctrl+J)" onClick={onClose} className="app-no-drag" aria-keyshortcuts="Control+J">
-          <PanelRight aria-hidden className="size-4" />
-        </IconButton>
-      </div>
-      <div className="min-h-0 flex-1" data-region="panel">
-        {children}
-      </div>
-    </div>
-  );
-}
-
 const REGIONS = ["sidebar", "transcript", "composer", "panel"] as const;
 /** Where the focus lands in each region. */
 const REGION_TARGET: Record<(typeof REGIONS)[number], string> = {
@@ -708,7 +669,7 @@ function cycleRegion(delta: 1 | -1): void {
     index = (index + delta + REGIONS.length) % REGIONS.length;
     const region = REGIONS[index]!;
     const target = document.querySelector<HTMLElement>(`[data-region="${region}"] ${REGION_TARGET[region]}`);
-    if (target && target.getClientRects().length > 0) {
+    if (target && !target.closest("[inert]") && target.getClientRects().length > 0) {
       target.focus();
       return;
     }

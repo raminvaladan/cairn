@@ -6,9 +6,11 @@ const SHORTCUTS = [
   ["Ctrl+K", "Command palette"],
   ["Ctrl+,", "Settings"],
   ["Ctrl+B", "Toggle sidebar"],
-  ["Ctrl+J", "Toggle right panel"],
+  ["Ctrl+J", "Toggle Session details"],
+  ["F10", "Focus the app menus"],
+  ["Alt+F/E/V/H", "Open File, Edit, View or Help"],
   ["F6 / Shift+F6", "Move between workspace regions"],
-  ["Esc", "Close a dialog or menu"],
+  ["Esc", "Close a dialog, menu or Session details"],
 ] as const;
 
 export function Help({ open, onClose }: { open: boolean; onClose: () => void }) {

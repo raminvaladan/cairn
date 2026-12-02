@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Boxes, Brain, ChevronDown, Inbox, Map as MapIcon, MoreHorizontal, Plug, Sparkles, FolderGit2, House, Moon, Pin, PinOff, Plus, Search, Settings, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Boxes, Brain, ChevronDown, Inbox, Map as MapIcon, MoreHorizontal, Plug, Sparkles, FolderGit2, House, Moon, Pin, PinOff, Plus, Search, Settings, Trash2, UserRound, X } from "lucide-react";
 import { useDecisions, waitingCount } from "./Decisions";
 import { useMemo, useRef, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
@@ -80,7 +80,7 @@ function SessionRow({ session, active, onOpen, child = false, actions }: { sessi
           "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] tracking-[-0.01em] transition-colors duration-150",
           // P14: a worker sits under its leader, indented, so parent and children read as one task.
           child && "pl-5 text-[12.5px]",
-          active ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
+          active ? "bg-info-soft font-medium text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
         )}
       >
         <SessionDot state={session.state} />
@@ -153,7 +153,11 @@ export function Sidebar({
   onMemory,
   onKnowing,
   activePage,
+  compact,
+  onAccount,
 }: {
+  compact: boolean;
+  onAccount: () => void;
   sessions: SessionSummary[];
   activeSession: string | undefined;
   error: string | undefined;
@@ -225,9 +229,9 @@ export function Sidebar({
   }, [matching]);
 
   return (
-    <nav aria-label="Sessions" className="flex h-full min-h-0 flex-col" data-region="sidebar">
-      <div className="flex shrink-0 flex-col gap-1 px-2 pt-2">
-        <button type="button" onClick={onNewSession} aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
+    <nav aria-label="Sessions" className="flex h-full min-h-0 flex-col" data-region="sidebar" data-compact={compact || undefined}>
+      <div className="sidebar-destinations flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2 pt-1.5">
+        <button type="button" onClick={onNewSession} title="New session" aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
@@ -237,7 +241,8 @@ export function Sidebar({
           onClick={onDecisions}
           aria-current={activePage?.kind === "decisions" ? "page" : undefined}
           data-testid="decisions-button"
-          className={cx(ROW, activePage?.kind === "decisions" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Waiting for you"
+          className={cx(ROW, activePage?.kind === "decisions" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Inbox aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Waiting for you</span>
@@ -248,7 +253,8 @@ export function Sidebar({
           onClick={onBoard}
           aria-current={activePage?.kind === "board" ? "page" : undefined}
           data-testid="board-button"
-          className={cx(ROW, activePage?.kind === "board" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Overnight board"
+          className={cx(ROW, activePage?.kind === "board" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Moon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Overnight board</span>
@@ -259,7 +265,8 @@ export function Sidebar({
           onClick={onEnvironments}
           aria-current={activePage?.kind === "environments" || activePage?.kind === "environment" ? "page" : undefined}
           data-testid="environments-button"
-          className={cx(ROW, activePage?.kind === "environments" || activePage?.kind === "environment" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Environments"
+          className={cx(ROW, activePage?.kind === "environments" || activePage?.kind === "environment" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Boxes aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Environments</span>
@@ -269,7 +276,8 @@ export function Sidebar({
           onClick={onSkills}
           aria-current={activePage?.kind === "skills" ? "page" : undefined}
           data-testid="skills-button"
-          className={cx(ROW, activePage?.kind === "skills" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Skills"
+          className={cx(ROW, activePage?.kind === "skills" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Sparkles aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Skills</span>
@@ -279,7 +287,8 @@ export function Sidebar({
           onClick={onMemory}
           aria-current={activePage?.kind === "memory" ? "page" : undefined}
           data-testid="memory-button"
-          className={cx(ROW, activePage?.kind === "memory" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Memory"
+          className={cx(ROW, activePage?.kind === "memory" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Brain aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Memory</span>
@@ -289,7 +298,8 @@ export function Sidebar({
           onClick={onKnowing}
           aria-current={activePage?.kind === "knowing" ? "page" : undefined}
           data-testid="knowing-button"
-          className={cx(ROW, activePage?.kind === "knowing" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="Project knowledge"
+          className={cx(ROW, activePage?.kind === "knowing" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <MapIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">Project knowledge</span>
@@ -299,12 +309,13 @@ export function Sidebar({
           onClick={onMcp}
           aria-current={activePage?.kind === "mcp" ? "page" : undefined}
           data-testid="mcp-button"
-          className={cx(ROW, activePage?.kind === "mcp" ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
+          title="MCP servers"
+          className={cx(ROW, activePage?.kind === "mcp" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
         >
           <Plug aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">MCP servers</span>
         </button>
-        <div className="relative">
+        <div className="relative" hidden={compact}>
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
           <label className="visually-hidden" htmlFor="session-search">
             Search sessions
@@ -335,9 +346,13 @@ export function Sidebar({
             </button>
           )}
         </div>
+        {compact && <button type="button" className={ROW} title="Find a session" onClick={onPalette}>
+          <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="sr-only">Find a session</span>
+        </button>}
       </div>
 
-      <div className="fade-y min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-3 [--fade:10px]" data-testid="session-list">
+      <div hidden={compact} className="fade-y min-h-0 flex-1 overflow-y-auto px-2 pt-3 pb-3 [--fade:10px]" data-testid="session-list">
         {error && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">Sessions could not be read: {error}</p>}
         {!error && q === "" && sessions.length === 0 && <p className="px-2 py-2 text-[12.5px] text-muted-foreground">No sessions yet. Start one with New session.</p>}
         {!error && q !== "" && matching.length === 0 && (
@@ -405,7 +420,7 @@ export function Sidebar({
         </div>
       </div>
 
-      {archivedCount > 0 && (
+      {!compact && archivedCount > 0 && (
         <p className="shrink-0 px-4 pb-2 text-[11.5px] text-muted-foreground" data-testid="archived-count">
           {archivedCount} archived session{archivedCount === 1 ? "" : "s"}: search finds them.
         </p>
@@ -439,15 +454,38 @@ export function Sidebar({
           </>
         }
       />
-      <div className="shrink-0 border-t px-2 py-2">
-        <button type="button" onClick={onSettings} aria-keyshortcuts="Control+Comma" className={cx(ROW, "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}>
+      <div className="sidebar-footer mt-auto shrink-0 border-t px-2 py-2">
+        <button type="button" onClick={onSettings} title="Settings" aria-keyshortcuts="Control+Comma" className={cx(ROW, "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}>
           <Settings aria-hidden className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate">Settings</span>
           <Kbd>Ctrl ,</Kbd>
         </button>
-        <ConnectionRow />
-        <CoreStatusRow />
+        <div className={cx(compact && "sidebar-status-compact")}>
+          <ConnectionRow />
+          <CoreStatusRow />
+        </div>
+        <SidebarAccount compact={compact} onAccount={onAccount} />
       </div>
     </nav>
+  );
+}
+
+/** Uses the profile from the existing account operation. Older profiles and failed images use initials. */
+function SidebarAccount({ compact, onAccount }: { compact: boolean; onAccount: () => void }) {
+  const { upforkAccount: account } = useLive();
+  const [failedPicture, setFailedPicture] = useState<string>();
+  const signedIn = account?.state === "signed_in";
+  const name = account?.displayName?.trim();
+  const identity = name || account?.email?.split("@")[0] || "UpFork";
+  const initials = identity.split(/[\s._-]+/u).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase() || "U";
+  const picture = signedIn && account?.avatarData && failedPicture !== account.avatarData ? account.avatarData : undefined;
+  const label = signedIn ? "Account settings" : "UpFork account (signed out)";
+  return (
+    <button type="button" data-testid="sidebar-account" aria-label={label} title={label} onClick={onAccount} className={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")}>
+      <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-info-soft text-[11px] font-semibold text-info" aria-hidden>
+        {picture ? <img src={picture} alt="" className="size-full object-cover" onError={() => setFailedPicture(picture)} /> : signedIn ? initials : <UserRound className="size-4" />}
+      </span>
+      <span className={cx("min-w-0 flex-1 truncate", compact && "sr-only")} dir="auto">{signedIn ? persianLetters(identity) : "Sign in to UpFork"}</span>
+    </button>
   );
 }

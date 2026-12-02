@@ -21,7 +21,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { hostname } from "node:os";
-import type { SignInPoll, UpForkAccount } from "@cairn/protocol";
+import { UpForkAvatarData, type SignInPoll, type UpForkAccount } from "@cairn/protocol";
 import { SettingsService, type OpenedDatabase, type SecretStore } from "@cairn/db";
 import type { Logger } from "@cairn/logging";
 import { UpForkError, type UpForkHttp } from "./http.js";
@@ -56,6 +56,7 @@ interface Tokens {
 
 interface StoredAccount {
   displayName?: string;
+  avatarData?: string | undefined;
   email?: string;
   deviceName?: string;
   signedInAt?: string;
@@ -150,6 +151,7 @@ export class UpForkAuth {
       state,
       host: this.host,
       ...(state !== "signed_out" && s.displayName ? { displayName: s.displayName } : {}),
+      ...(state === "signed_in" && s.avatarData ? { avatarData: s.avatarData } : {}),
       ...(state !== "signed_out" && s.email ? { email: s.email } : {}),
       ...(state !== "signed_out" && s.deviceName ? { deviceName: s.deviceName } : {}),
       ...(state === "signed_in" && s.signedInAt ? { signedInAt: s.signedInAt } : {}),
@@ -379,11 +381,14 @@ export class UpForkAuth {
     const token = this.#tokens()?.access;
     if (!token) return;
     const res = await this.#o.http.request(`${this.#o.baseUrl}/api/cairn/v1/me`, { headers: { authorization: `Bearer ${token}`, accept: "application/json" } });
-    const me = (await res.json()) as { displayName?: unknown; email?: unknown; session?: { deviceName?: unknown } } | null;
+    const me = (await res.json()) as { displayName?: unknown; avatarData?: unknown; email?: unknown; session?: { deviceName?: unknown } } | null;
     if (res.status !== 200 || !me) return;
+    // Current UpFork profiles may omit the thumbnail. Never fetch an account-supplied URL.
     const s = this.#stored();
+    const avatar = UpForkAvatarData.safeParse(me.avatarData);
     this.#store({
       ...s,
+      avatarData: avatar.success ? avatar.data : undefined,
       ...(typeof me.displayName === "string" ? { displayName: me.displayName.slice(0, 200) } : {}),
       ...(typeof me.email === "string" ? { email: me.email.slice(0, 320) } : {}),
       ...(typeof me.session?.deviceName === "string" ? { deviceName: me.session.deviceName.slice(0, 64) } : {}),

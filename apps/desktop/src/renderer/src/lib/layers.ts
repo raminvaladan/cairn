@@ -39,16 +39,20 @@ export function layerToCloseOnEscape(stack: readonly Layer[]): Layer | undefined
 }
 
 const stack: Layer[] = [];
+const floatingListeners = new Set<() => void>();
 let nextId = 1;
 let installed = false;
 
 export function pushLayer(layer: Omit<Layer, "id">): () => void {
   const entry: Layer = { ...layer, id: nextId++ };
   stack.push(entry);
+  if (entry.floating) for (const listener of floatingListeners) listener();
   installLayerKeys();
   return () => {
     const at = stack.findIndex((l) => l.id === entry.id);
-    if (at >= 0) stack.splice(at, 1);
+    if (at < 0) return;
+    stack.splice(at, 1);
+    if (entry.floating) for (const listener of floatingListeners) listener();
   };
 }
 
@@ -58,6 +62,16 @@ export function topLayerId(): number | undefined {
 
 export function layerCount(): number {
   return stack.length;
+}
+
+/** Native views need to step aside while a renderer popover is over them. */
+export function hasFloatingLayer(): boolean {
+  return stack.some((entry) => entry.floating);
+}
+
+export function onFloatingLayerChange(listener: () => void): () => void {
+  floatingListeners.add(listener);
+  return () => floatingListeners.delete(listener);
 }
 
 /** Close existing floating panels before a new dialog takes focus. */

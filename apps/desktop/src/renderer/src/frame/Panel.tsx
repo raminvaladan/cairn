@@ -1,5 +1,5 @@
 import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, SquareTerminal } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ContextItemView } from "@cairn/protocol";
 import { formatDuration, shortPath, taskState, toolSubject, type ToolRow } from "../lib/timeline";
 import { Changes as SessionChanges } from "./Changes";
@@ -192,10 +192,14 @@ function Output({ rows }: { rows: ToolRow[] }) {
 }
 
 /** Every proof card of the session, newest first (principle 1). */
-function Proof({ sessionId, onOpenTab }: { sessionId: string; onOpenTab: (tab: string) => void }) {
+function Proof({ sessionId, onOpenTab, proofId }: { sessionId: string; onOpenTab: (tab: string) => void; proofId: string | undefined }) {
   const store = useLive();
   const t = store.timelines.get(sessionId);
   const cards = [...(t?.cards ?? [])].reverse();
+  const selected = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    selected.current?.scrollIntoView({ block: "nearest" });
+  }, [proofId, cards.length]);
   if (cards.length === 0)
     return (
       <Empty icon={<BadgeCheck aria-hidden className="size-4" />} title="No proof yet">
@@ -205,7 +209,7 @@ function Proof({ sessionId, onOpenTab }: { sessionId: string; onOpenTab: (tab: s
   return (
     <div className="flex flex-col gap-3 p-3" data-testid="proof-panel">
       {cards.map((c, i) => (
-        <div key={c.id} className="flex flex-col gap-1">
+        <div key={c.id} ref={c.id === proofId ? selected : undefined} className="flex flex-col gap-1">
           <p className="px-1 text-[11.5px] text-muted-foreground">{`${i === 0 ? "Latest task · " : ""}${new Date(c.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}</p>
           <ProofCard card={c.card} folders={t?.folders ?? []} sessionId={sessionId} compact onReview={c.card.files.length > 0 ? () => onOpenTab("changes") : undefined} />
         </div>
@@ -220,9 +224,10 @@ const CHANGES_VIEWS = [
   { value: "git", label: "Git" },
 ] as const;
 
-export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined }) {
+export function Panel({ tab, onTab, sessionId, active = true, proofId, changesEntry = 0 }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined; active?: boolean; proofId?: string | undefined; changesEntry?: number }) {
   const store = useLive();
-  const [changesView, setChangesView] = useState<"session" | "git">("session");
+  const [changesChoice, setChangesChoice] = useState<{ entry: number; view: "session" | "git" }>();
+  const changesView = changesChoice?.entry === changesEntry ? changesChoice.view : "session";
   const rows = (sessionId ? store.timelines.get(sessionId)?.rows : undefined) ?? [];
   const tools = rows.filter((r): r is ToolRow => r.kind === "tool");
   const environmentId = sessionId ? store.timelines.get(sessionId)?.environmentId || undefined : undefined;
@@ -240,30 +245,31 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
       value={tab}
       onChange={onTab}
       className="h-full"
-      listClassName="h-10 shrink-0 border-b px-2 fade-x-end"
+      listClassName="session-details-tabs h-10 shrink-0 border-b px-2"
     >
       {/* A scroller is reachable by keyboard (it may hold nothing focusable), so it is a named region with a ring. */}
-      <div className="h-full overflow-y-auto outline-offset-[-2px]" tabIndex={0} role="region" aria-label={`${PANEL_TABS.find((t) => t.id === tab)?.label ?? ""} panel`}>
+      <div className="h-full overflow-x-hidden overflow-y-auto outline-offset-[-2px]" tabIndex={0} role="region" aria-label={`${PANEL_TABS.find((t) => t.id === tab)?.label ?? ""} panel`}>
         {tab === "changes" &&
           (sessionId ? (
-            <>
-              {/* P12: the session's own diff, or its repository (git and the pull request), one switch above both. */}
-              <div className="flex justify-center border-b px-3 py-2">
-                <Segmented label="Show" options={CHANGES_VIEWS} value={changesView} onChange={setChangesView} testId="changes-view" />
+            <div className="flex h-full flex-col">
+              <div className="flex shrink-0 justify-center border-b px-3 py-2">
+                <Segmented label="Show" options={CHANGES_VIEWS} value={changesView} onChange={(view) => setChangesChoice({ entry: changesEntry, view })} testId="changes-view" />
               </div>
               {changesView === "git" ? (
                 <GitTab key={sessionId} sessionId={sessionId} />
               ) : (
-                <SessionChanges
-                  sessionId={sessionId}
-                  onEmpty={
-                    <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
-                      Every file this session changes shows here as one diff, from before the session to now.
-                    </Empty>
-                  }
-                />
+                <div className="min-h-0 flex-1">
+                  <SessionChanges
+                    sessionId={sessionId}
+                    onEmpty={
+                      <Empty icon={<FileDiffIcon aria-hidden className="size-4" />} title="No changes yet">
+                        Every file this session changes shows here as one diff, from before the session to now.
+                      </Empty>
+                    }
+                  />
+                </div>
               )}
-            </>
+            </div>
           ) : (
             none(<FileDiffIcon aria-hidden className="size-4" />)
           ))}
@@ -273,7 +279,7 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
               This session's environment was removed, and its browser with it.
             </Empty>
           ) : environmentId ? (
-            <BrowserTab key={environmentId} environmentId={environmentId} />
+            <BrowserTab key={environmentId} environmentId={environmentId} active={active} />
           ) : (
             <Empty icon={<Globe aria-hidden className="size-4" />} title="No session open">
               Each environment has its own browser, with its own cookies. Open a session to use it.
@@ -282,7 +288,7 @@ export function Panel({ tab, onTab, sessionId }: { tab: string; onTab: (id: stri
         {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
         {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
         {tab === "output" && (sessionId ? <Output rows={tools} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
-        {tab === "proof" && (sessionId ? <Proof sessionId={sessionId} onOpenTab={onTab} /> : none(<BadgeCheck aria-hidden className="size-4" />))}
+        {tab === "proof" && (sessionId ? <Proof sessionId={sessionId} onOpenTab={(id) => { setChangesChoice(undefined); onTab(id); }} proofId={proofId} /> : none(<BadgeCheck aria-hidden className="size-4" />))}
       </div>
     </Tabs>
   );

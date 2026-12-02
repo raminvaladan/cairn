@@ -186,7 +186,7 @@ function lineState(l: Line): "done" | "failed" | "waiting" | "unfinished" {
   return l.result.ok ? "done" : "failed";
 }
 
-export function ProofCard({ card, folders, onReview, compact = false, sessionId, onRunChecks }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; compact?: boolean; sessionId?: string | undefined; onRunChecks?: (() => void) | undefined }) {
+export function ProofCard({ card, folders, onReview, onReviewChecks, compact = false, sessionId, onRunChecks }: { card: Card; folders: readonly string[]; onReview?: (() => void) | undefined; onReviewChecks?: (() => void) | undefined; compact?: boolean; sessionId?: string | undefined; onRunChecks?: (() => void) | undefined }) {
   const v = VERDICT[card.verdict ?? "not_verified"];
   const Icon = v.icon;
   const stats = card.fileStats ?? card.files.map((path) => ({ path, added: 0, removed: 0 }));
@@ -321,6 +321,7 @@ export function ProofCard({ card, folders, onReview, compact = false, sessionId,
         <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
           {card.screenshotRef ? (card.screenshotAuto ? "Screenshot taken by Cairn Code after the last change, from the browser pane." : "Screenshot from the browser pane, taken after the last change.") : "No screenshot of the result was taken."} Built from the session's log, not from the model's words.
         </p>
+        {onReviewChecks && <Button size="sm" variant="ghost" onClick={onReviewChecks}>Review checks</Button>}
         {onRunChecks && (
           <Button size="sm" variant="ghost" onClick={onRunChecks} data-testid="proof-run-now">
             Run the checks now

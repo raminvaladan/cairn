@@ -13,6 +13,9 @@ import type { BrowserDownloadAsk, BrowserState } from "@cairn/protocol";
 import { Button, IconButton } from "../ui/controls";
 import { bridge, cx, onScrimChange, scrimCount } from "../ui/presence";
 import { CairnMark } from "../brand/CairnMark";
+import { hasFloatingLayer, onFloatingLayerChange } from "../lib/layers";
+import { useLive } from "../live/store";
+import { useToast } from "../ui/dialog";
 
 const NOT_OPENED = (environmentId: string): BrowserState => ({ v: 1, environmentId, opened: false, url: "", title: "", loading: false, canGoBack: false, canGoForward: false, failed: null, notice: null, actor: null });
 
@@ -24,12 +27,14 @@ function size(bytes: number | null): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function BrowserTab({ environmentId }: { environmentId: string }) {
+export function BrowserTab({ environmentId, active }: { environmentId: string; active: boolean }) {
   const b = bridge()?.browser;
+  const store = useLive();
+  const toast = useToast();
   const [state, setState] = useState<BrowserState>(() => NOT_OPENED(environmentId));
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
-  const [asks, setAsks] = useState<BrowserDownloadAsk[]>([]);
+  const asks = [...store.browserDownloads.values()].filter((ask) => ask.environmentId === environmentId);
   const [covered, setCovered] = useState(false);
   const area = useRef<HTMLDivElement>(null);
 
@@ -40,11 +45,9 @@ export function BrowserTab({ environmentId }: { environmentId: string }) {
     setState(NOT_OPENED(environmentId));
     void b.state(environmentId).then((r) => live && r.ok && setState(r.state));
     const offState = b.onState((s) => s.environmentId === environmentId && setState(s));
-    const offAsk = b.onDownloadAsk((a) => a.environmentId === environmentId && setAsks((list) => [...list, a]));
     return () => {
       live = false;
       offState();
-      offAsk();
     };
   }, [b, environmentId]);
 
@@ -52,47 +55,55 @@ export function BrowserTab({ environmentId }: { environmentId: string }) {
     if (!editing) setAddress(state.url === "about:blank" ? "" : state.url);
   }, [state.url, editing]);
 
-  // Under a dialog, the palette, or a drawer other than the one this tab is in, the pane steps aside.
-  useEffect(() => {
-    const decide = (count: number) => setCovered(count > (area.current?.closest("[data-drawer]") ? 1 : 0));
-    decide(scrimCount());
-    return onScrimChange(decide);
-  }, []);
+  // A native view is above renderer popovers and dialogs, so it steps aside for either kind.
+  useLayoutEffect(() => {
+    const update = () => {
+      const next = scrimCount() > 0 || hasFloatingLayer();
+      if (next) b?.hide();
+      setCovered(next);
+    };
+    update();
+    const offScrim = onScrimChange(update);
+    const offFloating = onFloatingLayerChange(update);
+    return () => { offScrim(); offFloating(); };
+  }, [b]);
 
-  const visible = state.opened && !state.failed && !covered;
+  const visible = active && state.opened && !state.failed && !covered;
   const place = useCallback(() => {
     const el = area.current;
     if (!b || !el) return;
-    const r = el.getBoundingClientRect();
-    b.show(environmentId, { x: Math.max(0, r.left), y: Math.max(0, r.top), width: Math.max(0, r.width), height: Math.max(0, r.height) });
-  }, [b, environmentId]);
-
-  // While visible, the view follows the page area: on resize of the area or the window, and for a moment after it
-  // appears (a drawer slides in; a transform does not fire a resize).
-  useLayoutEffect(() => {
-    if (!b) return;
-    if (!visible) {
+    if (scrimCount() > 0 || hasFloatingLayer()) return;
+    const rect = el.getBoundingClientRect();
+    const clip = el.closest<HTMLElement>('[role="region"]')?.getBoundingClientRect();
+    const left = Math.max(0, rect.left, clip?.left ?? 0);
+    const top = Math.max(0, rect.top, clip?.top ?? 0);
+    const right = Math.min(document.documentElement.clientWidth, rect.right, clip?.right ?? Infinity);
+    const bottom = Math.min(document.documentElement.clientHeight, rect.bottom, clip?.bottom ?? Infinity);
+    if (right <= left || bottom <= top) {
       b.hide();
       return;
     }
-    place();
+    b.show(environmentId, { x: left, y: top, width: right - left, height: bottom - top });
+  }, [b, environmentId]);
+
+  // A native view sits above the renderer. Hide it before leaving, then update its bounds
+  // as the actual page area changes size or scrolls. Its web contents stay alive in main.
+  useLayoutEffect(() => {
+    if (!b || !visible) return;
     const el = area.current;
-    const ro = new ResizeObserver(place);
-    if (el) ro.observe(el);
+    const resizing = new ResizeObserver(place);
+    place();
+    if (el) resizing.observe(el);
+    const scroll = () => place();
     window.addEventListener("resize", place);
-    let frames = 0;
-    let raf = requestAnimationFrame(function follow() {
-      place();
-      if (++frames < 24) raf = requestAnimationFrame(follow);
-    });
+    window.addEventListener("scroll", scroll, true);
     return () => {
-      ro.disconnect();
+      resizing.disconnect();
       window.removeEventListener("resize", place);
-      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", scroll, true);
+      b.hide();
     };
   }, [b, visible, place]);
-  // Leaving the tab (or the session) takes the view off the screen; the page keeps running.
-  useEffect(() => () => b?.hide(), [b]);
 
   const nav = async (action: "go" | "back" | "forward" | "reload" | "stop", url?: string) => {
     const r = await b?.nav(environmentId, action, url);
@@ -104,10 +115,9 @@ export function BrowserTab({ environmentId }: { environmentId: string }) {
     (document.activeElement as HTMLElement | null)?.blur();
     void nav("go", address);
   };
-  const answer = async (ask: BrowserDownloadAsk, save: boolean) => {
-    setAsks((list) => list.filter((a) => a.id !== ask.id));
-    await b?.answerDownload(ask.id, save);
-  };
+  const answer = (ask: BrowserDownloadAsk, save: boolean) =>
+    void store.answerDownload(ask.id, save).catch((error: unknown) =>
+      toast(error instanceof Error ? error.message : String(error), { tone: "danger" }));
 
   return (
     <div className="flex h-full flex-col" data-testid="browser-tab" data-opened={state.opened || undefined}>
@@ -173,10 +183,10 @@ export function BrowserTab({ environmentId }: { environmentId: string }) {
             </span>
           </p>
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => void answer(a, false)} data-testid="download-refuse">
+            <Button size="sm" variant="ghost" onClick={() => answer(a, false)} data-testid="download-refuse">
               Don't save
             </Button>
-            <Button size="sm" variant="primary" onClick={() => void answer(a, true)} data-testid="download-save">
+            <Button size="sm" variant="primary" onClick={() => answer(a, true)} data-testid="download-save">
               Save
             </Button>
           </div>

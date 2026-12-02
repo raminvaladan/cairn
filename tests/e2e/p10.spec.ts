@@ -186,7 +186,11 @@ async function personType(app: CairnApp, url: string, text: string): Promise<voi
       type Wc = { getURL(): string; sendInputEvent(e: Record<string, unknown>): void };
       const wc = (electron as unknown as { webContents: { getAllWebContents(): Wc[] } }).webContents.getAllWebContents().find((w) => w.getURL().startsWith(a.url));
       if (!wc) throw new Error(`no pane at ${a.url}`);
-      for (const ch of a.text) wc.sendInputEvent({ type: "char", keyCode: ch });
+      for (const ch of a.text) {
+        wc.sendInputEvent({ type: "keyDown", keyCode: ch });
+        wc.sendInputEvent({ type: "char", keyCode: ch });
+        wc.sendInputEvent({ type: "keyUp", keyCode: ch });
+      }
     },
     { url, text },
   );
@@ -217,9 +221,26 @@ async function events(page: Page, sessionId: string): Promise<Ev[]> {
   return r.result.events;
 }
 
+const detailsButton = (page: Page) => page.getByRole("button", { name: "Session details", exact: true });
+
 async function openBrowserTab(page: Page): Promise<void> {
+  if (await detailsButton(page).getAttribute("aria-expanded") !== "true") await detailsButton(page).click();
   await page.getByRole("tab", { name: "Browser" }).click();
   await expect(page.getByTestId("browser-tab")).toBeVisible();
+}
+
+function browserBounds(app: CairnApp, url: string): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  return app.evaluate((electron, address) => {
+    type Rect = { x: number; y: number; width: number; height: number };
+    type View = { webContents?: { getURL(): string }; getVisible(): boolean; getBounds(): Rect };
+    type Window = { webContents: { getURL(): string }; contentView: { children: View[] } };
+    const windows = (electron as unknown as { BrowserWindow: { getAllWindows(): Window[] } }).BrowserWindow.getAllWindows();
+    const win = windows.find((window) => window.webContents.getURL().startsWith("app://cairn/index.html"));
+    const pane = win?.contentView.children.find((child) => child.webContents?.getURL() === address);
+    if (!pane?.getVisible()) return null;
+    const rect = pane.getBounds();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }, url);
 }
 
 async function go(page: Page, address: string): Promise<void> {
@@ -307,8 +328,10 @@ test("P10 1: a scripted session starts a sample app, opens it in the pane, reads
     true,
   );
 
-  // The pane comes to the front when the model uses it, on the session's own environment.
-  await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true", { timeout: 60_000 });
+  // Model activity leaves the conversation alone. The user's Browser tab shows the model's existing page.
+  await expect(page.getByTestId("panel")).toHaveCount(0);
+  await openBrowserTab(page);
+  await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
   const proof = page.getByTestId("proof-card").last();
   await expect(proof).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("session-status")).not.toHaveAttribute("data-state", "working", { timeout: 30_000 });
@@ -352,6 +375,8 @@ test("P10 1: a scripted session starts a sample app, opens it in the pane, reads
   // Screenshots: the model on the page, a console row opened, the proof card with the screenshot.
   for (const theme of ["light", "dark"] as const) {
     await setTheme(app, page, theme);
+    await detailsButton(page).click();
+    await expect(page.getByTestId("panel")).toHaveCount(0);
     await page.locator("[data-row=tool][data-tool=browser_console]").first().getByRole("button").first().click();
     await settle(page, 600);
     await capture(app, page, `${theme}-01-model-reads-console-error.png`);
@@ -368,6 +393,7 @@ test("P10 1: a scripted session starts a sample app, opens it in the pane, reads
     await settle(page, 600);
     await capture(app, page, `${theme}-02-proof-card-with-screenshot.png`);
     await page.locator("[data-row=tool][data-tool=browser_screenshot]").first().getByRole("button").first().click();
+    await detailsButton(page).click();
     await page.getByRole("tab", { name: "Proof" }).click();
     await settle(page, 600);
     await capture(app, page, `${theme}-03-proof-tab-with-screenshot.png`);
@@ -556,7 +582,7 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
   test.setTimeout(240_000);
   const folder = tempDir("cairn-e2e-p10-c-");
   current = await launch();
-  const { app, page } = current;
+  const { app, page, dataDir } = current;
   site = await startSite("file:///C:/nothing");
   await addFakeAccount(page, fake);
   const form = `${SITE}/form`;
@@ -579,7 +605,30 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
   );
   const question = page.getByTestId("ask-card");
   await expect(question).toBeVisible({ timeout: 60_000 });
+  await openBrowserTab(page);
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
+
+  const expectedBounds = () => page.getByTestId("browser-page").evaluate((el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+  });
+  const drawer = await expectedBounds();
+  await expect.poll(() => browserBounds(app, form)).toEqual(drawer);
+  await page.getByRole("button", { name: "Expand details to full width" }).click();
+  const wide = await expectedBounds();
+  expect(wide.width).toBeGreaterThan(drawer.width);
+  await expect.poll(() => browserBounds(app, form)).toEqual(wide);
+  await page.keyboard.press("Alt+v");
+  await expect(page.getByRole("menu", { name: "View" })).toBeVisible();
+  await expect.poll(() => browserBounds(app, form)).toBeNull();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => browserBounds(app, form)).toEqual(wide);
+  await page.getByRole("button", { name: "Restore details width" }).click();
+  await expect.poll(() => browserBounds(app, form)).toEqual(drawer);
+  await page.keyboard.press("Control+K");
+  await expect.poll(() => browserBounds(app, form)).toBeNull();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => browserBounds(app, form)).toEqual(drawer);
 
   // The person types into the name field with real input events while the model waits on its question.
   await personClick(app, form, "#name");
@@ -590,15 +639,28 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
     await settle(page);
     await capture(app, page, `${theme}-08-person-typed-model-waits.png`);
   }
+  await app.evaluate((electron, address) => {
+    type Contents = { getURL(): string; sendInputEvent(event: { type: "keyDown" | "keyUp"; keyCode: string }): void };
+    const contents = (electron as unknown as { webContents: { getAllWebContents(): Contents[] } }).webContents.getAllWebContents();
+    const pane = contents.find((item) => item.getURL() === address);
+    pane?.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    pane?.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+  }, form);
+  await expect(detailsButton(page)).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(() => browserBounds(app, form)).toBeNull();
   // One question on the card: one click answers it (item 26.5).
   await question.getByTestId("ask-option").filter({ hasText: "Done" }).click();
   await expect(page.locator("[data-row=assistant]").last()).toContainText("your name is as you typed it", { timeout: 60_000 });
+  // The pane was intentionally hidden by Escape above. Reopen it before the person returns to the form.
+  await openBrowserTab(page);
 
   // From outside the page: the model's click and text landed, and the person's text is intact.
   const state = await inPane<{ name: string; note: string; guests: string[] }>(app, form, `({ name: document.getElementById("name").value, note: document.getElementById("note").value, guests: [...document.querySelectorAll("#list li")].map((li) => li.textContent) })`);
   expect(state).toEqual({ name: "Ada", note: "from the model", guests: ["Guest 1"] });
-  // The person carries on in their field: everything they typed is there.
+  // The person returns to the same web contents and carries on in their field.
+  await expect.poll(() => browserBounds(app, form)).not.toBeNull();
   await personClick(app, form, "#name");
+  await expect.poll(() => inPane<string | null>(app, form, "document.activeElement?.id ?? null")).toBe("name");
   await inPane(app, form, `(() => { const n = document.getElementById("name"); n.setSelectionRange(n.value.length, n.value.length); })()`);
   await personType(app, form, " Lovelace");
   await expect.poll(() => inPane<string>(app, form, `document.getElementById("name").value`)).toBe("Ada Lovelace");
@@ -607,4 +669,15 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
     await settle(page);
     await capture(app, page, `${theme}-09-person-and-model-same-pane.png`);
   }
+
+  // The pane can request a download while details is closed. Reopening must recover the question.
+  await detailsButton(page).click();
+  await expect(page.getByTestId("panel")).toHaveCount(0);
+  await inPane(app, form, 'location.assign("/report.csv")');
+  await expect.poll(() => logLines(dataDir, "main").some((line) => line["msg"] === "pane: download asked")).toBe(true);
+  await openBrowserTab(page);
+  await expect(page.getByTestId("browser-download")).toContainText("wants to save report.csv");
+  await page.getByTestId("download-refuse").click();
+  await expect(page.getByTestId("browser-download")).toHaveCount(0);
+
 });

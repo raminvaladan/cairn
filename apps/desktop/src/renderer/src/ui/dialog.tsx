@@ -160,7 +160,7 @@ export function useToast() {
 }
 
 /**
- * Short notices in the bottom-right corner, newest at the bottom, at most three. Each stays 5 s (8 s with an action),
+ * Short notices in the top-right corner, newest at the bottom, at most three. Each stays 5 s (8 s with an action),
  * pauses while the pointer is over it or a control in it has the focus, slides in and fades out. Announced through a
  * polite live region (danger: assertive).
  */
@@ -182,7 +182,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext value={show}>
       {children}
       {createPortal(
-        <div aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-70 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
+        <div aria-live="polite" className="pointer-events-none fixed right-4 top-16 z-70 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
           {toasts.map((t) => (
             <Toast key={t.id} entry={t} onDismiss={() => dismiss(t.id)} onGone={() => remove(t.id)} />
           ))}

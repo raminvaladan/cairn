@@ -21,7 +21,7 @@ import { DISPLAY_NAME, INSTALLED_EXE, INSTALL_DIR } from "./paths.js";
 
 type ThemeChoice = "system" | "light" | "dark";
 const OUT = "artifacts/p2b";
-const BACKGROUND = { light: "#ffffff", dark: "#0e0e0f" } as const;
+const BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" } as const;
 const POWERSHELL = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 let current: Launched | undefined;

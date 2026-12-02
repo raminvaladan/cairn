@@ -220,6 +220,7 @@ test("P12: GitHub sign-in, a scripted session's commit, push and pull request, t
   await shoot(app, page, "07-session-timeline-git");
 
   // ── The Git tab: the pull request with its state, checks and commits ──
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
   await page.getByRole("tab", { name: "Changes" }).click();
   await page.getByTestId("changes-view").getByRole("radio", { name: "Git" }).click();
   await expect(page.getByTestId("git-tab")).toBeVisible();

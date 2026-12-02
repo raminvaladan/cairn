@@ -49,7 +49,7 @@ export interface RowActions {
   /** The session's folders: paths inside them are shown short. */
   folders: readonly string[];
   /** Opens a tab of the right panel (the proof card's "Review changes"). */
-  onOpenTab?: ((tab: string) => void) | undefined;
+  onOpenTab?: ((tab: string, proofId?: string) => void) | undefined;
   /** Lessons the log says were applied in this session (learning mode names them, or says none). */
   lessons?: readonly string[] | undefined;
   /** P14: opens another session (a worker from its leader's timeline). */
@@ -210,10 +210,10 @@ function Feedback({ row, open, onToggle }: { row: FeedbackRow; open: boolean; on
   );
 }
 
-function ProofRowView({ row, folders, onOpenTab, sessionId, onRunChecks }: { row: ProofRow; folders: readonly string[]; onOpenTab?: ((tab: string) => void) | undefined; sessionId: string; onRunChecks?: (() => void) | undefined }) {
+function ProofRowView({ row, folders, onOpenTab, sessionId, onRunChecks }: { row: ProofRow; folders: readonly string[]; onOpenTab?: ((tab: string, proofId?: string) => void) | undefined; sessionId: string; onRunChecks?: (() => void) | undefined }) {
   return (
     <div className={cx(COLUMN, "py-2")} data-row="proof">
-      <ProofCard card={row.card} folders={folders} sessionId={sessionId} onReview={onOpenTab && row.card.files.length > 0 ? () => onOpenTab("changes") : undefined} onRunChecks={onRunChecks} />
+      <ProofCard card={row.card} folders={folders} sessionId={sessionId} onReview={onOpenTab && row.card.files.length > 0 ? () => onOpenTab("changes") : undefined} onReviewChecks={onOpenTab && row.card.checks.length > 0 ? () => onOpenTab("proof", row.id) : undefined} onRunChecks={onRunChecks} />
     </div>
   );
 }

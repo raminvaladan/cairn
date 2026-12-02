@@ -7,7 +7,7 @@
  * is already one per frame), so a fast stream costs one render per frame at most.
  */
 import { useSyncExternalStore } from "react";
-import type { AccountView, CheckKind, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent } from "@cairn/protocol";
+import type { AccountView, BrowserDownloadAsk, CheckKind, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent, UpForkAccount } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
 
@@ -34,6 +34,7 @@ export class LiveStore {
   error: string | undefined;
   sessions: SessionSummary[] = [];
   accounts: AccountView[] = [];
+  upforkAccount: UpForkAccount | undefined;
   /** P11: every environment (names of variables only), read when the picker or the Environments page needs them. */
   environments: EnvironmentView[] = [];
   environmentsLoaded = false;
@@ -43,6 +44,7 @@ export class LiveStore {
   readonly running = new Set<string>();
   readonly outcomes = new Map<string, RunOutcome>();
   readonly contexts = new Map<string, ContextSnapshot>();
+  readonly browserDownloads = new Map<string, BrowserDownloadAsk>();
   /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
   /** A new session's choices before it starts: kept while its folder is picked (the view is rebuilt then). */
   draft: { model: string; mode: Mode } = { model: "auto", mode: "manual" };
@@ -65,7 +67,12 @@ export class LiveStore {
   async init(): Promise<void> {
     const b = bridge();
     if (!b || this.#unsubscribe) return;
-    this.#unsubscribe = b.sessions.onStream((batch) => this.#onBatch(batch));
+    const offStream = b.sessions.onStream((batch) => this.#onBatch(batch));
+    const offDownloads = b.browser.onDownloadAsk((ask) => {
+      this.browserDownloads.set(ask.id, ask);
+      this.#changed();
+    });
+    this.#unsubscribe = () => { offStream(); offDownloads(); };
     await Promise.all([this.refreshList(), this.refreshAccounts(), this.#loadPrefs()]);
     this.ready = true;
     this.#changed();
@@ -76,7 +83,21 @@ export class LiveStore {
     if (!b) throw new Error("This page is not running inside Cairn.");
     const reply = await b.sessions.op(op);
     if (!reply.ok) throw new Error(reply.error);
-    return reply.result as Extract<SessionOpResult, { op: K }>;
+    const result = reply.result;
+    const profile = result.op === "upfork.account" || result.op === "upfork.profile" || result.op === "upfork.signout"
+      ? result.account : result.op === "upfork.signin.poll" ? result.poll.account : undefined;
+    if (profile) {
+      this.upforkAccount = profile;
+      this.#changed();
+    }
+    return result as Extract<SessionOpResult, { op: K }>;
+  }
+
+  async answerDownload(id: string, save: boolean): Promise<void> {
+    if (!this.browserDownloads.delete(id)) return;
+    this.#changed();
+    const result = await bridge()?.browser.answerDownload(id, save);
+    if (!result?.ok) throw new Error(result?.error ?? "The download request is no longer available.");
   }
 
   async refreshList(): Promise<void> {

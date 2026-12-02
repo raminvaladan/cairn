@@ -118,7 +118,10 @@ export function Menu({
     else if (event.key === "Home") setActive(step(-1, 1, n, isDisabled));
     else if (event.key === "End") setActive(step(0, -1, n, isDisabled));
     else if (event.key === "Enter" || event.key === " ") run(active);
-    else if (event.key === "Tab") close(false);
+    else if (event.key === "Tab") {
+      close();
+      return;
+    }
     else if (event.key.length === 1 && /\S/.test(event.key)) {
       const k = event.key.toLowerCase();
       const from = active;

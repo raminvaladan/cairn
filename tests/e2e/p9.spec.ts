@@ -47,6 +47,7 @@ test.beforeEach(() => {
   upfork.log.length = 0;
   upfork.blocked = false;
   upfork.delayMs = 0;
+  upfork.avatarData = undefined;
   upfork.dropNextToken = false;
   upfork.quotaUsed = 0;
   upfork.drafts.length = 0;
@@ -173,8 +174,9 @@ test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a
   current = await launch();
   const { app, page } = current;
   await catchUpForkBrowser(app);
-  // The right panel closed (Ctrl+J), so the page has the window's width, as on Claude's connector page.
-  await page.keyboard.press("Control+J");
+  const account = page.getByTestId("sidebar-account");
+  await expect(account).toHaveAccessibleName("UpFork account (signed out)");
+  upfork.avatarData = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=";
   await openMcp(page);
   // Signed out: UpFork shows what a guest sees, and says sign-in is needed.
   await expect(page.getByTestId("upfork-account")).toHaveAttribute("data-state", "signed_out");
@@ -183,6 +185,11 @@ test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a
   await signIn(app, page, { shotWhileWaiting: true });
   upfork.delayMs = 0;
   await expect(page.getByTestId("upfork-account")).toContainText("Signed in as Test Member");
+  await expect(account).toHaveAccessibleName("Account settings");
+  await expect.poll(() => account.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+  await account.click();
+  await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("knowledge-quota")).toContainText("of 50 lesson lookups left");
   // The tools a signed-in member has: listed again for the account.
   await page.getByTestId("mcp-server").getByRole("button", { name: "UpFork actions" }).click();
@@ -245,6 +252,8 @@ test("a session: the error's lesson with its trust word, Helped sent on the pers
   await addFakeAccount(page, fake);
   await openMcp(page);
   await signIn(app, page);
+  await expect(page.getByTestId("sidebar-account")).toContainText("TM");
+  await expect(page.getByTestId("sidebar-account").locator("img")).toHaveCount(0);
   const folder = project();
   const flaky = join(folder, "check.js");
   writeFileSync(flaky, "const fs=require('fs');if(!fs.existsSync(__dirname+'/fixed.txt')){console.error('Error: ZQ-1234 the gizmo is not primed');process.exit(1)}console.log('gizmo ok')\n");

@@ -135,6 +135,9 @@ const bridge: CairnBridge = {
   writeClipboardText(text) {
     return call(Channel.clipboardWrite, ClipboardWriteRequest, { v: PROTOCOL_VERSION, text }, DoneReply);
   },
+  pasteClipboard() {
+    return call(Channel.clipboardPaste, EmptyRequest, { v: PROTOCOL_VERSION }, DoneReply);
+  },
 
   async setTheme(choice) {
     const parsed = ThemeRequest.safeParse({ v: PROTOCOL_VERSION, choice });
@@ -241,6 +244,7 @@ const bridge: CairnBridge = {
     onState: (listener: (state: BrowserState) => void) => listen(Channel.browserState, BrowserState, listener),
     onDownloadAsk: (listener: (ask: BrowserDownloadAsk) => void) => listen(Channel.browserDownloadAsk, BrowserDownloadAsk, listener),
     onReveal: (listener: (reveal: BrowserReveal) => void) => listen(Channel.browserReveal, BrowserReveal, listener),
+    onDismiss: (listener: (pane: BrowserReveal) => void) => listen(Channel.browserDismiss, BrowserReveal, listener),
   }),
 };
 

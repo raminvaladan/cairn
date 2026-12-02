@@ -201,6 +201,8 @@ export class UpForkService {
   /** The window's ops, or undefined for every other op. */
   async op(op: SessionOp, recorder: () => KnowledgeRecorder): Promise<SessionOpResult | undefined> {
     switch (op.op) {
+      case "upfork.profile":
+        return { op: "upfork.profile", account: this.auth.account() };
       case "upfork.account":
         if (this.auth.signedIn) await this.knowledge.refreshQuota().catch(() => undefined);
         return { op: "upfork.account", account: this.auth.account(), knowledge: this.knowledge.view() };

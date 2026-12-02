@@ -7,11 +7,11 @@ import type { BrowserWindow, TitleBarOverlayOptions } from "electron";
 
 export const WINDOW_BACKGROUND = {
   light: "#ffffff",
-  dark: "#0e0e0f",
+  dark: "#0a0a0a",
 } as const;
 
 /** Caption buttons (minimise, maximise, close) drawn by Windows over the page's top bar, in the page's colours. */
-const CAPTION_SYMBOL = { light: "#6b6b72", dark: "#a0a0a9" } as const;
+const CAPTION_SYMBOL = { light: "#606875", dark: "#a1a1aa" } as const;
 
 /**
  * The page's modal scrim (app.css `--scrim`): a colour and an opacity laid over the whole page, top bar included.

@@ -159,6 +159,7 @@ test("P19 review journey from fresh setup through Persian task, Changes and pass
   await captureBoth(app, page, "10-persian-transcript");
 
   const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
   await tab("Changes").click();
   await expect(page.getByTestId("change-file")).toContainText("Welcome");
   await captureBoth(app, page, "11-changes");

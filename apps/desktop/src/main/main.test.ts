@@ -235,9 +235,9 @@ describe("caption backdrop under a scrim (D-P2b-06)", () => {
   it("is the page background with no scrim, and the background under the page's scrim when it is fully up", () => {
     expect(titleBarOverlay(false).color).toBe(WINDOW_BACKGROUND.light);
     expect(titleBarOverlay(true).color).toBe(WINDOW_BACKGROUND.dark);
-    // app.css: --scrim rgb(10 10 12 / 0.32) over #ffffff; rgb(0 0 0 / 0.55) over #0e0e0f.
+    // app.css: --scrim rgb(10 10 12 / 0.32) over #ffffff; rgb(0 0 0 / 0.55) over #0a0a0a.
     expect(dimmed("light", 1)).toBe("#b1b1b1");
-    expect(dimmed("dark", 1)).toBe("#060607");
+    expect(dimmed("dark", 1)).toBe("#050505");
     expect(titleBarOverlay(false, 1).color).toBe("#b1b1b1");
   });
 

@@ -211,14 +211,17 @@ test("the frame at three window sizes, in both themes: screenshots, nothing scro
       expect(await sidewaysScrollers(page), `${size.name} ${theme}`).toEqual([]);
     }
   }
-  // The narrow window: the panel opens as a drawer over the session.
+  // The minimum window shows the same on-demand details, with geometry unchanged.
   await sizeWindow(app, "index.html", 800, 560);
-  await setTheme(app, [page], "dark");
-  await page.getByRole("button", { name: "Show the panel (Ctrl+J)" }).click();
-  await settle(page);
-  shots.push(await capture(app, "index.html", "frame-min-dark-panel-drawer.png"));
-  expect(await sidewaysScrollers(page)).toEqual([]);
-  await page.keyboard.press("Escape");
+  for (const theme of THEMES) {
+    await setTheme(app, [page], theme);
+    await page.getByRole("button", { name: "Session details", exact: true }).click();
+    await settle(page);
+    shots.push(await capture(app, "index.html", "frame-min-" + theme + "-panel-drawer.png"));
+    expect(await sidewaysScrollers(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("panel")).toHaveCount(0);
+  }
   // Open picker and palette, for a person to look at.
   await sizeWindow(app, "index.html", 1280, Math.min(800, work.height - 40));
   for (const theme of THEMES) {
@@ -358,20 +361,28 @@ test("keyboard walk of the frame: every control reachable by Tab, focus always v
     if (!info.visible) withoutVisibleFocus.push(`${info.name} (${info.why})`);
   }
   const missed = required.filter((_, i) => !seen.has(String(i)));
-  // F6 and Shift+F6 move between the regions (sidebar, transcript, composer, panel), so a long transcript never traps.
+  // F6 skips closed details and covered conversation controls.
   const regions: string[] = [];
-  await page.getByRole("button", { name: "New session", exact: true }).focus();
-  for (let i = 0; i < 4; i++) {
+  const region = () => page.evaluate(() => document.activeElement?.closest("[data-region]")?.getAttribute("data-region") ?? "none");
+  const newSession = page.getByRole("button", { name: "New session", exact: true });
+  await newSession.focus();
+  for (let i = 0; i < 3; i++) {
     await page.keyboard.press("F6");
-    regions.push(await page.evaluate(() => document.activeElement?.closest("[data-region]")?.getAttribute("data-region") ?? "none"));
+    regions.push(await region());
   }
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
+  await newSession.focus();
+  await page.keyboard.press("F6");
+  regions.push(await region());
+  await page.keyboard.press("Shift+F6");
+  regions.push(await region());
   p2["keyboardWalk"] = { devicePixelRatio: await page.evaluate(() => devicePixelRatio), windowHadSystemFocus: hadFocus, required: required.length, reached: seen.size, presses, controlsInTranscriptRows: inRows, missed, withoutVisibleFocus, f6: regions };
   expect(missed).toEqual([]);
   expect(withoutVisibleFocus).toEqual([]);
   // The real frame (P7) has fewer tab stops than the P2 mock had (no pinned or demo rows): this only proves the walk saw the frame.
   expect(required.length).toBeGreaterThan(15);
   expect(inRows).toBeGreaterThan(0);
-  expect(regions).toEqual(["transcript", "composer", "panel", "sidebar"]);
+  expect(regions).toEqual(["transcript", "composer", "sidebar", "panel", "sidebar"]);
 });
 
 test("menus, pickers, the palette, dialogs and drawers close on Escape and on an outside press", async () => {
@@ -483,20 +494,87 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Rename session" })).toHaveCount(0);
 
-  // The narrow window's drawers.
+  // At minimum width the rail defaults to compact, and every destination keeps its accessible name.
   await sizeWindow(app, "index.html", 800, 560);
   await settle(page);
-  await page.getByRole("button", { name: "Show the sidebar (Ctrl+B)" }).click();
-  await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("complementary", { name: "Sidebar" })).toHaveCount(0);
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  await expect(sidebar).toHaveAttribute("data-compact", "true");
+  await expect(sidebar.getByRole("button", { name: "Environments" })).toBeVisible();
+  await sidebar.getByRole("button", { name: "Show the sidebar (Ctrl+B)" }).click();
+  await expect(sidebar.getByTestId("session-search")).toBeVisible();
+  await sidebar.getByRole("button", { name: "Hide the sidebar (Ctrl+B)" }).click();
+  await expect(sidebar.getByTestId("session-search")).toBeHidden();
   await page.keyboard.press("Control+J");
-  await expect(page.getByRole("complementary", { name: "Panel" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Session details" })).toBeVisible();
   await page.mouse.click(100, 300);
-  await expect(page.getByRole("complementary", { name: "Panel" })).toHaveCount(0);
-  results["drawers"] = "Escape, outside press";
+  await expect(page.getByRole("complementary", { name: "Session details" })).toHaveCount(0);
+  results["drawers"] = "Outside press closes Session details. Compact rail remains operable.";
   p2["dismissal"] = results;
   expect(await cspViolations(page)).toBe(0);
+});
+
+test("desktop menus execute commands and Session details preserves the thread and draft", async () => {
+  current = await launch([], seededDataDir().dataDir);
+  const { app, page, dataDir } = current;
+  const actualProfile = await app.evaluate((electron) =>
+    (electron as unknown as { app: { getPath(name: "userData"): string } }).app.getPath("userData"));
+  expect(actualProfile).toBe(dataDir);
+  await sizeWindow(app, "index.html", 1280, 760);
+  await emulateFocus(page);
+  await expect(page.locator("[data-row=user]").first()).toBeVisible();
+  const details = page.getByRole("button", { name: "Session details", exact: true });
+  const panel = page.getByRole("complementary", { name: "Session details" });
+  await expect(panel).toHaveCount(0);
+  const menu = (name: string) => page.getByRole("group", { name: "App menus" }).getByRole("button", { name, exact: true });
+  await page.keyboard.press("F10");
+  await expect(menu("File")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(menu("Edit")).toBeFocused();
+  await page.keyboard.press("Alt+f");
+  await expect(page.getByRole("menu", { name: "File" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toHaveCount(0);
+  await menu("Help").click();
+  await page.getByRole("menuitem", { name: "Cairn help" }).click();
+  await expect(page.getByRole("dialog", { name: /Cairn help/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const draft = page.locator("#composer");
+  await draft.fill("Keep this draft");
+  await page.keyboard.press("Alt+e");
+  await page.getByRole("menuitem", { name: "Select all", exact: true }).click();
+  await expect(draft).toBeFocused();
+  expect(await draft.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 15]);
+  const feed = page.getByTestId("transcript");
+  const geometry = () => feed.evaluate((el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x, y, width, height, scrollTop: el.scrollTop };
+  });
+  const initial = await geometry();
+  await page.keyboard.press("Control+J");
+  await expect(panel.getByRole("tab", { name: "Changes" })).toBeFocused();
+  await expect(panel.getByRole("tab")).toHaveCount(6);
+  expect(await geometry()).toEqual(initial);
+  await panel.getByRole("button", { name: "Expand details to full width" }).click();
+  await expect(panel).toHaveAttribute("data-wide", "true");
+  expect(await panel.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const workspace = el.parentElement!.getBoundingClientRect();
+    return { left: rect.left - workspace.left, right: workspace.right - rect.right };
+  })).toEqual({ left: 0, right: 0 });
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(draft).toHaveValue("Keep this draft");
+  await expect(draft).toBeFocused();
+  expect(await geometry()).toEqual(initial);
+
+  await menu("View").click();
+  await page.getByRole("menuitem", { name: "Session details", exact: true }).click();
+  await expect(panel).toBeVisible();
+  await details.click();
+  await expect(panel).toHaveCount(0);
 });
 
 test("contrast of the rendered frame and gallery text, in both themes", async () => {

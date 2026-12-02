@@ -31,8 +31,8 @@ export interface PaneDeps {
   log: Logger;
   /** The main window, where panes are laid over the page. */
   window: () => BrowserWindow | undefined;
-  /** Sends one message to every app window (state, the download question, reveal). */
-  broadcast: (channel: "state" | "download" | "reveal", payload: BrowserState | BrowserDownloadAsk | { v: 1; environmentId: string }) => void;
+  /** Sends one message to every app window (state, the download question, reveal, dismiss). */
+  broadcast: (channel: "state" | "download" | "reveal" | "dismiss", payload: BrowserState | BrowserDownloadAsk | { v: 1; environmentId: string }) => void;
   /** Where a download the person said "Save" to is written. */
   downloadsDir: () => string;
   /** The page background of the current theme, shown before a page paints its own. */
@@ -147,6 +147,13 @@ class Pane {
   #watch(): void {
     const wc = this.wc;
     const changed = (): void => this.changed(this);
+    wc.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.isAutoRepeat || input.alt || input.meta || input.shift) return;
+      if (input.key === "Escape" || (input.control && input.key.toLowerCase() === "j")) {
+        event.preventDefault();
+        this.deps.broadcast("dismiss", { v: PROTOCOL_VERSION, environmentId: this.environmentId });
+      }
+    });
     wc.on("did-start-navigation", (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
       // A new document: its console and requests start empty, the old [numbers] stop working.
@@ -476,6 +483,9 @@ export class BrowserPanes {
   /** The Browser tab is showing this environment's pane over `bounds` (created on first show). */
   show(environmentId: string, bounds: PaneBounds): void {
     if (this.#forgotten.has(environmentId)) return;
+    const current = this.#shown;
+    if (current?.environmentId === environmentId && current.bounds.x === bounds.x && current.bounds.y === bounds.y
+      && current.bounds.width === bounds.width && current.bounds.height === bounds.height) return;
     this.#pane(environmentId);
     this.#shown = { environmentId, bounds };
     this.#layout();
@@ -504,7 +514,7 @@ export class BrowserPanes {
         pane.view.setBounds({ x: Math.round(b.x * zoom), y: Math.round(b.y * zoom), width: Math.max(0, Math.round(b.width * zoom)), height: Math.max(0, Math.round(b.height * zoom)) });
       }
       // The page decides when the pane steps aside (a dialog, the palette, a drawer over it): it sends hide().
-      pane.view.setVisible(shown && (this.#shown?.bounds.width ?? 0) > 0);
+      pane.view.setVisible(shown && (this.#shown?.bounds.width ?? 0) > 0 && (this.#shown?.bounds.height ?? 0) > 0);
     }
   }
 

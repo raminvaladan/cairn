@@ -222,7 +222,6 @@ test("the sharing question after the first sign-in; the switch with its deal; �
   current = await launch();
   const { app, page } = current;
   await catchUpForkBrowser(app);
-  await page.keyboard.press("Control+J");
   await openMcp(page);
   await signIn(app, page, "leave");
   const q = page.getByTestId("sharing-question");
@@ -252,7 +251,6 @@ test("the Sent lessons page: states, “Take off the site” and “Drop”, eac
   current = await launch();
   const { app, page } = current;
   await catchUpForkBrowser(app);
-  await page.keyboard.press("Control+J");
   await openMcp(page);
   await signIn(app, page, "off");
   // Two lessons already sent from Cairn (as the intake left them): one waiting, one published.

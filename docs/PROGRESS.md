@@ -6686,3 +6686,59 @@ Sanitized live sample reported by the supervisor: authenticated Numes catalog re
 UpFork lessons: not run for this follow-up. No new lesson recorded. The first whole run found that the Q1 fake stopped without updating its task list. The fixture now completes both items after the answer, preserves the earlier denied action and delivered-answer assertions, and confirms both completed states. Focused Q1 passed 23/23, then the whole run passed. Handover: preserve the phase 0 semantics while consolidating transient status in Phase 2.
 
 The supervisor also exercised the built Cairn provider runner against the same free model with short prompts and a two-attempt cap. One request completed on its first attempt in 3.52 s. The second stopped after two HTTP 429 responses in 2.04 s, classified as rate limited. These samples cover live transport and rate-limit handling. They do not reproduce the reported long-session stream cut.
+
+## Desktop redesign phase 1 — Navigation, theme and Session details (2026-12-02)
+
+The common frame now has a Windows title area with File, Edit, View and Help command menus, an expanded
+sidebar and a compact rail with named destinations, and an account button at the bottom. Session details
+starts closed. Its right overlay and full-width view leave the conversation mounted. Changes, Browser,
+Context, Tasks, Output and Proof remain available, with direct links from changed files, check outcomes and
+the context meter. The Electron Browser view follows the drawer's measured area and hides when the drawer,
+tab, menu or dialog calls for it. It keeps the environment's web contents alive between openings.
+
+The account thumbnail fixture used a synthetic authenticated profile and deliberately small image. A separate
+fixture omitted that field and used initials. Production's current Cairn profile omits the image. Cairn reads only
+cached profile metadata for the sidebar and retains its local fallback. No UpFork account API change is part of
+this phase. The version and distribution settings are unchanged.
+
+### UpFork lessons
+
+Preflight read 33 package entries and returned L-BZHV, L-D68F, L-TPZF, L-GATW, L-GPEG, L-EMF2, L-VPZW,
+L-0XVJ, L-TGAH and L-AJE7. No new dependencies were needed. The layout kept a single main landmark, consistent
+with L-TGAH. The contrast failure search found L-03XD, which matched the rendered symptom. Cairn resolved
+it at the shared foreground token because it appeared on several surfaces. The fractional-width, narrow
+harness type and teardown searches yielded no matching fix.
+
+### Checks and evidence
+
+The initial unpacked Playwright run produced 5/8 passes, including the three window sizes in both themes,
+keyboard traversal, existing menu/picker/drawer dismissal, native Browser geometry and the photo fixture.
+It caught a fractional CSS-pixel assertion, insufficient contrast on tinted surfaces and a P9 test teardown
+timeout after its functional assertions and screenshots. The geometry assertion now compares rendered
+workspace edges at the same precision. The light foreground token is stronger. The installed Cairn instance
+was active before the test run. The runner saw a personal profile modification time change during the run
+and could only report that timestamp, without attributing the write. The harness launched the separate
+unpacked executable with an explicit temporary data directory. No test installer or personal-profile contents
+were opened. No processes for the build under test or listeners on the test ports remained.
+
+Packaged light and dark screenshots are local under `artifacts/p2`. Native Browser evidence is local under
+`artifacts/p10`. The first run's log is `artifacts/phase1-focused.log`. R1.1 and R1.2 record the contrast
+and DPI findings.
+
+### Handover
+
+Use the scoped Windows packaging and tests before the supervisor runs the phase-wide checks. Keep release
+and screenshot files local. The next phase can work on the existing mounted conversation and composer without
+changes to the title menus, navigation, or details layout.
+
+### Focused Windows recheck
+
+The previous P8 Send obstruction came from a fixed Learning mode toast capturing pointer input over the composer. Notices now sit above the work surface while keeping the action and dismiss buttons. The full P8 fixture exercised a deliberately broken check, repair, the passing proof, and a second task.
+
+A stale packaged renderer caused one spurious missing Session details result. The subsequent build ran the workspace build before packaging. In the native Browser use case, the pane's field stayed focused after Escape while synthetic key events were discarded. Playwright now sends key-down, character and key-up sequences, as physical typing does. The exact suffix, drawer geometry, Escape dismissal, download and preserved model/user input all passed. Native reveal does not forcibly focus the page.
+
+On the freshly built unpacked Windows test artifact, P8 and P10 case 3 passed. The supervisor independently ran six desktop checks for the three sizes in light and dark, keyboard traversal, dismissals, menus and draft retention, contrast, and the renderer-to-core startup ping. All six passed. The isolation report found no remaining test processes or ports and no writes to the personal profile. The supervisor inspected screenshots of the Browser in dark mode and a checks run in light mode. The photo path is fixture-tested while the deployed Cairn profile still uses initials.
+
+The NARSIS host name did not resolve during this review. A full independently installed run of record remains pending.
+
+Final supervisor run: typecheck, lint, build, and Vitest passed (1,041 passed, 15 skipped). The local artifact above was also used for the focused UI run. The guard added in redesign phase 0 now lets independently verifiable edits and worker results reach the existing proof loop while a plan-only text stop still returns an incomplete outcome.

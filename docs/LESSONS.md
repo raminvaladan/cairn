@@ -2456,3 +2456,31 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - check: The four focused model suites passed all 21 tests with the isolated workspace.
 - evidence: `packages/core/src/providers.net.test.ts`, labeled personal model regression.
 - snippet: `const modelDir = mkdtempSync(join(dir, "labeled-"));`
+
+## R1.1 — A reference gray can miss AA on muted and diff surfaces
+
+- kind: design
+- rule: After changing a muted text token, check the rendered combinations on all surfaces that use it, including selected rows and line numbers on tinted diffs.
+- applies_to: other: Cairn shared theme across its native desktop frame and renderer
+- packages: electron@45.3.1, tailwindcss@4.3.5, @playwright/test@1.65.0
+- assumed: #6b7280 would work as the shared light-mode muted foreground because it read well on white.
+- happened: The packaged theme measured 4.23–4.44:1 on some muted and tinted rows, below AA.
+- why: The contrast depends on the composited surface behind each text element, including the selected sidebar row and layered diff tints.
+- fix: Darken the shared foreground to #606875 and keep the Electron caption symbols in step.
+- check: The rendered contrast spec measures frame and gallery text in both themes.
+- evidence: Initial failures in local artifacts/phase1-focused.log.
+- snippet: `--muted-foreground: #606875;`
+
+## R1.2 — At 125% scaling, DOM boxes and integer viewport APIs use different precision
+
+- kind: tools
+- rule: When proving that a drawer fills a container, compare their rendered DOM edges in the same coordinate system.
+- applies_to: other: Chromium/Electron geometry assertions on Windows with display scaling
+- packages: electron@45.3.1, @playwright/test@1.65.0
+- assumed: The width of a full-width drawer's DOM box equals the value of innerWidth.
+- happened: The drawer measured 1281.5999755859375 CSS px and innerWidth rounded to 1282, so a strict cross-API comparison failed.
+- why: getBoundingClientRect reports fractional CSS pixels and innerWidth reports an integer.
+- fix: Compare corresponding left and right DOM edges of the drawer and its actual workspace parent.
+- check: The desktop menu and Session details spec asserts zero gap on each edge.
+- evidence: Initial failures in local artifacts/phase1-focused.log.
+- snippet: `expect({ left: rect.left - parent.left, right: parent.right - rect.right }).toEqual({ left: 0, right: 0 });`

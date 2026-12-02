@@ -592,3 +592,13 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Bound repeated `NETWORK_CHANGED` retries; focused provider recovery suite passed 23/23.
 - [x] Prevent tool-free replies from reporting completion with unfinished task-list work; preserve resumable incomplete outcome across `continue`; focused core agent suite passed 26/26.
 - [x] Supervisor: typecheck, lint, build and whole Vitest passed on final combined tree (1,039 passed, 15 skipped).
+
+## Desktop redesign phase 1
+
+- [x] Apply the shared light/dark palette to the shell, menus and navigation.
+- [x] Add File, Edit, View and Help with keyboard entry and application commands.
+- [x] Keep labelled expanded and compact sidebar navigation and account access.
+- [x] Replace the permanent right column with on-demand Session details and retain its six tools.
+- [x] Support full-width Changes and Browser, direct evidence links and restoration of the mounted conversation.
+- [x] Typecheck, lint, build and whole Vitest passed (1,041 passed, 15 skipped). Eight focused unpacked Windows checks passed.
+- [ ] Independent full installed Windows acceptance on NARSIS.

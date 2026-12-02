@@ -2614,7 +2614,9 @@ export class Agent {
           if ((await this.#waitGoing(run)) === "cancelled") return this.#close(run, "cancelled", "Cancelled by the person.");
           continue;
         }
-        if ((v.taskListTurnId === turn.turnId || turn.trigger === "continue" || turn.trigger === "resume") && v.taskList.some((item) => item.state !== "completed")) {
+        const hasUnfinishedPlan = v.taskList.some((item) => item.state !== "completed");
+        const resumableWithoutChecks = !v.task?.dirty && !v.task?.workersMoved && v.task?.lastOutcome !== "fed_back";
+        if (hasUnfinishedPlan && resumableWithoutChecks && (v.taskListTurnId === turn.turnId || turn.trigger === "continue" || turn.trigger === "resume")) {
           return this.#close(run, "error", "This task stopped before all tracked items were completed. The work so far is kept; continue this task to finish the remaining items.");
         }
         // The model says it is done: the verify loop, the proof card, learning mode and the queue decide what follows.

@@ -763,6 +763,7 @@ export const Channel = {
   sessionCancel: "cairn:session-cancel",
   pickFolder: "cairn:pick-folder",
   clipboardWrite: "cairn:clipboard-write-text",
+  clipboardPaste: "cairn:clipboard-paste",
   /** ST1 (item 30): save the settings file where the person chooses, and read one back (main shows the dialogs). */
   settingsExport: "cairn:settings-export",
   settingsImport: "cairn:settings-import",
@@ -782,6 +783,7 @@ export const Channel = {
   browserDownloadAnswer: "cairn:browser-download-answer",
   /** Main → every window: the model used a pane, so its tab comes to the front. */
   browserReveal: "cairn:browser-reveal",
+  browserDismiss: "cairn:browser-dismiss",
   /** P14b: the connection indicator (main → every window), a fresh check, an account's key entered again, keep awake. */
   connectionStatus: "cairn:connection-status",
   getConnectionStatus: "cairn:get-connection-status",
@@ -921,6 +923,7 @@ export interface CairnBridge {
   getTheme(): Promise<ThemeState>;
   setTheme(choice: ThemeChoice): Promise<ThemeState>;
   writeClipboardText(text: string): Promise<DoneReply>;
+  pasteClipboard(): Promise<DoneReply>;
   /** Returns a function that stops listening. */
   onTheme(listener: (state: ThemeState) => void): () => void;
   /** Tells main a modal scrim is shown or hidden (fire and forget). */
@@ -976,6 +979,7 @@ export interface CairnBridge {
     onState(listener: (state: BrowserState) => void): () => void;
     onDownloadAsk(listener: (ask: BrowserDownloadAsk) => void): () => void;
     onReveal(listener: (reveal: BrowserReveal) => void): () => void;
+    onDismiss(listener: (pane: BrowserReveal) => void): () => void;
   };
 }
 

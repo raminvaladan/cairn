@@ -8,7 +8,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { extname, join, normalize, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BrowserWindow, Menu, Notification, Tray, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, session, shell, utilityProcess, type WebContents } from "electron";
-import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ClipboardWriteRequest, ConnectionReply, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
+import { BrowserDownloadAnswer, BrowserHideRequest, BrowserNavRequest, BrowserShowRequest, BrowserStateRequest, Channel, ClipboardWriteRequest, ConnectionReply, EmptyRequest, EventPayloads, PROTOCOL_VERSION, CoreStatus, NetSignalKind, PingResult, PowerSetRequest, PowerState, ScrimRequest, ThemeChoice, ThemeRequest, ThemeState, issueSummary } from "@cairn/protocol";
 import { NetworkWatch } from "./network-watch.js";
 import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
@@ -239,7 +239,14 @@ async function onReady(): Promise<void> {
     log,
     window: () => mainWindow,
     broadcast: (channel, payload) => {
-      const name = channel === "state" ? Channel.browserState : channel === "download" ? Channel.browserDownloadAsk : Channel.browserReveal;
+      const name = channel === "state" ? Channel.browserState : channel === "download" ? Channel.browserDownloadAsk : channel === "reveal" ? Channel.browserReveal : Channel.browserDismiss;
+      if (channel === "dismiss") {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.focus();
+          mainWindow.webContents.send(name, payload);
+        }
+        return;
+      }
       for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send(name, payload);
     },
     downloadsDir: () => downloadsOverride ?? app.getPath("downloads"),
@@ -520,6 +527,14 @@ function registerIpc(core: CoreSupervisor): void {
     const request = ClipboardWriteRequest.safeParse(raw);
     if (!request.success) return { v, ok: false, error: "That text is too large to copy." };
     clipboard.writeText(request.data.text);
+    return { v, ok: true };
+  });
+  ipcMain.handle(Channel.clipboardPaste, (event, raw: unknown) => {
+    const v = PROTOCOL_VERSION;
+    if (!isTrustedSender(event.senderFrame?.url, DEV_SERVER) || event.senderFrame !== event.sender.mainFrame || !event.sender.isFocused() || !EmptyRequest.safeParse(raw).success) {
+      return { v, ok: false, error: "Only the focused Cairn window can paste." };
+    }
+    event.sender.paste();
     return { v, ok: true };
   });
   ipcMain.handle(Channel.ping, async (event, raw: unknown) => {
