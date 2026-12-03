@@ -193,6 +193,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "output", ...agent.output(op.sessionId, op.callId) };
     case "image":
       return { op: "image", png: agent.image(op.sessionId, op.hash) };
+    case "attachment.image":
+      return { op: "attachment.image", preview: agent.attachmentImage(op.sessionId, op.seq, op.index) };
     case "diff":
       return { op: "diff", files: agent.diff(op.sessionId, op.callId) };
     case "pin": {

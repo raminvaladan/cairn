@@ -5,7 +5,7 @@
  * exact command or diff and a risk colour; a refusal says plainly what was refused and why. Every row that changed
  * something can take the project back to that point (rewind).
  */
-import { Bot, Check, Copy, Paperclip, Compass, Gauge, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
+import { Bot, Compass, Gauge, Network, Wifi, Sparkles, CircleAlert, CircleCheck, CircleStop, FileX2, GraduationCap, History, KeyRound, Layers, ListOrdered, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, SlidersHorizontal, Target, Undo2, Workflow } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import type { FileDiff } from "@cairn/protocol";
 import { KnowledgeRowView } from "./Knowledge";
@@ -19,8 +19,8 @@ import { ContractCard } from "./Contract";
 import { AskCard, AssumptionCard } from "./Ask";
 import { HeldCard } from "./Held";
 import { OfferCard, ResultCard, WorkerStep } from "./Orchestra";
-import { Content, copyText } from "../ui/content";
-import { useToast } from "../ui/dialog";
+import { Content, CopyAction } from "../ui/content";
+import { SentAttachments } from "./Attachments";
 import { Badge, Button, IconButton, StepRow, type StepState } from "../ui/controls";
 import { DiffBlock } from "../ui/diff-block";
 import { cx } from "../ui/presence";
@@ -62,7 +62,7 @@ export interface RowActions {
 export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row } & RowActions) {
   switch (row.kind) {
     case "user":
-      return <UserMessage row={row} onRewind={a.onRewind} />;
+      return <UserMessage row={row} sessionId={a.sessionId} onRewind={a.onRewind} />;
     case "assistant":
       return <AssistantMessage row={row} lessons={a.lessons} />;
     case "thinking":
@@ -231,32 +231,13 @@ function RewindButton({ onRewind, what }: { onRewind?: (() => void) | undefined;
   );
 }
 
-function CopyMessage({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const toast = useToast();
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1600);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Button size="sm" variant="ghost" aria-label="Copy message" onClick={async () => {
-      if (await copyText(text)) setCopied(true);
-      else toast("Could not copy the message. Select its text and press Ctrl+C.", { tone: "danger" });
-    }}>
-      {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
-      <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-    </Button>
-  );
-}
-
-function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) | undefined }) {
+function UserMessage({ row, sessionId, onRewind }: { row: UserRow; sessionId: string; onRewind?: (() => void) | undefined }) {
   const dir = blockDirection(row.text);
   return (
     <div className={cx(COLUMN, "group flex items-start gap-1 pt-5 pb-2", dir === "rtl" ? "flex-row-reverse" : "")} dir="ltr" data-row="user" data-source={row.source} data-midwork={row.midwork}>
       <span className="flex-1" />
       <RewindButton onRewind={onRewind} what="just after this message" />
-      <div className="flex max-w-[85%] flex-col items-end gap-1">
+      <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-1">
         {row.midwork && (
           // Q1 (item 28): sent while the model worked, read between two steps (or after stopping its step).
           <span className="flex items-center gap-1 px-1 text-[11.5px] text-muted-foreground" data-testid="midwork-label">
@@ -270,15 +251,11 @@ function UserMessage({ row, onRewind }: { row: UserRow; onRewind?: (() => void) 
             {row.source === "queue" ? "From your queue" : "Your comments on the changes"}
           </span>
         )}
-        <div className="rounded-2xl bg-muted px-3.5 py-2" dir={dir}>
+        <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2" dir={dir}>
           <Content text={row.text} />
-          {row.attachments?.length ? (
-            <ul aria-label="Attachments" className="mt-1 space-y-1 text-xs text-muted-foreground">
-              {row.attachments.map((file, i) => <li className="flex items-center gap-1 break-all" key={i}><Paperclip aria-hidden className="size-3 shrink-0" /><bdi>{file.name ?? "Attachment"}</bdi></li>)}
-            </ul>
-          ) : null}
+          {row.attachments?.length ? <SentAttachments files={row.attachments} sessionId={sessionId} seq={row.seq} /> : null}
         </div>
-        <CopyMessage text={row.text} />
+        <CopyAction label="Copy message" text={row.text} />
       </div>
     </div>
   );
@@ -295,7 +272,7 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
             What was done, and why
           </p>
           <Content text={row.text} />
-          <CopyMessage text={row.text} />
+          {!row.streaming && <CopyAction label="Copy message" text={row.text} />}
           <p className="mt-2 border-t border-info/20 pt-2 text-[12px] text-muted-foreground" data-testid="lessons-used">
             {lessons && lessons.length > 0 ? `Lessons used in this session: ${lessons.join(", ")}.` : "Lessons used: none recorded in this session's log."}
           </p>
@@ -306,7 +283,7 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
   return (
     <div className={cx(COLUMN, "py-2")} data-row="assistant" data-streaming={row.streaming || undefined}>
       <Content text={row.text} />
-      {!row.streaming && <CopyMessage text={row.text} />}
+      {!row.streaming && <CopyAction label="Copy message" text={row.text} />}
       {row.cut && <p className="mt-1 text-[12px] text-muted-foreground">Stopped here by you.</p>}
     </div>
   );

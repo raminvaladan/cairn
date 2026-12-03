@@ -4,6 +4,7 @@
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
 import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Paperclip, Square, Target, X } from "lucide-react";
+import { DraftAttachment } from "./Attachments";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
@@ -316,13 +317,7 @@ export function Composer(p: ComposerProps) {
         {files.length > 0 && (
           <ul className="flex flex-wrap gap-1.5 px-3 py-1" aria-label="Attachments">
             {files.map((file, index) => (
-              <li key={index} className="flex min-w-0 max-w-full items-center gap-1 rounded-lg border px-2 text-xs">
-                <span className="shrink-0 text-muted-foreground">{/\.pdf$/i.test(file.name) || file.type === "application/pdf" ? "PDF" : /^image\//.test(file.type) ? "Image" : "Text"}</span>
-                <span className="truncate" title={file.name}>{file.name}</span>
-                <IconButton size="sm" label={`Remove ${file.name}`} disabled={sending} onClick={() => setFiles(files.filter((_, i) => i !== index))}>
-                  <X aria-hidden className="size-3" />
-                </IconButton>
-              </li>
+              <DraftAttachment key={index} file={file} disabled={sending} onRemove={() => setFiles(files.filter((_, i) => i !== index))} />
             ))}
           </ul>
         )}

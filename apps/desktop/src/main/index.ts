@@ -884,6 +884,12 @@ function createWindow(page: "index.html" | "gallery.html"): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
+  // Use Chromium's own selection so right-click copies exactly what Ctrl+C copies.
+  win.webContents.on("context-menu", (_event, target) => {
+    if (!target.frame || target.frame !== win.webContents.mainFrame || !isTrustedSender(target.frame.url, DEV_SERVER) ||
+        !target.selectionText || !target.editFlags.canCopy) return;
+    Menu.buildFromTemplate([{ role: "copy", label: "Copy" }]).popup({ window: win });
+  });
   log.info("window created", {
     page,
     choice: themeChoice,

@@ -9,7 +9,7 @@ import { UpForkFake } from "./upfork-fake.js";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+WVp0AAAAASUVORK5CYII=";
 const PROMPT = "Read the image and notes.";
-const REPLY = "I received both files.";
+const REPLY = "I received both files.\n\n```cairn-copy\nReusable: keep the exact words.\n```";
 const OUT = "artifacts/p19/manual-review";
 
 test("attaches actual bytes, shows turn activity, copies both messages, and keeps an active window in the Windows tray", async () => {
@@ -80,10 +80,35 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setContentSize(size[0]!, size[1]!), windowSize);
     await composer.fill(PROMPT);
     await expect.poll(async () => (await measure()).height).toBe(baseline);
+    await composer.evaluate((textarea, png) => {
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], "paste-proof.png", { type: "image/png" }));
+      textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+    }, PNG);
+    const pending = page.getByRole("list", { name: "Attachments", exact: true });
+    await expect(pending.getByRole("button", { name: "View full-size image: paste-proof.png" })).toBeVisible();
+    await pending.getByRole("button", { name: "Remove paste-proof.png" }).click();
+    await expect(pending.getByRole("button", { name: "View full-size image: paste-proof.png" })).toHaveCount(0);
+    await page.getByTestId("composer-box").evaluate((box, png) => {
+      const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], "drop-proof.png", { type: "image/png" }));
+      box.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    }, PNG);
+    await expect(pending.getByRole("button", { name: "View full-size image: drop-proof.png" })).toBeVisible();
+    await pending.getByRole("button", { name: "Remove drop-proof.png" }).click();
+    await expect(pending.getByRole("button", { name: "View full-size image: drop-proof.png" })).toHaveCount(0);
     await page.getByLabel("Choose attachments").setInputFiles([
       { name: "screen.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") },
       { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes from the picker.") },
     ]);
+    await expect(pending.getByRole("button", { name: "View full-size image: screen.png" })).toBeVisible();
+    await pending.getByRole("button", { name: "View full-size image: screen.png" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(pending.getByRole("button", { name: "View full-size image: screen.png" })).toBeFocused();
     await expect(page.getByRole("alert")).toContainText("This model cannot read images");
     await expect(page.getByTestId("send-button")).toBeDisabled();
     await pick("fake-vision");
@@ -115,20 +140,94 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     expect(readdirSync(logs).some((name) => name.startsWith("main") && readFileSync(join(logs, name), "utf8").includes("Windows tray ready"))).toBe(true);
 
     await expect(activity.getByRole("status")).toBeEmpty();
+    const user = page.locator("[data-row=user]").filter({ hasText: PROMPT });
+    await revealInTranscript(page, user);
+    await user.evaluate((root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const start = node.textContent?.indexOf("Read the image") ?? -1;
+        if (start < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + "Read the image".length);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return;
+      }
+      throw new Error("Could not find selectable user message text");
+    });
+    const clipboardBeforeSelection = await app.evaluate(({ clipboard }) => clipboard.readText());
+    await page.keyboard.press("Control+C");
+    try {
+      await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("Read the image");
+    } finally {
+      await app.evaluate(({ clipboard }, prior) => clipboard.writeText(prior), clipboardBeforeSelection);
+    }
+    await app.evaluate((electron) => {
+      type NativeItem = { label: string; role?: string };
+      type NativeMenu = { items: NativeItem[]; popup: (...args: unknown[]) => void };
+      type Globals = typeof globalThis & { __cairnMenuPopup?: (...args: unknown[]) => void; __cairnMenuLabels?: string[] };
+      const { Menu } = electron as unknown as { Menu: { prototype: NativeMenu } };
+      const proto = Menu.prototype;
+      const globals = globalThis as Globals;
+      globals.__cairnMenuPopup = proto.popup;
+      proto.popup = function (this: NativeMenu) {
+        globals.__cairnMenuLabels = this.items.map((item) => item.label || item.role || "");
+        return;
+      };
+    });
+    try {
+      const point = await user.evaluate((root) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          const start = node.textContent?.indexOf("Read the image") ?? -1;
+          if (start < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, start + 2);
+          range.setEnd(node, start + 7);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }
+        throw new Error("Could not locate selected sentence for context menu");
+      });
+      await page.mouse.click(point.x, point.y, { button: "right" });
+      await expect.poll(() => app.evaluate(() => (globalThis as typeof globalThis & { __cairnMenuLabels?: string[] }).__cairnMenuLabels ?? [])).toContain("Copy");
+    } finally {
+      await app.evaluate((electron) => {
+        type Globals = typeof globalThis & { __cairnMenuPopup?: (...args: unknown[]) => void; __cairnMenuLabels?: string[] };
+        const { Menu } = electron as unknown as { Menu: { prototype: { popup: (...args: unknown[]) => void } } };
+        const globals = globalThis as Globals;
+        if (globals.__cairnMenuPopup) Menu.prototype.popup = globals.__cairnMenuPopup;
+        delete globals.__cairnMenuPopup;
+        delete globals.__cairnMenuLabels;
+      });
+    }
     await app.evaluate(({ clipboard }) => {
       let copied = "";
       clipboard.writeText = (text) => { copied = text; };
       clipboard.readText = () => copied;
     });
-    const user = page.locator("[data-row=user]").filter({ hasText: PROMPT });
-    const assistant = page.locator("[data-row=assistant]").filter({ hasText: REPLY });
+    const assistant = page.locator("[data-row=assistant]").filter({ hasText: "I received both files." });
     await revealInTranscript(page, user);
     await expect(user).toContainText("screen.png");
+    const sentImage = user.getByRole("button", { name: "View full-size image: screen.png" });
+    await expect(sentImage).toBeVisible();
+    await sentImage.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(sentImage).toBeFocused();
     await user.getByRole("button", { name: "Copy message" }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(PROMPT);
     await revealInTranscript(page, assistant);
     await assistant.getByRole("button", { name: "Copy message" }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(REPLY);
+    await expect(assistant.getByRole("button", { name: "Copy plain text" })).toBeVisible();
+    await assistant.getByRole("button", { name: "Copy plain text" }).click();
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("Reusable: keep the exact words.");
     const request = fake.requests.find(({ path }) => path.endsWith("/chat/completions"));
     expect(JSON.stringify(JSON.parse(request!.body))).toContain(`data:image/png;base64,${PNG}`);
     expect(request!.body).toContain("Notes from the picker.");
@@ -141,6 +240,10 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     await page.getByTestId("session-row").first().click();
     await expect(composer).toHaveValue(draft);
     await expect.poll(async () => (await measure()).height).toBe(draftHeight);
+    await revealInTranscript(page, user);
+    const replayImage = user.getByRole("button", { name: "View full-size image: screen.png" });
+    await expect(replayImage).toBeVisible();
+    await expect(replayImage.locator("img")).toHaveJSProperty("naturalWidth", 1);
   } finally {
     if (running) await closeApp(running.app);
     await Promise.all([fake.stop(), upfork.stop()]);

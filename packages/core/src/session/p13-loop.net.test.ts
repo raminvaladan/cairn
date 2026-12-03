@@ -82,7 +82,7 @@ describe("P13 the verify loop without a ceiling (proof 5)", () => {
     expect(c.stopped).toBeUndefined();
     expect(c.checks[0]!.result).toEqual({ ok: true, passed: 3, failed: 0, skipped: 0 });
     expect(allValid(events)).toBe(true);
-  });
+  }, 45_000); // The five real npm checks alone took 21.6 s on Windows.
 
   it("the same failure stops it on no progress after the number the setting gives, naming where it is stuck", async () => {
     await setup();

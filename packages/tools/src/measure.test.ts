@@ -31,7 +31,8 @@ beforeAll(() => {
     }
   }
 }, 60000);
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+// On Windows, removing the 10,000 fixture files can exceed the default hook timeout.
+afterAll(() => rmSync(root, { recursive: true, force: true }), 30_000);
 
 const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b);

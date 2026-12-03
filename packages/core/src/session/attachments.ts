@@ -21,6 +21,20 @@ function binaryType(bytes: Buffer): Ref["mediaType"] {
 
 const isPdf = (mediaType: Ref["mediaType"]): boolean => mediaType === "application/pdf";
 
+export function readAttachmentPreview(ref: Ref | undefined, store: BackupStore | undefined) {
+  const mediaType = ref?.mediaType;
+  if (!store || !ref?.stored || ref.kind !== "image" || !mediaType || mediaType === "application/pdf" || !/^[a-f0-9]{64}$/.test(ref.ref)) return null;
+  try {
+    const size = store.size(ref.ref);
+    if (size === undefined || size > MESSAGE_LIMIT) return null;
+    const bytes = Buffer.from(store.get(ref.ref));
+    if (bytes.length > MESSAGE_LIMIT || binaryType(bytes) !== mediaType) return null;
+    return { mediaType, data: bytes.toString("base64") };
+  } catch {
+    return null;
+  }
+}
+
 export function storeAttachments(input: readonly MessageAttachment[], store: BackupStore | undefined, vision: boolean): Ref[] {
   if (input.length === 0) return [];
   if (!store) throw new AttachmentError("Attachments are unavailable in this session.");

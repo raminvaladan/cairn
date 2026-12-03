@@ -26,7 +26,7 @@ import { UpForkOpResults, UpForkOps } from "./upfork.js";
 import { MemoryOpResults, MemoryOps } from "./memory.js";
 import { KnowingOpResults, KnowingOps } from "./knowing.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
-import { ApiFormat, ConnectionReport, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
+import { ApiFormat, ConnectionReport, ImageMediaType, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, QueueWhen, Sha256 } from "./events.js";
 import { EnvironmentSave, EnvironmentView, FolderView, RemovalPlan, RemovalReport, VariableValue } from "./environments.js";
 
@@ -440,6 +440,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("home"), environmentId: z.string().min(1).max(64) }),
   /** A screenshot this session took in the browser pane (P10), by its hash; only hashes its own log names. */
   z.strictObject({ op: z.literal("image"), sessionId, hash: Sha256 }),
+  z.strictObject({ op: z.literal("attachment.image"), sessionId, seq: z.number().int().positive(), index: z.number().int().min(0).max(127) }),
   // P11: environments (brief §6.5).
   z.strictObject({ op: z.literal("environments") }),
   z.strictObject({ op: z.literal("environment.save"), environment: EnvironmentSave }),
@@ -491,6 +492,10 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   }),
   z.strictObject({ op: z.literal("output"), text: z.string().max(10_000_000), fromStore: z.boolean() }),
   z.strictObject({ op: z.literal("image"), png: z.string().max(16_000_000) }),
+  z.strictObject({ op: z.literal("attachment.image"), preview: z.strictObject({
+    mediaType: ImageMediaType,
+    data: z.string().max(Math.ceil(10 * 1024 * 1024 / 3) * 4),
+  }).nullable() }),
   z.strictObject({ op: z.literal("diff"), files: z.array(FileDiff).max(1000) }),
   z.strictObject({ op: z.literal("prefs"), favourites: z.array(z.string().max(200)).max(500), learning: z.boolean(), notify: z.boolean(), orchestra: OrchestraSetting, keepAwake: z.boolean(), contractWait: z.boolean().optional(), checkerAlways: z.boolean().optional(), checkerModel: z.string().min(1).max(200).optional(), backupModel: z.string().min(1).max(200).optional(), autoReplaceModel: z.boolean().optional(), askDefaultMinutes: z.number().int().min(0).max(1440).optional(), askNoAssumptions: z.boolean().optional(), askStopsWork: z.boolean().optional(), autoArchiveDays: z.number().int().min(0).max(3650).optional(), largeCriteria: z.number().int().min(1).max(4).optional(), largeWords: z.number().int().min(1).max(80).optional(), largeFiles: z.number().int().min(1).max(5).optional(), noProgressRounds: z.number().int().min(2).max(20).optional() }),
   z.strictObject({ op: z.literal("orchestra.revoke"), events: eventList }),

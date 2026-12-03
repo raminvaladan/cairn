@@ -49,7 +49,7 @@ import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
 import { confirmedChecks, considerTiming } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
-import { AttachmentError, attachmentParts, storeAttachments } from "./attachments.js";
+import { AttachmentError, attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
 import { isExplanatoryRequest, isTechnicalTask, lessonFitsTask } from "../upfork/relevance.js";
 import { upforkReference } from "../upfork/reference.js";
 import { Masker } from "../environments/mask.js";
@@ -644,6 +644,13 @@ export class Agent {
     const named = events.some((e) => (e.type === "tool.result" && e.payload.screenshotRef === hash) || (e.type === "proof.card" && e.payload.screenshotRef === hash));
     if (!named || !this.#o.backups) throw new Error("That screenshot is not part of this session.");
     return Buffer.from(this.#o.backups.get(hash)).toString("base64");
+  }
+
+  attachmentImage(sessionId: string, seq: number, index: number) {
+    // Authorize by an exact attachment in the session's own user message. The caller supplies no storage address.
+    const [message] = this.#o.opened.events.read(sessionId, { fromSeq: seq, toSeq: seq, limit: 1 });
+    const ref = message?.type === "message.user" ? message.payload.attachments[index] : undefined;
+    return readAttachmentPreview(ref, this.#o.backups);
   }
 
   /**

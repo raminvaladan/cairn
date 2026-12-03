@@ -2484,3 +2484,16 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - check: The desktop menu and Session details spec asserts zero gap on each edge.
 - evidence: Initial failures in local artifacts/phase1-focused.log.
 - snippet: `expect({ left: rect.left - parent.left, right: parent.right - rect.right }).toEqual({ left: 0, right: 0 });`
+
+## R3.1 — A small system prompt addition can stop pinned conversations
+
+- kind: design
+- rule: When adding an always-on prompt instruction, keep its token cost in budget and rerun the long context proof with pinned items.
+- applies_to: other: Cairn request assembly and context compaction
+- packages: no dependency change
+- assumed: The new copy-ready fence instruction would fit in the existing system prompt budget.
+- happened: The 3,000-token proof stopped at turn 3 because the request still needed about 3,031 tokens after compaction.
+- why: The stable system instructions contribute to every request and remain present when history is compacted.
+- fix: Combine the copy-ready fence instruction with the existing completion guidance in one concise line.
+- check: The unchanged 60-turn focused proof passed with 120 requests, an estimated maximum of 2,723 tokens and both pinned items retained.
+- evidence: artifacts/cairn-redesign-phase3-final.log records the failure.

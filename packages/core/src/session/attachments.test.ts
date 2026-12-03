@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BackupStore } from "@cairn/db";
 import { anthropicAdapter, openaiAdapter } from "@cairn/providers";
-import { attachmentParts, storeAttachments } from "./attachments.js";
+import { MESSAGE_LIMIT, attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
 
 function memoryStore(): BackupStore {
   const blobs = new Map<string, Uint8Array>();
@@ -17,6 +17,7 @@ function memoryStore(): BackupStore {
       if (!b) throw new Error("missing");
       return b;
     },
+    size: (hash: string) => blobs.get(hash)?.byteLength,
   } as unknown as BackupStore;
 }
 
@@ -24,6 +25,21 @@ const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntraile
 const b64 = (b: Buffer | string): string => Buffer.from(b).toString("base64");
 
 describe("attachments: PDFs, images and readable files", () => {
+  it("reopens stored raster references and leaves legacy, missing and mislabeled files as labels", () => {
+    const store = memoryStore();
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+WVp0AAAAASUVORK5CYII=";
+    const [image, document] = storeAttachments([{ name: "تصویر.png", data }, { name: "spec.pdf", data: b64(PDF) }], store, true);
+    expect(readAttachmentPreview(image, store)).toEqual({ mediaType: "image/png", data });
+    expect(readAttachmentPreview({ name: "Legacy image", kind: "image", ref: "https://example.com/image.png" }, store)).toBeNull();
+    expect(readAttachmentPreview(image, memoryStore())).toBeNull();
+    expect(readAttachmentPreview({ ...image!, mediaType: "image/gif" }, store)).toBeNull();
+    expect(readAttachmentPreview(document, store)).toBeNull();
+    const oversized = { size: () => MESSAGE_LIMIT + 1, get: () => { throw new Error("Oversized content must never be read"); } };
+    const read = vi.spyOn(oversized, "get");
+    expect(readAttachmentPreview(image, oversized as unknown as BackupStore)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("stores a PDF and sends it as a document part", () => {
     const store = memoryStore();
     const refs = storeAttachments([{ name: "spec.pdf", data: b64(PDF) }], store, true);

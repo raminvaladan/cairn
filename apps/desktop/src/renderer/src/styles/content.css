@@ -107,6 +107,12 @@
 .content .content-code pre:focus-visible {
   outline-offset: -2px;
 }
+.content .content-copy-ready pre {
+  font-family: var(--font-persian), sans-serif;
+  white-space: pre-wrap;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
 /* Tables scroll inside their own box when wide; the window never scrolls sideways. */
 .content .content-table {
   max-width: 100%;

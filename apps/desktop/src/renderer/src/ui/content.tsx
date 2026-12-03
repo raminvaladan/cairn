@@ -1,9 +1,10 @@
 import { Check, Copy } from "lucide-react";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeBidi } from "../lib/rehype-bidi";
 import { useToast } from "./dialog";
+import { Button } from "./controls";
 
 /** Copies text, or says plainly that it could not. */
 export async function copyText(text: string): Promise<boolean> {
@@ -16,31 +17,35 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function CodeBlock({ language, code }: { language?: string | undefined; code: string }) {
+export function CopyAction({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
   const toast = useToast();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
-    <div className="content-code" dir="ltr">
+    <Button size="sm" variant="ghost" aria-label={label} className="text-muted-foreground" onClick={async () => {
+      if (await copyText(text)) setCopied(true);
+      else toast("Could not copy. Select the text and press Ctrl+C.", { tone: "danger" });
+    }}>
+      {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
+      <span aria-hidden>{copied ? "Copied" : "Copy"}</span>
+      <span role="status" className="sr-only">{copied ? "Copied to clipboard" : ""}</span>
+    </Button>
+  );
+}
+
+function CodeBlock({ language, code, copyReady }: { language?: string | undefined; code: string; copyReady: boolean }) {
+  return (
+    <div className={copyReady ? "content-code content-copy-ready" : "content-code"} dir="ltr">
       <div className="flex h-8 items-center justify-between border-b pr-1 pl-3 text-[11.5px] text-muted-foreground">
-        <span className="font-mono">{language ?? "text"}</span>
-        <button
-          type="button"
-          aria-label="Copy code"
-          onClick={async () => {
-            // The code exactly as written: the Persian-letter display fix never reaches code.
-            if (await copyText(code)) {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1400);
-            } else toast("Not copied: Windows did not let Cairn use the clipboard just now. Nothing else changed. Select the code and press Ctrl+C.", { tone: "danger" });
-          }}
-          className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 transition-colors hover:bg-accent hover:text-foreground"
-        >
-          {copied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
-          {copied ? "Copied" : "Copy"}
-        </button>
+        <span className={copyReady ? undefined : "font-mono"}>{copyReady ? "Plain text" : language ?? "text"}</span>
+        <CopyAction label={copyReady ? "Copy plain text" : "Copy code"} text={code} />
       </div>
-      <pre tabIndex={0} aria-label={`${language ?? "text"} code`}>
-        <code>{code}</code>
+      <pre dir={copyReady ? "auto" : undefined} tabIndex={0} aria-label={copyReady ? "Plain text" : `${language ?? "text"} code`}>
+        {copyReady ? code : <code>{code}</code>}
       </pre>
     </div>
   );
@@ -57,8 +62,9 @@ const components: Components = {
     // react-markdown gives <pre><code className="language-x">…</code></pre>; render our own block from it.
     const code = Array.isArray(children) ? children[0] : children;
     const props = (code as { props?: { className?: string; children?: ReactNode } } | undefined)?.props;
-    const language = /language-([\w+#-]+)/.exec(props?.className ?? "")?.[1];
-    return <CodeBlock language={language} code={plainText(props?.children).replace(/\n$/, "")} />;
+    const className = props?.className ?? "";
+    const language = /language-([\w+#-]+)/.exec(className)?.[1];
+    return <CodeBlock language={language} copyReady={className === "language-cairn-copy"} code={plainText(props?.children).replace(/\n$/, "")} />;
   },
   // Links are shown, not followed: opening a browser is a later feature that goes through main (P10).
   a: ({ children, href }) => (
