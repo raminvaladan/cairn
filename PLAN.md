@@ -602,3 +602,11 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Support full-width Changes and Browser, direct evidence links and restoration of the mounted conversation.
 - [x] Typecheck, lint, build and whole Vitest passed (1,041 passed, 15 skipped). Eight focused unpacked Windows checks passed.
 - [ ] Independent full installed Windows acceptance on NARSIS.
+
+## Desktop redesign phase 2
+
+- [x] Keep composer sizing stable across session and window changes while retaining draft and IME behavior.
+- [x] Consolidate live work and recoverable connection states near the composer with accurate attempt limits.
+- [x] Keep detailed thinking and network history in Session details → Output.
+- [x] Keep active questions near the composer, preserve input on failure, and retain settled answers for review.
+- [x] Supervisor typecheck, lint, build and whole Vitest passed (1,042 passed, 15 skipped). Six focused packaged scenarios passed, with two independently rerun.

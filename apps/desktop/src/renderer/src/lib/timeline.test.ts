@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredEvent } from "@cairn/protocol";
-import { Timeline, formatCost, formatDuration, shortPath, toolSubject, toolTitle, turnActivity, type ToolRow } from "./timeline";
+import { Timeline, formatCost, formatDuration, isActivityRow, shortPath, toolSubject, toolTitle, turnActivity, type ToolRow } from "./timeline";
 import { forecast } from "./forecast";
 import { autoChoice, mineModels } from "./models";
 
@@ -19,9 +19,9 @@ describe("Timeline", () => {
     const active = () => t.rows.filter((row) => row.kind === "thinking" && row.streaming).map((row) => row.id);
     t.apply(ev("thinking.delta", { text: "First attempt", modelId: "m1" }, { stepId: "M1" }));
     expect(active()).toEqual(["t:M1"]);
-    t.apply(ev("error", { where: "provider", code: "idle", message: "The stream stopped.", retryable: true }));
+    t.apply(ev("error", { where: "provider", code: "idle", message: "The stream stopped.", retryable: true, retry: { attempt: 2, maxAttempts: 4 } }));
     expect(t.retrying).toBe(true);
-    expect(turnActivity(t, true)?.label).toBe("Retrying the model request");
+    expect(turnActivity(t, true)?.label).toBe("Retrying the model request (2/4)");
     expect(active()).toEqual([]);
     t.apply(ev("thinking.delta", { text: "Next attempt", modelId: "m1" }, { stepId: "M2" }));
     expect(active()).toEqual(["t:M2"]);
@@ -30,6 +30,27 @@ describe("Timeline", () => {
     expect(active()).toEqual([]);
     expect(turnActivity(t, true)).toBeUndefined();
     expect(t.rows.filter((row) => row.kind === "notice").map((row) => row.icon)).toEqual(["retry", "failed"]);
+    expect(t.rows.filter(isActivityRow).map((row) => row.kind)).toEqual(["thinking", "notice", "thinking"]);
+    expect(t.rows.filter((row) => !isActivityRow(row)).map((row) => row.kind)).toEqual(["notice"]);
+  });
+
+  it("distinguishes known wait causes and clears the live state on recovery", () => {
+    seq = 0;
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);
+    const notice = { what: "Provider problem", doing: "Waiting", can: "Stop" };
+    const wait = (reason: string, kind: string, extra = {}) => ev("connection.waiting", {
+      reason, accountId: "P", provider: "test", failure: { kind, message: "failed" }, notice, ...extra,
+    });
+    t.apply(wait("connection", "network", { offline: true }));
+    expect(turnActivity(t, true)?.label).toBe("Offline · reconnecting");
+    t.apply(wait("connection", "timeout"));
+    expect(turnActivity(t, true)?.label).toBe("Provider timed out · retrying");
+    t.apply(wait("provider_busy", "rate_limited", { attempt: 2 }));
+    expect(turnActivity(t, true)?.label).toBe("Rate limited · retrying (wait 2)");
+    t.apply(wait("provider_busy", "provider", { attempt: 3 }));
+    expect(turnActivity(t, true)?.label).toBe("Provider unavailable · retrying (wait 3)");
+    t.apply(ev("connection.resumed", { reason: "provider_busy", waitedMs: 2000, checks: 0, how: "path_open" }));
+    expect(turnActivity(t, true)?.label).toBe("Waiting for the model’s first response");
   });
 
   it("shows the current tool and then waits for the next model response", () => {
@@ -38,7 +59,7 @@ describe("Timeline", () => {
     t.apply(ev("message.model.completed", { messageId: "M1", modelId: "m1", stopReason: "tool_use", content: [] }));
     t.apply(ev("tool.call.requested", { callId: "c1", tool: "read_file", input: { path: "example.txt" } }));
     t.apply(ev("tool.started", { callId: "c1" }));
-    expect(turnActivity(t, true)).toMatchObject({ label: "Tool running · Read file", since: t.openTurn?.startedAt });
+    expect(turnActivity(t, true)).toMatchObject({ label: "Working · Read file", since: t.openTurn?.startedAt });
     t.apply(ev("tool.result", { callId: "c1", ok: true, output: "file", durationMs: 10 }));
     expect(turnActivity(t, true)?.label).toBe("Waiting for the model’s next response");
   });

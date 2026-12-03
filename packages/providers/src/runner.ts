@@ -20,7 +20,7 @@ export type StreamEvent =
   /** A tool call whose arguments have fully arrived. */
   | { type: "tool_call"; call: ToolCallPart }
   /** An attempt failed and another follows after `waitMs`. `kept` is everything that attempt delivered. */
-  | { type: "retry"; attempt: number; failure: ProviderFailure; waitMs: number; kept: ChatMessage }
+  | { type: "retry"; attempt: number; maxAttempts?: number; failure: ProviderFailure; waitMs: number; kept: ChatMessage }
   /** The next attempt began: continuing the kept text, or from the start (replace what was shown). */
   | { type: "resumed"; attempt: number; mode: "prefill" | "restart" }
   | { type: "done"; result: ChatResult }
@@ -343,7 +343,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
           yield { type: "failed", failure, partial: kept, attempts };
           return;
         }
-        yield { type: "retry", attempt, failure, waitMs: 0, kept };
+        yield { type: "retry", attempt, maxAttempts: policy.maxAttempts, failure, waitMs: 0, kept };
         request = opts.request;
         prefill = undefined;
         if (kept.content.length > 0) yield { type: "resumed", attempt: attempt + 1, mode: "restart" };
@@ -355,7 +355,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
         return;
       }
       const waitMs = retryAfter ?? backoffMs(attempt, policy, random);
-      yield { type: "retry", attempt, failure, waitMs, kept };
+      yield { type: "retry", attempt, maxAttempts: policy.maxAttempts, failure, waitMs, kept };
       try {
         await sleep(waitMs, opts.signal);
       } catch {

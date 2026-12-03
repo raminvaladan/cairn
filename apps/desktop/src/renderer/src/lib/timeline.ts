@@ -336,12 +336,13 @@ export class Timeline {
   openTurn: { turnId: string; startedAt: number; steps: number; cost: number; tokensOut: number } | undefined;
   lastTurnEnd: { reason: string; detail?: string } | undefined;
   retrying = false;
+  retry: Pick<EventPayload<"error">, "code" | "retry"> | undefined;
   #activeThinking: string | undefined;
   turns: TurnStat[] = [];
   /** The call waiting on the person, if any. */
   waiting: { callId: string; kind: "permission" | "question" } | undefined;
   /** P14b: the session is waiting for the connection, a different network or a sign-in (since `since`). */
-  connection: { reason: EventPayload<"connection.waiting">["reason"]; provider: string; accountId: string; notice: Notice; since: number } | undefined;
+  connection: (EventPayload<"connection.waiting"> & { since: number }) | undefined;
   /** P14b: the four parts of the last model failure that stopped the turn, shown with its row. */
   #stopNotice: Notice | undefined;
   /** The message streaming now, for live speed: when its first piece arrived and how many characters so far. */
@@ -956,6 +957,7 @@ export class Timeline {
       case "error":
         if (e.payload.where === "provider") {
           this.retrying = e.payload.retryable;
+          this.retry = e.payload.retryable ? e.payload : undefined;
           this.#endThinking(at, e.seq);
         }
         if (e.payload.retryable && e.payload.notice) this.#notice(e, at, "retry", "warning", e.payload.notice.what, undefined, { notice: e.payload.notice });
@@ -964,7 +966,9 @@ export class Timeline {
         return true;
       case "connection.waiting": {
         const p = e.payload;
-        this.connection = { reason: p.reason, provider: p.provider, accountId: p.accountId, notice: p.notice, since: at };
+        this.connection = { ...p, since: at };
+        this.retrying = false;
+        this.#endThinking(at, e.seq);
         this.#notice(e, at, "connection", "warning", p.notice.what, undefined, { notice: p.notice });
         return true;
       }
@@ -1121,20 +1125,37 @@ export function toolTitle(row: Pick<ToolRow, "tool">): string {
   return TOOL_TITLES[row.tool] ?? row.tool.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
+export function isActivityRow(row: Row): row is ThinkingRow | NoticeRow {
+  return row.kind === "thinking" || (row.kind === "notice" && (row.icon === "retry" || row.icon === "connection"));
+}
+
 export function turnActivity(timeline: Timeline | undefined, running: boolean): { label: string; since: number; paused: boolean } | undefined {
   const turn = timeline?.openTurn;
   if (!running || !timeline || !turn) return undefined;
   const tool = timeline.rows.findLast((row) => row.kind === "tool" && row.state === "running");
   const lastRow = timeline.rows.at(-1);
-  const paused = !!(timeline.waiting || timeline.stoppedFor || timeline.heldOpen || timeline.connection);
+  const paused = !!(timeline.waiting || timeline.stoppedFor || timeline.heldOpen || timeline.connection || timeline.retrying);
+  const connection = timeline.connection;
+  const retry = timeline.retrying ? timeline.retry : undefined;
+  const failure = connection?.failure.kind ?? retry?.code;
+  const waitLabel = connection?.offline ? "Offline · reconnecting"
+    : connection?.reason === "sign_in" ? "Waiting for provider sign-in"
+    : connection?.reason === "provider_refused" ? "Provider refused this network"
+    : failure === "timeout" ? "Provider timed out · retrying"
+    : failure === "rate_limited" && connection?.failure.code !== "provider_overloaded" ? "Rate limited · retrying"
+    : connection?.reason === "provider_busy" || failure === "provider" ? "Provider unavailable · retrying"
+    : connection || failure === "network" || failure === "network_changed" ? "Reconnecting"
+    : "Retrying the model request";
+  const progress = retry?.retry;
+  const count = progress ? (progress.maxAttempts ? ` (${progress.attempt}/${progress.maxAttempts})` : ` (attempt ${progress.attempt})`)
+    : connection?.attempt ? ` (wait ${connection.attempt})` : "";
   const label = timeline.waiting || timeline.stoppedFor ? "Waiting for your input"
     : timeline.heldOpen ? "Waiting to run a check"
-    : timeline.connection ? "Waiting for the connection"
-    : timeline.retrying ? "Retrying the model request"
-    : timeline.checking?.state === "running" ? "Running checks"
-    : tool?.kind === "tool" ? `Tool running · ${toolTitle(tool)}`
+    : connection || timeline.retrying ? waitLabel + count
+    : timeline.checking?.state === "running" ? `Running checks · ${CHECK_NAMES[timeline.checking.check]} (round ${timeline.checking.round})`
+    : tool?.kind === "tool" ? `Working · ${toolTitle(tool)}`
     : timeline.streaming ? "Receiving the model’s response"
-    : lastRow?.kind === "thinking" && lastRow.streaming ? "The model is reasoning"
+    : lastRow?.kind === "thinking" && lastRow.streaming ? "Thinking"
     : turn.steps > 0 ? "Waiting for the model’s next response"
     : "Waiting for the model’s first response";
   return { label, since: turn.startedAt, paused };

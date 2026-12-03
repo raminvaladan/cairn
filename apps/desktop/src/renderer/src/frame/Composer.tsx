@@ -4,7 +4,7 @@
  * model's live speed and the session's cost while it works, or "Continue" after a turn that stopped.
  */
 import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Paperclip, Square, Target, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
@@ -31,6 +31,7 @@ export const MODES: { id: Mode; hint: string }[] = [
 export interface ComposerProps {
   /** The open session, or undefined for a new one. */
   timeline: Timeline | undefined;
+  sessionId: string | undefined;
   running: boolean;
   /** For a new session: the folder it will open, or null when none is chosen yet. */
   folder: string | null;
@@ -68,10 +69,9 @@ export interface ComposerProps {
 }
 
 /**
- * A new session's message as it is being typed, kept outside the composer (P14, D-P14-06): opening a folder re-keys the
- * new session's view, which made a fresh composer and lost what was typed before the folder dialog answered.
+ * Unsent text survives switching sessions and remounts during the folder dialog (P14, D-P14-06).
  */
-let draftText = "";
+const draftText = new Map<string | undefined, string>();
 let draftFiles: File[] = [];
 
 function readAttachment(file: File): Promise<MessageAttachment> {
@@ -125,7 +125,7 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
 }
 
 export function Composer(p: ComposerProps) {
-  const [text, setTextState] = useState(() => (p.timeline ? "" : draftText));
+  const [text, setTextState] = useState(() => (draftText.get(p.sessionId) ?? ""));
   const [files, setFilesState] = useState(() => p.timeline ? [] : draftFiles);
   const [sending, setSending] = useState(false);
   const sendPending = useRef(false);
@@ -141,7 +141,8 @@ export function Composer(p: ComposerProps) {
     ? "This model cannot read images or PDFs. Choose a model that reads images, or remove the image or PDF."
     : "";
   const setText = (t: string) => {
-    if (!p.timeline) draftText = t;
+    if (t) draftText.set(p.sessionId, t);
+    else if (draftText.get(p.sessionId) === text) draftText.delete(p.sessionId);
     setTextState(t);
   };
   const [bypassAsk, setBypassAsk] = useState(false);
@@ -161,12 +162,26 @@ export function Composer(p: ComposerProps) {
     [favs],
   );
 
-  const grow = () => {
+  useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  };
+    const measure = () => {
+      const top = el.scrollTop;
+      el.style.height = "";
+      el.style.height = `${el.scrollHeight}px`;
+      el.scrollTop = top;
+    };
+    measure();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientWidth;
+      if (next === width || next === 0) return;
+      width = next;
+      measure();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
   const noModel = p.models.length === 0;
   const canSend = (text.trim() !== "" || files.length > 0) && !p.running && !sending && !attachmentWarning && !noModel && p.folder !== null;
   const canQueue = text.trim() !== "" && files.length === 0 && p.running && p.onQueue !== undefined;
@@ -200,7 +215,6 @@ export function Composer(p: ComposerProps) {
       p.onQueue!(text.trim(), takesMidWork ? when : "after");
       setWhen("after");
       setText("");
-      requestAnimationFrame(grow);
       return;
     }
     if (!canSend || sendPending.current) return;
@@ -212,7 +226,6 @@ export function Composer(p: ComposerProps) {
       await p.onSend(text.trim() || "Please review the attachments.", attachments);
       setText("");
       setFiles([]);
-      requestAnimationFrame(grow);
     } catch (error) {
       setSendError(error instanceof Error ? error.message : "Cairn could not send the message. Try again.");
     } finally {
@@ -222,7 +235,7 @@ export function Composer(p: ComposerProps) {
   };
   const queue = p.timeline?.queue ?? [];
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       void send();
     } else if (event.key === "Escape" && p.running) {
@@ -294,12 +307,11 @@ export function Composer(p: ComposerProps) {
           dir="auto"
           onChange={(e) => {
             setText(e.target.value);
-            grow();
           }}
           onKeyDown={onKey}
           onPaste={onPaste}
           placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
-          className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
+          className="block max-h-60 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
         />
         {files.length > 0 && (
           <ul className="flex flex-wrap gap-1.5 px-3 py-1" aria-label="Attachments">
@@ -596,16 +608,9 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   } else if (p.running && t?.asks.some((a) => !a.answered && a.going)) {
     parts.push("A question waits for you above; the work goes on with the other steps meanwhile.");
     if (cost) parts.push(cost);
-  } else if (p.running && t?.connection) {
-    // P14b: waiting, not stopped; the banner above says why and what to do.
-    tone = "text-warning";
-    parts.push(t.connection.reason === "sign_in" ? "Paused until you sign in again; nothing is lost." : t.connection.reason === "provider_refused" ? "Paused until the network changes; nothing is lost." : t.connection.reason === "provider_busy" ? "Paused until the provider can serve the request; nothing is lost." : "Paused until the connection is back; nothing is lost.");
-    if (cost) parts.push(cost);
   } else if (p.running) {
-    if (t?.checking) parts.push(`Running the checks: ${CHECK_NAMES[t.checking.check].toLowerCase()}, round ${t.checking.round}…`);
-    else if (live !== undefined) parts.push(`≈ ${Math.round(live)} tokens/s`);
-    else parts.push(t?.rows.some((r) => r.kind === "tool" && r.state === "running") ? "Running a step…" : "Waiting for the model…");
-    if (left) parts.push(`≈ ${formatDuration(left.ms)} left (estimate)`);
+    if (live !== undefined && !t?.connection && !t?.retrying) parts.push(`≈ ${Math.round(live)} tokens/s`);
+    if (left && !t?.connection && !t?.retrying) parts.push(`≈ ${formatDuration(left.ms)} left (estimate)`);
     if (cost) parts.push(cost);
   } else if (p.typing && p.context) {
     const f = forecast({ turns: t?.turns ?? [], nextTokens: p.used, prices });

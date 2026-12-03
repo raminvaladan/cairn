@@ -184,6 +184,7 @@ describe.each(FORMATS)("recovery: %s", (format) => {
     }));
     if (bounded.end.type !== "failed") throw new Error("Expected bounded network-change retry to fail.");
     expect(bounded.end.attempts).toHaveLength(3);
+    expect(bounded.events.filter((event) => event.type === "retry").map(({ attempt, maxAttempts }) => [attempt, maxAttempts])).toEqual([[1, 3], [2, 3]]);
     expect(interruptions).toBe(3);
 
     const stop = new AbortController();

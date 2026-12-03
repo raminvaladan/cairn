@@ -3124,7 +3124,7 @@ export class Agent {
           const notice = changed
             ? { what: "The network changed while the model was answering (a VPN, another Wi-Fi, or the computer waking).", doing: "Cairn dropped the old connection at once and sent the same request again; nothing is lost.", can: "Nothing: the work goes on." }
             : { what: `A call to ${label} failed: ${ev.failure.message}`, doing: `Cairn is trying again in ${Math.max(1, Math.round(ev.waitMs / 1000))} s; nothing is lost.`, can: "Nothing, if you can wait. Or press Stop." };
-          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: changed ? "network_changed" : ev.failure.kind, message: noticeText(notice), retryable: true, notice } }]);
+          this.#write(run, [{ type: "error", turnId, stepId: messageId, payload: { where: "provider", code: changed ? "network_changed" : ev.failure.kind, message: noticeText(notice), retryable: true, notice, ...(ev.maxAttempts === undefined ? {} : { retry: { attempt: ev.attempt + 1, maxAttempts: ev.maxAttempts } }) } }]);
           break;
         }
         case "resumed":
@@ -3253,6 +3253,7 @@ export class Agent {
     const target = await this.#o.providers.probeTarget(model.providerAccountId);
     let notice: Notice;
     let pauseMs: number | undefined;
+    let offline = false;
     if (reason === "provider_busy") {
       // The pause grows with each answer of the same kind in a row (5 s, 8 s, 13 s … up to a minute), and is never
       // shorter than what the provider asked for (Retry-After). Reset by the next answer that arrives whole.
@@ -3281,6 +3282,7 @@ export class Agent {
         return undefined;
       }
       const st = conn.status();
+      offline = st.internet === "down";
       notice = connectionNotice(target.label, failure, pathWhy(target.label, first, { state: st.internet, why: st.internetWhy }));
     } else if (reason === "provider_refused") {
       conn.report(target, { ok: false, state: "refuses", ...(failure.status !== undefined ? { status: failure.status } : {}) });
@@ -3288,7 +3290,7 @@ export class Agent {
     } else {
       notice = signInNotice(target.label, failure, locked);
     }
-    this.#write(run, [{ type: "connection.waiting", turnId, payload: { reason, accountId: model.providerAccountId, provider: target.label, failure, notice } }]);
+    this.#write(run, [{ type: "connection.waiting", turnId, payload: { reason, accountId: model.providerAccountId, provider: target.label, failure, notice, offline, ...(reason === "provider_busy" && run.busyRounds ? { attempt: run.busyRounds } : {}) } }]);
     this.#o.log.info("session waiting", { sessionId: run.sessionId, reason, code: failure.code ?? failure.kind });
     const since = conn.now();
     const end = await conn.waitUntil(target, reason, run.abort.signal, undefined, pauseMs);

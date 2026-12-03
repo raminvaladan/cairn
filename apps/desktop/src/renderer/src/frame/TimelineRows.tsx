@@ -98,7 +98,10 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "ask":
       return (
         <div className={cx(COLUMN, "py-1")} data-row="ask">
-          <AskCard row={row} sessionId={a.sessionId} stopped={a.waiting} />
+          <details className="rounded-lg border px-3 py-2 text-sm">
+            <summary className="cursor-pointer break-words" dir="auto">{row.title} · {row.answered?.by === "cancelled" ? "Closed" : "Decision recorded"}</summary>
+            <AskCard row={row} sessionId={a.sessionId} stopped={false} />
+          </details>
         </div>
       );
     case "assumption":
@@ -375,9 +378,7 @@ function ToolStep({ row, sessionId, open, onToggle, onRewind, onAnswer, loadDiff
       {row.offer ? (
         // P14: the three-way offer replaces the plain question; the person answers with one of its buttons.
         <OfferCard row={row} waiting={!!questioning} onAnswer={onAnswer} modelName={modelName} />
-      ) : (
-        questioning && row.question && <QuestionCard question={row.question.question} options={row.question.options} onAnswer={onAnswer} />
-      )}
+      ) : null}
       {row.worker && <WorkerStep row={row} modelName={modelName} onOpenSession={onOpenSession} folders={folders} />}
       {!asking && row.permission?.decision && <Answered row={row} />}
       {!row.offer && row.question?.answer !== undefined && row.question.by === "user" && (
@@ -559,16 +560,24 @@ export function PermissionCard({ row, onAnswer }: { row: ToolRow; onAnswer: (tex
   );
 }
 
-function QuestionCard({ question, options, onAnswer }: { question: string; options: string[]; onAnswer: (text: string) => void }) {
+export function QuestionCard({ question, options, onAnswer }: { question: string; options: string[]; onAnswer: (text: string) => Promise<void> }) {
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
-  const answer = (value: string) => {
+  const [error, setError] = useState("");
+  const answer = async (value: string) => {
     if (sent || value.trim() === "") return;
+    setText(value);
+    setError("");
     setSent(true);
-    onAnswer(value.trim());
+    try {
+      await onAnswer(value.trim());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setSent(false);
+    }
   };
   return (
-    <section aria-label="Question from the model" data-testid="question" className="my-2 ml-8 rounded-xl border bg-card p-3.5 shadow-xs animate-pop-in motion-reduce:animate-none">
+    <section aria-label="Question from the model" data-testid="question" className="rounded-xl border bg-card p-2.5">
       <div className="flex items-start gap-2.5">
         <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-info-soft text-info">
           <MessageCircleQuestion aria-hidden className="size-4" />
@@ -580,7 +589,7 @@ function QuestionCard({ question, options, onAnswer }: { question: string; optio
       {options.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5 pl-9">
           {options.map((o) => (
-            <Button key={o} size="sm" onClick={() => answer(o)} disabled={sent}>
+            <Button key={o} size="sm" onClick={() => void answer(o)} disabled={sent}>
               {o}
             </Button>
           ))}
@@ -590,7 +599,7 @@ function QuestionCard({ question, options, onAnswer }: { question: string; optio
         className="mt-2.5 flex items-center gap-1.5 pl-9"
         onSubmit={(e) => {
           e.preventDefault();
-          answer(text);
+          void answer(text);
         }}
       >
         <label className="visually-hidden" htmlFor="question-answer">
@@ -599,6 +608,7 @@ function QuestionCard({ question, options, onAnswer }: { question: string; optio
         <input
           id="question-answer"
           value={text}
+          readOnly={sent}
           dir="auto"
           onChange={(e) => setText(e.target.value)}
           placeholder="Or write an answer"
@@ -608,6 +618,7 @@ function QuestionCard({ question, options, onAnswer }: { question: string; optio
           Answer
         </Button>
       </form>
+      {error && <p className="mt-1 break-words text-xs text-danger" role="alert">{error}</p>}
     </section>
   );
 }

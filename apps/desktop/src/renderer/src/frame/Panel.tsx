@@ -1,7 +1,7 @@
 import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, SquareTerminal } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ContextItemView } from "@cairn/protocol";
-import { formatDuration, shortPath, taskState, toolSubject, type ToolRow } from "../lib/timeline";
+import { formatDuration, isActivityRow, shortPath, taskState, toolSubject, type Row, type ToolRow } from "../lib/timeline";
 import { Changes as SessionChanges } from "./Changes";
 import { ProofCard } from "./ProofCard";
 import { useLive } from "../live/store";
@@ -9,6 +9,7 @@ import { ContextChip, ContextMeter, Segmented, StateIcon, Tabs, formatTokens } f
 import { BrowserTab } from "./Browser";
 import { GitTab } from "./Git";
 import { useToast } from "../ui/dialog";
+import { NoticeParts } from "../ui/notice";
 import { cx } from "../ui/presence";
 
 export const PANEL_TABS = [
@@ -166,9 +167,9 @@ function Tasks({ sessionId }: { sessionId: string }) {
 }
 
 /** Every command of the session, newest first, with its output. */
-function Output({ rows }: { rows: ToolRow[] }) {
+function Output({ rows, history }: { rows: ToolRow[]; history: Row[] }) {
   const commands = rows.filter((r) => r.tool === "run_command").reverse();
-  if (commands.length === 0)
+  if (commands.length === 0 && history.length === 0)
     return (
       <Empty icon={<SquareTerminal aria-hidden className="size-4" />} title="No commands yet">
         Commands the agent runs show here with their output.
@@ -176,6 +177,22 @@ function Output({ rows }: { rows: ToolRow[] }) {
     );
   return (
     <div className="flex flex-col gap-3 p-3" data-testid="output-panel">
+      {history.length > 0 && (
+        <details className="min-w-0 rounded-lg border px-2 py-1.5" data-testid="activity-history">
+          <summary className="cursor-pointer text-sm">Model activity ({history.length})</summary>
+          {history.map((row) => row.kind === "thinking" ? (
+            <details className="py-1 text-xs" key={row.id} data-row="thinking">
+              <summary className="cursor-pointer">Thinking</summary>
+              <p className="whitespace-pre-wrap break-words" dir="auto">{row.text || "Reasoning details unavailable."}</p>
+            </details>
+          ) : row.kind === "notice" ? (
+            <details className="py-1 text-xs" key={row.id} data-row="notice" data-notice={row.icon}>
+              <summary className="cursor-pointer break-words">{row.text}</summary>
+              {row.notice ? <NoticeParts notice={row.notice} /> : <p className="break-words">{row.detail}</p>}
+            </details>
+          ) : null)}
+        </details>
+      )}
       {commands.map((c) => (
         <section key={c.callId} className="min-w-0">
           <p className="flex min-w-0 items-center gap-2 px-1 pb-1 text-[12px]">
@@ -287,7 +304,7 @@ export function Panel({ tab, onTab, sessionId, active = true, proofId, changesEn
           ))}
         {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
         {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
-        {tab === "output" && (sessionId ? <Output rows={tools} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
+        {tab === "output" && (sessionId ? <Output rows={tools} history={rows.filter(isActivityRow)} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
         {tab === "proof" && (sessionId ? <Proof sessionId={sessionId} onOpenTab={(id) => { setChangesChoice(undefined); onTab(id); }} proofId={proofId} /> : none(<BadgeCheck aria-hidden className="size-4" />))}
       </div>
     </Tabs>

@@ -149,6 +149,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
     calls({ name: "run_command", args: { command: SLOW } }),
     say("The README is written. The database waits for your answer."),
     calls({ name: "write_file", args: { path: "db.json", content: '{ "engine": "sqlite", "file": "notes.db" }\n' } }),
+    calls({ name: "task_list", args: { items: [{ id: "db", text: "Set up the database", state: "completed" }, { id: "readme", text: "Write the README", state: "completed" }] } }),
     say("Set up SQLite, as you chose; the README has no release section."),
   ]);
   await page.locator("#composer").fill("Set up the notes app: a database, and a README that says how to run it.");
@@ -166,7 +167,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await expect(assumption).toContainText("I assumed 3000 because nothing else here uses it.");
   // While the README's command runs: the quiet badge in the sidebar, no notification (no work.waiting yet).
   await expect(page.getByTestId("asking-badge")).toBeVisible({ timeout: 20_000 });
-  await toTop(page, card);
+  await card.scrollIntoViewIfNeeded();
   await both("01-card-work-goes-on");
   // The person leaves for the "Waiting for you" page while the work goes on (the README's command still runs).
   await expect(page.getByTestId("ask-card").last()).toHaveAttribute("data-state", "open-going");
@@ -197,7 +198,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await expect(page.getByTestId("away-left")).toContainText("Left:");
   await expect(page.getByTestId("away-decision")).toContainText("Needs you: an answer to “Before the setup”, and the work waits for it.");
   await expect(card.getByTestId("ask-status")).toContainText("The work has stopped");
-  await toTop(page, card);
+  await card.scrollIntoViewIfNeeded();
   await both("03-coming-back");
   await page.getByTestId("away-dismiss").click();
   await expect(away).toBeHidden();
@@ -207,9 +208,14 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await card.getByTestId("ask-remember").click();
   await both("04-card-answered-before-send");
   await card.getByTestId("ask-send").click();
-  await expect(card).toHaveAttribute("data-state", "user", { timeout: 20_000 });
+  await expect(page.getByRole("region", { name: "Questions awaiting answers" })).toHaveCount(0, { timeout: 20_000 });
+  const decision = page.locator('[data-row="ask"]').last();
+  await revealInTranscript(page, decision);
+  await decision.locator("summary").click();
+  await expect(card).toHaveAttribute("data-state", "user");
   await expect(card.getByTestId("ask-status")).toContainText("Cairn remembers it for this project");
   const proof = page.getByTestId("proof-card").last();
+  await revealInTranscript(page, proof);
   await expect(proof).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("session-status")).toHaveAttribute("data-state", "done", { timeout: 30_000 });
   await revealInTranscript(page, proof);
@@ -223,6 +229,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
     calls({ name: "task_list", args: { items: [{ id: "f", text: "Add a footer", state: "in_progress" }] } }),
     calls({ name: "criteria", args: { criteria: [{ text: "The project tests pass with the footer", check: "test" }] } }),
     calls({ name: "run_command", args: { command: SLOWER } }),
+    calls({ name: "task_list", args: { items: [{ id: "f", text: "Add a footer", state: "completed" }] } }),
     say("Added the footer in red, with the old label."),
     say("Done: the footer link goes to the help page."),
   ]);

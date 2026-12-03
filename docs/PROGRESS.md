@@ -6742,3 +6742,13 @@ On the freshly built unpacked Windows test artifact, P8 and P10 case 3 passed. T
 The NARSIS host name did not resolve during this review. A full independently installed run of record remains pending.
 
 Final supervisor run: typecheck, lint, build, and Vitest passed (1,041 passed, 15 skipped). The local artifact above was also used for the focused UI run. The guard added in redesign phase 0 now lets independently verifiable edits and worker results reach the existing proof loop while a plan-only text stop still returns an incomplete outcome.
+
+## Desktop redesign phase 2 — Stable conversation and live activity (2026-12-03)
+
+The composer measures restored text and width changes and caps growth before using its own scroll area. A single status near the composer describes current work, thinking, or recovery. The slot stays stable when it clears. The retry event records the actual attempt limit when known. Output preserves detailed activity, including the reason for a disconnect and the recovery notice. Closed or completed activity no longer adds permanent thinking rows to the conversation.
+
+Active questions are alongside the composer, with keyboard selection, inline submit errors and compact completed history. An accepted answer can continue an ended task while an open turn follows its existing answer path. The Q1 fixture exercises saved answers, queued messages, the restored proof and a remembered answer. P14b verifies recovery and proof before reopening Output to inspect history, and closes Session details before using the underlying composer.
+
+The phase chat ran 84 focused Vitest checks and six local unpacked Windows scenarios on the rebuilt test-only artifact in apps/desktop/release/redesign-phase2-proof. The six cases cover the composer and attachment regression, Q1, L1, and all three P14b scenarios. Typecheck and build passed. The supervisor inspected screenshots of the restored connection and question proof. Full independently installed Windows acceptance remains pending.
+
+The supervisor independently reran the packaged P14b cut/recovery and Q1 scenarios. Both passed without personal data writes or leftover processes or ports. Typecheck, lint, build and the whole local Vitest suite on the final tree passed (1,042 tests with 15 skipped).

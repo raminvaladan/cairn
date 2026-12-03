@@ -1116,6 +1116,7 @@ export const EventPayloads = {
     code: z.string().max(128),
     message: z.string().max(10_000),
     retryable: z.boolean(),
+    retry: z.strictObject({ attempt: z.number().int().positive(), maxAttempts: z.number().int().positive().optional() }).optional(),
     /** P14b: the same warning in its four parts, for the window. */
     notice: Notice.optional(),
   }),
@@ -1128,6 +1129,8 @@ export const EventPayloads = {
     accountId: z.string().max(64),
     provider: z.string().max(200),
     failure: ProviderFailure,
+    attempt: z.number().int().positive().optional(),
+    offline: z.boolean().optional(),
     notice: Notice,
   }),
   /** P14b: the wait is over and the same request is sent again (or the person stopped it: `stopped`). */

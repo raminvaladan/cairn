@@ -159,12 +159,15 @@ test("P14b: a cut while the model answers waits visibly, the indicator's three s
   await send(page, "Write notes.md with a heading.");
   await chats(1);
   await fake.cut();
-  const banner = page.getByTestId("connection-waiting");
-  await expect(banner).toBeVisible({ timeout: 60_000 });
-  await expect(banner).toHaveAttribute("data-reason", "connection");
-  await expect(banner).toContainText("Waiting for the connection");
-  await expect(banner).toContainText("The connection to Fake provider was lost");
-  await expect(banner.getByTestId("notice-parts")).toContainText("sends the same request again the moment the connection is back");
+  const banner = page.getByTestId("turn-activity");
+  await expect(banner).toContainText("Reconnecting", { timeout: 60_000 });
+  await banner.getByRole("button", { name: "Activity details" }).click();
+  const history = page.getByTestId("activity-history");
+  await history.locator("summary").first().click();
+  const warning = history.locator('[data-notice="connection"]').first();
+  await warning.locator("summary").click();
+  await expect(warning).toContainText("The connection to Fake provider was lost");
+  await expect(warning.getByTestId("notice-parts")).toContainText("sends the same request again the moment the connection is back");
   // The internet answers (7312) while the provider does not: the indicator says which.
   await expect(state).toHaveAttribute("data-state", "provider", { timeout: 30_000 });
   await expect(state).toContainText("Fake provider not answering");
@@ -184,12 +187,20 @@ test("P14b: a cut while the model answers waits visibly, the indicator's three s
   await fake.restore();
   const card = page.getByTestId("proof-card").last();
   await expect(card).toBeVisible({ timeout: 120_000 });
-  await expect(banner).toBeHidden();
+  // The activity slot stays reserved to keep the composer from jumping; its live label and history action clear.
+  await expect(banner).toBeVisible();
+  await expect(banner.getByRole("status")).toBeEmpty();
+  await expect(banner.getByRole("button", { name: "Activity details" })).toHaveCount(0);
+  await expect(banner).not.toContainText(/reconnect|waiting/i);
   const pauses = card.getByTestId("proof-pauses");
   await expect(pauses).toHaveAttribute("data-count", "1");
   await expect(pauses).toContainText(/^Waited once for the connection, \d+ s in all; the work went on by itself each time\.$/);
   await expect(state).toHaveAttribute("data-state", "connected", { timeout: 30_000 });
-  await expect(page.locator('[data-row="notice"][data-notice="connection"]').last()).toContainText("The connection is back after");
+  await page.getByRole("button", { name: "Session details", exact: true }).click();
+  await page.getByRole("tab", { name: "Output" }).click();
+  const recoveredHistory = page.getByTestId("activity-history");
+  await recoveredHistory.locator("summary").first().click();
+  await expect(recoveredHistory.locator('[data-row="notice"][data-notice="connection"]').last()).toContainText("The connection is back after");
   await shoot(app, page, "04-card-with-its-pause", card);
 });
 
@@ -205,27 +216,34 @@ test("P14b: the provider refuses this network (403): named, waiting, resumed whe
   script(fake, [say("Answered once the network changed.")]);
   fake.blockedHere = true;
   await send(page, "Say hello.");
-  const banner = page.getByTestId("connection-waiting");
-  await expect(banner).toHaveAttribute("data-reason", "provider_refused", { timeout: 60_000 });
-  await expect(banner).toContainText("Waiting for a different network");
-  await expect(banner).toContainText("Fake provider refused the request from this network (403).");
-  await expect(banner.getByTestId("notice-parts")).toContainText("does not serve this country or region");
+  const activity = page.getByTestId("turn-activity");
+  await expect(activity).toContainText("Provider refused this network", { timeout: 60_000 });
+  await activity.getByRole("button", { name: "Activity details" }).click();
+  const history = page.getByTestId("activity-history");
+  await history.locator("summary").first().click();
+  const warning = history.locator('[data-notice="connection"]').last();
+  await warning.locator("summary").click();
+  await expect(warning).toContainText("Fake provider refused the request from this network (403).");
+  await expect(warning.getByTestId("notice-parts")).toContainText("does not serve this country or region");
   const state = page.getByTestId("connection-state");
   await expect(state).toContainText("Fake provider refuses this network", { timeout: 30_000 });
-  await shoot(app, page, "05-provider-refusing-this-network", banner);
+  await shoot(app, page, "05-provider-refusing-this-network", activity);
   // A VPN switched: the provider serves the new address, and the OS's network change reaches main.
   fake.blockedHere = false;
   await app.evaluate(({ app: a }) => {
     (a as unknown as { emit(e: string, k: string): void }).emit("cairn-network", "changed");
   });
   await expect(page.locator('[data-row="assistant"]').last()).toContainText("Answered once the network changed.", { timeout: 60_000 });
-  await expect(banner).toBeHidden();
+  await expect(activity.getByRole("status")).toBeEmpty();
+  await expect(activity.getByRole("button", { name: "Activity details" })).toHaveCount(0);
 
   // The key is revoked mid-task: waiting for the person, not retried.
   const NEW_KEY = "PLACEHOLDER-p14b-new-key-not-real";
   script(fake, [say("Carried on after the sign-in.")]);
   fake.setKeys(["PLACEHOLDER-someone-else"]);
+  await page.getByRole("button", { name: "Close Session details (Ctrl+J)" }).click();
   await send(page, "Say hello again.");
+  const banner = page.getByTestId("connection-waiting");
   await expect(banner).toHaveAttribute("data-reason", "sign_in", { timeout: 60_000 });
   await expect(banner).toContainText("Waiting for you to sign in again");
   await expect(banner).toContainText("Fake provider did not accept the key for this account (401).");
@@ -267,8 +285,8 @@ test("P14b: two rewritten warnings (quota; a closed path), in this build or, wit
     await expect(page.locator('[data-row="notice"][data-notice="failed"]').nth(1)).toBeVisible({ timeout: 120_000 });
     await shoot(app, page, `08-${tag}-closed-path`, page.locator('[data-row="notice"][data-notice="failed"]').last());
   } else {
-    const banner = page.getByTestId("connection-waiting");
-    await expect(banner).toBeVisible({ timeout: 60_000 });
+    const banner = page.getByTestId("turn-activity");
+    await expect(banner).toContainText("Reconnecting", { timeout: 60_000 });
     await shoot(app, page, `08-${tag}-closed-path`, banner);
     await fake.restore();
     await expect(page.locator('[data-row="assistant"]').last()).toContainText("Done after the cut.", { timeout: 120_000 });

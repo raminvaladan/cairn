@@ -45,6 +45,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
   const [picks, setPicks] = useState<Record<string, Pick1>>({});
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const open = !row.answered;
   const single = row.questions.length === 1;
   const ready = row.questions.every((q) => {
@@ -55,22 +56,34 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
   const send = async (given: Record<string, Pick1>) => {
     if (busy) return;
     setBusy(true);
+    setError("");
     try {
       const answers = row.questions.map((q) => {
         const p = given[q.id] ?? { text: "" };
         return { questionId: q.id, ...(p.text.trim() ? { text: p.text.trim() } : p.option !== undefined ? { option: p.option } : {}) };
       });
       await store.op({ op: "ask.answer", sessionId, askId: row.askId, answers, remember });
-      // A card that stopped the work, in a session with no live run (after a restart): the answer starts it again.
-      if (!row.going && !store.isRunning(sessionId)) {
-        const text = row.questions.map((q) => {
-          const p = given[q.id]!;
-          return p.text.trim() || q.options[p.option ?? 0]!.label;
-        });
-        await store.run({ action: "answer", sessionId, text: text.join("\n") });
+      // If the work ended while a card that had gone on remained open, keep the saved answer and continue the task.
+      // A still-open turn needs the answer action; an ended turn already has the ask.answered event in its history.
+      if (!store.isRunning(sessionId)) {
+        const timeline = store.timelines.get(sessionId);
+        if (timeline?.openTurn) {
+          const text = row.questions.map((q) => {
+            const p = given[q.id]!;
+            return p.text.trim() || q.options[p.option ?? 0]!.label;
+          });
+          await store.run({ action: "answer", sessionId, text: text.join("\n") });
+        } else {
+          await store.run({ action: "continue", sessionId });
+        }
       }
     } catch (e: unknown) {
-      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
+      const message = e instanceof Error ? e.message : String(e);
+      if (store.timelines.get(sessionId)?.rows.some((item) => item.kind === "ask" && item.askId === row.askId && item.answered)) {
+        toast(message, { tone: "danger" });
+      } else {
+        setError(message);
+      }
       setBusy(false);
     }
   };
@@ -89,7 +102,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
       data-state={row.answered?.by ?? (row.going && !stopped ? "open-going" : "open-stopped")}
       className={cx("rounded-xl border bg-card shadow-xs animate-pop-in motion-reduce:animate-none", open && (!row.going || stopped) ? "border-info/40" : "")}
     >
-      <header className="flex items-start gap-2.5 px-3.5 pt-3 pb-2">
+      <header className="flex items-start gap-2 px-3 pt-2.5 pb-1.5">
         <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-lg bg-info-soft text-info">
           <MessageCircleQuestion aria-hidden className="size-4" />
         </span>
@@ -107,7 +120,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
           )}
         </div>
       </header>
-      <ol className="flex flex-col gap-3 px-3.5 pb-3">
+      <ol className="flex flex-col gap-2 px-3 pb-2">
         {row.questions.map((q, qi) => {
           const answer = row.answered?.answers.find((a) => a.questionId === q.id);
           const pick = picks[q.id];
@@ -130,6 +143,15 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
                       data-testid="ask-option"
                       data-recommended={oi === 0 ? "yes" : "no"}
                       onClick={() => choose(q.id, oi)}
+                      onKeyDown={(event) => {
+                        const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1
+                          : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+                        if (!step) return;
+                        event.preventDefault();
+                        const next = (oi + step + q.options.length) % q.options.length;
+                        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+                        if (!single) choose(q.id, next);
+                      }}
                       className={cx(
                         "flex min-h-10 w-full min-w-0 items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors disabled:cursor-default",
                         chosen ? "border-primary/60 bg-primary/5" : "border-border",
@@ -169,6 +191,11 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
                     dir="auto"
                     disabled={busy}
                     onChange={(e) => setPicks({ ...picks, [q.id]: { text: e.target.value } })}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229 || !ready || busy) return;
+                      event.preventDefault();
+                      void send(picks);
+                    }}
                     placeholder="Or write your own answer"
                     className="mt-1.5 h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15 focus-visible:outline-none"
                   />
@@ -189,6 +216,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
           );
         })}
       </ol>
+      {error && <p className="px-3.5 py-1 text-xs text-danger break-words" role="alert">{error}</p>}
       {open && (
         <footer className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2">
           {!row.replacement && <button

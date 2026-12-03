@@ -58,7 +58,28 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
       await page.getByTestId(`model-option-${model}`).click();
     };
     await pick("fake-text");
-    await page.locator("#composer").fill(PROMPT);
+    const composer = page.locator("#composer");
+    const measure = () => composer.evaluate((area: HTMLTextAreaElement) => ({
+      height: area.clientHeight, content: area.scrollHeight,
+    }));
+    const baseline = (await measure()).height;
+    await composer.fill("echo hello\nسلام دنیا\n".repeat(80));
+    await expect.poll(async () => (await measure()).height).toBeGreaterThan(baseline);
+    const cap = await measure();
+    expect(cap.height).toBeLessThanOrEqual(240);
+    expect(cap.content).toBeGreaterThan(cap.height);
+    await composer.dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true });
+    await expect(composer).toHaveValue(/سلام دنیا/);
+    const windowSize = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!;
+      const size = window.getContentSize();
+      window.setContentSize(800, size[1]!);
+      return size;
+    });
+    await expect.poll(async () => (await measure()).height).toBe(cap.height);
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setContentSize(size[0]!, size[1]!), windowSize);
+    await composer.fill(PROMPT);
+    await expect.poll(async () => (await measure()).height).toBe(baseline);
     await page.getByLabel("Choose attachments").setInputFiles([
       { name: "screen.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") },
       { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes from the picker.") },
@@ -75,8 +96,10 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     await page.getByTestId("send-button").click();
     const activity = page.getByTestId("turn-activity");
     await expect(activity).toContainText("Waiting for the model’s first response");
-    await expect(activity.getByLabel("Elapsed turn time")).toBeVisible();
-    await page.screenshot({ path: join(OUT, "waiting-in-transcript.png"), animations: "disabled" });
+    await expect(activity.getByRole("status")).toBeVisible();
+    await expect(activity.getByRole("button", { name: "Activity details" })).toBeVisible();
+    await expect(page.getByTestId("transcript").getByTestId("turn-activity")).toHaveCount(0);
+    await page.screenshot({ path: join(OUT, "waiting-above-composer.png"), animations: "disabled" });
 
     const isMinimized = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized());
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize());
@@ -91,7 +114,7 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     const logs = join(profile, "logs");
     expect(readdirSync(logs).some((name) => name.startsWith("main") && readFileSync(join(logs, name), "utf8").includes("Windows tray ready"))).toBe(true);
 
-    await expect(activity).toHaveCount(0);
+    await expect(activity.getByRole("status")).toBeEmpty();
     await app.evaluate(({ clipboard }) => {
       let copied = "";
       clipboard.writeText = (text) => { copied = text; };
@@ -109,6 +132,15 @@ test("attaches actual bytes, shows turn activity, copies both messages, and keep
     const request = fake.requests.find(({ path }) => path.endsWith("/chat/completions"));
     expect(JSON.stringify(JSON.parse(request!.body))).toContain(`data:image/png;base64,${PNG}`);
     expect(request!.body).toContain("Notes from the picker.");
+
+    const draft = "echo hello\nسلام دنیا\n".repeat(12);
+    await composer.fill(draft);
+    const draftHeight = (await measure()).height;
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await expect(composer).toHaveValue("");
+    await page.getByTestId("session-row").first().click();
+    await expect(composer).toHaveValue(draft);
+    await expect.poll(async () => (await measure()).height).toBe(draftHeight);
   } finally {
     if (running) await closeApp(running.app);
     await Promise.all([fake.stop(), upfork.stop()]);

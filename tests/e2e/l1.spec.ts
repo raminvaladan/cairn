@@ -119,22 +119,25 @@ test("L1: a router's 503 'no provider is available' waits for the provider and r
   await expect(page.getByTestId("send-button")).toBeEnabled({ timeout: 10_000 });
   await page.getByTestId("send-button").click();
 
-  const banner = page.getByTestId("connection-waiting");
+  const banner = page.getByTestId("turn-activity");
   await expect(banner).toBeVisible({ timeout: 60_000 });
-  await expect(banner).toHaveAttribute("data-reason", "provider_busy");
-  await expect(banner).toContainText("Waiting for the provider");
-  await expect(banner).toContainText("Fake provider has no model server available for this request right now (503 provider_unavailable).");
-  await expect(banner.getByTestId("notice-parts")).toContainText("sends the same request again by itself");
-  await expect(page.getByTestId("status-text")).toContainText("Paused until the provider can serve the request; nothing is lost.");
+  await expect(banner).toContainText("Provider unavailable · retrying (wait 1)");
+  await banner.getByRole("button", { name: "Activity details" }).click();
+  const history = page.getByTestId("activity-history");
+  await history.locator("summary").first().click();
+  const warning = history.locator('[data-notice="connection"]').first();
+  await warning.locator("summary").click();
+  await expect(warning).toContainText("Fake provider has no model server available for this request right now (503 provider_unavailable).");
+  await expect(warning.getByTestId("notice-parts")).toContainText("sends the same request again by itself");
   await shoot(app, page, "01-waiting-for-the-provider", banner);
 
   const card = page.getByTestId("proof-card").last();
   await expect(card).toBeVisible({ timeout: 120_000 });
-  await expect(banner).toBeHidden();
+  await expect(banner.getByRole("status")).toBeEmpty();
   await expect(card.getByTestId("proof-pauses")).toContainText(/^Waited (once|twice|\d+ times) for the provider/);
   const thinking = page.locator('[data-row="thinking"]').last();
   await expect(thinking).toBeVisible();
-  await thinking.getByRole("button").first().click();
+  await thinking.locator("summary").click();
   await expect(thinking).toContainText("The person wants a notes file. I will write it with one heading.");
   await expect(page.getByTestId("status-text")).toContainText("Free this session ($0.00)");
   await expect(page.getByTestId("status-text")).not.toContainText("Cost unknown");

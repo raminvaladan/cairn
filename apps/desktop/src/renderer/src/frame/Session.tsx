@@ -4,17 +4,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { CheckKind, Mode } from "@cairn/protocol";
 import { CairnMark } from "../brand/CairnMark";
 import { AUTO, autoChoice, mineModels, type PickModel } from "../lib/models";
-import { formatDuration, taskState, turnActivity, type Row, type TaskView, type Timeline } from "../lib/timeline";
+import { formatDuration, isActivityRow, taskState, turnActivity, type Row, type TaskView, type Timeline } from "../lib/timeline";
 import { useLive } from "../live/store";
 import { Button, StateIcon } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
 import { Composer, type ComposerProps } from "./Composer";
-import { COLUMN, TimelineRow } from "./TimelineRows";
+import { COLUMN, QuestionCard, TimelineRow } from "./TimelineRows";
 import { TimingSuggestionCards } from "./TimingSuggestions";
 import { ChecksCard } from "./ChecksCard";
 import { ParentLine, StandingBanner } from "./Orchestra";
+import { AskCard } from "./Ask";
 import { WaitingBanner } from "./Waiting";
 import { AwayCard, useAway } from "./Away";
 import { SignInEndsSoonLive } from "./KeepAwake";
@@ -22,19 +23,14 @@ import { ArchitectureCard, useArchitectureGate } from "./Architecture";
 
 const EMPTY: readonly string[] = [];
 
-function TurnActivity({ label, since, paused }: { label: string; since: number; paused: boolean }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+function TurnActivity({ activity, onOutput }: { activity: ReturnType<typeof turnActivity>; onOutput: () => void }) {
   return (
-    <div className={cx(COLUMN, "py-3")} data-testid="turn-activity">
-      <div className="flex items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
-        <StateIcon state={paused ? "waiting" : "running"} />
-        <span role="status">{label}</span>
-        <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground" aria-label="Elapsed turn time">{formatDuration(Math.max(0, now - since))}</span>
-      </div>
+    <div className={cx(COLUMN, "flex min-h-7 items-center gap-2 text-xs text-muted-foreground")} data-testid="turn-activity">
+      {activity && <StateIcon state={activity.paused ? "waiting" : "running"} />}
+      <span className="min-w-0 flex-1 truncate" role="status" title={activity?.label}>
+        {activity && <span key={activity.label} className="motion-safe:animate-fade-in">{activity.label}</span>}
+      </span>
+      {activity && <button type="button" className="shrink-0 rounded px-1 hover:bg-accent focus-visible:outline-ring" onClick={onOutput}>Activity details</button>}
     </div>
   );
 }
@@ -273,7 +269,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   );
 
   // ─── The timeline ───
-  const rows = timeline?.rows ?? [];
+  const allRows = timeline?.rows;
+  const rows = allRows?.filter((row) => !isActivityRow(row) && !(row.kind === "ask" && !row.answered)) ?? [];
+  const openAsks = allRows?.filter((row) => row.kind === "ask" && !row.answered) ?? [];
+  const legacyQuestion = running ? allRows?.find((row) => row.kind === "tool" && row.callId === timeline?.waiting?.callId && row.question && !row.offer && !openAsks.some((ask) => ask.kind === "ask" && ask.callId === row.callId)) : undefined;
   const activity = turnActivity(timeline, running);
   const folders = timeline?.folders ?? EMPTY;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -302,7 +301,6 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   }, [store, sessionId, toast]);
   const renderRow = useCallback(
     (i: number) => {
-      if (i === rows.length && activity) return <TurnActivity key={activity.since} {...activity} />;
       const row = rows[i]!;
       const files = after[i] ?? [];
       const rewindable = canRewind && files.length > 0 && (row.kind === "user" || row.kind === "tool");
@@ -328,9 +326,9 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         />
       );
     },
-    [rows, activity, timeline, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted, lastCard, runChecks, models, chooseReplacement],
+    [rows, timeline, after, canRewind, open, toggle, onAnswer, loadDiff, loadOutput, modelName, waitingCall, running, sessionId, folders, onOpenTab, lessons, onStarted, lastCard, runChecks, models, chooseReplacement],
   );
-  const rowKey = useCallback((i: number) => rows[i]?.id ?? "turn-activity", [rows]);
+  const rowKey = useCallback((i: number) => rows[i]?.id ?? String(i), [rows]);
 
   const doRewind = async () => {
     const ask = rewindAsk;
@@ -428,8 +426,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     body = welcome ?? <Empty state="empty" title="Open a folder to start" line="Cairn works inside the folder you open, and only there." action={{ label: "Open a folder…", run: onPickFolder }} />;
   else if (rows.length === 0 && target.kind === "draft" && store.ready && !store.accounts.some((account) => account.hasKey) && onConnect)
     body = <Empty state="empty" title="Connect a model to start" line="Add a provider key, then describe your first task below." action={{ label: "Manage model accounts", run: onConnect }} />;
-  else if (rows.length === 0 && !activity) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
-  else body = <Transcript count={rows.length + Number(Boolean(activity))} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} className="fade-bottom flex-1 pb-4 [--fade:20px]" />;
+  else if (rows.length === 0) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
+  else body = <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} className="fade-bottom flex-1 pb-4 [--fade:20px]" />;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" data-testid="session" data-session={sessionId ?? "draft"}>
@@ -449,7 +447,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         </div>
       )}
       {/* P14b: waiting, not stopped: for the connection, a different network or a sign-in. */}
-      {sessionId && running && timeline?.connection && (
+      {sessionId && running && timeline?.connection?.reason === "sign_in" && (
         <div className={cx(COLUMN, "pb-2")}>
           <WaitingBanner connection={timeline.connection} />
         </div>
@@ -485,8 +483,19 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         </div>
       )}
       {folder && !!checks?.timingSuggestions?.length && <div className={cx(COLUMN, "pb-2")}><TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} /></div>}
+      {(openAsks.length > 0 || legacyQuestion) && sessionId && (
+        <div className={cx(COLUMN, "max-h-[min(34vh,18rem)] space-y-2 overflow-y-auto py-1")} role="region" aria-label="Questions awaiting answers">
+          {openAsks.map((row) => row.kind === "ask" && <AskCard key={`${sessionId}:${row.id}`} row={row} sessionId={sessionId} stopped={!!timeline?.stoppedFor} />)}
+          {legacyQuestion?.kind === "tool" && legacyQuestion.question && (
+            <QuestionCard key={`${sessionId}:${legacyQuestion.id}`} question={legacyQuestion.question.question} options={legacyQuestion.question.options}
+              onAnswer={async (text) => { follow(); await store.run({ action: "answer", sessionId, text }); }} />
+          )}
+        </div>
+      )}
+      <TurnActivity activity={activity} onOutput={() => onOpenTab("output")} />
       <div data-region="composer">
         <Composer
+          sessionId={sessionId}
           timeline={timeline}
           running={running}
           folder={folder}
