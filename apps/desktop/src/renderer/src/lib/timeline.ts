@@ -7,7 +7,7 @@
  *
  * Types only from @cairn/protocol: the renderer bundles no schema library for this.
  */
-import type { AskQuestion, CheckKind, Criterion, EventPayload, Notice, StoredEvent } from "@cairn/protocol";
+import type { AskQuestion, CheckKind, Criterion, EventPayload, GeneratedMedia, Notice, StoredEvent } from "@cairn/protocol";
 
 export type StepStatus = "waiting" | "running" | "done" | "failed";
 export type Risk = "low" | "medium" | "high";
@@ -69,6 +69,7 @@ export interface QueuedView {
 }
 
 export interface AssistantRow extends RowBase {
+  media?: readonly GeneratedMedia[] | undefined;
   kind: "assistant";
   text: string;
   streaming: boolean;
@@ -817,13 +818,15 @@ export class Timeline {
         const id = `a:${e.payload.messageId}`;
         const text = (e.payload.content ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
         const row = this.#get<AssistantRow>(id);
+        const { media } = e.payload;
+        const visible = text.trim() !== "" || !!media?.length;
         if (row) {
-          if (text.trim() === "") this.#remove(id);
-          else this.#set({ ...row, text, streaming: false, cut: e.payload.stopReason === "cancelled", lastSeq: e.seq });
-        } else if (text.trim() !== "") {
-          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
+          if (!visible) this.#remove(id);
+          else this.#set({ ...row, text, media, streaming: false, cut: e.payload.stopReason === "cancelled", lastSeq: e.seq });
+        } else if (visible) {
+          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, media, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
         }
-        if (text.trim() !== "") this.#learningNext = false;
+        if (visible) this.#learningNext = false;
         if (this.openTurn) this.openTurn.steps++;
         this.#endStreaming(at);
         return true;

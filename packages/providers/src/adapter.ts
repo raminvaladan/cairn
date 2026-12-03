@@ -3,7 +3,7 @@
  * It builds requests and reads responses; it never sends anything itself (the runner and the transport do), so the
  * same adapter is driven by recorded fixtures, the local fake provider and, later, a real provider.
  */
-import type { ApiFormat, ChatMessage, ChatRequest, ModelPassport, StopReason } from "@cairn/protocol";
+import type { GeneratedMedia, ApiFormat, ChatMessage, ChatRequest, ModelPassport, StopReason } from "@cairn/protocol";
 import type { ProviderError } from "./errors.js";
 import type { HttpRequest } from "./transport.js";
 
@@ -18,6 +18,7 @@ export interface Endpoint {
 export type AdapterEvent =
   | { type: "start"; requestId?: string | undefined; model?: string | undefined }
   | { type: "text"; delta: string }
+  | { type: "media"; mediaType: GeneratedMedia["mediaType"]; data: string }
   | { type: "refusal"; delta: string }
   | { type: "thinking"; delta: string }
   | { type: "thinking.signature"; signature: string }
@@ -40,6 +41,7 @@ export interface ListedModel {
   prices?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok: number };
   tools?: { supported: boolean; parallel: boolean; forced: boolean };
   vision?: boolean;
+  chatImageOutput?: boolean;
   /** The model reasons (an effort is accepted); `mandatory` when it cannot be turned off. */
   reasoning?: { mandatory: boolean; efforts: string[] };
 }

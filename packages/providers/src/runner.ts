@@ -37,6 +37,7 @@ export interface AttemptRecord {
 
 export interface ChatResult {
   message: ChatMessage;
+  media?: Extract<AdapterEvent, { type: "media" }>[];
   stopReason: StopReason;
   /** The successful attempt's usage (each attempt's is in `attempts`). */
   usage: Usage;
@@ -106,6 +107,7 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 /** Builds the assistant message from adapter events, in arrival order. */
 export class Assembler {
   readonly parts: ContentPart[] = [];
+  readonly media: Extract<AdapterEvent, { type: "media" }>[] = [];
   private readonly tools = new Map<number, { id: string; name: string; json: string; at: number }>();
   usage: Partial<Usage> = {};
   stop: { reason: StopReason; raw: string } | undefined;
@@ -122,6 +124,10 @@ export class Assembler {
     switch (event.type) {
       case "start":
         this.requestId = event.requestId ?? this.requestId;
+        return [];
+      case "media":
+        this.sawContent = true;
+        if (this.media.length < 4) this.media.push(event);
         return [];
       case "text": {
         if (event.delta === "") return [];
@@ -270,7 +276,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
   const policy = opts.retry ?? DEFAULT_RETRY;
   const random = opts.random ?? Math.random;
   const sleep = opts.sleep ?? abortableSleep;
-  const stream = opts.stream ?? true;
+  const stream = opts.stream ?? !(opts.passport.chatImageOutput && opts.request.requestImageOutput);
   const started = performance.now();
   let firstTokenMs: number | undefined;
   const attempts: AttemptRecord[] = [];
@@ -314,6 +320,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
         type: "done",
         result: {
           message,
+          ...(asm.media.length ? { media: asm.media } : {}),
           stopReason: asm.stop.reason,
           usage,
           ...(asm.refusal ? { refusal: asm.refusal } : {}),

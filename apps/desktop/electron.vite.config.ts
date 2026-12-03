@@ -19,7 +19,7 @@ const conditions = ["cairn-source", "node", "import", "module", "default"];
 /** The same policy main sends as a header, also as a meta tag in the built page: if one is ever lost, the other holds. */
 const CSP_META =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; " +
-  "media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'";
+  "media-src blob:; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'";
 
 function cspMeta(): Plugin {
   return {

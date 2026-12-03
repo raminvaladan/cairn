@@ -635,6 +635,16 @@ export class Agent {
     return { text: out, fromStore: false };
   }
 
+  media(sessionId: string, hash: string): string | null {
+    const events = this.#o.opened.events.read(sessionId);
+    if (!events.some((event) => event.type === "message.model.completed" && event.payload.media?.some((part) => part.hash === hash))) return null;
+    try {
+      return this.#o.backups ? Buffer.from(this.#o.backups.get(hash)).toString("base64") : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * A screenshot this session's pane took (P10), as base64 PNG. Only a hash the session's own log names is read, so
    * the window cannot use this to read anything else out of the backup store.
@@ -3068,6 +3078,7 @@ export class Agent {
       );
     }
     const { model: _key, ...request } = build();
+    if (model.passport.chatImageOutput && !v.autoModel) request.requestImageOutput = true;
     void _key;
     this.#o.onRequest?.({ sessionId: run.sessionId, estimatedTokens: estimateRequest(request), budget: limits.budget, messages: request.messages.length });
 
@@ -3159,8 +3170,19 @@ export class Agent {
             return id === p.id ? p : { ...p, id };
           });
           if (ev.result.refusal && !content.some((p) => p.type === "text")) content.push({ type: "text", text: ev.result.refusal });
+          const media = (ev.result.media ?? []).flatMap(({ mediaType, data }) => {
+            if (!this.#o.backups) return [];
+            const bytes = Buffer.from(data, "base64");
+            if (bytes.toString("base64") !== data || !validMediaHeader(mediaType, bytes)) return [];
+            try {
+              return [{ mediaType, hash: this.#o.backups.put(bytes).hash }];
+            } catch {
+              this.#o.log.warn("Generated media could not be saved.");
+              return [];
+            }
+          });
           this.#write(run, [
-            { type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: ev.result.stopReason, content } },
+            { type: "message.model.completed", turnId, stepId: messageId, payload: { messageId, modelId: model.id, stopReason: ev.result.stopReason, content, ...(media.length ? { media } : {}) } },
             ...this.#callEvents(content, turnId, model.id),
           ]);
           return undefined;
@@ -4206,4 +4228,16 @@ function relTo(folder: string, path: string): string | undefined {
   const r = isAbsolute(path) ? relative(folder, path) : path;
   if (!r || r.startsWith("..") || isAbsolute(r)) return undefined;
   return r.replace(/\\/g, "/");
+}
+
+function validMediaHeader(mediaType: string, bytes: Buffer): boolean {
+  const startsWith = (hex: string): boolean => bytes.subarray(0, hex.length / 2).toString("hex") === hex;
+  switch (mediaType) {
+    case "image/png": return startsWith("89504e470d0a1a0a");
+    case "image/jpeg": return startsWith("ffd8ff");
+    case "image/webp": return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+    case "video/mp4": return bytes.toString("ascii", 4, 8) === "ftyp";
+    case "video/webm": return startsWith("1a45dfa3");
+    default: return false;
+  }
 }

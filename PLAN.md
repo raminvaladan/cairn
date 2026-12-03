@@ -618,3 +618,10 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Preview picked, pasted and dropped images before sending, and show stored previews on reopening.
 - [x] Verify full-size viewer Escape and focus return without changing provider attachment behavior.
 - [x] Typecheck, lint, build and whole Vitest passed (1,043 passed, 15 skipped). A fresh unpacked Windows test passed independently.
+
+## Desktop redesign phase 4
+
+- [x] Render session-scoped generated images and playable local WebM or MP4 responses when supported by the transport.
+- [x] Preserve text and links, avoid copied empty media rows, and reuse the accessible image viewer.
+- [x] Document the tested image capability, fixture-backed video format and retention limits.
+- [x] Typecheck, lint, build and the complete Vitest suite passed (1,048 passed, 15 skipped). Both final unpacked Windows scenarios passed.

@@ -12,6 +12,20 @@ function ev(type: string, payload: unknown, extra: Partial<StoredEvent> = {}, at
 const created = () => ev("session.created", { environmentId: SID, folders: ["C:/p"], title: "t", mode: "manual", modelId: "m1" });
 
 describe("Timeline", () => {
+  it("replays an image-only assistant reply without inventing text", () => {
+    seq = 0;
+    const media = [{ mediaType: "image/png", hash: "a".repeat(64) }];
+    const recorded = [created(), ev("turn.started", { trigger: "user" })];
+    const completion = ev("message.model.completed", {
+      messageId: SID, modelId: "m1", stopReason: "end", content: [], media,
+    });
+    const live = Timeline.from(recorded);
+    live.apply(completion);
+    const replay = Timeline.from([...recorded, completion]);
+    expect(live.rows.at(-1)).toMatchObject({ kind: "assistant", media, text: "", streaming: false });
+    expect(replay.rows).toEqual(live.rows);
+  });
+
   it("stops old Thinking on a retry even for logs without an abandonment event", () => {
     seq = 0;
     const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);

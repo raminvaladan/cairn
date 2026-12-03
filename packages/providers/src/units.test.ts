@@ -1,4 +1,5 @@
 /** Unit tests of the provider layer's pure parts (no ports). */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CatalogSnapshot, type ChatRequest } from "@cairn/protocol";
 import { anthropicAdapter, ANTHROPIC_VERSION } from "./anthropic.js";
@@ -9,7 +10,7 @@ import { parseRetryAfter, safeProviderText } from "./errors.js";
 import { testPassport } from "./fake/test-passport.js";
 import { envProxyResolver, parseProxyRules } from "./network.js";
 import { openaiAdapter } from "./openai.js";
-import { backoffMs, parseToolInput } from "./runner.js";
+import { Assembler, backoffMs, parseToolInput } from "./runner.js";
 import { parseSse } from "./sse.js";
 
 async function* from(...parts: string[]): AsyncGenerator<Uint8Array> {
@@ -203,5 +204,48 @@ describe("openai-compatible request shape (docs read 2026-11-12)", () => {
   });
   it("conservative passports for unknown OpenAI-compatible servers", () => {
     expect(conservativePassport("custom", "openai", { id: "x" }).wire).toEqual({ maxTokensField: "max_tokens", streamUsage: true });
+  });
+});
+
+describe("structured media in compatible chat completions", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAIklEQVR4nGNkYPjPQApgIkk1w6gG4gATkergYFQDMYBkDQA+MAEfkNKbXAAAAABJRU5ErkJggg==";
+  const webm = readFileSync(new URL("../fixtures/openai/model-media.webm", import.meta.url)).toString("base64");
+
+  it("reads a router image and a compatible video extension alongside ordinary text", () => {
+    const message = {
+      content: "Ordinary https://example.com/example.png",
+      images: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${png}` } },
+        { type: "image_url", image_url: { url: "https://example.com/remote.png" } },
+        { type: "image_url", image_url: { url: "data:image/svg+xml;base64,PHN2Zz4=" } },
+      ],
+      videos: [{ type: "video_url", video_url: { url: `data:video/webm;base64,${webm}` } }],
+    };
+    expect(openaiAdapter.parseResponse({ choices: [{ message, finish_reason: "stop" }] })).toEqual([
+      { type: "start", model: undefined },
+      { type: "text", delta: message.content },
+      { type: "media", mediaType: "image/png", data: png },
+      { type: "media", mediaType: "video/webm", data: webm },
+      { type: "stop", reason: "end", raw: "stop" },
+    ]);
+  });
+
+
+  it("keeps image-only output outside conversation history", () => {
+    const message = { content: null, images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${png}` } }] };
+    const assembled = new Assembler();
+    for (const event of openaiAdapter.parseResponse({ choices: [{ message, finish_reason: "stop" }] })) {
+      assembled.push(event);
+    }
+    expect(assembled.media).toEqual([{ type: "media", mediaType: "image/png", data: png }]);
+    expect(assembled.message().content).toEqual([]);
+  });
+
+  it("adds output modalities only for chat image passports", () => {
+    const endpoint = { baseUrl: "https://example.com/v1", apiKey: "fixture" };
+    const request: ChatRequest = { model: "fixture", messages: [], system: [], tools: [], maxOutputTokens: 10 };
+    expect(openaiAdapter.chatRequest(endpoint, request, testPassport("openai"), false).body).not.toContain("modalities");
+    expect(openaiAdapter.chatRequest(endpoint, request, testPassport("openai", { chatImageOutput: true }), false).body).not.toContain("modalities");
+    expect(openaiAdapter.chatRequest(endpoint, { ...request, requestImageOutput: true }, testPassport("openai", { chatImageOutput: true }), false).body).toContain('"modalities":["text","image"]');
   });
 });

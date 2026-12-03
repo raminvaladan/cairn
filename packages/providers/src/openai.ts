@@ -99,6 +99,23 @@ function wireMessages(m: ChatMessage): Record<string, unknown>[] {
   return out;
 }
 
+// OpenRouter returns structured images. Compatible extensions can carry a self-contained video the same way.
+function* mediaEvents(message: unknown): Generator<AdapterEvent> {
+  for (const [field, type] of [["images", "image_url"], ["videos", "video_url"]] as const) {
+    const parts = dig(message, field);
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts.slice(0, 4)) {
+      if (dig(part, "type") !== type) continue;
+      const url = str(dig(part, type, "url"));
+      if (!url || url.length > 8_000_100) continue;
+      const match = /^data:(image\/(?:png|jpeg|webp)|video\/(?:mp4|webm));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
+      if (!match || !match[2] || match[2].length > 8_000_000 || !match[1]?.startsWith(field === "images" ? "image/" : "video/")) continue;
+      const mediaType = match[1] as Extract<AdapterEvent, { type: "media" }>["mediaType"];
+      yield { type: "media", mediaType, data: match[2] };
+    }
+  }
+}
+
 export const openaiAdapter: Adapter = {
   format: "openai",
 
@@ -115,6 +132,7 @@ export const openaiAdapter: Adapter = {
         typeof choice === "object" ? (passport.tools.forced ? { type: "function", function: { name: choice.name } } : "auto") : choice === "required" && !passport.tools.forced ? "auto" : choice;
       body["parallel_tool_calls"] = request.parallelToolCalls ?? passport.tools.parallel;
     }
+    if (passport.chatImageOutput && request.requestImageOutput) body["modalities"] = ["text", "image"];
     if (stream) {
       body["stream"] = true;
       // "an additional chunk will be streamed before the data: [DONE] message" with the whole request's usage.
@@ -169,6 +187,7 @@ export const openaiAdapter: Adapter = {
         refused = true;
         yield { type: "refusal", delta: refusal };
       }
+      yield* mediaEvents(delta);
       const calls = dig(delta, "tool_calls");
       if (Array.isArray(calls)) {
         for (const call of calls) {
@@ -200,6 +219,7 @@ export const openaiAdapter: Adapter = {
     if (content) events.push({ type: "text", delta: content });
     const refusal = str(dig(msg, "refusal"));
     if (refusal) events.push({ type: "refusal", delta: refusal });
+    events.push(...mediaEvents(msg));
     const calls = dig(msg, "tool_calls");
     if (Array.isArray(calls)) {
       calls.forEach((call: unknown, index) => {
@@ -321,6 +341,8 @@ function listedModel(m: unknown): ListedModel {
       out.reasoning = { mandatory: dig(r, "mandatory") === true, efforts: Array.isArray(efforts) ? efforts.filter((e): e is string => typeof e === "string").slice(0, 12) : [] };
     }
   }
+  const outputs = dig(m, "architecture", "output_modalities");
+  if (Array.isArray(outputs) && outputs.includes("text") && outputs.includes("image")) out.chatImageOutput = true;
   const inputs = dig(m, "architecture", "input_modalities");
   if (Array.isArray(inputs)) out.vision = inputs.includes("image");
   return out;

@@ -11,7 +11,7 @@
  * {@link parseStoredEvent} does both and returns a fully-typed {@link StoredEvent}.
  */
 import { z } from "zod";
-import { ContentPart, ImageMediaType, ProviderFailure } from "./model.js";
+import { ContentPart, GeneratedMedia, ImageMediaType, ProviderFailure } from "./model.js";
 
 // ─── Shared scalars ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -216,6 +216,7 @@ export const EventPayloads = {
     modelId: z.string().max(200),
   }),
   "message.model.completed": z.strictObject({
+    media: z.array(GeneratedMedia).max(4).optional(),
     messageId: Ulid,
     modelId: z.string().max(200),
     stopReason: z.string().max(64),

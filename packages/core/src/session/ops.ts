@@ -191,6 +191,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "touch", events: agent.touchItem(op.sessionId, op.itemId, op.action, "user") };
     case "output":
       return { op: "output", ...agent.output(op.sessionId, op.callId) };
+    case "media":
+      return { op: "media", data: agent.media(op.sessionId, op.hash) };
     case "image":
       return { op: "image", png: agent.image(op.sessionId, op.hash) };
     case "attachment.image":

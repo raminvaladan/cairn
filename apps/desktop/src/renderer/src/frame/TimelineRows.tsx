@@ -12,6 +12,7 @@ import { KnowledgeRowView } from "./Knowledge";
 import { MemoryRowView } from "./Memory";
 import { KnownRowView } from "./Project";
 import { blockDirection } from "../lib/bidi";
+import { ModelMedia } from "./ModelMedia";
 import { Screenshot } from "./Screenshot";
 import { CHECK_NAMES, clockWords, expectedWords, formatDuration, isWrite, runningDuration, scopeWords, toolSubject, toolTitle, type AssistantRow, type CheckRow, type FeedbackRow, type NoticeRow, type ProofRow, type Row, type ThinkingRow, type ToolRow, type UserRow } from "../lib/timeline";
 import { ProofCard, resultWords } from "./ProofCard";
@@ -64,7 +65,7 @@ export const TimelineRow = memo(function TimelineRow({ row, ...a }: { row: Row }
     case "user":
       return <UserMessage row={row} sessionId={a.sessionId} onRewind={a.onRewind} />;
     case "assistant":
-      return <AssistantMessage row={row} lessons={a.lessons} />;
+      return <AssistantMessage row={row} lessons={a.lessons} sessionId={a.sessionId} />;
     case "thinking":
       return <Thinking row={row} open={a.open} onToggle={a.onToggle} />;
     case "tool":
@@ -261,7 +262,8 @@ function UserMessage({ row, sessionId, onRewind }: { row: UserRow; sessionId: st
   );
 }
 
-function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: readonly string[] | undefined }) {
+function AssistantMessage({ row, lessons, sessionId }: { row: AssistantRow; lessons?: readonly string[] | undefined; sessionId: string }) {
+  const media = row.media?.map((part, index) => <ModelMedia key={`${part.hash}:${index}`} sessionId={sessionId} part={part} />);
   if (row.learning) {
     // Learning mode (principle 8): the model's explanation, and the lessons the log says were used, never its claim.
     return (
@@ -272,7 +274,8 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
             What was done, and why
           </p>
           <Content text={row.text} />
-          {!row.streaming && <CopyAction label="Copy message" text={row.text} />}
+          {media}
+          {!row.streaming && row.text.trim() && <CopyAction label="Copy message" text={row.text} />}
           <p className="mt-2 border-t border-info/20 pt-2 text-[12px] text-muted-foreground" data-testid="lessons-used">
             {lessons && lessons.length > 0 ? `Lessons used in this session: ${lessons.join(", ")}.` : "Lessons used: none recorded in this session's log."}
           </p>
@@ -283,7 +286,8 @@ function AssistantMessage({ row, lessons }: { row: AssistantRow; lessons?: reado
   return (
     <div className={cx(COLUMN, "py-2")} data-row="assistant" data-streaming={row.streaming || undefined}>
       <Content text={row.text} />
-      {!row.streaming && <CopyAction label="Copy message" text={row.text} />}
+      {media}
+      {!row.streaming && row.text.trim() && <CopyAction label="Copy message" text={row.text} />}
       {row.cut && <p className="mt-1 text-[12px] text-muted-foreground">Stopped here by you.</p>}
     </div>
   );

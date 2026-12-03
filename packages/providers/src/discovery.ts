@@ -88,7 +88,8 @@ export async function discoverModels(opts: DiscoverOptions & { retryPauseMs?: nu
     .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
     .map((m) => {
       const known = opts.catalog.find(opts.provider, m.id);
-      return { passport: known ?? opts.catalog.passportFor(opts.provider, opts.adapter.format, m), inCatalog: known !== undefined };
+      const passport = known ?? opts.catalog.passportFor(opts.provider, opts.adapter.format, m);
+      return { passport: m.chatImageOutput ? { ...passport, chatImageOutput: true } : passport, inCatalog: known !== undefined };
     })
     .sort((a, b) => Number(b.inCatalog) - Number(a.inCatalog) || a.passport.displayName.localeCompare(b.passport.displayName));
   return { report: { ...report, models: models.length }, models, recommendation: RECOMMEND_ALL };

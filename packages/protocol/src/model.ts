@@ -17,6 +17,13 @@ export const ImagePart = z.strictObject({
   /** Base64, no data-URL prefix. */
   data: z.string(),
 });
+export const GeneratedMediaType = z.enum(["image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm"]);
+export const GeneratedMedia = z.strictObject({
+  mediaType: GeneratedMediaType,
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type GeneratedMedia = z.infer<typeof GeneratedMedia>;
+
 /**
  * A model's thinking. `signature` is the provider's opaque proof that must travel back unchanged with the block
  * (Anthropic); `redacted` blocks carry only provider-encrypted `data` and no readable text.
@@ -100,6 +107,7 @@ export const ChatRequest = z.strictObject({
   tools: z.array(ToolDefinition),
   messages: z.array(ChatMessage),
   maxOutputTokens: z.number().int().positive(),
+  requestImageOutput: z.boolean().optional(),
   /**
    * Ask for thinking. How it is sent depends on the passport's `thinking` style: an effort level (adaptive thinking,
    * reasoning effort) or a token budget. Ignored for a model that does not think.
@@ -195,6 +203,7 @@ export const ModelPassport = z.strictObject({
   /** `forced`: the model accepts "you must call a tool" (some reject it with a 400; the adapter then asks with auto). */
   tools: z.strictObject({ supported: z.enum(["yes", "no", "unknown"]), parallel: z.boolean(), forced: z.boolean() }),
   vision: z.boolean(),
+  chatImageOutput: z.boolean().optional(),
   /**
    * How the model thinks, which sets the request's shape: `adaptive` (the model decides, steered by an effort level),
    * `budget` (a token budget), `effort` (an OpenAI-style reasoning effort), or `none`.
