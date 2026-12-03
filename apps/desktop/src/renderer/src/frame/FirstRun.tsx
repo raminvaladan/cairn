@@ -1,8 +1,10 @@
+import { FolderOpen, KeyRound } from "lucide-react";
 import { useState } from "react";
 import type { KnowledgeView } from "@cairn/protocol";
 import { useLive } from "../live/store";
 import { Button } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
+import "../styles/workspace-page.css";
 import { SharingQuestion, UpForkSignIn } from "./Mcp";
 import { AddKeyForm } from "./Settings";
 
@@ -40,18 +42,25 @@ export function FirstRun({ onPickFolder, onNewProject, onNetwork, onSkip }: {
   };
 
   return (
-    <section aria-labelledby="first-run-title" data-testid="first-run" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-      <div className="mx-auto flex max-w-xl flex-col gap-4">
-        <h2 id="first-run-title" className="text-2xl font-medium tracking-tight">Welcome to Cairn Code</h2>
-        <div className="rounded-xl border bg-card p-4">
-          <h3 className="text-sm font-medium">Connect a model</h3>
-          <p className="mt-1 text-[13px] text-muted-foreground">Add a provider key to run a task. Sign in to UpFork if you want its knowledge and account features.</p>
+    <section aria-labelledby="first-run-title" data-testid="first-run" className="first-run-workspace @container min-h-0 flex-1 overflow-y-auto">
+      <div className="workspace-page-content first-run-content">
+        <header className="workspace-page-header">
+          <div className="workspace-page-heading">
+            <h2 id="first-run-title">Welcome to Cairn Code</h2>
+          </div>
+        </header>
+        <div className="workspace-panel p-4">
+          <div className="flex items-center gap-2.5">
+            <span className="workspace-page-icon"><KeyRound aria-hidden /></span>
+            <h3 className="text-sm font-semibold">Connect a model</h3>
+          </div>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">Add a provider key to run a task. Sign in to UpFork if you want its knowledge and account features.</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {!signedIn && <UpForkSignIn label="Sign in to UpFork" onDone={() => {
               setSignedIn(true);
               void store.op({ op: "upfork.account" }).then((r) => setKnowledge(r.knowledge), fail);
             }} />}
-            {signedIn && <span className="text-[13px]" role="status">Signed in to UpFork</span>}
+            {signedIn && <span className="text-[13px] font-medium text-success" role="status">Signed in to UpFork</span>}
             {!adding && <Button size="sm" onClick={() => { setError(""); setAdding(true); }} data-testid="first-run-add-key">Add a key</Button>}
             <Button size="sm" variant="ghost" onClick={onNetwork}>Connection settings</Button>
             {account && <Button size="sm" variant="ghost" disabled={checking} onClick={() => void diagnose()}>{checking ? "Testing…" : "Test connection"}</Button>}
@@ -60,11 +69,14 @@ export function FirstRun({ onPickFolder, onNewProject, onNetwork, onSkip }: {
           {error && <p className="mt-2 text-[13px] text-danger" role="alert">{error}</p>}
           {status && <p className="mt-2 text-[13px]" role="status">{status}</p>}
         </div>
-        <div className="rounded-xl border bg-card p-4">
-          <h3 className="text-sm font-medium">Choose where to work</h3>
-          <p className="mt-1 text-[13px] text-muted-foreground">Open a folder, then describe your first task in the composer.</p>
+        <div className="workspace-panel p-4">
+          <div className="flex items-center gap-2.5">
+            <span className="workspace-page-icon"><FolderOpen aria-hidden /></span>
+            <h3 className="text-sm font-semibold">Choose where to work</h3>
+          </div>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">Open a folder, then describe your first task in the composer.</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" onClick={onPickFolder} data-testid="empty-action">Open a folder…</Button>
+            <Button size="sm" variant="primary" onClick={onPickFolder} data-testid="empty-action">Open a folder…</Button>
             <Button size="sm" onClick={onNewProject}>New project…</Button>
             <Button size="sm" variant="ghost" onClick={onSkip}>Skip setup</Button>
           </div>

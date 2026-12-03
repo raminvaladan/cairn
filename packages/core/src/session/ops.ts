@@ -52,7 +52,7 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
   const out: SessionSummary[] = [];
   for (const s of repos.sessions.list()) {
     const created = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND seq = 0", s.id);
-    const createdPayload = created ? (JSON.parse(created.payload) as { folders?: unknown; worktrees?: { source?: unknown; path?: unknown; branch?: unknown }[] }) : {};
+    const createdPayload = created ? (JSON.parse(created.payload) as { folders?: unknown; worktrees?: { source?: unknown; path?: unknown; branch?: unknown }[]; modelId?: unknown; autoModel?: unknown }) : {};
     const folders = stringList(createdPayload.folders);
     // P11: the person's own folder behind each worktree, and its branch.
     const wts = Array.isArray(createdPayload.worktrees) ? createdPayload.worktrees : [];
@@ -61,7 +61,16 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
     const modeRow = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'mode.changed' ORDER BY seq DESC LIMIT 1", s.id);
     const modeParsed = Mode.safeParse(modeRow ? (JSON.parse(modeRow.payload) as { to?: unknown }).to : s.mode);
     const modelRow = db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'model.switched' ORDER BY seq DESC LIMIT 1", s.id);
-    const modelId = modelRow ? String((JSON.parse(modelRow.payload) as { to?: unknown }).to ?? s.modelId) : s.modelId;
+    const modelPayload = modelRow ? JSON.parse(modelRow.payload) as { to?: unknown; by?: unknown } : undefined;
+    const modelId = typeof modelPayload?.to === "string" ? modelPayload.to : s.modelId;
+    const selectedRow = modelPayload?.by === "fallback"
+      ? db.get<{ payload: string }>("SELECT payload FROM events WHERE session_id = ? AND type = 'model.switched' AND json_extract(payload, '$.by') IN ('user', 'auto') ORDER BY seq DESC LIMIT 1", s.id)
+      : modelRow;
+    const selectedPayload = selectedRow ? JSON.parse(selectedRow.payload) as { to?: unknown; by?: unknown } : undefined;
+    const selectedModelId = selectedPayload?.by === "auto" ? "auto"
+      : selectedPayload?.by === "user" && typeof selectedPayload.to === "string" ? selectedPayload.to
+      : createdPayload.autoModel === true ? "auto"
+      : typeof createdPayload.modelId === "string" ? createdPayload.modelId : s.modelId;
     const lastSeq = opened.events.lastSeq(s.id);
     const lastTs = db.get<{ ts: string }>("SELECT ts FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1", s.id)?.ts;
     const running = agent.isRunning(s.id);
@@ -74,6 +83,7 @@ export function listSessions(opened: OpenedDatabase, agent: Agent): SessionSumma
       ...(wts.length > 0 ? { sources, branches } : {}),
       mode: modeParsed.success ? modeParsed.data : "manual",
       modelId,
+      selectedModelId,
       createdAt: s.createdAt,
       updatedAt: lastTs ?? s.updatedAt,
       lastSeq,

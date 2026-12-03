@@ -8,9 +8,9 @@ import { CirclePause, Lightbulb, MessageCircleQuestion, ShieldQuestion, Timer } 
 import { useEffect, useState, type ReactNode } from "react";
 import type { OpenDecision } from "@cairn/protocol";
 import { useLive } from "../live/store";
+import { WorkspaceHeader, WorkspaceMessage, WorkspacePage } from "../ui/workspace-page";
 import { Button } from "../ui/controls";
 import { cx } from "../ui/presence";
-import { LoadError } from "../ui/notice";
 import { blockDirection, persianLetters } from "../lib/bidi";
 
 const KIND: Record<OpenDecision["kind"], { word: string; icon: ReactNode }> = {
@@ -55,22 +55,17 @@ export function DecisionsPage({ onOpenSession, onOpenSettings }: { onOpenSession
   const stopped = list?.filter((d) => d.stopped) ?? [];
   const going = list?.filter((d) => !d.stopped) ?? [];
   return (
-    <div className="h-full overflow-y-auto" data-testid="decisions-page">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
-        <div>
-          <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Waiting for you</h2>
-          <p className="mt-0.5 text-[12.5px] text-muted-foreground">
-            Every session's open decisions, in one place. Open a row to answer it in its session.
-          </p>
-        </div>
-        <AskSettings onOpenSettings={onOpenSettings} />
-        {failed && <LoadError message="Cairn couldn’t refresh the decisions for your sessions." retry={retry} />}
-        {(!failed || list) && <>
-          <Group title="The work stopped for these" icon={<CirclePause aria-hidden className="size-4 text-warning" />} rows={stopped} empty="Nothing has stopped for you." onOpen={onOpenSession} testId="decisions-stopped" loading={list === undefined} />
-          <Group title="The work goes on meanwhile" icon={<MessageCircleQuestion aria-hidden className="size-4 text-info" />} rows={going} empty="No open question or assumption while work goes on." onOpen={onOpenSession} testId="decisions-going" loading={list === undefined} />
-        </>}
-      </div>
-    </div>
+    <WorkspacePage testId="decisions-page">
+      <WorkspaceHeader title="Waiting for you" icon={<CirclePause />}>
+        Every session's open decisions, in one place. Open a row to answer it in its session.
+      </WorkspaceHeader>
+      <AskSettings onOpenSettings={onOpenSettings} />
+      {failed && <WorkspaceMessage retry={retry}>Cairn couldn’t refresh the decisions for your sessions.</WorkspaceMessage>}
+      {(!failed || list) && <>
+        <Group title="The work stopped for these" icon={<CirclePause aria-hidden className="size-4 text-warning" />} rows={stopped} empty="Nothing has stopped for you." onOpen={onOpenSession} testId="decisions-stopped" loading={list === undefined} />
+        <Group title="The work goes on meanwhile" icon={<MessageCircleQuestion aria-hidden className="size-4 text-info" />} rows={going} empty="No open question or assumption while work goes on." onOpen={onOpenSession} testId="decisions-going" loading={list === undefined} />
+      </>}
+    </WorkspacePage>
   );
 }
 
@@ -86,7 +81,7 @@ function AskSettings({ onOpenSettings }: { onOpenSettings: () => void }) {
   const store = useLive();
   const minutes = store.askDefaultMinutes;
   return (
-    <section aria-label="How Cairn asks" data-testid="ask-settings" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-card px-3.5 py-3 shadow-xs">
+    <section aria-label="How Cairn asks" data-testid="ask-settings" className="workspace-panel flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3">
       <div className="min-w-0 flex-1 basis-64">
         <h3 className="text-[13.5px] font-medium">How Cairn asks</h3>
         <p className="mt-0.5 text-[12.5px] text-muted-foreground" data-testid="ask-settings-summary">
@@ -104,14 +99,14 @@ function AskSettings({ onOpenSettings }: { onOpenSettings: () => void }) {
 
 function Group({ title, icon, rows, empty, onOpen, testId, loading }: { title: string; icon: ReactNode; rows: OpenDecision[]; empty: string; onOpen: (id: string) => void; testId: string; loading: boolean }) {
   return (
-    <section aria-label={title} data-testid={testId} className="rounded-xl border bg-card shadow-xs">
+    <section aria-label={title} data-testid={testId} className="workspace-panel">
       <header className="flex items-center gap-2 border-b px-3.5 py-2.5">
         {icon}
         <h3 className="min-w-0 flex-1 text-[13.5px] font-medium">{title}</h3>
         <span className="text-[12px] text-muted-foreground tabular-nums">{rows.length}</span>
       </header>
       {loading ? (
-        <p role="status" className="px-3.5 py-3 text-[12.5px] text-muted-foreground">Reading every session…</p>
+        <WorkspaceMessage loading>Reading every session…</WorkspaceMessage>
       ) : rows.length === 0 ? (
         <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">{empty}</p>
       ) : (

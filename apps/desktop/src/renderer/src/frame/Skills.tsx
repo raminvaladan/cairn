@@ -7,12 +7,12 @@ import { FolderOpen, Package, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide
 import { useCallback, useEffect, useState } from "react";
 import type { SkillPreview, SkillView } from "@cairn/protocol";
 import { useLive } from "../live/store";
+import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { Badge, Button } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
 import { when } from "./Sidebar";
 import { blockDirection, persianLetters } from "../lib/bidi";
-import { LoadError } from "../ui/notice";
 
 /** A themed on/off switch (never a native checkbox). */
 export function Switch({ on, label, onChange, testId }: { on: boolean; label: string; onChange: (on: boolean) => void; testId?: string }) {
@@ -120,55 +120,46 @@ export function SkillsPage() {
   );
 
   return (
-    <div className="h-full overflow-y-auto" data-testid="skills-page">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
-            <Sparkles aria-hidden className="size-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Skills</h2>
-            <p className="text-[12.5px] text-muted-foreground">
-              Written methods the model reads for a kind of task, in the open SKILL.md format. A smaller model is given the one skill that matches its task; a stronger one sees the list and loads what it needs. A skill never changes what the model is allowed to do.
-            </p>
-          </div>
+    <WorkspacePage testId="skills-page">
+      <WorkspaceHeader title="Skills" icon={<Sparkles />} actions={
           <Button variant="primary" onClick={() => void pick()} data-testid="skill-add">
             <Plus aria-hidden className="size-3.5" />
             Add from a folder…
           </Button>
-        </div>
+        }>
+        Written methods the model reads for a kind of task, in the open SKILL.md format. A smaller model is given the one skill that matches its task; a stronger one sees the list and loads what it needs. A skill never changes what the model is allowed to do.
+      </WorkspaceHeader>
 
-        {failed && <LoadError message="Cairn couldn’t load the skills list." retry={() => { setFailed(false); setAttempt((value) => value + 1); }} />}
-        {!skills && !failed && <p role="status" className="text-[12.5px] text-muted-foreground">Loading skills…</p>}
-        {skills && (
-          <>
-            <section className="rounded-xl border bg-card shadow-xs" data-testid="skills-bundled">
-              <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
-                <span className="min-w-0 flex-1 truncate">Bundled with Cairn Code</span>
-                <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{bundled.length}</span>
-              </h3>
-              <ul className="flex flex-col divide-y">{bundled.map(row)}</ul>
-            </section>
-            <section className="rounded-xl border bg-card shadow-xs" data-testid="skills-installed">
-              <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
-                <span className="min-w-0 flex-1 truncate">Installed by you</span>
-                <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{installed.length}</span>
-              </h3>
-              {installed.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
-                  <p className="text-[12.5px] text-muted-foreground">None yet. A skill is a folder with a SKILL.md file in it.</p>
-                  <Button size="sm" onClick={() => void pick()}>
-                    <FolderOpen aria-hidden className="size-3.5" />
-                    Choose a folder…
-                  </Button>
-                </div>
-              ) : (
-                <ul className="flex flex-col divide-y">{installed.map(row)}</ul>
-              )}
-            </section>
-          </>
-        )}
-      </div>
+      {failed && <WorkspaceMessage retry={() => { setFailed(false); setAttempt((value) => value + 1); }}>Cairn couldn’t load the skills list.</WorkspaceMessage>}
+      {!skills && !failed && <WorkspaceMessage loading>Loading skills…</WorkspaceMessage>}
+      {skills && (
+        <>
+          <section className="workspace-panel" data-testid="skills-bundled">
+            <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
+              <span className="min-w-0 flex-1 truncate">Bundled with Cairn Code</span>
+              <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{bundled.length}</span>
+            </h3>
+            <ul className="flex flex-col divide-y">{bundled.map(row)}</ul>
+          </section>
+          <section className="workspace-panel" data-testid="skills-installed">
+            <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
+              <span className="min-w-0 flex-1 truncate">Installed by you</span>
+              <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{installed.length}</span>
+            </h3>
+            {installed.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
+                <p className="text-[12.5px] text-muted-foreground">None yet. A skill is a folder with a SKILL.md file in it.</p>
+                <Button size="sm" onClick={() => void pick()}>
+                  <FolderOpen aria-hidden className="size-3.5" />
+                  Choose a folder…
+                </Button>
+              </div>
+            ) : (
+              <ul className="flex flex-col divide-y">{installed.map(row)}</ul>
+            )}
+          </section>
+        </>
+      )}
 
       <Dialog
         open={preview !== undefined}
@@ -250,6 +241,6 @@ export function SkillsPage() {
           </>
         }
       />
-    </div>
+    </WorkspacePage>
   );
 }

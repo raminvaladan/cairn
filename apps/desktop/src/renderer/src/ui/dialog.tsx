@@ -182,7 +182,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext value={show}>
       {children}
       {createPortal(
-        <div aria-live="polite" className="pointer-events-none fixed right-4 top-16 z-70 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
+        <div aria-live="polite" className="pointer-events-none fixed right-4 top-28 z-70 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
           {toasts.map((t) => (
             <Toast key={t.id} entry={t} onDismiss={() => dismiss(t.id)} onGone={() => remove(t.id)} />
           ))}

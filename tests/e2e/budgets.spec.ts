@@ -233,6 +233,7 @@ test("the renderer's heap with a 5,000-event session, before and after a forced 
   const current = await launch([], seeded.dataDir);
   try {
     const { page } = current;
+    await page.getByTestId("session-row").first().click();
     await expect(page.locator("[data-testid=transcript] [role=article]").first()).toHaveAttribute("aria-setsize", String(seeded.rows), { timeout: 30_000 });
     const shownMs = Date.now() - launchedAt;
     const cdp = await page.context().newCDPSession(page);

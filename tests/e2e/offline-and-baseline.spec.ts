@@ -135,6 +135,7 @@ test("a 25,000-event session opens through its last message while offline", asyn
       (electronApp as unknown as { emit(event: string, signal: string): void }).emit("cairn-network", "offline");
     });
     await expect(page.getByTestId("connection-state")).toHaveAttribute("data-state", "no_internet");
+    await page.locator(`[data-testid="session-row"][data-session="${sessionId}"]`).click();
     await expect(page.getByTestId("session")).toHaveAttribute("data-session", sessionId);
     await expect(page.getByTestId("transcript").getByRole("article").last()).toHaveAttribute("aria-setsize", String(rows));
     await page.getByTestId("transcript").evaluate((el) => { el.scrollTop = el.scrollHeight; });

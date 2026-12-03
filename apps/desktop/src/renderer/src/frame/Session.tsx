@@ -207,11 +207,15 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     try {
       if (value === AUTO) {
         const choice = currentAutoChoice();
-        if (choice) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
+        if (choice) {
+          await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
+          setDraftModel(AUTO);
+        }
       } else {
         const m = models.find((x) => x.ref === value);
         if (!m) return;
         await store.op({ op: "model", sessionId, model: { accountId: m.accountId, modelKey: m.modelKey }, by: "user", reason: "Switched by the person." });
+        setDraftModel(value);
       }
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
@@ -222,6 +226,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     const selected = models.find((m) => m.ref === value);
     if (!sessionId || !selected) return;
     void store.op({ op: "model", sessionId, model: { accountId: selected.accountId, modelKey: selected.modelKey }, by: "user", reason: "Switched by the person." }).then(() => {
+      store.setDraft({ model: value });
       if (running) toast("Cairn will switch models before the next step.");
     }).catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" }));
   }, [models, running, sessionId, store, toast]);
@@ -503,6 +508,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           onPickFolder={target.kind === "draft" ? onPickFolder : undefined}
           environmentPicker={environmentPicker}
           models={models}
+          accountsLoaded={store.accountsLoaded}
           favourites={store.favourites}
           onFavourites={(ids) => void store.setFavourites(ids)}
           modelValue={modelValue}

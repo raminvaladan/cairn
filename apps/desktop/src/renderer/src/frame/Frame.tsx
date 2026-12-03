@@ -29,6 +29,19 @@ import { blockDirection, persianLetters } from "../lib/bidi";
 type Page = { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" };
 
 const SIDEBAR_INLINE_MIN = 960;
+const LAST_PROJECT_KEY = "cairn.last-project";
+type SavedProject = { folder: string; environmentId?: string };
+function saveProject(folder: string, environmentId?: string): void {
+  if (!folder) return;
+  localStorage.setItem(LAST_PROJECT_KEY, JSON.stringify({ folder, ...(environmentId ? { environmentId } : {}) } satisfies SavedProject));
+}
+function readProject(): SavedProject | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(LAST_PROJECT_KEY) ?? "null");
+    if (typeof value !== "object" || value === null || typeof (value as SavedProject).folder !== "string" || !(value as SavedProject).folder || ((value as SavedProject).environmentId !== undefined && typeof (value as SavedProject).environmentId !== "string")) return undefined;
+    return value as SavedProject;
+  } catch { return undefined; }
+}
 
 function useWindowWidth(): number {
   const [width, setWidth] = useState(() => window.innerWidth);
@@ -185,14 +198,38 @@ export function Frame() {
     };
   }, [store]);
 
-  // At launch the most recent session opens, so a person returns to where they left off; with none, a new one.
   const placed = useRef(false);
+  const restoring = useRef(false);
   useEffect(() => {
-    if (placed.current || !store.ready) return;
-    placed.current = true;
-    const latest = [...store.sessions].sort((x, y) => (x.updatedAt < y.updatedAt ? 1 : -1))[0];
-    if (latest) setTarget({ kind: "session", id: latest.id });
-  }, [store.ready, store.sessions]);
+    if (placed.current || restoring.current || !store.ready || store.error) return;
+    restoring.current = true;
+    void (async () => {
+      try {
+        const saved = readProject();
+        const recent = [...store.sessions]
+          .filter((s) => !s.parentSessionId && (s.sources?.[0] ?? s.folders[0]))
+          .sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1)
+          .map((s) => ({ folder: s.sources?.[0] ?? s.folders[0]!, ...(s.environmentId ? { environmentId: s.environmentId } : {}) }));
+        const candidates = saved ? [saved] : recent;
+        if (candidates.length === 0) return;
+        const environments = await store.refreshEnvironments();
+        if (placed.current) return;
+        const pathMatches = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+        const chosen = candidates.find((candidate) => environments.some((e) =>
+          (!candidate.environmentId || e.id === candidate.environmentId) &&
+          e.folders.some((f) => f.exists && pathMatches(f.path, candidate.folder))));
+        if (placed.current) return;
+        placed.current = true;
+        if (!chosen) {
+          if (saved) toast("Your last project is unavailable. Choose a folder to start a new session.");
+          return;
+        }
+        if (!saved) saveProject(chosen.folder, chosen.environmentId);
+        setTarget(chosen.environmentId ? { kind: "draft", folder: chosen.folder, environmentId: chosen.environmentId } : { kind: "draft", folder: chosen.folder });
+      } catch { /* A temporary project-list failure must not discard the saved choice. */ }
+      finally { restoring.current = false; }
+    })();
+  }, [store.ready, store.error, store.sessions, store, toast]);
 
   const activeSession = target.kind === "session" ? target.id : undefined;
   const session = activeSession ? store.sessions.find((s) => s.id === activeSession) : undefined;
@@ -205,12 +242,15 @@ export function Frame() {
   const title = page?.kind === "decisions" ? "Waiting for you" : page?.kind === "board" ? "Overnight board" : page?.kind === "skills" ? "Skills" : page?.kind === "memory" ? "Memory" : page?.kind === "knowing" ? "Project knowledge" : page?.kind === "mcp" ? "MCP servers" : page?.kind === "environments" ? "Environments" : envName !== undefined ? envName : homeName !== undefined ? `${homeName}: home` : target.kind === "draft" ? "New session" : (session?.title ?? timeline?.title ?? "");
   const openSession = (id: string) => {
     placed.current = true;
+    const opened = store.sessions.find((item) => item.id === id);
+    if (opened) saveProject(opened.sources?.[0] ?? opened.folders[0] ?? "", opened.environmentId ?? undefined);
     setPage(undefined);
     setTarget({ kind: "session", id });
   };
   const focusDraft = useRef(false);
   const showDraft = useCallback((folder: string | null, environmentId?: string) => {
     placed.current = true;
+    if (folder) saveProject(folder, environmentId);
     focusDraft.current = true;
     setPage(undefined);
     setTarget(environmentId ? { kind: "draft", folder, environmentId } : { kind: "draft", folder });

@@ -41,6 +41,7 @@ export interface ComposerProps {
   /** P11: for a new session, the searchable environment picker (brief §6.5), in the place of the folder button. */
   environmentPicker?: ReactNode;
   models: PickModel[];
+  accountsLoaded?: boolean;
   favourites: string[];
   onFavourites: (ids: string[]) => void;
   /** The picker's value: a model ref or "auto". */
@@ -247,7 +248,7 @@ export function Composer(p: ComposerProps) {
 
   const chosen = p.models.find((m) => m.ref === p.modelValue);
   const auto = p.modelValue === AUTO ? autoChoice(p.models.filter((m) => !p.timeline?.withdrawnModels.has(m.id))) : undefined;
-  const modelLabel = p.modelValue === AUTO ? "Auto" : (chosen?.displayName ?? (p.timeline ? p.modelName(p.timeline.modelId) : "Choose a model"));
+  const modelLabel = p.modelValue === AUTO ? "Auto" : (chosen?.displayName ?? (!p.sessionId && p.accountsLoaded ? "Saved model unavailable" : p.timeline ? p.modelName(p.timeline.modelId) : "Choose a model"));
   // The chip of brief §6.4: the model Cairn chose itself, and why. Shown while Auto's choice is the model in use.
   const autoSelection = p.timeline?.replacement ?? p.timeline?.autoSwitch;
   const autoChip = p.modelValue === AUTO ? (autoSelection?.to === p.timeline?.modelId && autoSelection ? { name: p.modelName(autoSelection.to), reason: autoSelection.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;

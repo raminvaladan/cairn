@@ -9,8 +9,8 @@ import { Eye, EyeOff, FolderGit2, FolderOpen, GitBranch, KeyRound, Laptop, Plus,
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EnvironmentView, FolderView, RemovalPlan, WorktreeView } from "@cairn/protocol";
 import { useLive } from "../live/store";
+import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { blockDirection, persianLetters } from "../lib/bidi";
-import { LoadError } from "../ui/notice";
 import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
@@ -35,7 +35,7 @@ function leaf(path: string): string {
 
 function Card({ title, icon, children, testId, aside }: { title: string; icon: ReactNode; children: ReactNode; testId?: string; aside?: ReactNode }) {
   return (
-    <section className="rounded-xl border bg-card shadow-xs" data-testid={testId}>
+    <section className="workspace-panel" data-testid={testId}>
       <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
         <span className="text-muted-foreground">{icon}</span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -88,62 +88,58 @@ export function EnvironmentsPage({ onEdit, onNew }: { onEdit: (id: string) => vo
   const q = persianLetters(query.trim()).toLowerCase();
   const shown = store.environments.filter((e) => q === "" || persianLetters(`${e.name} ${e.folders.map((f) => f.path).join(" ")} ${e.variables.join(" ")}`).toLowerCase().includes(q));
   return (
-    <div className="h-full overflow-y-auto" data-testid="environments-page">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Environments</h2>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">Where sessions work: folders, a worktree per session if you want one, and variables for the commands Cairn runs.</p>
-          </div>
+    <WorkspacePage testId="environments-page">
+      <WorkspaceHeader title="Environments" icon={<FolderGit2 />} actions={
           <Button variant="primary" onClick={onNew} data-testid="environment-new">
             <Plus aria-hidden className="size-3.5" />
             New environment
           </Button>
+        }>
+        Where sessions work: folders, a worktree per session if you want one, and variables for the commands Cairn runs.
+      </WorkspaceHeader>
+      <label className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 shadow-xs focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/15">
+        <Search aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
+        <span className="sr-only">Search environments</span>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} dir="auto" placeholder="Search by name, folder or variable" className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle-foreground" data-testid="environment-search" />
+      </label>
+      {failed && <WorkspaceMessage retry={() => { setFailed(false); setAttempt((value) => value + 1); }}>Cairn couldn’t load the environments.</WorkspaceMessage>}
+      {!failed && !store.environmentsLoaded && <WorkspaceMessage loading>Loading environments…</WorkspaceMessage>}
+      {!failed && store.environmentsLoaded && shown.length === 0 && (
+        <div className="workspace-message">
+          <p role="status" className="min-w-0 flex-1 break-words text-[12.5px] text-muted-foreground">{q ? <>No environment matches “<bdi>{query}</bdi>”.</> : "Open a folder to create an environment, or use New environment to set up folders and variables together."}</p>
+          {q && <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Clear search</Button>}
         </div>
-        <label className="flex h-9 items-center gap-2 rounded-lg border border-input bg-card px-2.5 shadow-xs focus-within:border-ring focus-within:ring-4 focus-within:ring-ring/15">
-          <Search aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
-          <span className="sr-only">Search environments</span>
-          <input value={query} onChange={(e) => setQuery(e.target.value)} dir="auto" placeholder="Search by name, folder or variable" className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle-foreground" data-testid="environment-search" />
-        </label>
-        {failed && <LoadError message="Cairn couldn’t load the environments." retry={() => { setFailed(false); setAttempt((value) => value + 1); }} />}
-        {!failed && !store.environmentsLoaded && <p role="status" className="px-1 text-[12.5px] text-muted-foreground">Loading environments…</p>}
-        {!failed && store.environmentsLoaded && shown.length === 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
-            <p role="status" className="min-w-0 flex-1 break-words text-[12.5px] text-muted-foreground">{q ? <>No environment matches “<bdi>{query}</bdi>”.</> : "Open a folder to create an environment, or use New environment to set up folders and variables together."}</p>
-            {q && <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Clear search</Button>}
-          </div>
-        )}
-        <ul className="flex flex-col gap-2" data-testid="environment-list">
-          {shown.map((e) => (
-            <li key={e.id}>
-              <button
-                type="button"
-                onClick={() => onEdit(e.id)}
-                data-testid="environment-row"
-                data-environment={e.id}
-                className="flex w-full min-w-0 items-center gap-3 rounded-xl border bg-card px-3.5 py-3 text-left shadow-xs transition-colors hover:bg-accent/60"
-              >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground">
-                  <FolderGit2 aria-hidden className="size-4" />
+      )}
+      <ul className="flex flex-col gap-2" data-testid="environment-list">
+        {shown.map((e) => (
+          <li key={e.id}>
+            <button
+              type="button"
+              onClick={() => onEdit(e.id)}
+              data-testid="environment-row"
+              data-environment={e.id}
+              className="workspace-panel flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-accent/60"
+            >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground">
+                <FolderGit2 aria-hidden className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13.5px] font-medium" dir={blockDirection(e.name)}>{persianLetters(e.name)}</span>
+                <span className="block truncate font-mono text-[11.5px] text-muted-foreground" title={e.folders.map((f) => f.path).join(", ")}>
+                  {e.folders.length === 0 ? "No folder yet" : e.folders.map((f) => f.path).join(", ")}
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13.5px] font-medium" dir={blockDirection(e.name)}>{persianLetters(e.name)}</span>
-                  <span className="block truncate font-mono text-[11.5px] text-muted-foreground" title={e.folders.map((f) => f.path).join(", ")}>
-                    {e.folders.length === 0 ? "No folder yet" : e.folders.map((f) => f.path).join(", ")}
-                  </span>
+              </span>
+              <span className="hidden shrink-0 flex-col items-end gap-1 text-[11.5px] text-muted-foreground sm:flex">
+                <span>
+                  {plural(e.variables.length, "variable")} · {plural(e.sessions, "session")}
                 </span>
-                <span className="hidden shrink-0 flex-col items-end gap-1 text-[11.5px] text-muted-foreground sm:flex">
-                  <span>
-                    {plural(e.variables.length, "variable")} · {plural(e.sessions, "session")}
-                  </span>
-                  {e.folders.some((f) => f.worktree) && <Badge tone="info">Worktrees</Badge>}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+                {e.folders.some((f) => f.worktree) && <Badge tone="info">Worktrees</Badge>}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </WorkspacePage>
   );
 }
 
@@ -165,6 +161,7 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
   const store = useLive();
   const toast = useToast();
   const [loaded, setLoaded] = useState<EnvironmentView | undefined>(undefined);
+  const [attempt, setAttempt] = useState(0);
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<FolderView[]>([]);
   const [vars, setVars] = useState<VarRow[]>([]);
@@ -184,15 +181,20 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
   };
   useEffect(() => {
     if (!id) return;
-    store.refreshEnvironments().then(
+    let active = true;
+    void store.refreshEnvironments().then(
       (list) => {
+        if (!active) return;
         const v = list.find((e) => e.id === id);
         if (v) apply(v);
         else setError("That environment does not exist any more.");
       },
-      (e: unknown) => setError(words(e)),
+      (e: unknown) => {
+        if (active) setError(words(e));
+      },
     );
-  }, [id, store]);
+    return () => { active = false; };
+  }, [id, store, attempt]);
 
   const dirty = useMemo(() => {
     if (!loaded) return name.trim() !== "" || folders.length > 0 || vars.length > 0;
@@ -306,184 +308,190 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
     }
   };
 
-  if (id && !loaded) return <p className="px-6 py-6 text-[12.5px] text-muted-foreground">{error ?? "Reading the environment…"}</p>;
+  if (id && !loaded) {
+    return (
+      <WorkspacePage testId="environment-editor">
+        {error
+          ? <WorkspaceMessage retry={() => { setError(undefined); setAttempt((value) => value + 1); }}>{error}</WorkspaceMessage>
+          : <WorkspaceMessage loading>Reading the environment…</WorkspaceMessage>}
+      </WorkspacePage>
+    );
+  }
   const canSave = name.trim() !== "" && folders.length > 0 && dirty && !busy;
   return (
-    <div className="h-full overflow-y-auto" data-testid="environment-editor">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[17px] font-semibold tracking-[-0.015em]" dir={loaded ? blockDirection(loaded.name) : "ltr"}>{loaded ? persianLetters(loaded.name) : "New environment"}</h2>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">{loaded ? `${plural(loaded.sessions, "session")} · made ${loaded.createdAt.slice(0, 10)}` : "Name it, add its folders, and give its commands the variables they need."}</p>
-          </div>
-          {loaded && (
-            <Button variant="secondary" onClick={() => onNewSession(loaded.id)} disabled={dirty} title={dirty ? "Save the changes first" : undefined} data-testid="environment-start">
-              <Plus aria-hidden className="size-3.5" />
-              New session here
-            </Button>
-          )}
-        </div>
+    <WorkspacePage testId="environment-editor">
+      <WorkspaceHeader
+        title={loaded ? <bdi dir={blockDirection(loaded.name)}>{persianLetters(loaded.name)}</bdi> : "New environment"}
+        icon={<FolderGit2 />}
+        actions={loaded && (
+          <Button variant="secondary" onClick={() => onNewSession(loaded.id)} disabled={dirty} title={dirty ? "Save the changes first" : undefined} data-testid="environment-start">
+            <Plus aria-hidden className="size-3.5" />
+            New session here
+          </Button>
+        )}
+      >
+        {loaded ? `${plural(loaded.sessions, "session")} · made ${loaded.createdAt.slice(0, 10)}` : "Name it, add its folders, and give its commands the variables they need."}
+      </WorkspaceHeader>
 
-        <Card title="Name and place" icon={<Laptop aria-hidden className="size-4" />}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
-              Name
-              <input className={FIELD} value={name} dir="auto" onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Shop website" data-testid="environment-name-input" />
-            </label>
-            <div className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
-              Runs in
-              <div className="flex h-8 items-center gap-2 rounded-lg border border-input bg-muted/50 px-2.5 text-[13px] font-normal" data-testid="environment-runs-in">
-                <Laptop aria-hidden className="size-3.5 text-muted-foreground" />
-                This computer
-              </div>
-              <span className="text-[11.5px] font-normal text-muted-foreground">The only place in this release. Remote machines come later.</span>
+      <Card title="Name and place" icon={<Laptop aria-hidden className="size-4" />}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
+            Name
+            <input className={FIELD} value={name} dir="auto" onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Shop website" data-testid="environment-name-input" />
+          </label>
+          <div className="flex min-w-0 flex-col gap-1.5 text-[12.5px] font-medium">
+            Runs in
+            <div className="flex h-8 items-center gap-2 rounded-lg border border-input bg-muted/50 px-2.5 text-[13px] font-normal" data-testid="environment-runs-in">
+              <Laptop aria-hidden className="size-3.5 text-muted-foreground" />
+              This computer
             </div>
+            <span className="text-[11.5px] font-normal text-muted-foreground">The only place in this release. Remote machines come later.</span>
           </div>
-        </Card>
+        </div>
+      </Card>
 
-        <Card
-          title="Folders"
-          icon={<FolderOpen aria-hidden className="size-4" />}
-          testId="environment-folders"
-          aside={
-            <Button size="sm" variant="ghost" onClick={() => void addFolder()} data-testid="environment-add-folder">
-              <Plus aria-hidden className="size-3.5" />
-              Add a folder…
-            </Button>
-          }
-        >
-          {folders.length === 0 && <p className="text-[12.5px] text-muted-foreground">An environment needs at least one folder. Cairn's file tools stay inside these folders.</p>}
-          <ul className="flex flex-col gap-2">
-            {folders.map((f) => (
-              <li key={f.id || f.path} className="rounded-lg border bg-background px-3 py-2" data-testid="environment-folder" data-path={f.path}>
-                <div className="flex min-w-0 items-center gap-2">
-                  <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1" title={f.path}>
-                    <span className="block truncate text-[13px] font-medium">{leaf(f.path)}</span>
-                    <span className="block truncate font-mono text-[11.5px] text-muted-foreground" dir="rtl">
-                      <bdi dir="ltr">{f.path}</bdi>
-                    </span>
+      <Card
+        title="Folders"
+        icon={<FolderOpen aria-hidden className="size-4" />}
+        testId="environment-folders"
+        aside={
+          <Button size="sm" variant="ghost" onClick={() => void addFolder()} data-testid="environment-add-folder">
+            <Plus aria-hidden className="size-3.5" />
+            Add a folder…
+          </Button>
+        }
+      >
+        {folders.length === 0 && <p className="text-[12.5px] text-muted-foreground">An environment needs at least one folder. Cairn's file tools stay inside these folders.</p>}
+        <ul className="flex flex-col gap-2">
+          {folders.map((f) => (
+            <li key={f.id || f.path} className="rounded-lg border bg-background px-3 py-2" data-testid="environment-folder" data-path={f.path}>
+              <div className="flex min-w-0 items-center gap-2">
+                <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1" title={f.path}>
+                  <span className="block truncate text-[13px] font-medium">{leaf(f.path)}</span>
+                  <span className="block truncate font-mono text-[11.5px] text-muted-foreground" dir="rtl">
+                    <bdi dir="ltr">{f.path}</bdi>
                   </span>
-                  <Tick on={f.worktree} disabled={!f.git} label="Worktree" testId="worktree-tick" onChange={(on) => setFolders((list) => list.map((x) => (x.path === f.path ? { ...x, worktree: on } : x)))} />
-                  <IconButton size="sm" label={`Remove ${leaf(f.path)} from this environment`} onClick={() => setFolders((list) => list.filter((x) => x.path !== f.path))}>
-                    <X aria-hidden className="size-3.5" />
-                  </IconButton>
-                </div>
-                <p className="mt-1 pl-6 text-[11.5px] text-muted-foreground" data-testid="worktree-why">
-                  {!f.exists ? "This folder is not on this computer any more." : f.git ? (f.worktree ? "Each session works in its own git worktree of this repository; your checkout is not touched." : "Sessions work in this folder itself.") : f.whyNoWorktree}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </Card>
+                </span>
+                <Tick on={f.worktree} disabled={!f.git} label="Worktree" testId="worktree-tick" onChange={(on) => setFolders((list) => list.map((x) => (x.path === f.path ? { ...x, worktree: on } : x)))} />
+                <IconButton size="sm" label={`Remove ${leaf(f.path)} from this environment`} onClick={() => setFolders((list) => list.filter((x) => x.path !== f.path))}>
+                  <X aria-hidden className="size-3.5" />
+                </IconButton>
+              </div>
+              <p className="mt-1 pl-6 text-[11.5px] text-muted-foreground" data-testid="worktree-why">
+                {!f.exists ? "This folder is not on this computer any more." : f.git ? (f.worktree ? "Each session works in its own git worktree of this repository; your checkout is not touched." : "Sessions work in this folder itself.") : f.whyNoWorktree}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
-        <Card
-          title="Variables"
-          icon={<KeyRound aria-hidden className="size-4" />}
-          testId="environment-variables"
-          aside={
-            !showNew && (
-              <Button size="sm" variant="ghost" onClick={() => setShowNew(true)} data-testid="variable-add">
-                <Plus aria-hidden className="size-3.5" />
-                Add a variable
-              </Button>
-            )
-          }
-        >
-          <p className="mb-2 text-[12px] text-muted-foreground">Kept in secure storage. Only the commands Cairn runs here receive them; the model, the logs and the browser never do, and a value a command prints is hidden.</p>
-          {vars.length === 0 && !showNew && <p className="text-[12.5px] text-muted-foreground">No variables.</p>}
-          <ul className="flex flex-col gap-1.5">
-            {vars.map((v) => (
-              <li key={v.name} className={cx("flex min-h-9 min-w-0 items-center gap-2 rounded-lg border bg-background px-2.5", v.removed && "opacity-55")} data-testid="variable-row" data-name={v.name}>
-                <span className="w-44 shrink-0 truncate font-mono text-[12px] font-medium" title={v.name}>
-                  {v.name}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" data-testid="variable-value">
-                  {v.removed ? "Removed when you save" : v.value !== undefined ? (v.showTyped ? v.value || "(empty)" : "•".repeat(Math.min(12, Math.max(4, v.value.length)))) : v.revealed !== undefined ? v.revealed || "(empty)" : "••••••••"}
-                </span>
-                {!v.removed && v.value !== undefined && <Badge tone="info">{v.saved ? "Changed" : "New"}</Badge>}
-                {!v.removed && (
-                  <IconButton
-                    size="sm"
-                    label={(v.value !== undefined ? v.showTyped : v.revealed !== undefined) ? `Hide the value of ${v.name}` : `Show the value of ${v.name}`}
-                    onClick={() => (v.value !== undefined ? setVars((list) => list.map((x) => (x.name === v.name ? { ...x, showTyped: !x.showTyped } : x))) : void reveal(v))}
-                    data-testid="variable-reveal"
-                  >
-                    {(v.value !== undefined ? v.showTyped : v.revealed !== undefined) ? <EyeOff aria-hidden className="size-3.5" /> : <Eye aria-hidden className="size-3.5" />}
-                  </IconButton>
-                )}
+      <Card
+        title="Variables"
+        icon={<KeyRound aria-hidden className="size-4" />}
+        testId="environment-variables"
+        aside={
+          !showNew && (
+            <Button size="sm" variant="ghost" onClick={() => setShowNew(true)} data-testid="variable-add">
+              <Plus aria-hidden className="size-3.5" />
+              Add a variable
+            </Button>
+          )
+        }
+      >
+        <p className="mb-2 text-[12px] text-muted-foreground">Kept in secure storage. Only the commands Cairn runs here receive them; the model, the logs and the browser never do, and a value a command prints is hidden.</p>
+        {vars.length === 0 && !showNew && <p className="text-[12.5px] text-muted-foreground">No variables.</p>}
+        <ul className="flex flex-col gap-1.5">
+          {vars.map((v) => (
+            <li key={v.name} className={cx("flex min-h-9 min-w-0 items-center gap-2 rounded-lg border bg-background px-2.5", v.removed && "opacity-55")} data-testid="variable-row" data-name={v.name}>
+              <span className="w-44 shrink-0 truncate font-mono text-[12px] font-medium" title={v.name}>
+                {v.name}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" data-testid="variable-value">
+                {v.removed ? "Removed when you save" : v.value !== undefined ? (v.showTyped ? v.value || "(empty)" : "•".repeat(Math.min(12, Math.max(4, v.value.length)))) : v.revealed !== undefined ? v.revealed || "(empty)" : "••••••••"}
+              </span>
+              {!v.removed && v.value !== undefined && <Badge tone="info">{v.saved ? "Changed" : "New"}</Badge>}
+              {!v.removed && (
                 <IconButton
                   size="sm"
-                  label={v.removed ? `Keep ${v.name}` : `Remove ${v.name}`}
-                  onClick={() => setVars((list) => (!v.saved ? list.filter((x) => x.name !== v.name) : list.map((x) => (x.name === v.name ? { ...x, removed: !x.removed, value: undefined, revealed: undefined } : x))))}
-                  data-testid="variable-remove"
+                  label={(v.value !== undefined ? v.showTyped : v.revealed !== undefined) ? `Hide the value of ${v.name}` : `Show the value of ${v.name}`}
+                  onClick={() => (v.value !== undefined ? setVars((list) => list.map((x) => (x.name === v.name ? { ...x, showTyped: !x.showTyped } : x))) : void reveal(v))}
+                  data-testid="variable-reveal"
                 >
-                  {v.removed ? <Plus aria-hidden className="size-3.5" /> : <Trash2 aria-hidden className="size-3.5" />}
+                  {(v.value !== undefined ? v.showTyped : v.revealed !== undefined) ? <EyeOff aria-hidden className="size-3.5" /> : <Eye aria-hidden className="size-3.5" />}
                 </IconButton>
+              )}
+              <IconButton
+                size="sm"
+                label={v.removed ? `Keep ${v.name}` : `Remove ${v.name}`}
+                onClick={() => setVars((list) => (!v.saved ? list.filter((x) => x.name !== v.name) : list.map((x) => (x.name === v.name ? { ...x, removed: !x.removed, value: undefined, revealed: undefined } : x))))}
+                data-testid="variable-remove"
+              >
+                {v.removed ? <Plus aria-hidden className="size-3.5" /> : <Trash2 aria-hidden className="size-3.5" />}
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+        {showNew && (
+          <form
+            className="mt-2 flex min-w-0 flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addVar();
+            }}
+          >
+            <input className={cx(FIELD.replace("w-full", ""), "w-44 flex-none font-mono")} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="API_URL" aria-label="Variable name" autoFocus data-testid="variable-name-input" spellCheck={false} />
+            <input className={cx(FIELD.replace("w-full", ""), "w-auto min-w-[10rem] flex-1 font-mono")} type="password" value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder="Value" aria-label="Variable value" autoComplete="off" data-testid="variable-value-input" />
+            <Button size="sm" variant="ghost" onClick={() => setShowNew(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="secondary" type="submit" disabled={newName.trim() === ""} data-testid="variable-add-confirm">
+              Add
+            </Button>
+          </form>
+        )}
+      </Card>
+
+      {loaded && loaded.worktrees.length > 0 && (
+        <Card title="Worktrees of its sessions" icon={<GitBranch aria-hidden className="size-4" />} testId="environment-worktrees">
+          <ul className="flex flex-col gap-1.5">
+            {loaded.worktrees.map((w) => (
+              <li key={w.path} className="flex min-w-0 items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5" data-testid="worktree-row">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[12.5px] font-medium">{w.sessionTitle}</span>
+                  <span className="block truncate font-mono text-[11.5px] text-muted-foreground" title={w.path}>
+                    {w.branch} · {w.path}
+                  </span>
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => setWtAsk(w)} data-testid="worktree-remove">
+                  Remove worktree
+                </Button>
               </li>
             ))}
           </ul>
-          {showNew && (
-            <form
-              className="mt-2 flex min-w-0 flex-wrap items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                addVar();
-              }}
-            >
-              <input className={cx(FIELD.replace("w-full", ""), "w-44 flex-none font-mono")} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="API_URL" aria-label="Variable name" autoFocus data-testid="variable-name-input" spellCheck={false} />
-              <input className={cx(FIELD.replace("w-full", ""), "w-auto min-w-[10rem] flex-1 font-mono")} type="password" value={newValue} onChange={(e) => setNewValue(e.target.value)} placeholder="Value" aria-label="Variable value" autoComplete="off" data-testid="variable-value-input" />
-              <Button size="sm" variant="ghost" onClick={() => setShowNew(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" variant="secondary" type="submit" disabled={newName.trim() === ""} data-testid="variable-add-confirm">
-                Add
-              </Button>
-            </form>
-          )}
+          <p className="mt-2 text-[11.5px] text-muted-foreground">A removed worktree is made again from its branch if its session runs again. A branch with commits is kept.</p>
         </Card>
+      )}
 
-        {loaded && loaded.worktrees.length > 0 && (
-          <Card title="Worktrees of its sessions" icon={<GitBranch aria-hidden className="size-4" />} testId="environment-worktrees">
-            <ul className="flex flex-col gap-1.5">
-              {loaded.worktrees.map((w) => (
-                <li key={w.path} className="flex min-w-0 items-center gap-2 rounded-lg border bg-background px-2.5 py-1.5" data-testid="worktree-row">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-medium">{w.sessionTitle}</span>
-                    <span className="block truncate font-mono text-[11.5px] text-muted-foreground" title={w.path}>
-                      {w.branch} · {w.path}
-                    </span>
-                  </span>
-                  <Button size="sm" variant="ghost" onClick={() => setWtAsk(w)} data-testid="worktree-remove">
-                    Remove worktree
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2 text-[11.5px] text-muted-foreground">A removed worktree is made again from its branch if its session runs again. A branch with commits is kept.</p>
-          </Card>
-        )}
-
-        {error && (
-          <p className="text-[12.5px] text-danger" role="alert" data-testid="environment-error">
-            {error}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {loaded && (
-            <Button variant="danger" onClick={() => void askRemove()} data-testid="environment-remove">
-              <Trash2 aria-hidden className="size-3.5" />
-              Remove environment…
-            </Button>
-          )}
-          <span className="flex-1" />
-          <Button variant="ghost" onClick={() => onClose()}>
-            {dirty ? "Discard" : "Close"}
+      {error && (
+        <p className="text-[12.5px] text-danger" role="alert" data-testid="environment-error">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {loaded && (
+          <Button variant="danger" onClick={() => void askRemove()} data-testid="environment-remove">
+            <Trash2 aria-hidden className="size-3.5" />
+            Remove environment…
           </Button>
-          <Button variant="primary" disabled={!canSave} onClick={() => void save()} data-testid="environment-save">
-            {loaded ? "Save" : "Make environment"}
-          </Button>
-        </div>
+        )}
+        <span className="flex-1" />
+        <Button variant="ghost" onClick={() => onClose()}>
+          {dirty ? "Discard" : "Close"}
+        </Button>
+        <Button variant="primary" disabled={!canSave} onClick={() => void save()} data-testid="environment-save">
+          {loaded ? "Save" : "Make environment"}
+        </Button>
       </div>
 
       <Dialog
@@ -539,6 +547,6 @@ export function EnvironmentEditor({ id, onClose, onNewSession }: { id: string | 
           ))}
         </ul>
       </Dialog>
-    </div>
+    </WorkspacePage>
   );
 }

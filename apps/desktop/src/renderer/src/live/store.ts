@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import type { AccountView, BrowserDownloadAsk, CheckKind, CheckSpec, EnvironmentView, ChecksView, ContextItemView, FileChange, FileDiff, Mode, OrchestraSetting, RunOutcome, SessionAction, SessionOp, SessionOpResult, SessionStreamBatch, SessionSummary, StoredEvent, UpForkAccount } from "@cairn/protocol";
 import { Timeline } from "../lib/timeline";
 import { bridge } from "../ui/presence";
+import { AUTO, mineModels } from "../lib/models";
 
 const DEFAULT_ASK_MINUTES = 30;
 
@@ -27,6 +28,8 @@ type Listener = () => void;
 /** Events that change what the sidebar shows: the list is read again (throttled) when one arrives. */
 const LIST_EVENTS = new Set(["session.created", "turn.started", "turn.ended", "mode.changed", "model.switched", "proof.card", "queue.added", "queue.removed", "ask.opened", "ask.answered", "work.waiting", "assumption.made", "question.asked", "question.answered", "permission.asked", "permission.answered"]);
 
+const LAST_MODEL_KEY = "cairn.last-model";
+
 export class LiveStore {
   version = 0;
   ready = false;
@@ -34,6 +37,7 @@ export class LiveStore {
   error: string | undefined;
   sessions: SessionSummary[] = [];
   accounts: AccountView[] = [];
+  accountsLoaded = false;
   upforkAccount: UpForkAccount | undefined;
   /** P11: every environment (names of variables only), read when the picker or the Environments page needs them. */
   environments: EnvironmentView[] = [];
@@ -47,12 +51,18 @@ export class LiveStore {
   readonly browserDownloads = new Map<string, BrowserDownloadAsk>();
   /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
   /** A new session's choices before it starts: kept while its folder is picked (the view is rebuilt then). */
-  draft: { model: string; mode: Mode } = { model: "auto", mode: "manual" };
+  draft: { model: string; mode: Mode } = { model: globalThis.localStorage?.getItem(LAST_MODEL_KEY) ?? "auto", mode: "manual" };
 
   readonly #listeners = new Set<Listener>();
   #listTimer: ReturnType<typeof setTimeout> | undefined;
   #contextTimers = new Map<string, ReturnType<typeof setTimeout>>();
   #unsubscribe: (() => void) | undefined;
+  #seedDraftModel(): void {
+    if (!this.ready || !this.accountsLoaded || this.error || globalThis.localStorage?.getItem(LAST_MODEL_KEY) !== null) return;
+    const models = mineModels(this.accounts);
+    const candidate = [...this.sessions].filter((s) => !s.parentSessionId).sort((a, b) => a.updatedAt < b.updatedAt ? 1 : -1).find((s) => s.selectedModelId === AUTO || models.some((m) => m.id === s.selectedModelId || m.ref === s.selectedModelId));
+    if (candidate?.selectedModelId) this.setDraft({ model: candidate.selectedModelId === AUTO ? AUTO : models.find((m) => m.id === candidate.selectedModelId || m.ref === candidate.selectedModelId)!.ref });
+  }
 
   subscribe = (listener: Listener): (() => void) => {
     this.#listeners.add(listener);
@@ -75,6 +85,7 @@ export class LiveStore {
     this.#unsubscribe = () => { offStream(); offDownloads(); };
     await Promise.all([this.refreshList(), this.refreshAccounts(), this.#loadPrefs()]);
     this.ready = true;
+    this.#seedDraftModel();
     this.#changed();
   }
 
@@ -104,6 +115,7 @@ export class LiveStore {
     try {
       this.sessions = (await this.op({ op: "list" })).sessions;
       this.error = undefined;
+      this.#seedDraftModel();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     }
@@ -121,6 +133,8 @@ export class LiveStore {
     const reply = await bridge()?.providers.list();
     if (reply?.ok) {
       this.accounts = reply.accounts;
+      this.accountsLoaded = true;
+      this.#seedDraftModel();
       this.#changed();
     }
   }
@@ -288,6 +302,7 @@ export class LiveStore {
   }
 
   setDraft(patch: Partial<LiveStore["draft"]>): void {
+    if (patch.model !== undefined) globalThis.localStorage?.setItem(LAST_MODEL_KEY, patch.model);
     this.draft = { ...this.draft, ...patch };
     this.#changed();
   }

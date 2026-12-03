@@ -625,3 +625,11 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Preserve text and links, avoid copied empty media rows, and reuse the accessible image viewer.
 - [x] Document the tested image capability, fixture-backed video format and retention limits.
 - [x] Typecheck, lint, build and the complete Vitest suite passed (1,048 passed, 15 skipped). Both final unpacked Windows scenarios passed.
+
+## Desktop redesign phase 5
+
+- [x] Align first run, Settings, MCP, Skills, Memory, Project knowledge, Environments, waiting items and the overnight board with the desktop palette.
+- [x] Open a clean New session on ordinary startup, restoring the last available project and the last manual model or Auto.
+- [x] Confirm legacy upgrade seeding, graceful missing selections, and deliberate reopening of older sessions.
+- [x] Review the isolated Windows app in light and dark, minimum and typical sizes, with keyboard, media, retry and Proof coverage.
+- [x] Typecheck, lint, build and the complete Vitest suite passed (1,048 passed, 15 skipped). Ten focused Windows scenarios and the six-tab review passed.

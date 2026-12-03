@@ -187,6 +187,7 @@ export const SessionSummary = z.strictObject({
   branches: z.array(z.string().max(300)).max(64).optional(),
   mode: Mode,
   modelId: z.string().max(200),
+  selectedModelId: z.string().max(200).optional(),
   createdAt: z.string().max(40),
   updatedAt: z.string().max(40),
   lastSeq: z.number().int(),

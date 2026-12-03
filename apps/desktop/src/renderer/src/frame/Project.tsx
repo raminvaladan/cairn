@@ -12,6 +12,7 @@ import { Check, ChevronDown, ChevronRight, FolderClosed, GitCommitHorizontal, Ma
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { KnowOverview, MemoryView, NoteKind } from "@cairn/protocol";
 import type { KnownRow } from "../lib/timeline";
+import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { useLive } from "../live/store";
 import { Badge, Button, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
@@ -76,7 +77,7 @@ export function KnownRowView({ row }: { row: KnownRow }) {
 
 function Section({ title, count, children, testId, action }: { title: string; count?: number | undefined; children: ReactNode; testId: string; action?: ReactNode }) {
   return (
-    <section className="rounded-xl border bg-card shadow-xs" data-testid={testId}>
+    <section className="workspace-panel" data-testid={testId}>
       <h3 className="flex min-h-10 items-center gap-2 border-b px-3.5 py-1.5 text-[13px] font-medium">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {count !== undefined && <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{count}</span>}
@@ -196,125 +197,117 @@ export function ProjectKnowledgePage({ initialProject }: { initialProject?: stri
   };
 
   return (
-    <div className="h-full overflow-y-auto" data-testid="know-page">
-      <div className="mx-auto flex w-full max-w-[48rem] flex-col gap-4 px-6 py-6">
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
-            <MapIcon aria-hidden className="size-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Project knowledge</h2>
-            <p className="text-[12.5px] text-muted-foreground">
-              What Cairn knows about each project, so the model does not have to find it out again in every task: a map made by code from the files and manifests, an index of the TypeScript and JavaScript definitions, and the notes you keep. Built when a task starts, never while the app is idle, kept on this computer only and encrypted. It is data the model reads, never an instruction.
-            </p>
-          </div>
+    <WorkspacePage testId="know-page">
+      <WorkspaceHeader title="Project knowledge" icon={<MapIcon />} actions={
           <div className="flex shrink-0 items-center gap-2 pt-1">
             <span className="text-[12.5px] text-muted-foreground">{master ? "On" : "Off"}</span>
             <Switch on={master} label={`Project knowledge is ${master ? "on" : "off"}`} testId="know-master" onChange={(v) => store.op({ op: "knowing.switch", enabled: v }).then(() => load(p?.id), fail)} />
           </div>
+        }>
+        What Cairn knows about each project, so the model does not have to find it out again in every task: a map made by code from the files and manifests, an index of the TypeScript and JavaScript definitions, and the notes you keep. Built when a task starts, never while the app is idle, kept on this computer only and encrypted. It is data the model reads, never an instruction.
+      </WorkspaceHeader>
+
+      {error && <WorkspaceMessage retry={() => { setError(undefined); void load(projectId); }}>Cairn couldn’t load project knowledge.</WorkspaceMessage>}
+      {!ov && !error && <WorkspaceMessage loading>Reading project knowledge…</WorkspaceMessage>}
+      {ov && !ov.available && <p className="rounded-lg border border-warning/35 bg-warning-soft px-3 py-2 text-[12.5px]">The index is encrypted with the key secure storage keeps, and secure storage is locked, so Cairn can neither build nor read it now.</p>}
+      {ov && !master && (
+        <p className="rounded-lg border bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground" data-testid="know-off-note">
+          Project knowledge is off: Cairn builds nothing and sends no map, index or note. What it already holds stays until you rebuild or switch a project off.
+        </p>
+      )}
+
+      {ov && ov.projects.length === 0 && <WorkspaceMessage>No project yet. A project appears here once a session opens its folder.</WorkspaceMessage>}
+
+      {p && (
+        <div className="workspace-panel flex flex-wrap items-center gap-2 px-3.5 py-2.5" data-testid="know-project-bar">
+          <Menu
+            label="Project"
+            width={260}
+            triggerClassName="inline-flex h-8 max-w-[18rem] items-center gap-1.5 rounded-lg border bg-card px-2.5 text-[12.5px] text-foreground/85 shadow-xs hover:bg-muted/60"
+            trigger={
+              <>
+                <FolderClosed aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate" data-testid="know-project-name">{p.name}</span>
+                <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              </>
+            }
+            items={(ov?.projects ?? []).map((x) => ({ id: x.id, label: x.name, onSelect: () => setProjectId(x.id) }))}
+          />
+          <span className="min-w-0 flex-1 truncate text-[12px] text-subtle-foreground">{p.folder}</span>
+          <Button size="sm" onClick={() => void rebuild()} disabled={busy || !on || !master} data-testid="know-rebuild">
+            <RefreshCw aria-hidden className={cx("size-3.5", busy && "animate-spin motion-reduce:animate-none")} />
+            {busy ? "Rebuilding…" : "Rebuild"}
+          </Button>
+          <span className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            <Switch on={on} label={`Project knowledge for ${p.name} is ${on ? "on" : "off"}`} testId="know-project-switch" onChange={(v) => store.op({ op: "knowing.switch", enabled: v, projectId: p.id }).then((r) => setOv(r.overview), fail)} />
+            {on ? "On here" : "Off here"}
+          </span>
         </div>
+      )}
 
-        {error && <p className="text-[12.5px] text-danger">{error}</p>}
-        {ov && !ov.available && <p className="rounded-lg border border-warning/35 bg-warning-soft px-3 py-2 text-[12.5px]">The index is encrypted with the key secure storage keeps, and secure storage is locked, so Cairn can neither build nor read it now.</p>}
-        {ov && !master && (
-          <p className="rounded-lg border bg-muted/50 px-3 py-2 text-[12.5px] text-muted-foreground" data-testid="know-off-note">
-            Project knowledge is off: Cairn builds nothing and sends no map, index or note. What it already holds stays until you rebuild or switch a project off.
+      {p && (
+        <Section title="The index" testId="know-index" action={p.index.building ? <Badge tone="info">Building…</Badge> : undefined}>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 px-3.5 py-3 sm:grid-cols-4">
+            <Fact label="TS/JS files">{n(p.index.files)}</Fact>
+            <Fact label="Definitions">{n(p.index.symbols)}</Fact>
+            <Fact label="Last updated">{p.index.indexedAt ? when(p.index.indexedAt) : "not yet"}</Fact>
+            <Fact label="Took">{p.index.ms !== null ? `${n(p.index.ms)} ms${p.index.how ? (p.index.how === "worker" ? ", own thread" : ", in the core") : ""}` : "–"}</Fact>
+          </dl>
+          <p className="border-t px-3.5 py-2 text-[12px] text-muted-foreground" data-testid="know-languages">
+            {p.index.languages.length > 0 ? p.index.languages.map((l) => `${LANG_WORD[l.lang] ?? l.lang} ${n(l.files)}`).join(" · ") : "Nothing indexed yet. It is built when a task starts in this project, or now with Rebuild."}
+            {(p.index.skipped.ignored > 0 || p.index.skipped.secret > 0) && ` · left out: ${n(p.index.skipped.ignored)} ignored or build output${p.index.skipped.secret > 0 ? `, ${n(p.index.skipped.secret)} flagged by the secret scanner` : ""}`}
           </p>
-        )}
+        </Section>
+      )}
 
-        {ov && ov.projects.length === 0 && <p className="text-[12.5px] text-muted-foreground">No project yet. A project appears here once a session opens its folder.</p>}
+      {p && (
+        <Section title="The map" testId="know-map" action={p.mapAt ? <span className="text-[12px] font-normal text-muted-foreground">made {when(p.mapAt)}</span> : undefined}>
+          {p.map ? (
+            <pre className="max-h-[26rem] overflow-y-auto px-3.5 py-3 font-mono text-[11.5px] leading-[1.6] break-words whitespace-pre-wrap text-foreground/85" data-testid="know-map-text">
+              {p.map}
+            </pre>
+          ) : (
+            <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">No map yet: Cairn makes it at the start of the first task in this project, and again only when its structure changes.</p>
+          )}
+        </Section>
+      )}
 
-        {p && (
-          <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-card px-3.5 py-2.5 shadow-xs" data-testid="know-project-bar">
-            <Menu
-              label="Project"
-              width={260}
-              triggerClassName="inline-flex h-8 max-w-[18rem] items-center gap-1.5 rounded-lg border bg-card px-2.5 text-[12.5px] text-foreground/85 shadow-xs hover:bg-muted/60"
-              trigger={
-                <>
-                  <FolderClosed aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate" data-testid="know-project-name">{p.name}</span>
-                  <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                </>
-              }
-              items={(ov?.projects ?? []).map((x) => ({ id: x.id, label: x.name, onSelect: () => setProjectId(x.id) }))}
-            />
-            <span className="min-w-0 flex-1 truncate text-[12px] text-subtle-foreground">{p.folder}</span>
-            <Button size="sm" onClick={() => void rebuild()} disabled={busy || !on || !master} data-testid="know-rebuild">
-              <RefreshCw aria-hidden className={cx("size-3.5", busy && "animate-spin motion-reduce:animate-none")} />
-              {busy ? "Rebuilding…" : "Rebuild"}
-            </Button>
-            <span className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
-              <Switch on={on} label={`Project knowledge for ${p.name} is ${on ? "on" : "off"}`} testId="know-project-switch" onChange={(v) => store.op({ op: "knowing.switch", enabled: v, projectId: p.id }).then((r) => setOv(r.overview), fail)} />
-              {on ? "On here" : "Off here"}
-            </span>
-          </div>
-        )}
-
-        {p && (
-          <Section title="The index" testId="know-index" action={p.index.building ? <Badge tone="info">Building…</Badge> : undefined}>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 px-3.5 py-3 sm:grid-cols-4">
-              <Fact label="TS/JS files">{n(p.index.files)}</Fact>
-              <Fact label="Definitions">{n(p.index.symbols)}</Fact>
-              <Fact label="Last updated">{p.index.indexedAt ? when(p.index.indexedAt) : "not yet"}</Fact>
-              <Fact label="Took">{p.index.ms !== null ? `${n(p.index.ms)} ms${p.index.how ? (p.index.how === "worker" ? ", own thread" : ", in the core") : ""}` : "–"}</Fact>
-            </dl>
-            <p className="border-t px-3.5 py-2 text-[12px] text-muted-foreground" data-testid="know-languages">
-              {p.index.languages.length > 0 ? p.index.languages.map((l) => `${LANG_WORD[l.lang] ?? l.lang} ${n(l.files)}`).join(" · ") : "Nothing indexed yet. It is built when a task starts in this project, or now with Rebuild."}
-              {(p.index.skipped.ignored > 0 || p.index.skipped.secret > 0) && ` · left out: ${n(p.index.skipped.ignored)} ignored or build output${p.index.skipped.secret > 0 ? `, ${n(p.index.skipped.secret)} flagged by the secret scanner` : ""}`}
-            </p>
-          </Section>
-        )}
-
-        {p && (
-          <Section title="The map" testId="know-map" action={p.mapAt ? <span className="text-[12px] font-normal text-muted-foreground">made {when(p.mapAt)}</span> : undefined}>
-            {p.map ? (
-              <pre className="max-h-[26rem] overflow-y-auto px-3.5 py-3 font-mono text-[11.5px] leading-[1.6] break-words whitespace-pre-wrap text-foreground/85" data-testid="know-map-text">
-                {p.map}
-              </pre>
-            ) : (
-              <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground">No map yet: Cairn makes it at the start of the first task in this project, and again only when its structure changes.</p>
-            )}
-          </Section>
-        )}
-
-        {p && (
-          <Section title="Notes for every session of this project" count={approved.length + proposed.length} testId="know-notes">
-            {proposed.length + approved.length === 0 ? (
-              <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground" data-testid="know-notes-empty">No notes yet. Add a decision, something never to do, or a reason; the model may also propose one, which waits here for you.</p>
-            ) : (
-              <ul className="flex flex-col divide-y">
-                {[...proposed, ...approved].map((m) => (
-                  <NoteItem key={m.id} m={m} onApprove={() => store.op({ op: "knowing.note.approve", id: m.id }).then((r) => (setOv(r.overview), toast("Approved. Every session of this project reads it from its next task on.", { tone: "success" })), fail)} onDrop={() => setDropping(m)} />
-                ))}
-              </ul>
-            )}
-            <div className="flex flex-col gap-2 border-t px-3.5 py-3" data-testid="know-note-form">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Segmented<NoteKind>
-                  label="Kind of note"
-                  value={kind}
-                  onChange={setKind}
-                  testId="know-note-kind"
-                  options={[
-                    { value: "decision", label: "Decision" },
-                    { value: "forbidden", label: "Never" },
-                    { value: "reason", label: "Why" },
-                  ]}
-                />
-              </div>
-              <textarea value={fact} onChange={(e) => setFact(e.target.value)} rows={2} maxLength={400} dir="auto" placeholder="For example: The API client in src/gen is generated; change the schema instead." aria-label="The note" className={cx(FIELD, "resize-none")} data-testid="know-note-fact-input" />
-              <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} dir="auto" placeholder="Reason (optional), e.g. it is overwritten on every build" aria-label="Reason" className={FIELD} data-testid="know-note-reason-input" />
-              <div className="flex justify-end">
-                <Button size="sm" variant="primary" onClick={() => void addNote()} disabled={!fact.trim()} data-testid="know-note-add">
-                  <Plus aria-hidden className="size-3.5" />
-                  Add note
-                </Button>
-              </div>
+      {p && (
+        <Section title="Notes for every session of this project" count={approved.length + proposed.length} testId="know-notes">
+          {proposed.length + approved.length === 0 ? (
+            <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground" data-testid="know-notes-empty">No notes yet. Add a decision, something never to do, or a reason; the model may also propose one, which waits here for you.</p>
+          ) : (
+            <ul className="flex flex-col divide-y">
+              {[...proposed, ...approved].map((m) => (
+                <NoteItem key={m.id} m={m} onApprove={() => store.op({ op: "knowing.note.approve", id: m.id }).then((r) => (setOv(r.overview), toast("Approved. Every session of this project reads it from its next task on.", { tone: "success" })), fail)} onDrop={() => setDropping(m)} />
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-col gap-2 border-t px-3.5 py-3" data-testid="know-note-form">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Segmented<NoteKind>
+                label="Kind of note"
+                value={kind}
+                onChange={setKind}
+                testId="know-note-kind"
+                options={[
+                  { value: "decision", label: "Decision" },
+                  { value: "forbidden", label: "Never" },
+                  { value: "reason", label: "Why" },
+                ]}
+              />
             </div>
-          </Section>
-        )}
-      </div>
+            <textarea value={fact} onChange={(e) => setFact(e.target.value)} rows={2} maxLength={400} dir="auto" placeholder="For example: The API client in src/gen is generated; change the schema instead." aria-label="The note" className={cx(FIELD, "resize-none")} data-testid="know-note-fact-input" />
+            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} dir="auto" placeholder="Reason (optional), e.g. it is overwritten on every build" aria-label="Reason" className={FIELD} data-testid="know-note-reason-input" />
+            <div className="flex justify-end">
+              <Button size="sm" variant="primary" onClick={() => void addNote()} disabled={!fact.trim()} data-testid="know-note-add">
+                <Plus aria-hidden className="size-3.5" />
+                Add note
+              </Button>
+            </div>
+          </div>
+        </Section>
+      )}
 
       <Dialog
         open={dropping !== undefined}
@@ -346,6 +339,6 @@ export function ProjectKnowledgePage({ initialProject }: { initialProject?: stri
           </p>
         )}
       </Dialog>
-    </div>
+    </WorkspacePage>
   );
 }

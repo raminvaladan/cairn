@@ -17,6 +17,7 @@ import { Dialog, useToast } from "../ui/dialog";
 import { Picker, PICKER_TRIGGER, TriggerLabel } from "../ui/menu";
 import { cx, prefersReducedMotion } from "../ui/presence";
 import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
+import { WorkspaceMessage } from "../ui/workspace-page";
 import { GitHubSettingsRow } from "./Git";
 import { Switch } from "./Skills";
 
@@ -48,7 +49,7 @@ function Row({ def, locked, children, below, wins }: { def: SettingDef; locked?:
             </p>
           )}
         </div>
-        {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+        {children && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{children}</div>}
       </div>
       {below}
       {wins && (
@@ -111,58 +112,60 @@ export function SettingsDialog({ open, onClose, projectId, onOpenPage, section: 
 
   return (
     <Dialog open={open} onClose={onClose} title="Settings" description="Everything you can change in Cairn Code, with one line on what each does." width="xl" testId="settings-dialog" actions={<Button variant="primary" onClick={onClose}>Done</Button>}>
-      <nav aria-label="Settings sections" className="hidden w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2 py-3 md:flex" data-testid="settings-nav">
-        {sections.map((s) => (
-          <button key={s.id} type="button" onClick={() => go(s.id)} aria-current={section === s.id ? "true" : undefined} data-section-link={s.id} className={cx("flex h-8 items-center rounded-lg px-2.5 text-left text-[13px] transition-colors", section === s.id ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60")}>
-            {s.title}
-          </button>
-        ))}
-      </nav>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
-          <div className="relative min-w-0 flex-1 basis-48">
-            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <label className="visually-hidden" htmlFor="settings-search">
-              Search settings
-            </label>
-            <input id="settings-search" data-autofocus value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); } }} placeholder="Search settings" data-testid="settings-search" className={cx(FIELD, "w-full pr-8 pl-8")} />
-            {query && (
-              <button type="button" aria-label="Clear the search" onClick={() => setQuery("")} className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground">
-                <X aria-hidden className="size-3.5" />
-              </button>
+      <div className="workspace-settings-layout flex min-h-0 min-w-0 flex-1 flex-col">
+        <nav aria-label="Settings sections" className="workspace-settings-nav" data-testid="settings-nav">
+          {sections.map((s) => (
+            <button key={s.id} type="button" onClick={() => go(s.id)} aria-current={section === s.id ? "true" : undefined} data-section-link={s.id} className={cx("flex min-h-8 shrink-0 items-center rounded-lg px-2.5 text-left text-[13px] transition-colors", section === s.id ? "bg-muted font-medium text-foreground" : "text-foreground/80 hover:bg-muted/60")}>
+              {s.title}
+            </button>
+          ))}
+        </nav>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-background/50 px-4 py-3">
+            <div className="relative min-w-0 flex-1 basis-48">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <label className="visually-hidden" htmlFor="settings-search">
+                Search settings
+              </label>
+              <input id="settings-search" data-autofocus dir="auto" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); } }} placeholder="Search settings" data-testid="settings-search" className={cx(FIELD, "w-full pr-8 pl-8")} />
+              {query && (
+                <button type="button" aria-label="Clear the search" onClick={() => setQuery("")} className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+                  <X aria-hidden className="size-3.5" />
+                </button>
+              )}
+            </div>
+            {store.environments.length > 0 && (
+              <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+                <span className="shrink-0 text-muted-foreground">Project values for</span>
+                <Picker
+                  label="The project whose own values are shown"
+                  prefer="below"
+                  align="end"
+                  value={project ?? ""}
+                  onChange={setProject}
+                  options={store.environments.map((e) => ({ id: e.id, label: e.name, hint: e.folders[0]?.path }))}
+                  trigger={<TriggerLabel>{projectName ?? "Choose a project"}</TriggerLabel>}
+                  triggerClassName={PICKER_TRIGGER}
+                  testId="settings-project"
+                />
+              </div>
             )}
           </div>
-          {store.environments.length > 0 && (
-            <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
-              <span className="shrink-0 text-muted-foreground">Project values for</span>
-              <Picker
-                label="The project whose own values are shown"
-                prefer="below"
-                align="end"
-                value={project ?? ""}
-                onChange={setProject}
-                options={store.environments.map((e) => ({ id: e.id, label: e.name, hint: e.folders[0]?.path }))}
-                trigger={<TriggerLabel>{projectName ?? "Choose a project"}</TriggerLabel>}
-                triggerClassName={PICKER_TRIGGER}
-                testId="settings-project"
-              />
-            </div>
-          )}
-        </div>
-        <div ref={content} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4" data-testid="settings-content">
-          {sections.length === 0 && <p className="py-6 text-[13px] text-muted-foreground">No setting matches “{query}”.</p>}
-          {sections.map((s) => (
-            <section key={s.id} aria-label={s.title} data-section={s.id} className="border-b pt-4 pb-1 last:border-b-0">
-              <h3 className="text-[14px] font-semibold tracking-[-0.01em]">{s.title}</h3>
-              <ul className="divide-y">
-                {rows
-                  .filter((r) => r.section === s.id)
-                  .map((def) => (
-                    <SettingControl key={def.id} def={def} open={open} project={project} projectName={projectName} openPage={open_} fail={fail} />
-                  ))}
-              </ul>
-            </section>
-          ))}
+          <div ref={content} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4" data-testid="settings-content">
+            {sections.length === 0 && <div className="py-4"><WorkspaceMessage>No setting matches “<bdi>{query}</bdi>”.</WorkspaceMessage></div>}
+            {sections.map((s) => (
+              <section key={s.id} aria-label={s.title} data-section={s.id} className="border-b py-4 last:border-b-0">
+                <h3 className="mb-1 text-[15px] font-semibold tracking-[-0.01em]">{s.title}</h3>
+                <ul className="divide-y">
+                  {rows
+                    .filter((r) => r.section === s.id)
+                    .map((def) => (
+                      <SettingControl key={def.id} def={def} open={open} project={project} projectName={projectName} openPage={open_} fail={fail} />
+                    ))}
+                </ul>
+              </section>
+            ))}
+          </div>
         </div>
       </div>
     </Dialog>
@@ -554,16 +557,16 @@ function AccountsRow({ def, fail }: { def: SettingDef; fail: (e: unknown) => voi
           <ul className="mt-2 flex flex-col gap-1.5" data-testid="setting-accounts">
             {store.accounts.length === 0 && <li className="text-[12.5px] text-muted-foreground">No key yet. Add one to start a session.</li>}
             {store.accounts.map((a) => (
-              <li key={a.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-2" data-testid="setting-account" data-account={a.id}>
+              <li key={a.id} className="workspace-panel flex flex-wrap items-center gap-2 px-3 py-2.5" data-testid="setting-account" data-account={a.id}>
                 <div className="min-w-0 flex-1 basis-48">
-                  <p className="truncate text-[13px] font-medium">{a.label}</p>
+                  <p className="truncate text-[13px] font-medium" dir="auto">{a.label}</p>
                   <p className="truncate text-[12px] text-muted-foreground">
                     {a.provider === "custom" ? a.baseUrl : a.provider} · {a.models.length} model{a.models.length === 1 ? "" : "s"}
                     {a.hasKey ? "" : " · no key"}
                   </p>
                 </div>
                 <Button size="sm" disabled={busy === a.id} onClick={() => void test(a)}>
-                  Test connection
+                  {busy === a.id ? "Testing…" : "Test connection"}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setRemoving(a)} data-testid="setting-account-remove">
                   Remove

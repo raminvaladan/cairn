@@ -3,11 +3,12 @@
  * and the overnight board (principle 6: everything working, waiting, queued and finished, in one place, with the
  * work-ended notification's switch). Both are read from the core; rows open their session wherever they are clicked.
  */
-import { Activity, BadgeCheck, BadgeX, Bell, BellOff, CircleHelp, CirclePause, FolderGit2, Gauge, GitBranch, ListChecks, Plus } from "lucide-react";
+import { Moon, Activity, BadgeCheck, BadgeX, Bell, BellOff, CircleHelp, CirclePause, FolderGit2, Gauge, GitBranch, ListChecks, Plus } from "lucide-react";
 import { TimingSuggestionCards } from "./TimingSuggestions";
 import { useEffect, useState, type ReactNode } from "react";
 import type { HomeView, SessionState, SessionSummary } from "@cairn/protocol";
 import { CHECK_NAMES, formatDuration } from "../lib/timeline";
+import { WorkspaceHeader, WorkspacePage } from "../ui/workspace-page";
 import { useLive } from "../live/store";
 import { Badge, Button, StateIcon } from "../ui/controls";
 import { useToast } from "../ui/dialog";
@@ -64,7 +65,7 @@ function SessionLine({ s, onOpen, showEnv = false }: { s: SessionSummary; onOpen
 
 function Section({ title, icon, count, children, testId }: { title: string; icon: ReactNode; count?: number; children: ReactNode; testId?: string }) {
   return (
-    <section className="rounded-xl border bg-card shadow-xs" data-testid={testId}>
+    <section className="workspace-panel" data-testid={testId}>
       <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
         <span className="text-muted-foreground">{icon}</span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -213,13 +214,8 @@ export function BoardPage({ onOpenSession }: { onOpenSession: (id: string) => vo
   ];
   const counts = groups.slice(0, 3).map((g) => `${g.rows.length} ${g.title.toLowerCase()}`).join(" · ");
   return (
-    <div className="h-full overflow-y-auto" data-testid="board-page">
-      <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-6 py-6">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Overnight board</h2>
-            <p className="mt-0.5 text-[12.5px] text-muted-foreground">{counts}. Leave work running or queued; this board and a notification tell you how it ended.</p>
-          </div>
+    <WorkspacePage testId="board-page">
+      <WorkspaceHeader title="Overnight board" icon={<Moon />} actions={
           <Button
             variant="secondary"
             aria-pressed={store.notify}
@@ -229,14 +225,15 @@ export function BoardPage({ onOpenSession }: { onOpenSession: (id: string) => vo
             {store.notify ? <Bell aria-hidden className="size-3.5" /> : <BellOff aria-hidden className="size-3.5" />}
             {store.notify ? "Notify me when work ends" : "Notifications off"}
           </Button>
-        </div>
-        {groups.map((g) => (
-          <Section key={g.id} title={g.title} icon={g.icon} count={g.rows.length} testId={`board-${g.id}`}>
-            {g.rows.length === 0 ? <Quiet>{g.empty}</Quiet> : <ul className="flex flex-col">{g.rows.map((s) => <SessionLine key={s.id} s={s} onOpen={onOpenSession} showEnv />)}</ul>}
-          </Section>
-        ))}
-      </div>
-    </div>
+        }>
+        {counts}. Leave work running or queued; this board and a notification tell you how it ended.
+      </WorkspaceHeader>
+      {groups.map((g) => (
+        <Section key={g.id} title={g.title} icon={g.icon} count={g.rows.length} testId={`board-${g.id}`}>
+          {g.rows.length === 0 ? <Quiet>{g.empty}</Quiet> : <ul className="flex flex-col">{g.rows.map((s) => <SessionLine key={s.id} s={s} onOpen={onOpenSession} showEnv />)}</ul>}
+        </Section>
+      ))}
+    </WorkspacePage>
   );
 }
 

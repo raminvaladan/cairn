@@ -186,8 +186,9 @@ function machineState(): { onMains: boolean | null; cpuLoadPercent: number | nul
 
 test("the frame at three window sizes, in both themes: screenshots, nothing scrolls sideways, no CSP violation", async () => {
   test.setTimeout(240_000);
-  // Since P7 the frame shows real sessions: one is written into the data folder and opens at launch.
+  // Since P7 the frame shows real sessions written into the data folder; open the seeded one deliberately.
   current = await launch([], seededDataDir().dataDir);
+  await current.page.getByTestId("session-row").first().click();
   await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   const work = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize as { width: number; height: number });
@@ -309,6 +310,7 @@ test("the component gallery in both themes: screenshots, bundled fonts loaded, P
 test("keyboard walk of the frame: every control reachable by Tab, focus always visible, F6 between regions", async () => {
   test.setTimeout(180_000);
   current = await launch([], seededDataDir().dataDir);
+  await current.page.getByTestId("session-row").first().click();
   await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
@@ -387,6 +389,7 @@ test("keyboard walk of the frame: every control reachable by Tab, focus always v
 
 test("menus, pickers, the palette, dialogs and drawers close on Escape and on an outside press", async () => {
   current = await launch([], seededDataDir().dataDir);
+  await current.page.getByTestId("session-row").first().click();
   await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
@@ -515,6 +518,7 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
 
 test("desktop menus execute commands and Session details preserves the thread and draft", async () => {
   current = await launch([], seededDataDir().dataDir);
+  await current.page.getByTestId("session-row").first().click();
   const { app, page, dataDir } = current;
   const actualProfile = await app.evaluate((electron) =>
     (electron as unknown as { app: { getPath(name: "userData"): string } }).app.getPath("userData"));
@@ -580,6 +584,7 @@ test("desktop menus execute commands and Session details preserves the thread an
 test("contrast of the rendered frame and gallery text, in both themes", async () => {
   test.setTimeout(180_000);
   current = await launch(["--cairn-gallery"], seededDataDir().dataDir);
+  await current.page.getByTestId("session-row").first().click();
   await expect(current.page.locator("[data-row=user]").first()).toBeVisible();
   const { app, page } = current;
   const gallery = await findPage(app, "gallery.html");
@@ -609,9 +614,10 @@ test("contrast of the rendered frame and gallery text, in both themes", async ()
 
 test("a 5,000-event transcript scrolls top to bottom with few rows in the page, measured", async () => {
   test.setTimeout(240_000);
-  // A real session of exactly 5,000 events in the data folder (P7; P2 used mock rows): it opens at launch.
+  // A real session of exactly 5,000 events in the data folder (P7; P2 used mock rows).
   const seeded = seededDataDir(5000);
   current = await launch([], seeded.dataDir);
+  await current.page.getByTestId("session-row").first().click();
   const { app, page } = current;
   await sizeWindow(app, "index.html", 1280, 760);
   await setTheme(app, [page], "light");

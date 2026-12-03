@@ -12,6 +12,7 @@ import { shortPath } from "../lib/timeline";
 import { useLive } from "../live/store";
 import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
+import { WorkspaceMessage } from "../ui/workspace-page";
 import { cx } from "../ui/presence";
 
 const STATUS = {
@@ -34,21 +35,30 @@ export function Changes({ sessionId, onEmpty }: { sessionId: string; onEmpty: Re
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
   const fileSeq = timeline?.fileSeq ?? -1;
 
-  const load = () =>
-    store.changes(sessionId).then(
+  const load = () => {
+    setError(undefined);
+    return store.changes(sessionId).then(
       (f) => {
         setFiles(f);
         setError(undefined);
       },
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     );
+  };
   useEffect(() => {
     void load();
     // Read again whenever a file change or a revert lands in the log.
   }, [sessionId, fileSeq]);
 
-  if (error) return <p className="p-4 text-[12.5px] text-danger">{error}</p>;
-  if (!files) return <p className="p-4 text-[12.5px] text-muted-foreground">Reading the changes…</p>;
+  if (error || !files) {
+    return (
+      <div className="p-3">
+        {error
+          ? <WorkspaceMessage retry={() => void load()}>Cairn couldn’t read the changes. {error}</WorkspaceMessage>
+          : <WorkspaceMessage loading>Reading the changes…</WorkspaceMessage>}
+      </div>
+    );
+  }
   if (files.length === 0) return <>{onEmpty}</>;
 
   const busy = running || timeline?.openTurn !== undefined;
@@ -80,7 +90,7 @@ export function Changes({ sessionId, onEmpty }: { sessionId: string; onEmpty: Re
         </p>
       </div>
       {(timeline?.pendingComments ?? 0) > 0 && (
-        <div className="flex min-h-11 items-center gap-2 rounded-xl border bg-card px-3 py-2 text-[12.5px]" data-testid="pending-comments">
+        <div className="workspace-panel flex min-h-11 flex-wrap items-center gap-2 px-3 py-2 text-[12.5px]" data-testid="pending-comments">
           <MessageSquarePlus aria-hidden className="size-4 shrink-0 text-info" />
           <p className="min-w-0 flex-1">
             {timeline!.pendingComments === 1 ? "1 comment" : `${timeline!.pendingComments} comments`} for the model, read with your next message.
@@ -94,7 +104,7 @@ export function Changes({ sessionId, onEmpty }: { sessionId: string; onEmpty: Re
         const open = !closed.has(f.path);
         const s = STATUS[f.status];
         return (
-          <section key={f.path} className="overflow-hidden rounded-xl border bg-card" aria-label={`Changes to ${shortPath(f.path, folders)}`} data-testid="change-file" data-path={f.path} data-status={f.status}>
+          <section key={f.path} className="workspace-panel overflow-hidden" aria-label={`Changes to ${shortPath(f.path, folders)}`} data-testid="change-file" data-path={f.path} data-status={f.status}>
             <div className={cx("flex min-h-10 min-w-0 items-center gap-2 px-2", open && f.hunks.length > 0 && "border-b")}>
               <button
                 type="button"
@@ -111,9 +121,9 @@ export function Changes({ sessionId, onEmpty }: { sessionId: string; onEmpty: Re
               >
                 <ChevronRight aria-hidden className={cx("size-3.5 shrink-0 text-muted-foreground transition-transform duration-200", open && "rotate-90")} />
                 <FileDiffIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={f.path}>
+                <bdi className="min-w-0 flex-1 truncate font-mono text-[12px]" title={f.path}>
                   {shortPath(f.path, folders)}
-                </span>
+                </bdi>
                 <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
                   <span className="text-success">+{f.added}</span> <span className="text-danger">−{f.removed}</span>
                 </span>

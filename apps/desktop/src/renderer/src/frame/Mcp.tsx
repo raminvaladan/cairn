@@ -9,10 +9,11 @@
  * a locked row shows a lock and one line saying why. "UpFork knowledge" is one master switch, on by default; a project
  * can turn it off for itself. A tool's description, as every server's text, is data shown as it came.
  */
-import { ArrowLeft, Ban, BookOpen, Check, ChevronDown, Copy, ExternalLink, Hand, LoaderCircle, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Share2, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, BookOpen, Check, ChevronDown, Copy, ExternalLink, Hand, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KnowledgeView, LessonHit, McpLevel, McpServerView, McpToolView, SentLesson, UpForkAccount } from "@cairn/protocol";
 import { useLive } from "../live/store";
+import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { Badge, Button } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
@@ -41,18 +42,24 @@ export function McpPage() {
   const [selected, setSelected] = useState("upfork");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [accountFailed, setAccountFailed] = useState(false);
   const [view, setView] = useState<"servers" | "sent">("servers");
   const onError = useMemo(() => fail(toast), [toast]);
 
-  const loadAccount = useCallback(
-    () =>
-      store.op({ op: "upfork.account" }).then((r) => {
-        setAccount(r.account);
-        setKnowledge(r.knowledge);
-      }, onError),
-    [store, onError],
-  );
-  const loadServers = useCallback(() => store.op({ op: "mcp.servers" }).then((r) => setServers(r.servers), (e: unknown) => setError(e instanceof Error ? e.message : String(e))), [store]);
+  const loadAccount = useCallback(() => {
+    setAccountFailed(false);
+    return store.op({ op: "upfork.account" }).then((r) => {
+      setAccount(r.account);
+      setKnowledge(r.knowledge);
+    }, () => setAccountFailed(true));
+  }, [store]);
+  const loadServers = useCallback(() => {
+    setError(undefined);
+    return store.op({ op: "mcp.servers" }).then(
+      (r) => setServers(r.servers),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    );
+  }, [store]);
   useEffect(() => {
     void loadAccount();
     void loadServers();
@@ -64,85 +71,73 @@ export function McpPage() {
 
   if (view === "sent") return <SentLessonsPage host={account?.host} onBack={() => setView("servers")} />;
   return (
-    <div className="@container h-full overflow-y-auto" data-testid="mcp-page">
-      <div className="mx-auto flex w-full max-w-[60rem] flex-col gap-4 px-6 py-6">
-        <div className="flex flex-wrap items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
-            <Plug aria-hidden className="size-5" />
-          </span>
-          <div className="min-w-[16rem] flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">MCP servers</h2>
-            <p className="text-[12.5px] text-muted-foreground">
-              Tools from other services that a strong model may call. Choose for each tool whether it runs, asks you first, or never runs: Cairn enforces it in every permission mode. What a server says about its tools is its own text, not an instruction.
-            </p>
-          </div>
+    <WorkspacePage testId="mcp-page" className="workspace-page-content-wide">
+      <WorkspaceHeader title="MCP servers" icon={<Plug />} actions={
           <Button variant="primary" onClick={() => setAdding(true)} data-testid="mcp-add">
             <Plus aria-hidden className="size-3.5" />
             Add a server…
           </Button>
+        }>
+        Tools from other services that a strong model may call. Choose for each tool whether it runs, asks you first, or never runs: Cairn enforces it in every permission mode. What a server says about its tools is its own text, not an instruction.
+      </WorkspaceHeader>
+
+      {accountFailed && <WorkspaceMessage retry={() => void loadAccount()}>Cairn couldn’t load the UpFork account.</WorkspaceMessage>}
+      <KnowledgeCard account={account} accountFailed={accountFailed} knowledge={knowledge} onAccount={(a, k) => (setAccount(a), k && setKnowledge(k), void loadServers())} onKnowledge={setKnowledge} onSent={() => setView("sent")} />
+      <SharingQuestion open={account?.state === "signed_in" && knowledge !== undefined && !knowledge.sharingAsked} onKnowledge={setKnowledge} />
+
+      {error && <WorkspaceMessage retry={() => void loadServers()}>Cairn couldn’t load the MCP servers. {error}</WorkspaceMessage>}
+      {!servers && !error && <WorkspaceMessage loading>Connecting to the servers…</WorkspaceMessage>}
+      {servers?.length === 0 && !error && <WorkspaceMessage>No servers available. Add a server to connect its tools.</WorkspaceMessage>}
+      {servers && server && (
+        <div className="flex min-w-0 flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:gap-4">
+          <nav aria-label="MCP servers" className="flex shrink-0 flex-row flex-wrap gap-1 @3xl:w-48 @3xl:flex-col" data-testid="mcp-servers">
+            {servers.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelected(s.id)}
+                aria-current={s.id === server.id ? "page" : undefined}
+                data-testid="mcp-server-tab"
+                data-server={s.id}
+                className={cx(
+                  "workspace-server-tab flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors duration-150",
+                  s.id === server.id ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
+                )}
+              >
+                <span className={cx("size-1.5 shrink-0 rounded-full", s.state === "connected" ? "bg-success" : s.state === "failed" ? "bg-danger" : "bg-subtle-foreground")} aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                {s.builtIn && <span className="text-[11px] text-muted-foreground">Built in</span>}
+              </button>
+            ))}
+          </nav>
+          <ServerDetail
+            key={server.id}
+            server={server}
+            onChanged={replace}
+            onRemoved={() => {
+              setSelected("upfork");
+              void loadServers();
+            }}
+            onSignOut={() => void store.op({ op: "upfork.signout" }).then((r) => (setAccount(r.account), toast(r.words, { tone: "success" }), void loadServers()), onError)}
+          />
         </div>
-
-        <KnowledgeCard account={account} knowledge={knowledge} onAccount={(a, k) => (setAccount(a), k && setKnowledge(k), void loadServers())} onKnowledge={setKnowledge} onSent={() => setView("sent")} />
-        <SharingQuestion open={account?.state === "signed_in" && knowledge !== undefined && !knowledge.sharingAsked} onKnowledge={setKnowledge} />
-
-        {error && <p className="text-[12.5px] text-danger">{error}</p>}
-        {!servers && !error && (
-          <p className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
-            <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
-            Connecting to the servers…
-          </p>
-        )}
-        {servers && server && (
-          <div className="flex min-w-0 flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:gap-4">
-            <nav aria-label="MCP servers" className="flex shrink-0 flex-row flex-wrap gap-1 @3xl:w-48 @3xl:flex-col" data-testid="mcp-servers">
-              {servers.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSelected(s.id)}
-                  aria-current={s.id === server.id ? "page" : undefined}
-                  data-testid="mcp-server-tab"
-                  data-server={s.id}
-                  className={cx(
-                    "flex h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors duration-150",
-                    s.id === server.id ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  <span className={cx("size-1.5 shrink-0 rounded-full", s.state === "connected" ? "bg-success" : s.state === "failed" ? "bg-danger" : "bg-subtle-foreground")} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                  {s.builtIn && <span className="text-[11px] text-muted-foreground">Built in</span>}
-                </button>
-              ))}
-            </nav>
-            <ServerDetail
-              key={server.id}
-              server={server}
-              onChanged={replace}
-              onRemoved={() => {
-                setSelected("upfork");
-                void loadServers();
-              }}
-              onSignOut={() => void store.op({ op: "upfork.signout" }).then((r) => (setAccount(r.account), toast(r.words, { tone: "success" }), void loadServers()), onError)}
-            />
-          </div>
-        )}
-      </div>
+      )}
       <AddServerDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        onAdded={(s) => {
-          setServers((list) => [...(list ?? []).filter((x) => x.id !== s.id), s]);
-          setSelected(s.id);
-          setAdding(false);
-        }}
+      open={adding}
+      onClose={() => setAdding(false)}
+      onAdded={(s) => {
+        setServers((list) => [...(list ?? []).filter((x) => x.id !== s.id), s]);
+        setSelected(s.id);
+        setAdding(false);
+      }}
       />
-    </div>
+    </WorkspacePage>
   );
 }
 
 // ─── UpFork: the account and the knowledge switch ───────────────────────────────────────────────────────────────
 
-function KnowledgeCard({ account, knowledge, onAccount, onKnowledge, onSent }: { account: UpForkAccount | undefined; knowledge: KnowledgeView | undefined; onAccount: (a: UpForkAccount, k?: KnowledgeView) => void; onKnowledge: (k: KnowledgeView) => void; onSent: () => void }) {
+function KnowledgeCard({ account, accountFailed, knowledge, onAccount, onKnowledge, onSent }: { account: UpForkAccount | undefined; accountFailed: boolean; knowledge: KnowledgeView | undefined; onAccount: (a: UpForkAccount, k?: KnowledgeView) => void; onKnowledge: (k: KnowledgeView) => void; onSent: () => void }) {
   const store = useLive();
   const toast = useToast();
   const [searching, setSearching] = useState(false);
@@ -151,12 +146,12 @@ function KnowledgeCard({ account, knowledge, onAccount, onKnowledge, onSent }: {
   const q = knowledge?.quota;
   const signedIn = account?.state === "signed_in";
   return (
-    <section className="rounded-xl border bg-card shadow-xs" data-testid="knowledge-card">
+    <section className="workspace-panel" data-testid="knowledge-card">
       <div className="flex min-w-0 flex-wrap items-start gap-3 px-3.5 py-3">
-        <div className="min-w-[14rem] flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           <p className="text-[13.5px] font-medium">UpFork knowledge</p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground" data-testid="knowledge-words">
-            {knowledge?.words ?? "Reading…"}
+            {knowledge?.words ?? (accountFailed ? "Knowledge settings are unavailable." : "Reading knowledge settings…")}
           </p>
           {signedIn && q && (
             <p className="mt-1 text-[12px] text-muted-foreground tabular-nums" data-testid="knowledge-quota">
@@ -169,7 +164,7 @@ function KnowledgeCard({ account, knowledge, onAccount, onKnowledge, onSent }: {
         <Switch on={knowledge?.enabled ?? true} label={`UpFork knowledge is ${knowledge?.enabled === false ? "off" : "on"}`} onChange={(on) => void setOn(on)} testId="knowledge-switch" />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-3.5 py-2.5" data-testid="upfork-account" data-state={account?.state ?? "loading"}>
-        <div className="min-w-[14rem] flex-1 text-[12.5px]">
+        <div className="min-w-0 flex-1 basis-56 text-[12.5px]">
           {signedIn ? (
             <>
               <p>
@@ -186,12 +181,12 @@ function KnowledgeCard({ account, knowledge, onAccount, onKnowledge, onSent }: {
                 </p>
               )}
             </>
-          ) : (
+          ) : account ? (
             <p className="text-muted-foreground">
-              {account?.state === "needs_sign_in" ? "UpFork ended this sign-in. Sign in again for its knowledge; your own keys keep working." : `Not signed in to ${account?.host ?? "UpFork"}. Signing in opens your browser.`}
-              {account?.revokePending ? " A sign-out is still to be confirmed with UpFork." : ""}
+              {account.state === "needs_sign_in" ? "UpFork ended this sign-in. Sign in again for its knowledge; your own keys keep working." : `Not signed in to ${account?.host ?? "UpFork"}. Signing in opens your browser.`}
+              {account.revokePending ? " A sign-out is still to be confirmed with UpFork." : ""}
             </p>
-          )}
+          ) : !accountFailed && <p role="status" className="text-muted-foreground">Reading the UpFork account…</p>}
           {account?.update && <p className="mt-0.5 text-[12px] text-warning">{account.update}</p>}
           {signedIn && account.scopeWords && (
             <p className="mt-0.5 text-[12px] text-warning" data-testid="upfork-scope-words">
@@ -447,9 +442,15 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
   const [list, setList] = useState<{ lessons: SentLesson[]; words: string } | undefined>(undefined);
   const [asking, setAsking] = useState<SentLesson | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    void store.op({ op: "upfork.lessons" }).then((r) => setList({ lessons: r.lessons, words: r.words }), fail(toast));
-  }, [store, toast]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    return store.op({ op: "upfork.lessons" }).then(
+      (r) => setList({ lessons: r.lessons, words: r.words }),
+      () => setFailed(true),
+    );
+  }, [store]);
+  useEffect(() => void load(), [load]);
   const base = host ? `${host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https"}://${host}` : "https://upfork.dev";
   const live = (l: SentLesson) => l.state === "published" && !l.takenOffAt;
   const remove = async () => {
@@ -487,91 +488,82 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
     }
   };
   return (
-    <div className="@container h-full overflow-y-auto" data-testid="sent-lessons-page">
-      <div className="mx-auto flex w-full max-w-[52rem] flex-col gap-4 px-6 py-6">
-        <div>
-          <Button size="sm" variant="ghost" onClick={onBack} data-testid="sent-lessons-back">
-            <ArrowLeft aria-hidden className="size-3.5" />
-            MCP servers
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-xs">
-            <BookOpen aria-hidden className="size-5" />
-          </span>
-          <div className="min-w-[16rem] flex-1">
-            <h2 className="text-[17px] font-semibold tracking-[-0.015em]">Sent lessons</h2>
-            <p className="text-[12.5px] text-muted-foreground">The lessons you sent to UpFork from Cairn, newest first. A draft stays yours alone; a published one is on UpFork in your name. You can drop a draft or take a published lesson off the site.</p>
-          </div>
-        </div>
-        <section className="rounded-xl border bg-card shadow-xs" data-testid="sent-lessons">
-          {!list ? (
-            <p className="flex items-center gap-2 px-3.5 py-3 text-[12.5px] text-muted-foreground">
-              <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
-              Reading the list from UpFork…
-            </p>
-          ) : list.lessons.length === 0 ? (
-            <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground" data-testid="sent-lessons-words">
-              {list.words}
-            </p>
-          ) : (
-            <ul className="flex flex-col divide-y">
-              {list.lessons.map((l) => {
-                const s = l.takenOffAt ? { label: "Taken off the site", tone: "neutral" as const } : (STATE_WORDS[l.state] ?? { label: l.state, tone: "neutral" as const });
-                const page = live(l) && l.number ? `${base}/lessons/${l.number}` : undefined;
-                return (
-                  <li
-                    key={l.id}
-                    className={cx("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-3", page && "cursor-pointer hover:bg-muted/40")}
-                    onClick={page ? () => void window.cairn?.sessions.openExternal(page) : undefined}
-                    data-testid="sent-lesson"
-                    data-state={l.takenOffAt ? "taken_off" : l.state}
-                  >
-                    <div className="min-w-[14rem] flex-1">
-                      <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-                        {l.number ? <span className="font-mono text-[12px] text-muted-foreground">{l.number}</span> : null}
-                        <span className="min-w-0 break-words" dir="auto">
-                          {l.title}
-                        </span>
-                        <Badge tone={s.tone}>{s.label}</Badge>
-                      </p>
-                      <p className="mt-0.5 text-[12px] text-muted-foreground">
-                        {[l.topic, l.model, l.appVersion ? `Cairn ${l.appVersion}` : "", l.createdAt ? new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""].filter(Boolean).join(" · ")}
-                      </p>
-                      {refusals[l.id] && l.state === "waiting" && (
-                        <p className="mt-1 text-[12.5px] text-pretty text-warning" data-testid="sent-lesson-refused">
-                          {refusals[l.id]}
-                        </p>
-                      )}
-                    </div>
-                    {page && (
-                      <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(page))} data-testid="sent-lesson-open">
-                        <ExternalLink aria-hidden className="size-3.5" />
-                        Open on UpFork
-                      </Button>
-                    )}
-                    {l.state === "waiting" && (
-                      <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">
-                        Drop
-                      </Button>
-                    )}
-                    {l.state === "waiting" && (
-                      <Button size="sm" variant="primary" disabled={busy} onClick={(e) => (e.stopPropagation(), setPublishing(l))} data-testid="sent-lesson-publish">
-                        Publish
-                      </Button>
-                    )}
-                    {live(l) && (
-                      <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-takeoff">
-                        Take off the site
-                      </Button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+    <WorkspacePage testId="sent-lessons-page">
+      <div>
+        <Button size="sm" variant="ghost" onClick={onBack} data-testid="sent-lessons-back">
+          <ArrowLeft aria-hidden className="size-3.5" />
+          MCP servers
+        </Button>
       </div>
+      <WorkspaceHeader title="Sent lessons" icon={<BookOpen />}>
+        The lessons you sent to UpFork from Cairn, newest first. A draft stays yours alone; a published one is on UpFork in your name. You can drop a draft or take a published lesson off the site.
+      </WorkspaceHeader>
+      <section className="workspace-panel" data-testid="sent-lessons">
+        {!list ? (
+          failed
+            ? <WorkspaceMessage retry={() => void load()}>Cairn couldn’t read the sent lessons from UpFork.</WorkspaceMessage>
+            : <WorkspaceMessage loading>Reading the list from UpFork…</WorkspaceMessage>
+        ) : list.lessons.length === 0 ? (
+          <p className="px-3.5 py-3 text-[12.5px] text-muted-foreground" data-testid="sent-lessons-words">
+            {list.words}
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {list.lessons.map((l) => {
+              const s = l.takenOffAt ? { label: "Taken off the site", tone: "neutral" as const } : (STATE_WORDS[l.state] ?? { label: l.state, tone: "neutral" as const });
+              const page = live(l) && l.number ? `${base}/lessons/${l.number}` : undefined;
+              return (
+                <li
+                  key={l.id}
+                  className={cx("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-3", page && "cursor-pointer hover:bg-muted/40")}
+                  onClick={page ? () => void window.cairn?.sessions.openExternal(page) : undefined}
+                  data-testid="sent-lesson"
+                  data-state={l.takenOffAt ? "taken_off" : l.state}
+                >
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+                      {l.number ? <span className="font-mono text-[12px] text-muted-foreground">{l.number}</span> : null}
+                      <span className="min-w-0 break-words" dir="auto">
+                        {l.title}
+                      </span>
+                      <Badge tone={s.tone}>{s.label}</Badge>
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-muted-foreground">
+                      {[l.topic, l.model, l.appVersion ? `Cairn ${l.appVersion}` : "", l.createdAt ? new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""].filter(Boolean).join(" · ")}
+                    </p>
+                    {refusals[l.id] && l.state === "waiting" && (
+                      <p className="mt-1 text-[12.5px] text-pretty text-warning" data-testid="sent-lesson-refused">
+                        {refusals[l.id]}
+                      </p>
+                    )}
+                  </div>
+                  {page && (
+                    <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(page))} data-testid="sent-lesson-open">
+                      <ExternalLink aria-hidden className="size-3.5" />
+                      Open on UpFork
+                    </Button>
+                  )}
+                  {l.state === "waiting" && (
+                    <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">
+                      Drop
+                    </Button>
+                  )}
+                  {l.state === "waiting" && (
+                    <Button size="sm" variant="primary" disabled={busy} onClick={(e) => (e.stopPropagation(), setPublishing(l))} data-testid="sent-lesson-publish">
+                      Publish
+                    </Button>
+                  )}
+                  {live(l) && (
+                    <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-takeoff">
+                      Take off the site
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
       <Dialog
         open={publishing !== undefined}
         onClose={() => setPublishing(undefined)}
@@ -614,7 +606,7 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
           </p>
         )}
       </Dialog>
-    </div>
+    </WorkspacePage>
   );
 }
 
@@ -688,7 +680,7 @@ function ServerDetail({ server, onChanged, onRemoved, onSignOut }: { server: Mcp
   const copy = () => void navigator.clipboard.writeText(server.url).then(() => toast("Address copied.", { tone: "success" }), fail(toast));
 
   return (
-    <section className="min-w-0 flex-1 rounded-xl border bg-card shadow-xs" data-testid="mcp-server" data-server={server.id} data-state={server.state}>
+    <section className="workspace-panel flex-1" data-testid="mcp-server" data-server={server.id} data-state={server.state}>
       <header className="flex min-w-0 items-center gap-2 border-b px-3.5 py-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
           <Plug aria-hidden className="size-4" />

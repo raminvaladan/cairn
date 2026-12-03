@@ -56,7 +56,7 @@ export function DraftAttachment({ file, disabled, onRemove }: { file: File; disa
   const mediaType = draftMediaType(file);
   const kind = file.type === "application/pdf" || /\.pdf$/i.test(file.name) ? "PDF" : file.type.startsWith("text/") ? "Text" : "File";
   return (
-    <li className="flex min-w-0 max-w-full items-start gap-1 rounded-lg border p-1">
+    <li className="flex min-w-0 max-w-full self-start items-start gap-1 rounded-lg border p-1">
       {mediaType ? <DraftImage file={file} mediaType={mediaType} /> : <FileLabel name={file.name} kind={kind} />}
       <IconButton size="sm" label={`Remove ${file.name}`} disabled={disabled} onClick={onRemove}>
         <X aria-hidden className="size-3" />
