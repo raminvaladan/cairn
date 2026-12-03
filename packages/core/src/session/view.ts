@@ -101,6 +101,7 @@ export interface ToolHistoryItem {
   /** Tool name and canonical input: two calls with the same key are identical calls. */
   key: string;
   outputHash: string;
+  ok: boolean;
   turnId: string | null;
 }
 
@@ -592,7 +593,7 @@ Their comment: ${e.payload.text}]`,
         this.entries.push(entry);
         if (c) {
           c.result = entry;
-          this.toolHistory.push({ callId: c.callId, tool: c.tool, key: `${c.tool} ${canonical(c.input)}`, outputHash: sha256Hex(`${e.payload.ok ? 1 : 0}\u0000${e.payload.output}`), turnId: e.turnId });
+          this.toolHistory.push({ callId: c.callId, tool: c.tool, key: `${c.tool} ${canonical(c.input)}`, outputHash: sha256Hex(`${e.payload.ok ? 1 : 0}\u0000${e.payload.output}`), ok: e.payload.ok, turnId: e.turnId });
         }
         return;
       }

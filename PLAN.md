@@ -633,3 +633,9 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] Confirm legacy upgrade seeding, graceful missing selections, and deliberate reopening of older sessions.
 - [x] Review the isolated Windows app in light and dark, minimum and typical sizes, with keyboard, media, retry and Proof coverage.
 - [x] Typecheck, lint, build and the complete Vitest suite passed (1,048 passed, 15 skipped). Ten focused Windows scenarios and the six-tab review passed.
+
+## Cairn 0.1.1 field review phase 0
+
+- [x] Reproduce the reported class of browser stop and distinguish local detector behavior from upstream evidence.
+- [x] Fix the false positive across a changed browser snapshot while preserving true stops and recovery.
+- [x] Run targeted Core and Provider checks, the entire Vitest coverage, and isolated Windows browser and reconnect scenarios.

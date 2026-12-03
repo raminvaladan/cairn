@@ -6786,3 +6786,38 @@ The secondary screens use the shared workspace layout, restrained blue accents, 
 The exact unpacked build passed ten scenarios in artifacts/cairn-redesign-phase5-exact-windows.log, including manual and Auto launch preferences, migration, missing choices, history replay, clipboard, media, reconnect, questions, Proof and the 5,000-event heap scenario. Its test profile left no processes, ports or personal-profile writes. Typecheck, lint and build passed. The full NARSIS installed acceptance remains pending because the second laptop was unreachable.
 
 The full mains run passed with 1,048 Vitest tests and 15 skipped. An additional Windows proof opened all six Session details tabs in both themes and preserved navigation (artifacts/cairn-redesign-phase5-details-review.log). This phase increments the desktop version to 0.1.1 for private tester packages. Product binaries are kept outside Git.
+
+### P0 follow-up: browser-read stop diagnosis and recovery (2026-12-03)
+
+The original browser-read stop is attributable to Cairn's deterministic loop guard when three `browser_read` calls in
+the last eight completed tool results have the same canonical input and the same success/output hash. Intervening
+tools do not clear that history. The integration fixture reproduces the stop with an unchanged page and failed click,
+console and network calls between reads. A successful click that changes the read snapshot avoids a match.
+
+A second fixture reproduced a false positive: read snapshot A, a successful click changes it to B, then `browser_open`
+returns to A and two further reads yield A. The old guard counted A across B and stopped before the scripted final
+reply. The detector now resets only the matching successful `browser_read` evidence after a later successful read with
+the same canonical input and a different output. It retains all history and the rolling window bound. Failed reads do
+not reset evidence; other tools and non-browser tools keep their prior rules; three identical reads after progress
+still stop. The tests also confirm that the original no-op/failed-action loop still stops.
+
+The timeline title now says “Paused after repeated steps.” Its durable transcript notice retains the exact engine
+detail. For `loop_detected` only, the composer footer says “Work saved. Continue when ready.” and offers “Continue from
+here”; it uses the existing Continue operation and test ID. Other stop, provider and cancellation states are unchanged.
+
+| Check | Result |
+|---|---|
+| Initial A → B → A → A reproduction, before the fix | Stopped with `loop_detected`; false positive reproduced |
+| `pnpm exec vitest run packages/core/src/session/browser.net.test.ts` | 9/9 passed |
+| `pnpm exec vitest run packages/core/src/session/browser.net.test.ts packages/core/src/session/agent.net.test.ts packages/providers/src/router.net.test.ts packages/providers/src/recovery.net.test.ts --maxWorkers=1` | 72/72 passed |
+| `pnpm exec vitest run apps/desktop/src/renderer/src/lib/timeline.test.ts` | 14/14 passed before the final title-copy correction; the assertion update awaits the supervisor's full gate |
+
+Supported: the local core guard creates this class of stop; a successful changed read snapshot now resets only its own
+matching read evidence; failed/no-op interleavings still stop at the threshold; the stop detail is persisted in the
+timeline. Unverified: why the original model repeated reads, any provider/upstream contribution, and successful
+browser clicks whose side effects are not visible in the text snapshot. No live paid API, user logs or credentials were
+used. Whole-suite verification, commit and push remain with the supervisor.
+
+Supervisor verification. Typecheck, lint and build passed. The first combined Vitest run completed with 1,052 passing tests and one skipped test from a failed 60-second setup hook in the 10,000-file tools benchmark. All net files completed without failures. The separately rerun complete unit project passed all 665 tests, including the filesystem benchmark. Together the accepted receipts cover 1,053 passing tests and 15 regular skips on the same runtime revision. The intermediate max-worker combined run ended without a final test summary and is not acceptance evidence. See artifacts/cairn-field-phase0-verification.log and artifacts/cairn-field-phase0-unit-gate.log.
+
+The independently built unpacked Windows artifact passed the browser-to-proof workflow and the controlled provider disconnect/recovery test (2/2). No test app processes or listeners were left behind. The isolation report detected concurrent writes in the personal profile while a separately installed Cairn instance was already running. The tests targeted the unpacked executable with isolated profiles, and the report does not attribute the personal-profile writes to a process. Evidence is in artifacts/cairn-field-phase0-windows.log. Handover for Phase 1: retain the existing Continue operation and the durable stop reason as the shell changes.

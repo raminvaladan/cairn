@@ -31,7 +31,11 @@ export function detectLoop(view: SessionView, limits: LoopLimits = DEFAULT_LOOP_
   const recent = view.toolHistory.filter((h) => h.turnId === turnId).slice(-limits.window);
   const last = recent.at(-1);
   if (last) {
-    const same = recent.filter((h) => h.key === last.key && h.outputHash === last.outputHash);
+    let afterProgress = -1;
+    if (last.tool === "browser_read" && last.ok) {
+      afterProgress = recent.findLastIndex((h) => h.tool === last.tool && h.key === last.key && h.ok && h.outputHash !== last.outputHash);
+    }
+    const same = recent.filter((h, i) => i > afterProgress && h.key === last.key && h.outputHash === last.outputHash);
     if (same.length >= limits.repeats) {
       return {
         kind: "repeated_call",

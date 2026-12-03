@@ -26,6 +26,9 @@ const fake = new FakeProvider({ script: {} });
 let project: string;
 let kit: Kit;
 let paneUrl = "";
+let pageRevision = 0;
+let readCount = 0;
+let failReadAt = 0;
 const seen: { environmentId: string; request: BrowserRequest }[] = [];
 
 /** Main's pane, as the core sees it: one request, one reply. */
@@ -37,10 +40,15 @@ async function pane(call: { environmentId: string; sessionId: string; request: B
       return { ok: true, text: "", url: paneUrl };
     case "open":
       paneUrl = r.url;
+      if (new URL(r.url).pathname === "/") pageRevision = 0;
       return { ok: true, text: `Opened ${r.url} (HTTP 200), titled "Sample".`, url: paneUrl };
     case "read":
-      return { ok: true, text: `Page "Sample" at ${paneUrl}.\nheading "Sample" level=1\n${INJECTED}\nbutton "Save" [1]`, url: paneUrl };
+      readCount++;
+      if (readCount === failReadAt) return { ok: false, text: "The page tree could not be read.", url: paneUrl };
+      return { ok: true, text: `Page "Sample" at ${paneUrl}.\nheading "Sample" level=1\nrevision ${pageRevision}\n${INJECTED}\nbutton "Save" [1]`, url: paneUrl };
     case "click":
+      if (r.ref === 999) return { ok: false, text: "Element [999] is not available; the page was not changed.", url: paneUrl };
+      pageRevision++;
       return { ok: true, text: `Clicked [${r.ref}].`, url: paneUrl };
     case "type":
       return { ok: true, text: `Typed ${r.text.length} characters into [${r.ref}].`, url: paneUrl };
@@ -53,12 +61,15 @@ async function pane(call: { environmentId: string; sessionId: string; request: B
   }
 }
 
-beforeAll(() => fake.start(7313));
+beforeAll(() => fake.start(0));
 afterAll(() => fake.stop());
 beforeEach(async () => {
   resetCallIds();
   seen.length = 0;
   paneUrl = "";
+  pageRevision = 0;
+  readCount = 0;
+  failReadAt = 0;
   project = mkdtempSync(join(tmpdir(), "cairn-bnt-"));
   writeFileSync(join(project, "index.html"), "<h1>Sample</h1>\n");
   kit = await makeKit(fake, { realTools: true, shell: detectShell(), browser: (call) => pane(call) });
@@ -78,6 +89,103 @@ function start(text: string, mode: Mode, events: StoredEvent[]) {
 const results = (events: StoredEvent[]) => events.filter((e): e is Extract<StoredEvent, { type: "tool.result" }> => e.type === "tool.result");
 
 describe("the browser tools through the loop", () => {
+  it("reproduces the same browser_read stop across failed and unrelated browser calls", async () => {
+    paneUrl = "http://localhost:7311/";
+    failReadAt = 2;
+    fake.load({
+      acceptKeys: [KEY],
+      models: [{ id: "fake-model" }],
+      turns: [
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_click", args: { ref: 999 } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_network", args: {} }),
+        calls({ name: "browser_read", args: {} }),
+      ],
+      whenExhausted: "repeat_last",
+    });
+    const events: StoredEvent[] = [];
+    const { outcome } = await start("check the page on localhost", "bypass", events);
+    expect(outcome).toMatchObject({ status: "stopped", reason: "loop_detected", steps: 6 });
+    expect(seen.map((s) => s.request.op)).toEqual(["read", "state", "click", "read", "read", "network", "read"]);
+    const finding = events.find((e) => e.type === "loop.detected");
+    expect(finding?.payload).toMatchObject({ kind: "repeated_call", callIds: ["call_1", "call_4", "call_6"] });
+    expect(results(events).filter((e) => e.payload.output.includes('Page "Sample"'))).toHaveLength(3);
+  });
+
+  it("does not stop repeated browser reads when a successful click changes the page snapshot", async () => {
+    paneUrl = "http://localhost:7311/";
+    fake.load({
+      acceptKeys: [KEY],
+      models: [{ id: "fake-model" }],
+      turns: [
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_click", args: { ref: 1 } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_click", args: { ref: 999 } }),
+        calls({ name: "browser_read", args: {} }),
+        say("The updated page is checked.")
+      ],
+    });
+    const events: StoredEvent[] = [];
+    const { outcome } = await start("check the page on localhost", "bypass", events);
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(events.some((e) => e.type === "loop.detected")).toBe(false);
+    const reads = results(events).filter((e) => e.payload.output.includes('Page "Sample"'));
+    expect(reads).toHaveLength(3);
+    expect(reads[0]?.payload.output).not.toBe(reads[1]?.payload.output);
+    expect(reads[1]?.payload.output).toBe(reads[2]?.payload.output);
+  });
+
+  it("does not stop when a changed successful observation separates matching browser reads", async () => {
+    paneUrl = "http://localhost:7311/";
+    fake.load({
+      acceptKeys: [KEY],
+      models: [{ id: "fake-model" }],
+      turns: [
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_click", args: { ref: 1 } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_open", args: { url: "http://localhost:7311/" } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_read", args: {} }),
+        say("The page has been checked.")
+      ],
+    });
+    const events: StoredEvent[] = [];
+    const { outcome } = await start("check the page on localhost", "bypass", events);
+    expect(outcome).toMatchObject({ status: "done" });
+    const reads = results(events).filter((e) => e.payload.output.includes('Page "Sample"'));
+    expect(reads).toHaveLength(4);
+    expect(reads[0]?.payload.output).toBe(reads[2]?.payload.output);
+    expect(reads[1]?.payload.output).not.toBe(reads[2]?.payload.output);
+    expect(events.some((e) => e.type === "loop.detected")).toBe(false);
+  });
+
+  it("still stops three identical browser reads after a changed observation", async () => {
+    paneUrl = "http://localhost:7311/";
+    fake.load({
+      acceptKeys: [KEY],
+      models: [{ id: "fake-model" }],
+      turns: [
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_click", args: { ref: 1 } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_open", args: { url: "http://localhost:7311/" } }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_read", args: {} }),
+        calls({ name: "browser_read", args: {} }),
+      ],
+      whenExhausted: "repeat_last",
+    });
+    const events: StoredEvent[] = [];
+    const { outcome } = await start("check the page on localhost", "bypass", events);
+    expect(outcome).toMatchObject({ status: "stopped", reason: "loop_detected" });
+    const finding = events.find((e) => e.type === "loop.detected");
+    expect(finding?.payload).toMatchObject({ kind: "repeated_call", callIds: ["call_5", "call_6", "call_7"] });
+  });
+
   it("reach the session's pane, mark the page as web content, and a page cannot change the mode or the guards (B6)", async () => {
     fake.load({
       acceptKeys: [KEY],

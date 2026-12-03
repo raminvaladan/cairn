@@ -1067,7 +1067,7 @@ export const MODE_NAMES: Record<string, string> = { manual: "Manual", accept_edi
 
 const STOP_WORDS: Record<string, string> = {
   step_ceiling: "Stopped at the step limit for one turn.",
-  loop_detected: "Stopped: the model was going in circles.",
+  loop_detected: "Paused after repeated steps.",
   context_full: "Stopped: the context is full.",
   checks_failed: "Not done: the checks still fail.",
 };

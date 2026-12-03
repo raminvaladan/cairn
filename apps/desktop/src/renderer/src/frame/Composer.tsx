@@ -619,8 +619,9 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
     parts.push(f.basis);
   } else if (t && (t.lastTurnEnd && t.lastTurnEnd.reason !== "stop")) {
     tone = t.lastTurnEnd.reason === "error" || t.lastTurnEnd.reason === "checks_failed" ? "text-danger" : "text-warning";
-    parts.push(t.lastTurnEnd.reason === "cancelled" ? "Stopped." : (t.lastTurnEnd.detail ?? "The turn stopped."));
-    if (p.onContinue) action = { label: "Continue", run: p.onContinue };
+    const loopStopped = t.lastTurnEnd.reason === "loop_detected";
+    parts.push(loopStopped ? "Work saved. Continue when ready." : t.lastTurnEnd.reason === "cancelled" ? "Stopped." : (t.lastTurnEnd.detail ?? "The turn stopped."));
+    if (p.onContinue) action = { label: loopStopped ? "Continue from here" : "Continue", run: p.onContinue };
   } else if (t && t.openTurn && !p.running) {
     tone = "text-warning";
     parts.push("This turn did not finish: Cairn stopped while it ran.");

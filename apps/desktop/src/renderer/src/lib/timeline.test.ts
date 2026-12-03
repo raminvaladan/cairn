@@ -150,6 +150,15 @@ describe("Timeline", () => {
     expect(forecast({ turns: [], nextTokens: 1000, prices: null }).basis).toMatch(/unknown until/);
   });
 
+  it("uses a neutral loop-stop title and preserves the engine's actionable detail", () => {
+    seq = 0;
+    const detail = "Stopped: the model called browser_read with the same input 3 times and got the same result each time. The work so far is kept. You can continue.";
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);
+    t.apply(ev("turn.ended", { reason: "loop_detected", steps: 6, detail }));
+    expect(t.rows.at(-1)).toMatchObject({ kind: "notice", text: "Paused after repeated steps.", detail });
+    expect(t.lastTurnEnd).toEqual({ reason: "loop_detected", detail });
+  });
+
   it("a 5,000-event log projects in one pass, quickly", () => {
     seq = 0;
     const events: StoredEvent[] = [created()];
