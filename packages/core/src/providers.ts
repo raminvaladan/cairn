@@ -69,7 +69,9 @@ export class ProviderService {
 
   network(): NetworkSettings {
     const stored = NetworkSettings.safeParse(new SettingsService(this.o.opened.db).get(NETWORK_KEY));
-    return stored.success ? stored.data : DEFAULT_NETWORK;
+    if (!stored.success) return DEFAULT_NETWORK;
+    // Four was the legacy default, not a desktop choice; migrate it without changing other saved settings.
+    return stored.data.maxAttempts === 4 ? { ...stored.data, maxAttempts: DEFAULT_NETWORK.maxAttempts } : stored.data;
   }
 
   setNetwork(settings: NetworkSettings): NetworkSettings {

@@ -195,6 +195,21 @@ describe.each(FORMATS)("recovery: %s", (format) => {
     expect(stopped.end.attempts).toHaveLength(1);
   });
 
+  it("bounds repeated network changes at the default attempt ceiling", async () => {
+    const changed = new AbortController();
+    changed.abort();
+    let interruptions = 0;
+    const input = options(format, { interrupt: () => { interruptions++; return changed.signal; } });
+    delete input.retry;
+    const bounded = await collect(input);
+    if (bounded.end.type !== "failed") throw new Error("Expected the default network-change retry budget to fail.");
+    expect(bounded.end.attempts).toHaveLength(12);
+    expect(bounded.events.filter((event) => event.type === "retry").map(({ attempt, maxAttempts }) => [attempt, maxAttempts])).toEqual(
+      Array.from({ length: 11 }, (_, i) => [i + 1, 12]),
+    );
+    expect(interruptions).toBe(12);
+  });
+
   it("delivers a 1,000-chunk stream whole and in order (timings: scripts/measure-stream.mjs, server in its own process)", async () => {
     const text = Array.from({ length: 1_000 }, (_, i) => String(i % 10).repeat(4)).join("");
     fake.load({ turns: [{ reply: { kind: "text", text }, chunkChars: 4 }] });

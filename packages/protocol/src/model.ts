@@ -287,7 +287,7 @@ export const NetworkSettings = z.strictObject({
   proxy: ProxySetting,
   timeouts: NetworkTimeouts,
   /** Attempts per call, the first included. */
-  maxAttempts: z.number().int().min(1).max(10),
+  maxAttempts: z.number().int().min(1).max(12),
 });
 export type NetworkSettings = z.infer<typeof NetworkSettings>;
 

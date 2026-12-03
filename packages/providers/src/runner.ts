@@ -54,7 +54,7 @@ export interface RetryPolicy {
   maxRetryAfterMs: number;
 }
 
-export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 4, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 };
+export const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 12, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 };
 
 export interface CallOptions {
   adapter: Adapter;
@@ -75,7 +75,7 @@ export interface CallOptions {
   ca?: string;
   /**
    * P14b: the signal of the network's current state, asked for at each attempt; it aborts when the network changes.
-   * An attempt dropped so is sent again at once and does not count against `maxAttempts`.
+   * A network change drops the in-flight request; its replacement consumes an attempt from `maxAttempts`.
    */
   interrupt?: () => AbortSignal | undefined;
 }

@@ -492,7 +492,7 @@ function NetworkRow({ def, open, fail }: { def: SettingDef; open: boolean; fail:
   if (def.id === "attempts")
     return (
       <Row def={def}>
-        <Segmented<"1" | "2" | "3" | "5" | "8"> label={def.label} testId="setting-attempts" value={String(net.maxAttempts) as "3"} onChange={(v) => save({ ...net, maxAttempts: Number(v) })} options={["1", "2", "3", "5", "8"].map((n) => ({ value: n as "3", label: n }))} />
+        <Segmented<"1" | "2" | "3" | "5" | "8" | "12"> label={def.label} testId="setting-attempts" value={String(net.maxAttempts) as "1" | "2" | "3" | "5" | "8" | "12"} onChange={(v) => save({ ...net, maxAttempts: Number(v) })} options={["1", "2", "3", "5", "8", "12"].map((n) => ({ value: n as "1" | "2" | "3" | "5" | "8" | "12", label: n }))} />
       </Row>
     );
   const manualOk = host.trim() !== "" && Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535;

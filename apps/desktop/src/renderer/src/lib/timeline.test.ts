@@ -33,9 +33,9 @@ describe("Timeline", () => {
     const active = () => t.rows.filter((row) => row.kind === "thinking" && row.streaming).map((row) => row.id);
     t.apply(ev("thinking.delta", { text: "First attempt", modelId: "m1" }, { stepId: "M1" }));
     expect(active()).toEqual(["t:M1"]);
-    t.apply(ev("error", { where: "provider", code: "idle", message: "The stream stopped.", retryable: true, retry: { attempt: 2, maxAttempts: 4 } }));
+    t.apply(ev("error", { where: "provider", code: "idle", message: "The stream stopped.", retryable: true, retry: { attempt: 2, maxAttempts: 12 } }));
     expect(t.retrying).toBe(true);
-    expect(turnActivity(t, true)?.label).toBe("Retrying the model request (2/4)");
+    expect(turnActivity(t, true)?.label).toBe("Retrying the model request (2/12)");
     expect(active()).toEqual([]);
     t.apply(ev("thinking.delta", { text: "Next attempt", modelId: "m1" }, { stepId: "M2" }));
     expect(active()).toEqual(["t:M2"]);

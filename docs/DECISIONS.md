@@ -542,7 +542,7 @@ connection test says so in plain words when it meets one. A proxy password would
 secure storage like a key; that is a later, small addition, listed as a known gap.
 
 **D-P4-06. Failure policy (brief §4.5).** Defaults for a slow link: connect 15 s, first byte 120 s (a thinking model
-can be slow to start), idle between chunks 60 s, total 15 min; 4 attempts. Backoff is exponential with equal jitter
+can be slow to start), idle between chunks 60 s, total 15 min; 12 attempts including the original call (field review, 2026-12-03). Backoff is exponential with equal jitter
 (half fixed, half random) from 500 ms to an 8 s ceiling. A provider's `Retry-After` is honoured as given up to 60 s;
 longer than that, the call fails at once with the wait, so the person decides instead of the app waiting silently.
 Retried: network, timeout, provider fault (5xx, 529, overloaded), rate limit. Not retried: wrong key, quota, context

@@ -158,4 +158,23 @@ describe("provider service", () => {
     expect(second.sent.at(-1)).toEqual({ v: 1, kind: "settings.network.result", replyTo: "n2", settings });
     second.server.close();
   });
+
+  it("upgrades the saved legacy default while preserving proxy and timeouts", async () => {
+    const { server, sent, ready } = core();
+    await ready;
+    const legacy = {
+      proxy: { mode: "manual" as const, scheme: "socks5" as const, host: "127.0.0.1", port: 10808 },
+      timeouts: { connectMs: 9_000, firstByteMs: 90_000, idleMs: 45_000, totalMs: 600_000 },
+      maxAttempts: 4,
+    };
+    await server.handle({ v: 1, kind: "settings.network.set", id: "legacy-network", dir, settings: legacy });
+    await server.handle({ v: 1, kind: "settings.network.get", id: "migrated-network", dir });
+    expect(sent.at(-1)).toEqual({
+      v: 1,
+      kind: "settings.network.result",
+      replyTo: "migrated-network",
+      settings: { ...legacy, maxAttempts: 12 },
+    });
+    server.close();
+  });
 });

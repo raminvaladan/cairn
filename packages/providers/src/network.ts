@@ -11,12 +11,12 @@ import { networkError, send, type Phase, type Route } from "./transport.js";
 
 /**
  * Defaults for a slow, unstable link (brief §7.3): generous first byte (a thinking model can take a while to start),
- * a minute of silence before a stream counts as stalled, a quarter-hour ceiling for one call, four attempts.
+ * a minute of silence before a stream counts as stalled, a quarter-hour ceiling for one call, the configured retry budget.
  */
 export const DEFAULT_NETWORK: NetworkSettings = {
   proxy: { mode: "system" },
   timeouts: { connectMs: 15_000, firstByteMs: 120_000, idleMs: 60_000, totalMs: 900_000 },
-  maxAttempts: 4,
+  maxAttempts: 12,
 };
 
 /** Resolves the operating system's proxy for a URL (in the app, main asks Chromium; under the CLI, the environment). */
