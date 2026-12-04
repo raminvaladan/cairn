@@ -23,6 +23,7 @@ export function Transcript({
   stickToBottom = true,
   className,
   scrollerRef: outerRef,
+  jumpTo,
 }: {
   count: number;
   estimate?: number;
@@ -32,6 +33,7 @@ export function Transcript({
   stickToBottom?: boolean;
   className?: string;
   scrollerRef?: (el: HTMLDivElement | null) => void;
+  jumpTo?: { index: number } | undefined;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
@@ -44,10 +46,36 @@ export function Transcript({
   // Q1: where this list last put scrollTop to follow the end. A scroll event that lands there is the list's own, and
   // never stops the view following (followsBottom), even when the page changed size in between.
   const ownTop = useRef<number | undefined>(undefined);
+  const pendingFocus = useRef<number | undefined>(undefined);
+  const jumpedRequest = useRef<{ index: number } | undefined>(undefined);
   const toEnd = useCallback((el: HTMLDivElement) => {
     el.scrollTop = el.scrollHeight;
     ownTop.current = el.scrollTop;
   }, []);
+
+  // A new request object is the identity, so callers may repeat a jump to the same row.
+  useLayoutEffect(() => {
+    if (!jumpTo || jumpedRequest.current === jumpTo) return;
+    jumpedRequest.current = jumpTo;
+    const el = scroller.current;
+    const index = Math.floor(jumpTo.index);
+    if (!el || !Number.isFinite(index) || index < 0 || index >= count) return;
+    pinned.current = false;
+    pendingFocus.current = index;
+    el.scrollTop = rows.offset(index);
+    ownTop.current = undefined;
+    setView({ top: el.scrollTop, height: el.clientHeight });
+  }, [jumpTo, count, rows]);
+
+  useLayoutEffect(() => {
+    const index = pendingFocus.current;
+    if (index === undefined) return;
+    const row = scroller.current?.querySelector<HTMLElement>(`[role="article"][data-index="${index}"]`);
+    if (!row) return;
+    pendingFocus.current = undefined;
+    row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+  }, [view, count]);
 
   // Viewport size. While following the end, a viewport that shrinks (the composer grew below it) stays at the end.
   useLayoutEffect(() => {

@@ -497,16 +497,19 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Rename session" })).toHaveCount(0);
 
-  // At minimum width the rail defaults to compact, and every destination keeps its accessible name.
+  // At minimum width the destination rail stays visible while session navigation opens as a drawer.
   await sizeWindow(app, "index.html", 800, 560);
   await settle(page);
-  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
-  await expect(sidebar).toHaveAttribute("data-compact", "true");
-  await expect(sidebar.getByRole("button", { name: "Environments" })).toBeVisible();
-  await sidebar.getByRole("button", { name: "Show the sidebar (Ctrl+B)" }).click();
+  const rail = page.getByTestId("destination-rail");
+  const sidebar = page.getByTestId("sidebar");
+  await expect(rail).toBeVisible();
+  await expect(rail.getByTestId("environments-button")).toBeVisible();
+  await expect(sidebar).toBeHidden();
+  await rail.getByRole("button", { name: "Show session navigation (Ctrl+B)" }).click();
   await expect(sidebar.getByTestId("session-search")).toBeVisible();
-  await sidebar.getByRole("button", { name: "Hide the sidebar (Ctrl+B)" }).click();
-  await expect(sidebar.getByTestId("session-search")).toBeHidden();
+  await expect(rail).toBeVisible();
+  await rail.getByRole("button", { name: "Hide session navigation (Ctrl+B)" }).click();
+  await expect(sidebar).toBeHidden();
   await page.keyboard.press("Control+J");
   await expect(page.getByRole("complementary", { name: "Session details" })).toBeVisible();
   await page.mouse.click(100, 300);
@@ -635,6 +638,17 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   await expect(page.locator("[data-testid=transcript] [role=article]").first()).toHaveAttribute("aria-setsize", String(seeded.rows), { timeout: 30_000 });
   const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
   expect(Number(count)).toBe(seeded.rows);
+  const messageMap = page.getByRole("button", { name: "Your messages" });
+  await expect(messageMap).toBeVisible();
+  await messageMap.click();
+  const messageList = page.getByRole("group", { name: "Your sent messages" }).locator("ul");
+  const earlierMessage = messageList.getByRole("button").first();
+  const preview = (await earlierMessage.locator("span.line-clamp-2").innerText()).trim();
+  await earlierMessage.click();
+  const targetRow = page.locator("[data-testid=transcript] [role=article]:focus");
+  await expect(targetRow).toHaveAttribute("data-index", "0");
+  await expect(targetRow.locator("[data-row=user]")).toContainText(preview);
+  await expect.poll(() => page.locator("[data-testid=transcript] [role=article]").count()).toBeLessThan(80);
   // S1: the budget is for a machine that is not busy with other work (BUILD-RULES: say the load beside a timing number).
   // Wait up to two minutes for two readings in a row under 50 % before measuring; if it never quiets, measure anyway and
   // the load stands beside the result. Final round 2, run 1: the laptop was at 93 % (other work, a browser in front)

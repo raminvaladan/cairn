@@ -30,7 +30,7 @@ import { Picker, PICKER_TRIGGER } from "../ui/menu";
 import { modelOptions } from "./ModelOptions";
 import { NoticeParts } from "../ui/notice";
 
-export const COLUMN = "mx-auto w-full max-w-[46rem] px-6";
+export const COLUMN = "conversation-column";
 
 export interface RowActions {
   sessionId: string;

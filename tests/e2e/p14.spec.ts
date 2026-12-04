@@ -238,6 +238,12 @@ test("P14: the three-way offer, the standing permission and its revoke, workers 
   // Parent and children: the sidebar nests the workers under the leader; a worker's own session leads back.
   const leaderId = await page.getByTestId("session").getAttribute("data-session");
   await expect(page.locator("[data-testid=session-row][data-worker]")).toHaveCount(4);
+  const workerCardTrigger = page.getByRole("button", { name: "4 worker sessions" });
+  await expect(workerCardTrigger).toBeVisible();
+  await workerCardTrigger.click();
+  await expect(page.getByRole("region", { name: "Worker sessions" }).getByRole("button")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(workerCardTrigger).toBeFocused();
   await shoot(app, page, "07-parent-and-children-timeline", workers.first());
   await workers.nth(1).getByTestId("worker-open").click();
   await expect(page.getByTestId("parent-line")).toBeVisible();

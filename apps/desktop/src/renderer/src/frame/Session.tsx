@@ -1,4 +1,4 @@
-import { FolderGit2, FolderOpen, ListChecks, Plus } from "lucide-react";
+import { FolderGit2, FolderOpen, ListChecks, Plus, MessageSquareText, X } from "lucide-react";
 import { PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CheckKind, Mode } from "@cairn/protocol";
@@ -8,7 +8,7 @@ import { formatDuration, isActivityRow, taskState, turnActivity, type Row, type 
 import { useLive } from "../live/store";
 import { Button, StateIcon } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
-import { cx } from "../ui/presence";
+import { cx, useLayer } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
 import { Composer, type ComposerProps } from "./Composer";
 import { COLUMN, QuestionCard, TimelineRow } from "./TimelineRows";
@@ -276,6 +276,16 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   // ─── The timeline ───
   const allRows = timeline?.rows;
   const rows = allRows?.filter((row) => !isActivityRow(row) && !(row.kind === "ask" && !row.answered)) ?? [];
+  const userMessages = rows.flatMap((row, index) => row.kind === "user" ? [{ index, id: row.id, text: row.text }] : []);
+  const [messageMapOpen, setMessageMapOpen] = useState(false);
+  const [jumpTo, setJumpTo] = useState<{ index: number }>();
+  const messageMapRef = useRef<HTMLElement>(null);
+  const dismissMessageMap = useCallback((reason: "escape" | "outside") => {
+    setMessageMapOpen(false);
+    if (reason === "escape") messageMapRef.current?.querySelector<HTMLButtonElement>(".message-map-trigger")?.focus();
+  }, []);
+  useLayer(messageMapOpen, [messageMapRef], dismissMessageMap, { floating: true });
+  useEffect(() => { setMessageMapOpen(false); setJumpTo(undefined); }, [sessionId]);
   const openAsks = allRows?.filter((row) => row.kind === "ask" && !row.answered) ?? [];
   const legacyQuestion = running ? allRows?.find((row) => row.kind === "tool" && row.callId === timeline?.waiting?.callId && row.question && !row.offer && !openAsks.some((ask) => ask.kind === "ask" && ask.callId === row.callId)) : undefined;
   const activity = turnActivity(timeline, running);
@@ -432,7 +442,20 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   else if (rows.length === 0 && target.kind === "draft" && store.ready && !store.accounts.some((account) => account.hasKey) && onConnect)
     body = <Empty state="empty" title="Connect a model to start" line="Add a provider key, then describe your first task below." action={{ label: "Manage model accounts", run: onConnect }} />;
   else if (rows.length === 0) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
-  else body = <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} className="fade-bottom flex-1 pb-4 [--fade:20px]" />;
+  else body = <div className="transcript-with-map flex min-h-0 min-w-0 flex-1">
+    <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} jumpTo={jumpTo} className="fade-bottom min-w-0 flex-1 pb-4 [--fade:20px]" />
+    {userMessages.length > 0 && <aside ref={messageMapRef} className="message-map" aria-label="Your messages">
+      <button type="button" className="message-map-trigger" aria-expanded={messageMapOpen} aria-controls="message-map-list" onClick={() => setMessageMapOpen((open) => !open)} title="Jump to one of your messages">
+        <MessageSquareText aria-hidden className="size-4" /><span className="sr-only">Your messages ({userMessages.length})</span>
+      </button>
+      {messageMapOpen && <div id="message-map-list" className="message-map-list" role="group" aria-label="Your sent messages">
+        <div className="flex items-center justify-between border-b px-3 py-2"><h3 className="text-xs font-semibold">Your messages</h3><button type="button" aria-label="Close message list" className="rounded p-1 hover:bg-accent focus-visible:outline-ring" onClick={() => { setMessageMapOpen(false); messageMapRef.current?.querySelector<HTMLButtonElement>(".message-map-trigger")?.focus(); }}><X aria-hidden className="size-3.5" /></button></div>
+        <ul className="max-h-[min(60vh,28rem)] overflow-y-auto p-1">{userMessages.map((message, ordinal) => <li key={message.id}><button type="button" className="message-map-item" onClick={() => { setJumpTo({ index: message.index }); setMessageMapOpen(false); }} title={message.text}>
+          <span className="shrink-0 text-[10px] text-muted-foreground">{ordinal + 1}</span><span className="line-clamp-2 min-w-0 flex-1 text-left" dir="auto">{message.text || "Attachment"}</span>
+        </button></li>)}</ul>
+      </div>}
+    </aside>}
+  </div>;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col" data-testid="session" data-session={sessionId ?? "draft"}>

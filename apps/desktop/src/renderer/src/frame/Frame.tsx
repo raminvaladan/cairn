@@ -1,4 +1,4 @@
-import { BadgeCheck, FileDiff, Maximize2, Minimize2, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings } from "lucide-react";
+import { BadgeCheck, FileDiff, Maximize2, Minimize2, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -233,6 +233,16 @@ export function Frame() {
 
   const activeSession = target.kind === "session" ? target.id : undefined;
   const session = activeSession ? store.sessions.find((s) => s.id === activeSession) : undefined;
+  const decisionCount = store.sessions.reduce((sum, item) => sum + (item.state === "waiting" ? 1 : item.state === "running" ? item.asking ?? 0 : 0), 0);
+  const workers = activeSession ? store.sessions.filter((s) => s.parentSessionId === activeSession) : [];
+  const [workersOpen, setWorkersOpen] = useState(false);
+  const workerWrapRef = useRef<HTMLDivElement>(null);
+  const dismissWorkers = useCallback((reason: "escape" | "outside") => {
+    setWorkersOpen(false);
+    if (reason === "escape") workerWrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
+  useLayer(workersOpen, [workerWrapRef], dismissWorkers, { floating: true });
+  useEffect(() => { setWorkersOpen(false); }, [activeSession]);
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
@@ -428,7 +438,7 @@ export function Frame() {
 
   const sidebar = (
     <Sidebar
-      compact={!showSidebar}
+      compact={false}
       onAccount={() => openSettings("account")}
       sessions={store.sessions}
       activeSession={activeSession}
@@ -437,17 +447,9 @@ export function Frame() {
       onNewSession={() => newSession()}
       onNewIn={(folder, environmentId) => newSession(folder, environmentId)}
       onPalette={() => setPaletteOpen(true)}
-      onEnvironments={() => setPage({ kind: "environments" })}
-      onSettings={() => openSettings()}
       onDeleted={(id) => {
         if (activeSession === id) newSession();
       }}
-      onSkills={() => setPage({ kind: "skills" })}
-      onMcp={() => setPage({ kind: "mcp" })}
-      onMemory={() => setPage({ kind: "memory" })}
-      onKnowing={() => setPage({ kind: "knowing" })}
-      onBoard={() => setPage({ kind: "board" })}
-      onDecisions={() => setPage({ kind: "decisions" })}
       onHome={(environmentId) => setPage({ kind: "home", environmentId })}
       activePage={page}
     />
@@ -461,23 +463,36 @@ export function Frame() {
 
   return (
     <div className="relative flex h-full min-w-0 flex-col overflow-hidden bg-background" data-testid="frame">
-      <div className="app-drag caption-gap flex h-11 shrink-0 items-center gap-5 border-b pl-4">
+      <div className="app-drag caption-gap flex h-11 shrink-0 items-center gap-5 border-b pl-4 shell-plane">
         <Wordmark opening={opening} onOpened={endOpening} />
         <DesktopMenus commands={commands} detailsOpen={detailsOpen} sidebarOpen={showSidebar} onPalette={() => setPaletteOpen(true)} />
         <span className="min-w-2 flex-1" />
       </div>
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <aside aria-label="Sidebar" inert={detailsOpen && detailsWide} className="workspace-sidebar flex shrink-0 flex-col border-r" data-testid="sidebar" data-compact={!showSidebar || undefined}>
-          <div className="flex h-12 shrink-0 items-center gap-2 px-2.5">
-            <IconButton label={showSidebar ? "Hide the sidebar (Ctrl+B)" : "Show the sidebar (Ctrl+B)"} onClick={toggleSidebar} aria-keyshortcuts="Control+B" aria-expanded={showSidebar} aria-controls="workspace-navigation">
-              <PanelLeft aria-hidden className="size-4" />
-            </IconButton>
-            {showSidebar && <span className="text-xs font-medium text-muted-foreground">Workspace</span>}
-          </div>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden shell-plane">
+        <nav aria-label="Cairn destinations" className="destination-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2" data-testid="destination-rail" data-region="sidebar">
+          <IconButton label={showSidebar ? "Hide session navigation (Ctrl+B)" : "Show session navigation (Ctrl+B)"} onClick={toggleSidebar} aria-keyshortcuts="Control+B" aria-expanded={showSidebar} aria-controls="workspace-navigation">
+            <PanelLeft aria-hidden className="size-4" />
+          </IconButton>
+          <div className="my-1 h-px w-7 bg-border" />
+          {([
+            { label: "Waiting for you", testId: "decisions-button", icon: <CircleHelp aria-hidden className="size-4" />, active: page?.kind === "decisions", run: () => setPage({ kind: "decisions" }), count: decisionCount },
+            { label: "Overnight board", testId: "board-button", icon: <MapIcon aria-hidden className="size-4" />, active: page?.kind === "board", run: () => setPage({ kind: "board" }) },
+            { label: "Environments", testId: "environments-button", icon: <Boxes aria-hidden className="size-4" />, active: page?.kind === "environments" || page?.kind === "environment", run: () => setPage({ kind: "environments" }) },
+            { label: "Skills", testId: "skills-button", icon: <Sparkles aria-hidden className="size-4" />, active: page?.kind === "skills", run: () => setPage({ kind: "skills" }) },
+            { label: "Memory", testId: "memory-button", icon: <Brain aria-hidden className="size-4" />, active: page?.kind === "memory", run: () => setPage({ kind: "memory" }) },
+            { label: "Project knowledge", testId: "knowing-button", icon: <GraduationCap aria-hidden className="size-4" />, active: page?.kind === "knowing", run: () => setPage({ kind: "knowing" }) },
+            { label: "MCP", testId: "mcp-button", icon: <Plug aria-hidden className="size-4" />, active: page?.kind === "mcp", run: () => setPage({ kind: "mcp" }) },
+            { label: "Settings", testId: "settings-button", icon: <Settings aria-hidden className="size-4" />, active: false, run: () => openSettings() },
+          ] satisfies { label: string; testId: string; icon: React.ReactNode; active: boolean; run: () => void; count?: number }[]).map((destination) => <span key={destination.label} className="relative">
+            <IconButton label={destination.label} onClick={destination.run} aria-current={destination.active ? "page" : undefined} data-testid={destination.testId} className={destination.active ? "bg-info-soft text-info" : undefined}>{destination.icon}</IconButton>
+            {destination.count !== undefined && destination.count > 0 && <span data-testid="decisions-count" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-warning px-1 text-center text-[10px] leading-4 text-white tabular-nums">{destination.count}</span>}
+          </span>)}
+        </nav>
+        <aside hidden={!showSidebar} aria-label="Session navigation" inert={detailsOpen && detailsWide} className={`workspace-sidebar flex min-w-0 shrink-0 flex-col border-r ${showSidebar && !sidebarInline ? "workspace-sidebar-drawer" : ""}`} data-testid="sidebar">
           <div className="min-h-0 flex-1" id="workspace-navigation">{sidebar}</div>
         </aside>
 
-        <main className="flex min-w-0 flex-1 flex-col" aria-label="Session">
+        <main className="workspace-main relative flex min-w-0 flex-1 flex-col" aria-label="Session">
           <header ref={sessionHeader} className="session-header flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
             <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir={blockDirection(title)} data-testid="session-title">
               {persianLetters(title)}
@@ -527,6 +542,21 @@ export function Frame() {
               <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
                 <Search aria-hidden className="size-4" />
               </IconButton>
+              {workers.length > 0 && <div ref={workerWrapRef} className="worker-status-wrap">
+                <IconButton label={`${workers.length} worker session${workers.length === 1 ? "" : "s"}`} onClick={() => setWorkersOpen((open) => !open)} aria-expanded={workersOpen} aria-controls="worker-status-card">
+                  <Users aria-hidden className="size-4" />
+                </IconButton>
+                <section id="worker-status-card" aria-label="Worker sessions" hidden={!workersOpen} className="worker-status-card">
+                  <h3 className="px-3 pt-2 pb-1 text-xs font-semibold">Worker sessions</h3>
+                  <ul className="max-h-64 overflow-y-auto p-1">
+                    {workers.map((worker) => <li key={worker.id}><button type="button" className="worker-status-row" onClick={() => { setWorkersOpen(false); openSession(worker.id); }}>
+                      <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate text-left">{worker.title}</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
+                    </button></li>)}
+                  </ul>
+                </section>
+              </div>}
               {session && !page && (
               <Menu
                 label="Session actions"
@@ -708,7 +738,9 @@ function cycleRegion(delta: 1 | -1): void {
   for (let n = 0; n < REGIONS.length; n++) {
     index = (index + delta + REGIONS.length) % REGIONS.length;
     const region = REGIONS[index]!;
-    const target = document.querySelector<HTMLElement>(`[data-region="${region}"] ${REGION_TARGET[region]}`);
+    const target = region === "sidebar"
+      ? document.querySelector<HTMLElement>(`[data-testid="destination-rail"] button`)
+      : document.querySelector<HTMLElement>(`[data-region="${region}"] ${REGION_TARGET[region]}`);
     if (target && !target.closest("[inert]") && target.getClientRects().length > 0) {
       target.focus();
       return;

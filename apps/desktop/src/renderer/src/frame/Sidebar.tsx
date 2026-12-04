@@ -1,5 +1,4 @@
-import { Archive, ArchiveRestore, Boxes, Brain, ChevronDown, Inbox, Map as MapIcon, MoreHorizontal, Plug, Sparkles, FolderGit2, House, Moon, Pin, PinOff, Plus, Search, Settings, Trash2, UserRound, X } from "lucide-react";
-import { useDecisions, waitingCount } from "./Decisions";
+import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, FolderGit2, House, Pin, PinOff, Plus, Search, Trash2, UserRound, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { Button, IconButton, Kbd } from "../ui/controls";
@@ -142,16 +141,8 @@ export function Sidebar({
   onNewSession,
   onNewIn,
   onPalette,
-  onSettings,
-  onBoard,
-  onDecisions,
   onHome,
   onDeleted,
-  onEnvironments,
-  onSkills,
-  onMcp,
-  onMemory,
-  onKnowing,
   activePage,
   compact,
   onAccount,
@@ -164,29 +155,12 @@ export function Sidebar({
   onOpenSession: (id: string) => void;
   onNewSession: () => void;
   onNewIn: (folder: string | null, environmentId?: string) => void;
-  /** P11: the Environments page. */
-  onEnvironments: () => void;
-  /** P13: the Skills page. */
-  onSkills: () => void;
-  /** P9: the MCP servers page (UpFork and the servers the person adds). */
-  onMcp: () => void;
-  /** M1: the Memory page. */
-  onMemory: () => void;
-  onKnowing: () => void;
   onPalette: () => void;
-  onSettings: () => void;
-  /** P8: the overnight board, and an environment's home page. */
-  onBoard: () => void;
-  /** Q1 (item 26.7): the page with every session's open decisions. */
-  onDecisions: () => void;
   onHome: (environmentId: string) => void;
   /** ST1: a session was deleted for ever (the frame leaves it if it was open). */
   onDeleted?: (id: string) => void;
   activePage: { kind: "decisions" } | { kind: "board" } | { kind: "home"; environmentId: string } | { kind: "environments" } | { kind: "environment"; id: string | null } | { kind: "skills" } | { kind: "mcp" } | { kind: "memory" } | { kind: "knowing" } | undefined;
 }) {
-  const { list: decisions } = useDecisions();
-  const waitingNow = decisions ? waitingCount(decisions) : 0;
-  const busy = sessions.filter((s) => s.state === "running" || s.state === "waiting" || (s.queued ?? 0) > 0).length;
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
   const q = persianLetters(query.trim()).toLowerCase();
@@ -235,85 +209,6 @@ export function Sidebar({
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
-        </button>
-        <button
-          type="button"
-          onClick={onDecisions}
-          aria-current={activePage?.kind === "decisions" ? "page" : undefined}
-          data-testid="decisions-button"
-          title="Waiting for you"
-          className={cx(ROW, activePage?.kind === "decisions" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Inbox aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Waiting for you</span>
-          {waitingNow > 0 && <span data-testid="decisions-count" className="shrink-0 rounded-full bg-warning-soft px-1.5 text-[11px] font-medium text-warning tabular-nums">{waitingNow}</span>}
-        </button>
-        <button
-          type="button"
-          onClick={onBoard}
-          aria-current={activePage?.kind === "board" ? "page" : undefined}
-          data-testid="board-button"
-          title="Overnight board"
-          className={cx(ROW, activePage?.kind === "board" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Moon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Overnight board</span>
-          {busy > 0 && <span className="shrink-0 rounded-full bg-info-soft px-1.5 text-[11px] font-medium text-info tabular-nums">{busy}</span>}
-        </button>
-        <button
-          type="button"
-          onClick={onEnvironments}
-          aria-current={activePage?.kind === "environments" || activePage?.kind === "environment" ? "page" : undefined}
-          data-testid="environments-button"
-          title="Environments"
-          className={cx(ROW, activePage?.kind === "environments" || activePage?.kind === "environment" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Boxes aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Environments</span>
-        </button>
-        <button
-          type="button"
-          onClick={onSkills}
-          aria-current={activePage?.kind === "skills" ? "page" : undefined}
-          data-testid="skills-button"
-          title="Skills"
-          className={cx(ROW, activePage?.kind === "skills" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Sparkles aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Skills</span>
-        </button>
-        <button
-          type="button"
-          onClick={onMemory}
-          aria-current={activePage?.kind === "memory" ? "page" : undefined}
-          data-testid="memory-button"
-          title="Memory"
-          className={cx(ROW, activePage?.kind === "memory" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Brain aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Memory</span>
-        </button>
-        <button
-          type="button"
-          onClick={onKnowing}
-          aria-current={activePage?.kind === "knowing" ? "page" : undefined}
-          data-testid="knowing-button"
-          title="Project knowledge"
-          className={cx(ROW, activePage?.kind === "knowing" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <MapIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Project knowledge</span>
-        </button>
-        <button
-          type="button"
-          onClick={onMcp}
-          aria-current={activePage?.kind === "mcp" ? "page" : undefined}
-          data-testid="mcp-button"
-          title="MCP servers"
-          className={cx(ROW, activePage?.kind === "mcp" ? "bg-info-soft text-info" : "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}
-        >
-          <Plug aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">MCP servers</span>
         </button>
         <div className="relative" hidden={compact}>
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -455,11 +350,6 @@ export function Sidebar({
         }
       />
       <div className="sidebar-footer mt-auto shrink-0 border-t px-2 py-2">
-        <button type="button" onClick={onSettings} title="Settings" aria-keyshortcuts="Control+Comma" className={cx(ROW, "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}>
-          <Settings aria-hidden className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Settings</span>
-          <Kbd>Ctrl ,</Kbd>
-        </button>
         <div className={cx(compact && "sidebar-status-compact")}>
           <ConnectionRow />
           <CoreStatusRow />

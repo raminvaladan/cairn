@@ -25,7 +25,7 @@ test("coordinated workspace pages and Settings render in both themes", async () 
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         await page.screenshot({ path: join(out, `${button}-${theme}.png`), animations: "disabled" });
       }
-      await page.locator('[data-region="sidebar"] button[title="Settings"]').click();
+      await page.getByTestId("settings-button").click();
       await expect(page.getByTestId("settings-nav")).toBeVisible();
       await expect(page.getByTestId("settings-content")).toBeVisible();
       await page.screenshot({ path: join(out, `settings-${theme}.png`), animations: "disabled" });
