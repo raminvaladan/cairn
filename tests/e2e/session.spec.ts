@@ -6,8 +6,9 @@
  * Then every new surface is captured in both themes for review (artifacts/p7/).
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
@@ -20,6 +21,7 @@ const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("he
 const fake = new FakeProvider({ script: {} });
 let current: Launched | undefined;
 let project: string;
+let externalFolder: string | undefined;
 
 test.beforeAll(async () => {
   await fake.start(7313);
@@ -31,10 +33,43 @@ test.afterEach(async () => {
   if (current) await closeApp(current.app);
   current = undefined;
   rmSync(project, { recursive: true, force: true });
+  if (externalFolder) rmSync(externalFolder, { recursive: true, force: true });
+  externalFolder = undefined;
   await bounded("no Cairn process left", 20_000, expectNoCairnProcesses);
 });
 
 const script = (turns: Turn[]): void => load(fake, turns);
+
+test("read-only external folder permission offers once, session and deny in the packaged app", async () => {
+  test.setTimeout(120_000);
+  project = makeProject();
+  externalFolder = mkdtempSync(join(tmpdir(), "cairn-e2e-readonly-"));
+  const file = join(externalFolder, "review.txt");
+  writeFileSync(file, "synthetic review contents\n");
+  current = await launch();
+  const { app, page } = current;
+  await addFakeAccount(page);
+  await answerFolderDialog(app, project);
+  script([
+    calls({ name: "request_folder_access", args: { path: file, reason: "Read the explicitly requested review file", mode: "read" } }),
+    calls({ name: "read_file", args: { path: file } }),
+    say("Read the requested review file.", true),
+  ]);
+  await page.getByTestId("empty-action").click();
+  await page.locator("#composer").fill(`Please read "${file}"`);
+  await page.getByTestId("send-button").click();
+  const question = page.getByTestId("permission-question");
+  await expect(question).toBeVisible({ timeout: 30_000 });
+  await expect(question.getByRole("button", { name: "Deny" })).toBeVisible();
+  await expect(question.getByRole("button", { name: "Allow once" })).toBeVisible();
+  await expect(question.getByRole("button", { name: "Allow for this session" })).toBeVisible();
+  await question.getByRole("button", { name: "Allow for this session" }).click();
+  const readRow = page.locator('[data-row="tool"][data-tool="read_file"]');
+  await expect(readRow).toHaveAttribute("data-state", "done", { timeout: 30_000 });
+  const readDisclosure = readRow.locator("details");
+  if (await readDisclosure.count()) await readDisclosure.locator("summary").click();
+  await expect(readRow).toContainText("synthetic review contents", { timeout: 30_000 });
+});
 const addFakeAccount = (page: Page): Promise<void> => addAccount(page, fake);
 
 async function setTheme(app: CairnApp, page: Page, theme: "light" | "dark"): Promise<void> {

@@ -35,6 +35,8 @@ export interface PermissionEngineOptions {
   rules?: readonly StoredRule[];
   /** The environment's folders, for the credentials content scan and for a readable path in a question. */
   roots?: readonly string[];
+  /** Additional roots used only to preserve content-based credential checks for authorized read-only folders. */
+  readRoots?: readonly string[];
   /**
    * Where the session's browser pane is now (P10), read from main before a browser tool is gated: a click or a typed
    * text acts on this page, so the question names it and Auto mode allows it only on this machine's own pages.
@@ -49,6 +51,7 @@ const WIN = process.platform === "win32";
 export class PermissionEngine implements PermissionGate {
   readonly #rules: readonly StoredRule[];
   readonly #confiner: Confiner;
+  readonly #readConfiner: Confiner;
   readonly #paneUrl: string | undefined;
   readonly #gitBranch: string | undefined;
 
@@ -57,6 +60,7 @@ export class PermissionEngine implements PermissionGate {
     this.#paneUrl = options.paneUrl;
     this.#gitBranch = options.gitBranch;
     this.#confiner = new Confiner(options.roots ?? []);
+    this.#readConfiner = new Confiner([...(options.roots ?? []), ...(options.readRoots ?? [])]);
   }
 
   check(req: GateRequest): GateDecision {
@@ -260,7 +264,7 @@ export class PermissionEngine implements PermissionGate {
   #credentialCheck(input: unknown): { secret: boolean; what?: string } {
     const raw = (input as { path?: unknown }).path;
     if (typeof raw !== "string") return { secret: false };
-    const resolved = this.#confiner.resolve(raw);
+    const resolved = this.#readConfiner.resolve(raw);
     const basename = (resolved.ok ? resolved.real : raw).replace(/\\/g, "/").split("/").pop() ?? raw;
     const byName = looksLikeCredentials(basename);
     if (byName.secret) return byName;
@@ -270,7 +274,7 @@ export class PermissionEngine implements PermissionGate {
   }
 
   #readPrefix(path: string): string | null {
-    const opened = this.#confiner.open(path, "r");
+    const opened = this.#readConfiner.open(path, "r");
     if (!opened.ok) return null;
     try {
       const st = fstatSync(opened.fd);

@@ -58,10 +58,10 @@ export class Confiner {
   /** The canonical real paths of the environment's folders. A folder that does not resolve is dropped (it confines nothing). */
   readonly roots: string[];
 
-  constructor(roots: readonly string[]) {
+  constructor(roots: readonly string[], additionalRoots: readonly string[] = []) {
     const seen = new Set<string>();
     this.roots = [];
-    for (const r of roots) {
+    for (const r of [...roots, ...additionalRoots]) {
       const real = realOrUndefined(resolve(r));
       if (real && !seen.has(fold(real))) {
         seen.add(fold(real));

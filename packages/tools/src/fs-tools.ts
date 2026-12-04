@@ -29,8 +29,8 @@ const MAX_GLOB = 1_000;
 
 const UTF8_BOM = "﻿";
 
-function confiner(ctx: ToolContext): Confiner {
-  return new Confiner(ctx.services.roots);
+function confiner(ctx: ToolContext, readOnly = false): Confiner {
+  return new Confiner(ctx.services.roots, readOnly ? ctx.services.readRoots : []);
 }
 
 /** Decode UTF-8 strictly; null when the bytes are not valid UTF-8 (so they are never shown mangled). */
@@ -66,7 +66,7 @@ export const readFileTool = defineTool({
   kind: "read",
   origin: "file",
   async run(input, ctx) {
-    const c = confiner(ctx);
+    const c = confiner(ctx, true);
     const opened = c.open(input.path, "r");
     if (!opened.ok) return Promise.resolve(refuseConfinement(opened.reason, opened.missing));
     try {
@@ -152,7 +152,7 @@ export const fileOutlineTool = defineTool({
   kind: "read",
   origin: "file",
   async run(input, ctx) {
-    const c = confiner(ctx);
+    const c = confiner(ctx, true);
     const s = c.stat(input.path);
     if (!s.ok) return refuseConfinement(s.reason, s.missing);
     if (s.stats.isDirectory()) return { kind: "result", ok: false, output: `${underRoot(s.real, c.roots)} is a folder. Use list_dir.` };
@@ -185,7 +185,7 @@ export const listDirTool = defineTool({
   kind: "read",
   origin: "file",
   run(input, ctx) {
-    const c = confiner(ctx);
+    const c = confiner(ctx, true);
     // L1: an empty path is the project root (Kimi K3.1 Pro sent `"path": ""` twice in 63 live sessions; it was refused).
     const target = input.path?.trim() ? input.path : c.base;
     const s = c.stat(target);
@@ -230,7 +230,7 @@ export const globTool = defineTool({
   kind: "read",
   origin: "file",
   run(input, ctx) {
-    const c = confiner(ctx);
+    const c = confiner(ctx, true);
     const base = input.path?.trim() ? input.path : c.base;
     const s = c.stat(base);
     if (!s.ok) return Promise.resolve(refuseConfinement(s.reason, s.missing));

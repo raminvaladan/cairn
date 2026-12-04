@@ -72,4 +72,13 @@ describe("folders outside the project", () => {
       if ("ask" in d) expect(d.ask.risk).toBe("high");
     }
   });
+
+  it("read mode never falls back to the legacy edit grant and fails closed without an admitted callback", async () => {
+    const legacy: string[] = [];
+    const services = makeServices([root], { grantFolder: (p: string) => void legacy.push(p) });
+    const r = (await requestFolderAccessTool.run({ path: outside, reason: "Inspect the requested logs.", mode: "read" }, toolCtx(services))) as { ok: boolean; output: string };
+    expect(r.ok).toBe(false);
+    expect(r.output).toContain("cannot grant read-only");
+    expect(legacy).toEqual([]);
+  });
 });

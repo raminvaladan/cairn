@@ -81,7 +81,7 @@ export const grepTool = defineTool({
     if (rg === null) {
       return Promise.resolve({ kind: "result", ok: false, output: "Search is unavailable: ripgrep was not found (the bundled binary is missing and no 'rg' is on PATH). Reinstall Cairn, or set CAIRN_RG_PATH to a ripgrep binary." });
     }
-    const c = new Confiner(ctx.services.roots);
+    const c = new Confiner(ctx.services.roots, ctx.services.readRoots);
     const base = input.path?.trim() ? input.path : c.base;
     const s = c.stat(base);
     if (!s.ok) return Promise.resolve(s.missing ? { kind: "result", ok: false, output: s.reason } : { kind: "result", ok: false, output: s.reason, refusedGuard: "confinement" });

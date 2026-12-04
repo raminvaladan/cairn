@@ -25,6 +25,7 @@ import type { Connectivity } from "../connectivity.js";
 import { busyNotice, connectionNotice, noticeText, pathWhy, refusedNotice, signInNotice, stopNotice, stopWords } from "../notices.js";
 import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices, type Expected } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
+import { explicitlyNamesPath, ReadFolderGrants } from "./read-grants.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
 import { estimateRequest, estimateTokens } from "../context/tokens.js";
@@ -364,6 +365,7 @@ export class Agent {
   readonly #paneAt = new Map<string, string>();
   /** P12: the branch a git call was gated on, so an "always" rule names that branch, not any. */
   readonly #branchAt = new Map<string, string>();
+  readonly #readGrants = new ReadFolderGrants();
 
   constructor(options: AgentOptions) {
     this.#o = options;
@@ -382,11 +384,12 @@ export class Agent {
   }
 
   /** The gate for a run: the injected one (tests), or a fresh engine from the session's folders and stored rules. */
-  #gateFor(run: Pick<Run, "view">, paneUrl?: string, gitBranch?: string): PermissionGate {
+  #gateFor(run: Pick<Run, "view" | "sessionId">, paneUrl?: string, gitBranch?: string): PermissionGate {
     if (this.#gate) return this.#gate;
     const created = run.view.created;
     const rules = created ? this.#o.opened.repos.permissionRules.byEnvironment(created.environmentId).map((r) => ({ id: r.id, tool: r.tool, pattern: r.pattern, decision: r.decision as "allow" | "deny" })) : [];
-    return new PermissionEngine({ rules, roots: this.#rootsFor(run), paneUrl, gitBranch });
+    const readRoots = run.sessionId ? this.#readGrants.rootsFor(run.sessionId, run.view.openTurn?.turnId ?? "") : [];
+    return new PermissionEngine({ rules, roots: this.#rootsFor(run), readRoots, paneUrl, gitBranch });
   }
 
   /** Replies cut at the output limit in a turn (P19 follow-up), so the next request says so and the loop stays bounded. */
@@ -421,6 +424,7 @@ export class Agent {
     const sessionId = run.sessionId;
     return {
       roots,
+      readRoots: sessionId ? this.#readGrants.rootsFor(sessionId, run.view.openTurn?.turnId ?? "") : [],
       ...(sessionId
         ? {
             grantFolder: (path: string) => {
@@ -3477,6 +3481,7 @@ export class Agent {
       ]);
       return "next";
     }
+    let carriedReadScope: "session" | undefined;
     if (call.permission?.decision !== "allow" || tool.mcp?.level === "block") {
       // A click or a typed text acts on whatever page the pane shows now, so the gate is told which (P10).
       const paneUrl = tool.kind === "browser" && tool.name !== "browser_open" ? await this.#paneUrl(run, run.abort.signal) : undefined;
@@ -3486,6 +3491,18 @@ export class Agent {
       const branch = tool.kind === "git" && folder ? (gitBranch(folder) ?? undefined) : undefined;
       if (branch) this.#branchAt.set(call.callId, branch);
       let decision = await this.#gateFor(run, paneUrl, branch).check({ callId: call.callId, tool, input, mode });
+      const requestedPath = (input as { path?: unknown }).path;
+      const latestUser = run.view.entries.findLast((entry) => entry.kind === "user" && entry.turnId === turnId);
+      const sessionReadEligible = tool.name === "request_folder_access"
+        && (input as { mode?: unknown }).mode === "read"
+        && typeof requestedPath === "string"
+        && this.#readGrants.allowsFurtherRequestedPaths(run.sessionId)
+        && latestUser?.kind === "user"
+        && explicitlyNamesPath(latestUser.text, requestedPath);
+      if (sessionReadEligible && "ask" in decision) {
+        carriedReadScope = "session";
+        decision = { decision: "allow", by: "mode" };
+      }
       // P9 (§5.8, U5): a command that appears in a lesson shown in this session never runs because the lesson said so:
       // the person is asked, in every mode, even where the mode or a rule would have allowed it.
       if (tool.kind === "command" && "decision" in decision && decision.decision === "allow") {
@@ -3524,7 +3541,8 @@ export class Agent {
         return "next";
       }
       if ("ask" in decision) {
-        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode, ...(decision.ask.consequence ? { consequence: decision.ask.consequence } : {}), ...(decision.ask.remember === false ? { always: false } : {}) } }]);
+        const readFolderScope = call.tool === "request_folder_access" && (call.input as { mode?: unknown }).mode === "read";
+        this.#write(run, [{ type: "permission.asked", turnId, stepId, payload: { callId: call.callId, sentence: decision.ask.sentence, detail: decision.ask.detail, risk: decision.ask.risk, mode, ...(readFolderScope ? { readFolderScope: true } : {}), ...(decision.ask.consequence ? { consequence: decision.ask.consequence } : {}), ...(decision.ask.remember === false ? { always: false } : {}) } }]);
         return "next";
       }
       if (decision.decision === "deny") {
@@ -3540,7 +3558,17 @@ export class Agent {
       }
     }
 
-    const services = this.#servicesFor(run);
+    const baseServices = this.#servicesFor(run);
+    const readScope = call.tool === "request_folder_access" && (input as { mode?: unknown }).mode === "read" ? call.permission?.readFolderScope ?? carriedReadScope : undefined;
+    const services: ToolServices = readScope && turnId
+      ? {
+          ...baseServices,
+          grantReadFolder: (canonicalRoot) => {
+            this.#readGrants.grant(run.sessionId, turnId, canonicalRoot, readScope);
+            return true;
+          },
+        }
+      : baseServices;
     // SP1 (item 21.1): the row shows what this command has taken here before it ends.
     const expected = call.tool === "run_command" ? this.#expectedOf(services, input) : undefined;
     // SP1 (item 21.5): a heavy command waits for another session's heavy job before it starts.
@@ -3843,14 +3871,18 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
       // "always" (or "always allow") allows and remembers: a rule is stored for this environment (brief §5.5).
       // A question that did not offer "always" (D-P12-01: the destructive entries asked in every mode; a pull request)
       // never stores a rule: "always" there is a yes for this one call only.
-      const remember = call.permission?.always !== false && /^\s*always(\s+allow)?\s*$/i.test(text);
+      const readFolderScope = call.permission?.offersReadFolderScope === true;
+      const sessionScope = readFolderScope && /^\s*allow\s+session\s*$/i.test(text);
+      const remember = !readFolderScope && call.permission?.always !== false && /^\s*always(\s+allow)?\s*$/i.test(text);
       const said = /^\s*always(\s+allow)?\s*$/i.test(text);
-      const decision = said || /^\s*(allow|yes|y)\s*$/i.test(text) ? "allow" : "deny";
+      const ordinaryAllow = /^\s*(allow|yes|y)\s*$/i.test(text);
+      const decision = sessionScope || said || ordinaryAllow ? "allow" : "deny";
+      const readScope = readFolderScope && decision === "allow" ? (sessionScope ? "session" as const : "once" as const) : undefined;
       let ruleId: string | undefined;
       if (decision === "allow" && remember) ruleId = this.#rememberRule(run, call);
       // M1: a refusal with more words than "no" keeps them: they are the person's correction, and the model reads them.
       const words = decision === "deny" && !/^\s*(?:deny|denied|no|n|nope|refuse|don'?t|cancel|stop)\s*[.!]?\s*$/i.test(text) && text.trim().length > 0 ? text.trim().slice(0, 2000) : undefined;
-      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(ruleId ? { ruleId } : {}), ...(words ? { words } : {}) } }]);
+      this.#write(run, [{ type: "permission.answered", turnId, stepId, payload: { callId: call.callId, decision, by: "user", remember, ...(readScope ? { readFolderScope: readScope } : {}), ...(ruleId ? { ruleId } : {}), ...(words ? { words } : {}) } }]);
     }
     return "next";
   }
@@ -3887,6 +3919,7 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
       }
       events.push({ type: "turn.ended", turnId: turn.turnId, payload: { reason, steps, ...(detail ? { detail } : {}) } });
       this.#write(run, events);
+      this.#readGrants.clearTurn(run.sessionId, turn.turnId);
       // M1: the filing step, by code, after the task's end is written (it never holds the end back).
       this.#fileMemory(run);
       this.#knowEnded(run, turn.turnId);

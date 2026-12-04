@@ -52,7 +52,7 @@ export interface CallState {
   requestedEventId: string;
   started: boolean;
   result?: ResultEntry;
-  permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean; /** M1: the person's words with a refusal. */ words?: string };
+  permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean; /** Offered read-only folder scope choices. */ offersReadFolderScope?: boolean; readFolderScope?: "once" | "session"; /** M1: the person's words with a refusal. */ words?: string };
   question?: { question: string; options: string[]; answered: boolean };
 }
 
@@ -563,12 +563,12 @@ Their comment: ${e.payload.text}]`,
       }
       case "permission.asked": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.permission = { asked: true, ...(e.payload.always === false ? { always: false } : {}) };
+        if (c) c.permission = { asked: true, ...(e.payload.always === false ? { always: false } : {}), ...(e.payload.readFolderScope ? { offersReadFolderScope: true } : {}) };
         return;
       }
       case "permission.answered": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.permission = { ...c.permission, asked: c.permission?.asked ?? false, decision: e.payload.decision, ...(e.payload.words ? { words: e.payload.words } : {}) };
+        if (c) c.permission = { ...c.permission, asked: c.permission?.asked ?? false, decision: e.payload.decision, ...(e.payload.readFolderScope ? { readFolderScope: e.payload.readFolderScope } : {}), ...(e.payload.words ? { words: e.payload.words } : {}) };
         return;
       }
       case "question.asked": {

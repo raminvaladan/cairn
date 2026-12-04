@@ -264,6 +264,7 @@ export const EventPayloads = {
     consequence: z.string().max(2000).optional(),
     /** False when "always allow" is not offered (the destructive entries, a pull request). Absent means it is offered. */
     always: z.boolean().optional(),
+    readFolderScope: z.boolean().optional(),
   }),
   "permission.answered": z.strictObject({
     callId: z.string().min(1).max(64),
@@ -274,6 +275,7 @@ export const EventPayloads = {
     remember: z.boolean(),
     /** M1: the person's own words with a refusal ("no, never touch the lockfile"), when they wrote more than "no". */
     words: z.string().max(2000).optional(),
+    readFolderScope: z.enum(["once", "session"]).optional(),
   }),
   "guard.refused": z.strictObject({
     callId: z.string().min(1).max(64),

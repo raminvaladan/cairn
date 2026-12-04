@@ -528,7 +528,12 @@ export function PermissionCard({ row, onAnswer }: { row: ToolRow; onAnswer: (tex
         <Button size="sm" variant={credentials ? "secondary" : "ghost"} onClick={() => answer("deny")} disabled={sent}>
           {credentials ? "Don't read it" : "Deny"}
         </Button>
-        {p.always !== false && (
+        {p.readFolderScope && (
+          <Button size="sm" onClick={() => answer("allow session")} disabled={sent}>
+            Allow for this session
+          </Button>
+        )}
+        {p.always !== false && !p.readFolderScope && (
           <Button size="sm" onClick={() => answer("always")} disabled={sent}>
             {credentials ? "Always allow this file" : "Always allow here"}
           </Button>

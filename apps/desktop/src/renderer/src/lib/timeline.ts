@@ -98,6 +98,7 @@ export interface PermissionView {
   consequence?: string;
   /** False when "always allow" is not offered. */
   always?: boolean;
+  readFolderScope?: boolean;
 }
 
 export interface ToolRow extends RowBase {
@@ -849,7 +850,7 @@ export class Timeline {
         return true;
       }
       case "permission.asked":
-        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, permission: { sentence: e.payload.sentence, detail: e.payload.detail, risk: e.payload.risk, ...(e.payload.consequence ? { consequence: e.payload.consequence } : {}), ...(e.payload.always === false ? { always: false } : {}) } }));
+        this.#call(e.payload.callId, e.seq, (r) => ({ ...r, permission: { sentence: e.payload.sentence, detail: e.payload.detail, risk: e.payload.risk, ...(e.payload.consequence ? { consequence: e.payload.consequence } : {}), ...(e.payload.readFolderScope ? { readFolderScope: true } : {}), ...(e.payload.always === false ? { always: false } : {}) } }));
         this.waiting = { callId: e.payload.callId, kind: "permission" };
         return true;
       case "permission.answered":
