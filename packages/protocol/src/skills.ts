@@ -90,6 +90,7 @@ export type ArchitectureState = z.infer<typeof ArchitectureState>;
 
 export const SkillOps = [
   z.strictObject({ op: z.literal("skills.list") }),
+  z.strictObject({ op: z.literal("skills.detail"), name: SkillName }),
   z.strictObject({ op: z.literal("skills.inspect"), folder: path }),
   z.strictObject({ op: z.literal("skills.install"), folder: path, sha256: z.string().regex(/^[0-9a-f]{64}$/) }),
   z.strictObject({ op: z.literal("skills.enable"), name: SkillName, enabled: z.boolean() }),
@@ -107,6 +108,7 @@ const eventList = z.array(EventEnvelope).max(10_000);
 
 export const SkillOpResults = [
   z.strictObject({ op: z.literal("skills.list"), skills: z.array(SkillView).max(1000) }),
+  z.strictObject({ op: z.literal("skills.detail"), name: SkillName, body: z.string().max(20_000) }),
   z.strictObject({ op: z.literal("skills.inspect"), preview: SkillPreview }),
   z.strictObject({ op: z.literal("skills.install"), skills: z.array(SkillView).max(1000) }),
   z.strictObject({ op: z.literal("skills.enable"), skills: z.array(SkillView).max(1000) }),

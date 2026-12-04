@@ -143,6 +143,8 @@ export const McpServerView = z.strictObject({
   url: text(2000),
   /** UpFork: built in, cannot be removed, its locks apply. */
   builtIn: z.boolean(),
+  /** Validated embedded raster icon from the server handshake; remote URLs are never forwarded. */
+  iconData: UpForkAvatarData.optional(),
   state: z.enum(["connected", "connecting", "failed", "signed_out", "off"]),
   words: text(800).optional(),
   tools: z.array(McpToolView).max(500),

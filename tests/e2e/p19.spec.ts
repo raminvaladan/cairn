@@ -250,17 +250,18 @@ test("P19 review journey from fresh setup through Persian task, Changes and pass
     const section = await button.getAttribute("data-section-link");
     await button.click();
     await expect(button).toHaveAttribute("aria-current", "true");
+    await expect(settings.locator("[data-section]")).toHaveCount(1);
+    await expect(settings.locator(`[data-section="${section}"]`)).toBeVisible();
     await expect(settings.locator(`[data-section="${section}"] h3`).first()).toBeInViewport();
     await captureBoth(app, page, `settings-${section}`);
   }
-  const scroll = await sections.first().evaluate((button) => {
-    const scroller = button.closest('[role="dialog"]')?.querySelector('[data-testid="settings-content"]');
-    const before = scroller?.scrollTop;
-    (button as HTMLButtonElement).click();
-    return { before, after: scroller?.scrollTop };
-  });
-  expect(scroll.before).toBeGreaterThan(0);
-  expect(scroll.after).toBeLessThan(scroll.before!);
+  const content = settings.getByTestId("settings-content");
+  await content.evaluate((el) => { el.scrollTop = 500; });
+  const firstSection = await sections.first().getAttribute("data-section-link");
+  await sections.first().click();
+  await expect(content.locator("[data-section]")).toHaveCount(1);
+  await expect(content.locator(`[data-section="${firstSection}"]`)).toBeVisible();
+  await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBe(0);
   await page.keyboard.press("Escape");
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith("app://cairn/index.html"))?.setContentSize(800, 560);

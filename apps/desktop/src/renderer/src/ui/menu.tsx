@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Search, Star } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { FloatingPanel } from "./floating";
+import type { Side } from "./floating";
 import { cx, useLayer, usePresence } from "./presence";
 
 /** Moves an index through `count` items that may be disabled, wrapping at the ends. */
@@ -37,6 +38,7 @@ export function Menu({
   trigger,
   items,
   align = "start",
+  prefer = "below",
   width = 220,
   triggerClassName,
   openRef,
@@ -47,6 +49,7 @@ export function Menu({
   trigger: ReactNode;
   items: (MenuItem | "separator")[];
   align?: "start" | "end";
+  prefer?: Side;
   width?: number;
   triggerClassName?: string;
   /** ST1: set to a function that opens the menu, for a right-click on the row the menu belongs to. */
@@ -159,6 +162,7 @@ export function Menu({
           panelRef={panel}
           minWidth={width}
           align={align}
+          prefer={prefer}
           state={presence.state}
           onAnimationEnd={presence.onAnimationEnd}
           id={`${id}-menu`}

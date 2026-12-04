@@ -188,6 +188,14 @@ test("the MCP page: sign-in on a slow link, UpFork's locks, the master switch, a
   await expect(account).toHaveAccessibleName("Account settings");
   await expect.poll(() => account.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
   await account.click();
+  const accountMenu = page.getByRole("menu", { name: "Account settings" });
+  await expect(accountMenu.getByRole("menuitem", { name: "Account settings" })).toBeVisible();
+  await expect(accountMenu.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+  await expect(accountMenu).toHaveAttribute("data-placement", "above");
+  await page.keyboard.press("Escape");
+  await expect(account).toHaveAccessibleName("Account settings");
+  await account.click();
+  await accountMenu.getByRole("menuitem", { name: "Account settings" }).click();
   await expect(page.getByTestId("settings-dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("knowledge-quota")).toContainText("of 50 lesson lookups left");

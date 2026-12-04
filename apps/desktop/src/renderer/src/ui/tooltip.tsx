@@ -1,11 +1,11 @@
-import { cloneElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 
 type Placement = "top" | "bottom" | "left" | "right";
 
 /** Small accessible tooltip for app controlled triggers. The trigger must remain keyboard focusable. */
 export function Tooltip({ children, content, placement = "top", delay = 450, className = "" }: {
-  children: ReactElement<{ "aria-describedby"?: string }>;
+  children: ReactElement<{ "aria-describedby"?: string; ref?: Ref<HTMLElement> }>;
   content: ReactNode;
   placement?: Placement;
   delay?: number;
@@ -51,10 +51,10 @@ export function Tooltip({ children, content, placement = "top", delay = 450, cla
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
   const child = children as ReactElement<Record<string, unknown>>;
-  const originalRef = (children as ReactElement & { ref?: (node: HTMLElement | null) => void }).ref;
+  const originalRef = children.props.ref as ((node: HTMLElement | null) => void) | { current: HTMLElement | null } | undefined;
   return <>
     {cloneElement(child, {
-      ref: (node: HTMLElement | null) => { trigger.current = node; originalRef?.(node); },
+      ref: (node: HTMLElement | null) => { trigger.current = node; if (typeof originalRef === "function") originalRef(node); else if (originalRef) originalRef.current = node; },
       "aria-describedby": open ? [child.props["aria-describedby"], id].filter(Boolean).join(" ") : child.props["aria-describedby"],
       onPointerEnter: (event: React.PointerEvent) => { (child.props["onPointerEnter"] as ((e: React.PointerEvent) => void) | undefined)?.(event); show(false); },
       onPointerLeave: (event: React.PointerEvent) => { (child.props["onPointerLeave"] as ((e: React.PointerEvent) => void) | undefined)?.(event); close(); },

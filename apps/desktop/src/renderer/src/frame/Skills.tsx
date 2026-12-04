@@ -3,13 +3,14 @@
  * by hand from a folder, with a clear warning first. A skill is text the model reads and nothing more (U6): the page
  * says so, and nothing on it can change a permission.
  */
-import { FolderOpen, Package, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { FolderOpen, Package, Plus, Search, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SkillPreview, SkillView } from "@cairn/protocol";
 import { useLive } from "../live/store";
 import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { Badge, Button } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
+import { Content } from "../ui/content";
 import { cx } from "../ui/presence";
 import { when } from "./Sidebar";
 import { blockDirection, persianLetters } from "../lib/bidi";
@@ -31,15 +32,15 @@ export function Switch({ on, label, onChange, testId }: { on: boolean; label: st
   );
 }
 
-function SkillRow({ s, onToggle, onRemove }: { s: SkillView; onToggle: (on: boolean) => void; onRemove: () => void }) {
+function SkillRow({ s, onToggle, onRemove, onDetails }: { s: SkillView; onToggle: (on: boolean) => void; onRemove: () => void; onDetails: () => void }) {
   return (
     <li className="flex min-w-0 items-start gap-3 px-3 py-2.5" data-testid="skill-row" data-skill={s.name} data-enabled={s.enabled}>
-      <span className={cx("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border", s.origin === "bundled" ? "bg-info-soft text-info" : "bg-muted text-muted-foreground")}>
+      <button type="button" onClick={onDetails} aria-label={`Details for ${s.name}`} className={cx("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border", s.origin === "bundled" ? "bg-info-soft text-info" : "bg-muted text-muted-foreground")}>
         {s.origin === "bundled" ? <Sparkles aria-hidden className="size-4" /> : <Package aria-hidden className="size-4" />}
-      </span>
+      </button>
       <div className="min-w-0 flex-1">
         <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="truncate font-mono text-[13px] font-medium">{s.name}</span>
+          <button type="button" onClick={onDetails} className="truncate font-mono text-[13px] font-medium text-left hover:underline">{s.name}</button>
           {s.origin === "bundled" ? <Badge tone="info">Bundled</Badge> : <Badge>Installed by you</Badge>}
           {!s.enabled && <Badge tone="warning">Off</Badge>}
         </p>
@@ -72,6 +73,9 @@ export function SkillsPage() {
   const [preview, setPreview] = useState<SkillPreview | undefined>(undefined);
   const [removing, setRemoving] = useState<SkillView | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [detail, setDetail] = useState<{ skill: SkillView; body?: string; loading: boolean; error?: string }>();
+  const detailRequest = useRef(0);
   const fail = useCallback((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }), [toast]);
 
   useEffect(() => {
@@ -108,24 +112,42 @@ export function SkillsPage() {
     }
   };
 
-  const bundled = skills?.filter((s) => s.origin === "bundled") ?? [];
-  const installed = skills?.filter((s) => s.origin === "installed") ?? [];
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleSkills = skills?.filter((s) => !normalizedQuery || `${s.name} ${s.description}`.toLocaleLowerCase().includes(normalizedQuery)) ?? [];
+  const bundled = visibleSkills.filter((s) => s.origin === "bundled");
+  const installed = visibleSkills.filter((s) => s.origin === "installed");
   const row = (s: SkillView) => (
     <SkillRow
       key={s.name}
       s={s}
       onToggle={(on) => store.op({ op: "skills.enable", name: s.name, enabled: on }).then((r) => setSkills(r.skills), fail)}
       onRemove={() => setRemoving(s)}
+      onDetails={async () => {
+        const request = ++detailRequest.current;
+        setDetail({ skill: s, loading: true });
+        try {
+          const result = await store.op({ op: "skills.detail", name: s.name });
+          if (detailRequest.current === request) setDetail({ skill: s, body: result.body, loading: false });
+        } catch (error) {
+          if (detailRequest.current === request) setDetail({ skill: s, loading: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }}
     />
   );
 
   return (
     <WorkspacePage testId="skills-page">
       <WorkspaceHeader title="Skills" icon={<Sparkles />} actions={
-          <Button variant="primary" onClick={() => void pick()} data-testid="skill-add">
-            <Plus aria-hidden className="size-3.5" />
-            Add from a folder…
-          </Button>
+          <>
+            <label className="relative">
+              <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input aria-label="Search skills" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search skills…" className="h-9 w-40 rounded-md border bg-background pl-8 pr-2 text-[12.5px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+            </label>
+            <Button variant="primary" onClick={() => void pick()} data-testid="skill-add">
+              <Plus aria-hidden className="size-3.5" />
+              Add from a folder…
+            </Button>
+          </>
         }>
         Written methods the model reads for a kind of task, in the open SKILL.md format. A smaller model is given the one skill that matches its task; a stronger one sees the list and loads what it needs. A skill never changes what the model is allowed to do.
       </WorkspaceHeader>
@@ -134,12 +156,13 @@ export function SkillsPage() {
       {!skills && !failed && <WorkspaceMessage loading>Loading skills…</WorkspaceMessage>}
       {skills && (
         <>
+          {normalizedQuery && visibleSkills.length === 0 && <WorkspaceMessage>No skills match “{query}”.</WorkspaceMessage>}
           <section className="workspace-panel" data-testid="skills-bundled">
             <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
               <span className="min-w-0 flex-1 truncate">Bundled with Cairn Code</span>
               <span className="text-[12px] font-normal text-muted-foreground tabular-nums">{bundled.length}</span>
             </h3>
-            <ul className="flex flex-col divide-y">{bundled.map(row)}</ul>
+            <ul className="grid gap-2 xl:grid-cols-2">{bundled.map(row)}</ul>
           </section>
           <section className="workspace-panel" data-testid="skills-installed">
             <h3 className="flex h-10 items-center gap-2 border-b px-3.5 text-[13px] font-medium">
@@ -155,11 +178,22 @@ export function SkillsPage() {
                 </Button>
               </div>
             ) : (
-              <ul className="flex flex-col divide-y">{installed.map(row)}</ul>
+              <ul className="grid gap-2 xl:grid-cols-2">{installed.map(row)}</ul>
             )}
           </section>
         </>
       )}
+
+      <Dialog
+        open={detail !== undefined}
+        onClose={() => { detailRequest.current++; setDetail(undefined); }}
+        title={detail?.skill.name ?? "Skill details"}
+        description={detail ? `${detail.skill.enabled ? "On" : "Off"} · ${detail.skill.origin === "bundled" ? "Bundled with Cairn Code" : `Installed by you from ${detail.skill.from}`}` : undefined}
+        width="lg"
+        testId="skill-detail-dialog"
+      >
+        {detail?.loading ? <WorkspaceMessage loading>Loading skill details…</WorkspaceMessage> : detail?.error ? <WorkspaceMessage>{detail.error}</WorkspaceMessage> : detail?.body ? <div className="max-h-[60vh] overflow-y-auto"><Content text={detail.body} /></div> : null}
+      </Dialog>
 
       <Dialog
         open={preview !== undefined}

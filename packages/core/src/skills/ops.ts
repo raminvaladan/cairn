@@ -7,6 +7,11 @@ export async function skillOp(skills: () => SkillService, arch: () => Architectu
   switch (op.op) {
     case "skills.list":
       return { op: "skills.list", skills: skills().views() };
+    case "skills.detail": {
+      const admitted = skills().all().find((skill) => skill.name === op.name);
+      if (!admitted) throw new Error("That skill is no longer available.");
+      return { op: "skills.detail", name: admitted.name, body: admitted.folder.skill.body.slice(0, 20_000) };
+    }
     case "skills.inspect":
       return { op: "skills.inspect", preview: skills().inspect(op.folder) };
     case "skills.install":

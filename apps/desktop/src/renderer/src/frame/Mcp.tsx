@@ -20,9 +20,14 @@ import { Menu } from "../ui/menu";
 import { cx } from "../ui/presence";
 import { TRUST } from "./Knowledge";
 import { Switch } from "./Skills";
+import { UpForkMark } from "../brand/UpForkMark";
 
 const FIELD =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-[13px] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-subtle-foreground focus:border-ring focus:ring-4 focus:ring-ring/15";
+
+function safeHost(address: string): string {
+  try { return new URL(address).host; } catch { return ""; }
+}
 
 const LEVELS: { level: McpLevel; label: string; Icon: typeof Check }[] = [
   { level: "allow", label: "Always allow", Icon: Check },
@@ -44,6 +49,8 @@ export function McpPage() {
   const [error, setError] = useState<string | undefined>(undefined);
   const [accountFailed, setAccountFailed] = useState(false);
   const [view, setView] = useState<"servers" | "sent">("servers");
+  const [failedIcons, setFailedIcons] = useState<Set<string>>(() => new Set());
+  const [serverQuery, setServerQuery] = useState("");
   const onError = useMemo(() => fail(toast), [toast]);
 
   const loadAccount = useCallback(() => {
@@ -68,15 +75,16 @@ export function McpPage() {
 
   const replace = (s: McpServerView) => setServers((list) => list?.map((x) => (x.id === s.id ? s : x)));
   const server = servers?.find((s) => s.id === selected) ?? servers?.[0];
+  const visibleServers = servers?.filter((s) => `${s.name} ${safeHost(s.url)}`.toLocaleLowerCase().includes(serverQuery.trim().toLocaleLowerCase())) ?? [];
 
   if (view === "sent") return <SentLessonsPage host={account?.host} onBack={() => setView("servers")} />;
   return (
     <WorkspacePage testId="mcp-page" className="workspace-page-content-wide">
       <WorkspaceHeader title="MCP servers" icon={<Plug />} actions={
-          <Button variant="primary" onClick={() => setAdding(true)} data-testid="mcp-add">
-            <Plus aria-hidden className="size-3.5" />
-            Add a server…
-          </Button>
+          <>
+            <label className="relative"><Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" /><input aria-label="Search MCP servers" value={serverQuery} onChange={(event) => setServerQuery(event.target.value)} placeholder="Search servers…" className="h-9 w-40 rounded-md border bg-background pl-8 pr-2 text-[12.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
+            <Button variant="primary" onClick={() => setAdding(true)} data-testid="mcp-add"><Plus aria-hidden className="size-3.5" />Add a server…</Button>
+          </>
         }>
         Tools from other services that a strong model may call. Choose for each tool whether it runs, asks you first, or never runs: Cairn enforces it in every permission mode. What a server says about its tools is its own text, not an instruction.
       </WorkspaceHeader>
@@ -88,10 +96,11 @@ export function McpPage() {
       {error && <WorkspaceMessage retry={() => void loadServers()}>Cairn couldn’t load the MCP servers. {error}</WorkspaceMessage>}
       {!servers && !error && <WorkspaceMessage loading>Connecting to the servers…</WorkspaceMessage>}
       {servers?.length === 0 && !error && <WorkspaceMessage>No servers available. Add a server to connect its tools.</WorkspaceMessage>}
+      {servers && visibleServers.length === 0 && <WorkspaceMessage>No servers match “{serverQuery}”. Clear the search or add a server.</WorkspaceMessage>}
       {servers && server && (
         <div className="flex min-w-0 flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:gap-4">
-          <nav aria-label="MCP servers" className="flex shrink-0 flex-row flex-wrap gap-1 @3xl:w-48 @3xl:flex-col" data-testid="mcp-servers">
-            {servers.map((s) => (
+          <nav aria-label="MCP servers" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 @3xl:w-64 @3xl:shrink-0 @3xl:grid-cols-1" data-testid="mcp-servers">
+            {visibleServers.map((s) => (
               <button
                 key={s.id}
                 type="button"
@@ -105,6 +114,7 @@ export function McpPage() {
                 )}
               >
                 <span className={cx("size-1.5 shrink-0 rounded-full", s.state === "connected" ? "bg-success" : s.state === "failed" ? "bg-danger" : "bg-subtle-foreground")} aria-hidden />
+                <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden>{s.builtIn ? <UpForkMark className="size-4" /> : s.iconData && !failedIcons.has(s.id) ? <img src={s.iconData} alt="" className="size-4 object-contain" onError={() => setFailedIcons((old) => new Set(old).add(s.id))} /> : <Plug className="size-4" />}</span>
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
                 {s.builtIn && <span className="text-[11px] text-muted-foreground">Built in</span>}
               </button>
@@ -149,7 +159,7 @@ function KnowledgeCard({ account, accountFailed, knowledge, onAccount, onKnowled
     <section className="workspace-panel" data-testid="knowledge-card">
       <div className="flex min-w-0 flex-wrap items-start gap-3 px-3.5 py-3">
         <div className="min-w-0 flex-1 basis-56">
-          <p className="text-[13.5px] font-medium">UpFork knowledge</p>
+          <p className="flex items-center gap-2 text-[13.5px] font-medium"><UpForkMark className="size-4 text-foreground" />UpFork knowledge</p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground" data-testid="knowledge-words">
             {knowledge?.words ?? (accountFailed ? "Knowledge settings are unavailable." : "Reading knowledge settings…")}
           </p>
@@ -683,7 +693,7 @@ function ServerDetail({ server, onChanged, onRemoved, onSignOut }: { server: Mcp
     <section className="workspace-panel flex-1" data-testid="mcp-server" data-server={server.id} data-state={server.state}>
       <header className="flex min-w-0 items-center gap-2 border-b px-3.5 py-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-          <Plug aria-hidden className="size-4" />
+          {server.builtIn ? <UpForkMark className="size-4" /> : server.iconData ? <img src={server.iconData} alt="" className="size-4 object-contain" onError={(event) => { event.currentTarget.hidden = true; }} /> : <Plug aria-hidden className="size-4" />}
         </span>
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[14px] font-semibold">

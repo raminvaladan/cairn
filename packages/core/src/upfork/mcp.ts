@@ -16,6 +16,7 @@
 import type { Client } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import type { McpLevel, McpLock, McpServerView, McpToolView } from "@cairn/protocol";
+import { UpForkAvatarData } from "@cairn/protocol";
 import { SettingsService, type OpenedDatabase } from "@cairn/db";
 import type { Logger } from "@cairn/logging";
 import { defineTool, type Tool, type ToolOutcome } from "@cairn/tools";
@@ -60,6 +61,7 @@ interface Connection {
   listing?: Promise<McpTool[]>;
   state: McpServerView["state"];
   words?: string;
+  iconData?: McpServerView["iconData"];
 }
 
 export interface McpHubOptions {
@@ -283,7 +285,7 @@ export class McpHub {
     const signedOut = r.id === UPFORK_SERVER && !this.#o.upforkSignedIn();
     const state = signedOut ? "signed_out" : (c?.state ?? "connecting");
     const words = signedOut ? "Sign in to UpFork (Settings → Account) to use its knowledge. The list below is what a guest sees." : c?.words;
-    return { id: r.id, name: r.name, url: r.url, builtIn: r.id === UPFORK_SERVER, state, ...(words ? { words } : {}), tools };
+    return { id: r.id, name: r.name, url: r.url, builtIn: r.id === UPFORK_SERVER, state, ...(words ? { words } : {}), ...(c?.iconData ? { iconData: c.iconData } : {}), tools };
   }
 
   // ─── Connecting, listing, calling ──────────────────────────────────────────────────────────────────────────
@@ -387,6 +389,11 @@ export class McpHub {
         throw upforkCause(error) ?? new UpForkError("network", `Cairn could not connect to ${r.name}: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`);
       }
       c.client = client;
+      try {
+        c.iconData = await serverIconData(client.getServerVersion()?.icons, r.url, this.#o.http.fetch);
+      } catch {
+        c.iconData = undefined;
+      }
       delete c.connecting;
       return client;
     })();
@@ -477,6 +484,69 @@ export class McpHub {
     }
     return out;
   }
+}
+
+/** Use only a small, well-formed embedded raster; ignore remote URLs and unsupported formats. */
+async function serverIconData(icons: unknown, serverUrl: string, fetcher: typeof fetch): Promise<McpServerView["iconData"]> {
+  if (!Array.isArray(icons)) return undefined;
+  let remote: URL | undefined;
+  let base: URL;
+  try { base = new URL(serverUrl); } catch { return undefined; }
+  const data = (mime: string, body: Buffer) => {
+    const parsed = UpForkAvatarData.safeParse(`data:${mime};base64,${body.toString("base64")}`);
+    return parsed.success ? parsed.data : undefined;
+  };
+  const validate = (mime: string, bytes: Buffer) => mime === "image/png" ? bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+    : mime === "image/jpeg" ? bytes.subarray(0, 3).toString("hex") === "ffd8ff"
+    : mime === "image/webp" && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+  for (const candidate of icons.slice(0, 8)) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const icon = candidate as { mimeType?: unknown; src?: unknown };
+    const mediaType = icon.mimeType;
+    const src = icon.src;
+    if (typeof src !== "string") continue;
+    if (mediaType !== "image/png" && mediaType !== "image/jpeg" && mediaType !== "image/webp") continue;
+    let encoded: string;
+    if (src.startsWith(`data:${mediaType};base64,`)) encoded = src.slice(src.indexOf(",") + 1);
+    else {
+      if (remote) continue;
+      try {
+        const url = new URL(src);
+        if (url.protocol !== "https:" || base.protocol !== "https:" || url.origin !== base.origin || url.username || url.password) continue;
+        remote = url;
+      } catch { continue; }
+      continue;
+    }
+    if (encoded.length > 96_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) continue;
+    const bytes = Buffer.from(encoded, "base64");
+    if (bytes.length <= 72_000 && bytes.toString("base64") === encoded && validate(mediaType, bytes)) return data(mediaType, bytes);
+  }
+  if (remote) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const response = await fetcher(remote, { method: "GET", signal: controller.signal, redirect: "manual" });
+      if (!response.ok || response.status >= 300 || response.status < 200) { await response.body?.cancel(); return undefined; }
+      const mime = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+      if (mime !== "image/png" && mime !== "image/jpeg" && mime !== "image/webp") { await response.body?.cancel(); return undefined; }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      if (!response.body) return undefined;
+      const reader = response.body.getReader();
+      try {
+        while (true) {
+          const next = await reader.read();
+          if (next.done) break;
+          total += next.value.byteLength;
+          if (total > 72_000) { await reader.cancel(); return undefined; }
+          chunks.push(Buffer.from(next.value));
+        }
+      } finally { reader.releaseLock(); }
+      const bytes = Buffer.concat(chunks);
+      return validate(mime, bytes) ? data(mime, bytes) : undefined;
+    } finally { clearTimeout(timer); }
+  }
+  return undefined;
 }
 
 export const LEVEL_WORDS: Record<McpLevel, string> = { allow: "Always allow", ask: "Needs approval", block: "Blocked" };

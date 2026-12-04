@@ -24,10 +24,38 @@ test("coordinated workspace pages and Settings render in both themes", async () 
         await expect(page.getByTestId("session-title")).toHaveText(title);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         await page.screenshot({ path: join(out, `${button}-${theme}.png`), animations: "disabled" });
+        if (button === "skills-button") {
+          const firstSkill = page.getByTestId("skill-row").first();
+          await expect(firstSkill).toBeVisible();
+          const skillName = await firstSkill.getAttribute("data-skill");
+          await firstSkill.getByRole("button", { name: `Details for ${skillName}` }).click();
+          const skillDetail = page.getByTestId("skill-detail-dialog");
+          await expect(skillDetail).toBeVisible();
+          await expect(skillDetail.locator(".overflow-y-auto .content")).toBeVisible();
+          await expect(skillDetail.locator(".overflow-y-auto:has(> .content)")).toHaveCSS("overflow-y", "auto");
+          await page.keyboard.press("Escape");
+          await expect(skillDetail).toBeHidden();
+        }
+        if (button === "mcp-button") {
+          await expect(page.getByTestId("knowledge-card").locator('svg[viewBox="0 0 32 32"]')).toBeVisible();
+          await expect(page.getByTestId("mcp-server-tab").filter({ hasText: "Built in" }).locator('svg[viewBox="0 0 32 32"]')).toBeVisible();
+        }
       }
       await page.getByTestId("settings-button").click();
       await expect(page.getByTestId("settings-nav")).toBeVisible();
       await expect(page.getByTestId("settings-content")).toBeVisible();
+      const settingsContent = page.getByTestId("settings-content");
+      await expect(settingsContent.locator("[data-section]")).toHaveCount(1);
+      await page.getByTestId("settings-nav").getByRole("button", { name: "Models and keys" }).click();
+      await expect(settingsContent.locator('[data-section="models"]')).toBeVisible();
+      await expect(settingsContent.locator('[data-section="account"]')).toHaveCount(0);
+      const settingsSearch = page.getByTestId("settings-search");
+      await settingsSearch.fill("Backup model");
+      await expect(settingsContent.getByText("Backup model", { exact: true })).toBeVisible();
+      await settingsContent.getByRole("button", { name: "Open section" }).click();
+      await expect(settingsSearch).toHaveValue("");
+      await expect(settingsContent.locator('[data-section="models"]')).toBeVisible();
+      await expect(settingsContent.locator("[data-section]")).toHaveCount(1);
       await page.screenshot({ path: join(out, `settings-${theme}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
       await page.getByTestId("session-row").first().click();

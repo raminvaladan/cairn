@@ -1,9 +1,10 @@
-import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, FolderGit2, House, Pin, PinOff, Plus, Search, Trash2, UserRound, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, LogOut, MoreHorizontal, FolderGit2, House, Pin, PinOff, Plus, Search, Trash2, UserRound, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { Button, IconButton, Kbd } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
+import { Tooltip } from "../ui/tooltip";
 import { useLive } from "../live/store";
 import { cx } from "../ui/presence";
 import { ConnectionRow, CoreStatusRow } from "./CoreStatus";
@@ -61,7 +62,7 @@ function SessionRow({ session, active, onOpen, child = false, actions }: { sessi
   return (
     <li className="group/row relative">
       {/* Clickable anywhere on the row (house rule): the whole row is the button; a right-click opens its menu. */}
-      <button
+      <Tooltip content={`${child ? "Worker · " : ""}${session.title} · ${STATE_WORDS[session.state]}${archived ? " · Archived" : ""}`}><button
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={onOpen}
@@ -74,7 +75,6 @@ function SessionRow({ session, active, onOpen, child = false, actions }: { sessi
         data-state={session.state}
         data-worker={child || undefined}
         data-archived={archived || undefined}
-        title={`${child ? "Worker · " : ""}${session.title} · ${STATE_WORDS[session.state]}${archived ? " · Archived" : ""}`}
         className={cx(
           "flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] tracking-[-0.01em] transition-colors duration-150",
           // P14: a worker sits under its leader, indented, so parent and children read as one task.
@@ -99,7 +99,7 @@ function SessionRow({ session, active, onOpen, child = false, actions }: { sessi
         )}
         {/* The time gives way to the row's menu button while the row is hovered or focused. */}
         <span className="w-7 shrink-0 text-right text-[11.5px] font-normal text-muted-foreground transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0">{when(session.updatedAt)}</span>
-      </button>
+      </button></Tooltip>
       <div className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 has-[[aria-expanded=true]]:opacity-100">
         <Menu
           label={`Actions for ${session.title}`}
@@ -205,11 +205,11 @@ export function Sidebar({
   return (
     <nav aria-label="Sessions" className="flex h-full min-h-0 flex-col" data-region="sidebar" data-compact={compact || undefined}>
       <div className="sidebar-destinations flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2 pt-1.5">
-        <button type="button" onClick={onNewSession} title="New session" aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
+        <Tooltip content="New session"><button type="button" onClick={onNewSession} aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
-        </button>
+        </button></Tooltip>
         <div className="relative" hidden={compact}>
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
           <label className="visually-hidden" htmlFor="session-search">
@@ -363,19 +363,21 @@ export function Sidebar({
 /** Uses the profile from the existing account operation. Older profiles and failed images use initials. */
 function SidebarAccount({ compact, onAccount }: { compact: boolean; onAccount: () => void }) {
   const { upforkAccount: account } = useLive();
+  const store = useLive();
+  const toast = useToast();
   const [failedPicture, setFailedPicture] = useState<string>();
+  const [signingOut, setSigningOut] = useState(false);
   const signedIn = account?.state === "signed_in";
   const name = account?.displayName?.trim();
   const identity = name || account?.email?.split("@")[0] || "UpFork";
   const initials = identity.split(/[\s._-]+/u).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]).join("").toLocaleUpperCase() || "U";
   const picture = signedIn && account?.avatarData && failedPicture !== account.avatarData ? account.avatarData : undefined;
   const label = signedIn ? "Account settings" : "UpFork account (signed out)";
+  const trigger = <><span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-info-soft text-[11px] font-semibold text-info" aria-hidden>{picture ? <img src={picture} alt="" className="size-full object-cover" onError={() => setFailedPicture(picture)} /> : signedIn ? initials : <UserRound className="size-4" />}</span><span className={cx("min-w-0 flex-1 truncate", compact && "sr-only")} dir="auto">{signedIn ? persianLetters(identity) : "Sign in to UpFork"}</span></>;
+  if (signedIn) return <Menu label="Account settings" prefer="above" triggerTestId="sidebar-account" trigger={trigger} triggerClassName={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")} items={[{ id: "account-settings", label: "Account settings", onSelect: onAccount }, "separator", { id: "sign-out", label: signingOut ? "Signing out…" : "Sign out", icon: <LogOut aria-hidden className="size-3.5" />, disabled: signingOut, onSelect: () => { setSigningOut(true); void store.op({ op: "upfork.signout" }).then((result) => toast(result.words, { tone: "success" }), (error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" })).finally(() => setSigningOut(false)); } }]} />;
   return (
-    <button type="button" data-testid="sidebar-account" aria-label={label} title={label} onClick={onAccount} className={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")}>
-      <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-info-soft text-[11px] font-semibold text-info" aria-hidden>
-        {picture ? <img src={picture} alt="" className="size-full object-cover" onError={() => setFailedPicture(picture)} /> : signedIn ? initials : <UserRound className="size-4" />}
-      </span>
-      <span className={cx("min-w-0 flex-1 truncate", compact && "sr-only")} dir="auto">{signedIn ? persianLetters(identity) : "Sign in to UpFork"}</span>
-    </button>
+    <Tooltip content={label}><button type="button" data-testid="sidebar-account" aria-label={label} onClick={onAccount} className={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")}>
+      {trigger}
+    </button></Tooltip>
   );
 }

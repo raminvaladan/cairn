@@ -15,7 +15,7 @@ import { useLive } from "../live/store";
 import { Button, Segmented } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Picker, PICKER_TRIGGER, TriggerLabel } from "../ui/menu";
-import { cx, prefersReducedMotion } from "../ui/presence";
+import { cx } from "../ui/presence";
 import { THEME_OPTIONS, useThemeChoice } from "../ui/theme";
 import { WorkspaceMessage } from "../ui/workspace-page";
 import { GitHubSettingsRow } from "./Git";
@@ -87,6 +87,7 @@ export function SettingsDialog({ open, onClose, projectId, onOpenPage, section: 
   const [section, setSection] = useState<SectionId>("account");
   const [project, setProject] = useState<string | undefined>(projectId);
   const content = useRef<HTMLDivElement>(null);
+  const searching = query.trim().length > 0;
   useEffect(() => {
     if (open) {
       setProject(projectId ?? store.environments[0]?.id);
@@ -102,7 +103,8 @@ export function SettingsDialog({ open, onClose, projectId, onOpenPage, section: 
   const projectName = store.environments.find((e) => e.id === project)?.name;
   const go = (id: SectionId) => {
     setSection(id);
-    content.current?.querySelector(`[data-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "instant" : "smooth" });
+    setQuery("");
+    if (content.current) content.current.scrollTop = 0;
   };
   const open_ = (page: SettingsPage) => {
     onClose();
@@ -153,9 +155,12 @@ export function SettingsDialog({ open, onClose, projectId, onOpenPage, section: 
           </div>
           <div ref={content} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4" data-testid="settings-content">
             {sections.length === 0 && <div className="py-4"><WorkspaceMessage>No setting matches “<bdi>{query}</bdi>”.</WorkspaceMessage></div>}
-            {sections.map((s) => (
+            {sections.filter((s) => searching || s.id === section).map((s) => (
               <section key={s.id} aria-label={s.title} data-section={s.id} className="border-b py-4 last:border-b-0">
-                <h3 className="mb-1 text-[15px] font-semibold tracking-[-0.01em]">{s.title}</h3>
+                <h3 className="mb-1 flex items-center justify-between gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+                  {s.title}
+                  {searching && <Button size="sm" onClick={() => go(s.id)}>Open section</Button>}
+                </h3>
                 <ul className="divide-y">
                   {rows
                     .filter((r) => r.section === s.id)
