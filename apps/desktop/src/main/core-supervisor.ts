@@ -288,7 +288,7 @@ export class CoreSupervisor {
 
   /** A session operation (P7); the core's plain words come back as the error's message when it cannot be done. */
   async sessionOp(dir: string, op: SessionOp): Promise<SessionOpResult> {
-    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.op", id, dir, op }), op.op === "rewind" || op.op === "diff" || op.op.startsWith("environment") || op.op === "worktree.remove" || op.op === "architecture.propose" || op.op === "architecture.challenge" ? this.opts.providerTimeoutMs : this.opts.requestTimeoutMs);
+    const reply = await this.request((id) => ({ v: PROTOCOL_VERSION, kind: "session.op", id, dir, op }), op.op === "rewind" || op.op === "diff" || op.op.startsWith("environment") || op.op === "worktree.remove" || op.op === "architecture.propose" || op.op === "architecture.challenge" || op.op === "prompt.refine" || op.op === "session.suggest-title" ? this.opts.providerTimeoutMs : this.opts.requestTimeoutMs);
     if (reply.kind !== "session.op.result") throw new Error(WRONG_REPLY);
     return reply.result;
   }

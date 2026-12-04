@@ -47,6 +47,7 @@ export class LiveStore {
   /** Runs accepted by the core and not yet ended, as this window saw them. */
   readonly running = new Set<string>();
   readonly outcomes = new Map<string, RunOutcome>();
+  readonly #pendingTitles = new Map<string, { expectedTitle: string; cancelled: boolean }>();
   readonly contexts = new Map<string, ContextSnapshot>();
   readonly browserDownloads = new Map<string, BrowserDownloadAsk>();
   /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
@@ -286,13 +287,14 @@ export class LiveStore {
   }
 
   /** Starts an action; resolves with the session id once the core accepted it (events follow on the stream). */
-  async run(action: SessionAction): Promise<string> {
+  async run(action: SessionAction, options?: { suggestTitle?: boolean }): Promise<string> {
     const b = bridge();
     if (!b) throw new Error("This page is not running inside Cairn.");
     const reply = await b.sessions.run(action);
     if (!reply.ok) throw new Error(reply.error);
     this.running.add(reply.sessionId);
     this.outcomes.delete(reply.sessionId);
+    if (action.action === "start" && options?.suggestTitle) this.#pendingTitles.set(reply.sessionId, { expectedTitle: action.title, cancelled: false });
     this.#changed();
     if (action.action === "start") {
       void this.refreshList();
@@ -308,6 +310,8 @@ export class LiveStore {
   }
 
   async cancel(sessionId: string): Promise<void> {
+    const pendingTitle = this.#pendingTitles.get(sessionId);
+    if (pendingTitle) pendingTitle.cancelled = true;
     const reply = await bridge()?.sessions.cancel(sessionId);
     if (reply && !reply.ok) throw new Error(reply.error);
   }
@@ -363,6 +367,13 @@ export class LiveStore {
     for (const { sessionId, outcome } of batch.outcomes) {
       this.running.delete(sessionId);
       this.outcomes.set(sessionId, outcome);
+      const pendingTitle = this.#pendingTitles.get(sessionId);
+      if (pendingTitle) {
+        this.#pendingTitles.delete(sessionId);
+        if (!pendingTitle.cancelled && outcome.status === "done") void this.op({ op: "session.suggest-title", sessionId, expectedTitle: pendingTitle.expectedTitle }).then((result) => {
+          if (result.op === "session.suggest-title" && result.applied) void this.refreshList();
+        }).catch(() => undefined);
+      }
       listChanged = true;
       this.#contextSoon(sessionId);
     }

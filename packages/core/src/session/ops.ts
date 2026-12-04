@@ -217,7 +217,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     }
     case "rename":
       if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
-      opened.repos.sessions.update(op.sessionId, { title: op.title });
+      opened.repos.sessions.rename(op.sessionId, op.title);
       return { op: "rename" };
     case "prefs":
       return { op: "prefs", favourites: stringList(settings.get(FAVOURITES_KEY)), learning: settings.get(LEARNING_KEY) !== false, notify: settings.get(NOTIFY_KEY) !== false, orchestra: agent.orchestraSetting(), keepAwake: settings.get(KEEP_AWAKE_KEY) === true, contractWait: settings.get(CONTRACT_WAIT_KEY) === "always", checkerAlways: settings.get(CHECKER_KEY) === "always", askDefaultMinutes: askMinutes(settings.get(ASK_DEFAULT_KEY)), askNoAssumptions: settings.get(ASK_NO_ASSUME_KEY) === true, askStopsWork: settings.get(ASK_STOPS_KEY) === true, ...prefsST1(settings), autoReplaceModel: settings.get(AUTO_REPLACE_KEY) !== false, ...modelChoicePrefs(settings) };

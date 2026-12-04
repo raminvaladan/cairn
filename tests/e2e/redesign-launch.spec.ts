@@ -4,13 +4,12 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { closeApp, launch } from "./app.js";
-import { answerFolderDialog, FAKE_KEY } from "./live.js";
+import { answerFolderDialog, addFakeAccount, FAKE_KEY, say } from "./live.js";
 import { UpForkFake } from "./upfork-fake.js";
 
 test("relaunch opens an empty draft with the last project and model while preserving the conversation", async () => {
   test.setTimeout(180_000);
   const fake = new FakeProvider({ script: {} });
-  const upfork = new UpForkFake();
   const sandbox = mkdtempSync(join(tmpdir(), "cairn-redesign-launch-"));
   const project = join(sandbox, "project");
   const profile = join(sandbox, "profile");
@@ -20,6 +19,7 @@ test("relaunch opens an empty draft with the last project and model while preser
   process.env["CAIRN_UPFORK_URL"] = "http://127.0.0.1:7312";
   process.env["CAIRN_INTERNET_PROBE"] = "http://127.0.0.1:7312/api/cairn/v1/config";
   let running: Awaited<ReturnType<typeof launch>> | undefined;
+  const upfork = new UpForkFake();
   try {
     await fake.start(7313);
     await upfork.start(7312);
@@ -87,6 +87,52 @@ test("relaunch opens an empty draft with the last project and model while preser
     await expect(running.page.getByText("Your last project is unavailable. Choose a folder to start a new session.", { exact: true })).toBeVisible();
   } finally {
     if (running) await closeApp(running.app).catch(() => undefined);
+    await fake.stop();
+    await upfork.stop();
+    if (env.probe === undefined) delete process.env["CAIRN_INTERNET_PROBE"]; else process.env["CAIRN_INTERNET_PROBE"] = env.probe;
+    if (env.upfork === undefined) delete process.env["CAIRN_UPFORK_URL"]; else process.env["CAIRN_UPFORK_URL"] = env.upfork;
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("prompt refinement waits for review, sends the chosen text, and titles the completed session", async () => {
+  test.setTimeout(180_000);
+  const fake = new FakeProvider({ script: {} });
+  const upfork = new UpForkFake();
+  const sandbox = mkdtempSync(join(tmpdir(), "cairn-prompt-refine-"));
+  const project = join(sandbox, "project");
+  const profile = join(sandbox, "profile");
+  mkdirSync(project); mkdirSync(profile);
+  const env = { probe: process.env["CAIRN_INTERNET_PROBE"], upfork: process.env["CAIRN_UPFORK_URL"] };
+  process.env["CAIRN_UPFORK_URL"] = "http://127.0.0.1:7312";
+  process.env["CAIRN_INTERNET_PROBE"] = "http://127.0.0.1:7312/api/cairn/v1/config";
+  let running: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    await fake.start(7313);
+    await upfork.start(7312);
+    running = await launch([], profile);
+    await addFakeAccount(running.page, fake);
+    await answerFolderDialog(running.app, project);
+    await running.page.getByTestId("empty-action").click();
+    await expect(running.page.getByTestId("folder-picker")).toContainText("project");
+    await running.page.getByTestId("model-picker").click();
+    await running.page.getByTestId("model-option-fake-model").click();
+    fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], turns: [say("Make a focused login form with accessible labels."), say("Task completed."), say("Accessible login form")] });
+    const original = "Make a login form";
+    await running.page.locator("#composer").fill(original);
+    await expect(running.page.getByTestId("send-button")).toBeEnabled();
+    await running.page.getByTestId("prompt-refine-toggle").click();
+    await running.page.getByTestId("send-button").click();
+    const review = running.page.getByTestId("prompt-proposal");
+    await expect(review).toBeVisible({ timeout: 30_000 });
+    await expect(running.page.getByTestId("transcript")).toHaveCount(0);
+    await review.getByLabel("Optional notes").fill("Keep the existing brand colors.");
+    await review.getByRole("button", { name: "Use refined prompt" }).click();
+    await expect(running.page.getByTestId("transcript")).toContainText("Make a focused login form with accessible labels.", { timeout: 30_000 });
+    await expect(running.page.getByTestId("transcript")).toContainText("Additional user notes: Keep the existing brand colors.");
+    await expect(running.page.getByTestId("session-title")).toHaveText("Accessible login form", { timeout: 30_000 });
+  } finally {
+    if (running) await closeApp(running.app);
     await fake.stop();
     await upfork.stop();
     if (env.probe === undefined) delete process.env["CAIRN_INTERNET_PROBE"]; else process.env["CAIRN_INTERNET_PROBE"] = env.probe;

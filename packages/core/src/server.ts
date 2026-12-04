@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo } from "@cairn/protocol";
+import { CoreToMain, MainToCore, PROTOCOL_VERSION, ThemeChoice, issueSummary, type BrowserReply, type BrowserRequest, type CoreInfo, type SessionOpResult } from "@cairn/protocol";
 import type { Logger } from "@cairn/logging";
 import { BackupStore, SecretStore, SettingsService, createAesGcmEncryptor, openAndMigrate, ulid, type OpenedDatabase } from "@cairn/db";
 import { Catalog, envProxyResolver, parseProxyRules, type Route, type SystemProxyResolver } from "@cairn/providers";
@@ -19,6 +19,8 @@ import { ProviderService } from "./providers.js";
 import { Agent, SessionBusyError, folderKey, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
+import { proposePromptRefinement } from "./session/prompt-refinement.js";
+import { suggestSessionTitle } from "./session/title-suggestion.js";
 import { createProject, EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
 import { AttachmentError } from "./session/attachments.js";
@@ -438,9 +440,30 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
         }
         case "session.op": {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
-          let result;
+          let result: SessionOpResult | undefined;
           try {
-            result =
+            if (msg.op.op === "prompt.refine") {
+              const provider = providers(msg.dir);
+              const selected = provider.modelFor(msg.op.model.accountId, msg.op.model.modelKey);
+              const proposal = await proposePromptRefinement(provider, selected.id, msg.op.original);
+              result = { op: "prompt.refine", proposal: proposal ?? null };
+            }
+            if (msg.op.op === "session.suggest-title") {
+              const opened = database(msg.dir);
+              const session = opened.repos.sessions.get(msg.op.sessionId);
+              let applied = false;
+              if (session && opened.repos.sessions.canSuggestTitle(session.id, msg.op.expectedTitle)) {
+                const first = opened.events.read(session.id).find((event) => event.type === "message.user" && !(event.payload as { source?: string }).source);
+                if (first?.type === "message.user") {
+                  const provider = providers(msg.dir);
+                  const selected = provider.modelById(session.modelId);
+                  const suggestion = await suggestSessionTitle(provider, selected.id, first.payload.text);
+                  if (suggestion) applied = opened.repos.sessions.suggestTitle(session.id, msg.op.expectedTitle, suggestion);
+                }
+              }
+              result = { op: "session.suggest-title", applied };
+            }
+            if (result === undefined) result =
               (await environmentOp(msg.dir, msg.op)) ??
               (await gits(msg.dir).op(msg.op)) ??
               (await skillOp(() => skills(msg.dir), () => architectures(msg.dir), msg.op)) ??

@@ -491,5 +491,14 @@ const sessionsST1: Migration = {
   },
 };
 
+/** P4: title source prevents a delayed first-turn suggestion from replacing a manual rename. */
+const sessionTitleOwnershipP4: Migration = {
+  version: 10,
+  name: "session title source",
+  up(db) {
+    db.exec("ALTER TABLE sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT 'initial' CHECK (title_source IN ('initial', 'suggested', 'manual'))");
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1, sessionTitleOwnershipP4];

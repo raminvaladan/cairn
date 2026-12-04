@@ -317,6 +317,25 @@ class SessionsRepo {
     this.c.write(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`, ...params);
   }
 
+  /** A person's rename owns the title, even when it matches the current fallback. */
+  rename(id: string, title: string): void {
+    this.c.write("UPDATE sessions SET title = ?, title_source = 'manual', updated_at = ? WHERE id = ?", title, this.c.now(), id);
+  }
+
+  /** Apply a suggestion only once, while the initial fallback is still current. */
+  suggestTitle(id: string, expectedTitle: string, title: string): boolean {
+    const changed = this.c.write(
+      "UPDATE sessions SET title = ?, title_source = 'suggested', updated_at = ? WHERE id = ? AND title = ? AND title_source = 'initial'",
+      title, this.c.now(), id, expectedTitle,
+    );
+    return changed === 1;
+  }
+
+  /** Initial title eligibility check; the final mutation must still use suggestTitle's compare-and-set. */
+  canSuggestTitle(id: string, expectedTitle: string): boolean {
+    return this.c.db.get<Row>("SELECT id FROM sessions WHERE id = ? AND parent_session_id IS NULL AND title = ? AND title_source = 'initial'", id, expectedTitle) !== undefined;
+  }
+
   /**
    * ST1 (item 31): archive a session (`by` the person or Cairn's automatic archive) or restore it. Not `updated_at`:
    * archiving is not activity. A restore records when, so the automatic archive counts from then.

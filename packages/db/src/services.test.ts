@@ -54,6 +54,17 @@ describe("repositories", () => {
     expect(repos.sessions.get(parent.id)?.result).toBe("done");
   });
 
+  it("keeps title ownership when manual and first suggested titles equal the fallback", () => {
+    const repos = createRepositories(open());
+    const manual = repos.sessions.create({ title: "New session", mode: "manual", modelId: "m" });
+    repos.sessions.rename(manual.id, "New session");
+    expect(repos.sessions.suggestTitle(manual.id, "New session", "Suggested")).toBe(false);
+
+    const suggested = repos.sessions.create({ title: "New session", mode: "manual", modelId: "m" });
+    expect(repos.sessions.suggestTitle(suggested.id, "New session", "New session")).toBe(true);
+    expect(repos.sessions.suggestTitle(suggested.id, "New session", "Second suggestion")).toBe(false);
+  });
+
   it("stores a model passport and sums usage per session", () => {
     const repos = createRepositories(open());
     const acct = repos.providers.createAccount({ provider: "openai", label: "Mine" });

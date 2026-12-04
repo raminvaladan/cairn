@@ -251,7 +251,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       const model = resolve(draftModel);
       if ((!folder && !environmentId) || !model) throw new Error("Choose a project and model before sending.");
       const title = text.split("\n")[0]!.trim().slice(0, 80) || "New session";
-      const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
+      const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message }, { suggestTitle: true });
       onStarted(id);
       return;
     }
@@ -547,6 +547,12 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           context={context}
           onOpenContext={() => onOpenTab("context")}
           onSend={onSend}
+          onRefine={async (text) => {
+            const model = (sessionId ? (followsAuto ? currentAutoChoice()?.model : undefined) ?? models.find((item) => item.id === timeline?.modelId) : resolve(draftModel));
+            if (!model) return undefined;
+            const result = await store.op({ op: "prompt.refine", original: text, model: { accountId: model.accountId, modelKey: model.modelKey } });
+            return result.op === "prompt.refine" ? result.proposal ?? undefined : undefined;
+          }}
           effectiveModel={sessionId ? (followsAuto ? currentAutoChoice()?.model : undefined) ?? models.find((model) => model.id === timeline?.modelId) : resolve(draftModel)}
           onStop={() => sessionId && void store.cancel(sessionId)}
           onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
