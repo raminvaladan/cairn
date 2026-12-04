@@ -131,6 +131,26 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await expect(running.page.getByTestId("transcript")).toContainText("Make a focused login form with accessible labels.", { timeout: 30_000 });
     await expect(running.page.getByTestId("transcript")).toContainText("Additional user notes: Keep the existing brand colors.");
     await expect(running.page.getByTestId("session-title")).toHaveText("Accessible login form", { timeout: 30_000 });
+
+    await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 780));
+    const overview = running.page.getByRole("complementary", { name: "Session overview" });
+    await expect(overview).toBeVisible();
+    const compact = running.page.getByRole("button", { name: "Session overview", exact: true });
+    await expect(compact).toBeHidden();
+    await expect(overview.getByText("Done", { exact: true })).toBeVisible();
+    await running.page.screenshot({ path: test.info().outputPath("session-overview-wide.png") });
+    await overview.getByRole("button", { name: "More session views" }).press("ArrowDown");
+    await expect(running.page.getByRole("menuitem", { name: "Changes" })).toBeVisible();
+    await running.page.keyboard.press("Escape");
+
+    await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(900, 740));
+    await expect(overview).toBeHidden();
+    await compact.click();
+    await expect(overview).toBeVisible();
+    await running.page.keyboard.press("Escape");
+    await expect(overview).toBeHidden();
+    await expect(compact).toBeFocused();
+    await expect(running.page.locator("#composer")).toBeVisible();
   } finally {
     if (running) await closeApp(running.app);
     await fake.stop();

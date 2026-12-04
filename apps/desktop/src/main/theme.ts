@@ -10,6 +10,8 @@ export const WINDOW_BACKGROUND = {
   dark: "#0a0a0a",
 } as const;
 
+export const TITLE_BAR_BACKGROUND = { light: "#f1f3f6", dark: "#15181e" } as const;
+
 /** Caption buttons (minimise, maximise, close) drawn by Windows over the page's top bar, in the page's colours. */
 const CAPTION_SYMBOL = { light: "#606875", dark: "#a1a1aa" } as const;
 
@@ -40,9 +42,9 @@ function rgbToHex(rgb: readonly number[]): string {
   return `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** A colour of the page background with the scrim laid over it at `amount` (0 = none, 1 = fully up). */
+/** The caption background with the scrim laid over it at `amount` (0 = none, 1 = fully up). */
 export function dimmed(theme: Theme, amount: number): string {
-  const bg = hexToRgb(WINDOW_BACKGROUND[theme]);
+  const bg = hexToRgb(TITLE_BAR_BACKGROUND[theme]);
   const { rgb, alpha } = SCRIM[theme];
   const a = alpha * Math.min(1, Math.max(0, amount));
   return rgbToHex(bg.map((c, i) => c * (1 - a) + (rgb[i] ?? 0) * a));

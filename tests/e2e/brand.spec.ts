@@ -22,6 +22,7 @@ import { DISPLAY_NAME, INSTALLED_EXE, INSTALL_DIR } from "./paths.js";
 type ThemeChoice = "system" | "light" | "dark";
 const OUT = "artifacts/p2b";
 const BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" } as const;
+const TITLE_BAR = { light: "#f1f3f6", dark: "#15181e" } as const;
 const POWERSHELL = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
 let current: Launched | undefined;
@@ -243,6 +244,7 @@ test("the theme choice survives a restart, for each of System, Light and Dark", 
     expect(background).toBe(BACKGROUND[dark ? "dark" : "light"]);
     // The settings dialog shows the stored choice.
     await page.keyboard.press("Control+Comma");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
     await expect(page.getByTestId("theme-choice").getByRole("radio", { checked: true })).toHaveAttribute("data-option", choice);
     await page.keyboard.press("Escape");
   }
@@ -281,7 +283,7 @@ test("at first paint the window and caption buttons already have the chosen them
   for (const w of windows) {
     expect(w["choice"]).toBe(choice);
     expect(w["backgroundColor"]).toBe(expected);
-    expect(w["captionBackdrop"]).toBe(expected);
+    expect(w["captionBackdrop"]).toBe(TITLE_BAR[choice]);
   }
   for (const p of painted) expect(p["pixel"]).toBe(expected);
   expect(background).toBe(expected);
@@ -304,13 +306,14 @@ test("changing the theme repaints every open window at once: page, window backgr
     const windows = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.getBackgroundColor().toLowerCase().slice(0, 7)));
     // The settings dialog's switch in the frame agrees with the gallery's.
     await page.keyboard.press("Control+Comma");
+    await page.getByRole("button", { name: "Appearance", exact: true }).click();
     await expect(page.getByTestId("theme-choice").getByRole("radio", { checked: true })).toHaveAttribute("data-option", choice);
     await page.keyboard.press("Escape");
     const screen = await screenCapture(app, `frame-screen-${choice}.png`);
     seen.push({ choice, windows, screen });
     expect(windows).toEqual([BACKGROUND[choice], BACKGROUND[choice]]);
-    expect(screen.topBar).toBe(BACKGROUND[choice]);
-    expect(screen.caption).toBe(BACKGROUND[choice]);
+    expect(screen.topBar).toBe(TITLE_BAR[choice]);
+    expect(screen.caption).toBe(TITLE_BAR[choice]);
   }
   p2b["themeChange"] = seen;
   console.log(`[p2b] theme change: ${JSON.stringify(seen)}`);
@@ -336,9 +339,9 @@ test("the scrim dims the whole window, Windows' caption buttons included, and le
     // Under the scrim, the top bar and the caption backdrop are the same dimmed colour (no seam); after, both clear.
     const near = (a: string, b: string) => [1, 3, 5].every((i) => Math.abs(Number.parseInt(a.slice(i, i + 2), 16) - Number.parseInt(b.slice(i, i + 2), 16)) <= 3);
     expect(near(open.topBar, open.caption), `${open.topBar} vs ${open.caption}`).toBe(true);
-    expect(open.caption).not.toBe(BACKGROUND[choice]);
-    expect(closed.topBar).toBe(BACKGROUND[choice]);
-    expect(closed.caption).toBe(BACKGROUND[choice]);
+    expect(open.caption).not.toBe(TITLE_BAR[choice]);
+    expect(closed.topBar).toBe(TITLE_BAR[choice]);
+    expect(closed.caption).toBe(TITLE_BAR[choice]);
   }
   p2b["scrim"] = seen;
   console.log(`[p2b] scrim: ${JSON.stringify(seen)}`);

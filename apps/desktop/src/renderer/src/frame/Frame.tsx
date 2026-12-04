@@ -121,6 +121,14 @@ export function Frame() {
   const detailsRef = useRef<HTMLElement>(null);
   const sessionHeader = useRef<HTMLElement>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const overviewRef = useRef<HTMLElement>(null);
+  const overviewButton = useRef<HTMLButtonElement>(null);
+  const dismissOverview = useCallback((reason: "escape" | "outside") => {
+    setOverviewOpen(false);
+    if (reason === "escape") overviewButton.current?.focus({ preventScroll: true });
+  }, []);
+  useLayer(overviewOpen, [overviewRef, overviewButton], dismissOverview, { floating: true });
   const detailsReturnFocus = useRef<HTMLElement | null>(null);
   const detailsFocused = useRef(false);
   const detailsPresence = usePresence(detailsOpen, 180);
@@ -235,14 +243,7 @@ export function Frame() {
   const session = activeSession ? store.sessions.find((s) => s.id === activeSession) : undefined;
   const decisionCount = store.sessions.reduce((sum, item) => sum + (item.state === "waiting" ? 1 : item.state === "running" ? item.asking ?? 0 : 0), 0);
   const workers = activeSession ? store.sessions.filter((s) => s.parentSessionId === activeSession) : [];
-  const [workersOpen, setWorkersOpen] = useState(false);
-  const workerWrapRef = useRef<HTMLDivElement>(null);
-  const dismissWorkers = useCallback((reason: "escape" | "outside") => {
-    setWorkersOpen(false);
-    if (reason === "escape") workerWrapRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-  }, []);
-  useLayer(workersOpen, [workerWrapRef], dismissWorkers, { floating: true });
-  useEffect(() => { setWorkersOpen(false); }, [activeSession]);
+  useEffect(() => { setOverviewOpen(false); }, [activeSession, page, detailsOpen]);
   const timeline = activeSession ? store.timelines.get(activeSession) : undefined;
   const running = activeSession ? store.isRunning(activeSession) : false;
   const toolRunning = timeline?.rows.some((r) => r.kind === "tool" && r.state === "running") ?? false;
@@ -542,21 +543,6 @@ export function Frame() {
               <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K">
                 <Search aria-hidden className="size-4" />
               </IconButton>
-              {workers.length > 0 && <div ref={workerWrapRef} className="worker-status-wrap">
-                <IconButton label={`${workers.length} worker session${workers.length === 1 ? "" : "s"}`} onClick={() => setWorkersOpen((open) => !open)} aria-expanded={workersOpen} aria-controls="worker-status-card">
-                  <Users aria-hidden className="size-4" />
-                </IconButton>
-                <section id="worker-status-card" aria-label="Worker sessions" hidden={!workersOpen} className="worker-status-card">
-                  <h3 className="px-3 pt-2 pb-1 text-xs font-semibold">Worker sessions</h3>
-                  <ul className="max-h-64 overflow-y-auto p-1">
-                    {workers.map((worker) => <li key={worker.id}><button type="button" className="worker-status-row" onClick={() => { setWorkersOpen(false); openSession(worker.id); }}>
-                      <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate text-left">{worker.title}</span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
-                    </button></li>)}
-                  </ul>
-                </section>
-              </div>}
               {session && !page && (
               <Menu
                 label="Session actions"
@@ -579,15 +565,11 @@ export function Frame() {
               )}
               {!page && (
                 <>
-                  {changedFiles > 0 && <button type="button" className="session-summary hidden lg:inline-flex" onClick={() => openTab("changes")}>
-                    <FileDiff aria-hidden className="size-3.5" />{changedFiles} {changedFiles === 1 ? "file" : "files"} changed
-                  </button>}
-                  {(checksPassed || checksFailed) && <button type="button" className={cx("session-summary hidden xl:inline-flex", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
-                    <BadgeCheck aria-hidden className="size-3.5" />{checksPassed ? "Checks passed" : "Checks failed"}
+                  {activeSession && <button ref={overviewButton} type="button" className="session-details-trigger session-overview-compact" onClick={() => setOverviewOpen((open) => !open)} aria-label="Session overview" aria-expanded={overviewOpen} aria-controls="session-overview" title="Session overview">
+                    <Users aria-hidden className="size-4" />
                   </button>}
                   <button ref={detailsButton} type="button" className="session-details-trigger" onClick={togglePanel} aria-label="Session details" aria-expanded={detailsOpen} aria-controls={detailsOpen ? "session-details" : undefined} aria-keyshortcuts="Control+J" title="Session details (Ctrl+J)">
                     <PanelRight aria-hidden className="size-4" />
-                    <span>Session details</span>
                   </button>
                 </>
               )}
@@ -624,6 +606,33 @@ export function Frame() {
             )}
           </div>
         </main>
+
+        {activeSession && !page && <aside ref={overviewRef} id="session-overview" data-compact-open={overviewOpen || undefined} className="session-overview" aria-label="Session overview" inert={detailsOpen}>
+          <header className="session-overview-header">
+            <h2>Session overview</h2>
+          </header>
+          <div className="session-overview-content">
+            <div className="session-overview-label">Current work</div>
+            <div className="session-overview-row">{status ? STATUS[status].text : "No active work"}</div>
+            {changedFiles > 0 && <button type="button" className="session-overview-row session-summary" onClick={() => openTab("changes")}>
+              <FileDiff aria-hidden className="size-4" /><span>{changedFiles} {changedFiles === 1 ? "file" : "files"} changed</span>
+            </button>}
+            {(checksPassed || checksFailed) && <button type="button" className={cx("session-overview-row session-summary", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
+              <BadgeCheck aria-hidden className="size-4" /><span>{checksPassed ? "Checks passed" : "Checks failed"}</span>
+            </button>}
+            {workers.length > 0 && <section aria-label="Worker sessions">
+              <div className="session-overview-label">Workers</div>
+              <ul className="max-h-64 overflow-y-auto p-1">
+                {workers.map((worker) => <li key={worker.id}><button type="button" className="session-overview-row worker-status-row" onClick={() => openSession(worker.id)}>
+                  <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(worker.title)}>{worker.title}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
+                </button></li>)}
+              </ul>
+            </section>}
+            <Menu label="More session views" align="start" triggerClassName="session-overview-row" trigger={<><MoreHorizontal aria-hidden className="size-4" /><span>More views</span></>} items={PANEL_TABS.map((item) => ({ id: item.id, label: item.label, onSelect: () => openTab(item.id) }))} />
+          </div>
+        </aside>}
 
         {detailsPresence.mounted && (
           <aside

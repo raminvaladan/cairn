@@ -127,7 +127,7 @@ function Gallery() {
 
   return (
     <div className="h-full overflow-y-auto" data-testid="gallery">
-      <header className="app-drag sticky top-0 z-20 flex h-11 items-center gap-3 border-b bg-background/85 pl-5 backdrop-blur-lg caption-gap">
+      <header className="app-drag sticky top-0 z-20 flex h-11 items-center gap-3 pl-5 shell-plane caption-gap">
         <Wordmark />
         <span className="text-[13px] text-muted-foreground">Component gallery</span>
         <span className="flex-1" />

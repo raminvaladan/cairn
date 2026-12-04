@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, type MainToCore } from "@cairn/protocol";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { legacyDataDir, resolveDataDir, type DataDirFs } from "./data-dir.js";
-import { WINDOW_BACKGROUND, dimmed, scrimProgress, titleBarOverlay } from "./theme.js";
+import { TITLE_BAR_BACKGROUND, dimmed, scrimProgress, titleBarOverlay } from "./theme.js";
 
 function memoryLogger(): Logger & { lines: Record<string, unknown>[] } {
   const lines: Record<string, unknown>[] = [];
@@ -233,12 +233,12 @@ describe("data folder (D-P2b-02)", () => {
 
 describe("caption backdrop under a scrim (D-P2b-06)", () => {
   it("is the page background with no scrim, and the background under the page's scrim when it is fully up", () => {
-    expect(titleBarOverlay(false).color).toBe(WINDOW_BACKGROUND.light);
-    expect(titleBarOverlay(true).color).toBe(WINDOW_BACKGROUND.dark);
+    expect(titleBarOverlay(false).color).toBe(TITLE_BAR_BACKGROUND.light);
+    expect(titleBarOverlay(true).color).toBe(TITLE_BAR_BACKGROUND.dark);
     // app.css: --scrim rgb(10 10 12 / 0.32) over #ffffff; rgb(0 0 0 / 0.55) over #0a0a0a.
-    expect(dimmed("light", 1)).toBe("#b1b1b1");
-    expect(dimmed("dark", 1)).toBe("#050505");
-    expect(titleBarOverlay(false, 1).color).toBe("#b1b1b1");
+    expect(dimmed("light", 1)).toBe("#a7a8ab");
+    expect(dimmed("dark", 1)).toBe("#090b0d");
+    expect(titleBarOverlay(false, 1).color).toBe("#a7a8ab");
   });
 
   it("fades with the page's curves and ends exactly at both ends", () => {
