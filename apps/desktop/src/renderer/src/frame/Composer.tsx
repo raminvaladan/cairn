@@ -138,7 +138,7 @@ export function Composer(p: ComposerProps) {
   const [proposal, setProposal] = useState<string>();
   const [refining, setRefining] = useState(false);
   const [proposalNotes, setProposalNotes] = useState("");
-  const draftRevision = useRef(0);
+  const refinementRequest = useRef(0);
   const filePicker = useRef<HTMLInputElement>(null);
   const setFiles = (next: File[]) => {
     if (!p.timeline) draftFiles = next;
@@ -150,13 +150,17 @@ export function Composer(p: ComposerProps) {
     ? "This model cannot read images or PDFs. Choose a model that reads images, or remove the image or PDF."
     : "";
   const setText = (t: string) => {
-    draftRevision.current++;
+    refinementRequest.current++;
     setProposal(undefined);
-    setProposalNotes("");
     if (t) draftText.set(p.sessionId, t);
     else if (draftText.get(p.sessionId) === text) draftText.delete(p.sessionId);
     setTextState(t);
   };
+  useLayoutEffect(() => {
+    refinementRequest.current++;
+    setProposal(undefined);
+    setSendError("");
+  }, [p.sessionId, p.modelValue, p.effectiveModel?.id]);
   const [bypassAsk, setBypassAsk] = useState(false);
   // Q1 (item 28): when a message sent while the model works is read; "after this task" unless the person chooses.
   const [when, setWhen] = useState<QueueWhen>("after");
@@ -229,19 +233,18 @@ export function Composer(p: ComposerProps) {
       setText("");
       return;
     }
-    if (!canSend || sendPending.current || proposal || refining) return;
+    if (!canSend || sendPending.current || proposal !== undefined || refining) return;
     if (refineEnabled && p.onRefine && text.trim()) {
-      const revision = draftRevision.current;
+      const requestId = ++refinementRequest.current;
       sendPending.current = true;
       setRefining(true);
       setSendError("");
       try {
         const refined = await p.onRefine(text.trim());
-        if (revision !== draftRevision.current) return;
+        if (requestId !== refinementRequest.current) return;
         setProposal(refined ?? "");
-        if (!refined) setSendError("Could not prepare a refined prompt. You can send the original or go back to edit and try again.");
-      } catch (error) {
-        if (revision === draftRevision.current) { setProposal(""); setSendError(error instanceof Error ? error.message : "Could not prepare a refined prompt."); }
+      } catch {
+        if (requestId === refinementRequest.current) setProposal("");
       } finally { sendPending.current = false; setRefining(false); }
       return;
     }
@@ -253,7 +256,7 @@ export function Composer(p: ComposerProps) {
     try {
       const attachments = await Promise.all(files.map(readAttachment));
       await p.onSend(value, attachments);
-      setProposal(undefined); setText(""); setFiles([]);
+      setProposalNotes(""); setText(""); setFiles([]);
     } catch (error) { setSendError(error instanceof Error ? error.message : "Cairn could not send the message. Try again."); }
     finally { sendPending.current = false; setSending(false); }
   };
@@ -320,9 +323,9 @@ export function Composer(p: ComposerProps) {
         onDrop={onDrop}
         data-testid="composer-box"
       >
-        {p.onRefine && !p.running && !proposal && (
+        {p.onRefine && !p.running && proposal === undefined && (
           <div className="flex justify-end px-3 pt-2">
-            <Button size="sm" variant={refineEnabled ? "primary" : "ghost"} aria-pressed={refineEnabled} disabled={!text.trim() || files.length > 0 || refining || sending} onClick={() => setRefineEnabled((value) => !value)} data-testid="prompt-refine-toggle">{refineEnabled ? "Refinement on" : "Refine prompt"}</Button>
+            <Button size="sm" variant={refineEnabled ? "primary" : "ghost"} aria-pressed={refineEnabled} disabled={!text.trim() || refining || sending} onClick={() => setRefineEnabled((value) => !value)} data-testid="prompt-refine-toggle">{refineEnabled ? "Refinement on" : "Refine prompt"}</Button>
           </div>
         )}
         <label className="visually-hidden" htmlFor="composer">
@@ -354,7 +357,7 @@ export function Composer(p: ComposerProps) {
           <p role="alert" className="px-3 py-1 text-xs text-danger">{sendError || attachmentWarning || "Send attachments when the current turn finishes."}</p>
         )}
         {refining && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Preparing a prompt for your review…</p>}
-        {proposal !== undefined && <div className="p-3"><PromptProposal proposal={proposal} notes={proposalNotes} onNotesChange={setProposalNotes} pending={sending} {...(sendError ? { error: sendError } : {})} onBack={() => { setProposal(undefined); setProposalNotes(""); setSendError(""); }} onSendOriginal={() => void sendChosen(text.trim() || "Please review the attachments.")} onUseRefined={useRefined} /></div>}
+        {proposal !== undefined && <div className="p-3"><PromptProposal proposal={proposal} notes={proposalNotes} onNotesChange={setProposalNotes} pending={sending} {...(sendError ? { error: sendError } : {})} onBack={() => { setProposal(undefined); setSendError(""); area.current?.focus(); }} onSendOriginal={() => void sendChosen(text.trim() || "Please review the attachments.")} onUseRefined={useRefined} /></div>}
         {sending && !p.running && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Sending message…</p>}
         <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
           <input ref={filePicker} type="file" multiple hidden aria-label="Choose attachments" onChange={(e) => {

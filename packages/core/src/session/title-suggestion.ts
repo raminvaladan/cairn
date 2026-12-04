@@ -5,11 +5,11 @@ const OUTPUT_TOKENS = 48;
 const DEADLINE_MS = 8_000;
 
 /** Run one bounded, tool-free request through the selected model. */
-export async function boundedText(providers: ProviderService, modelId: string, system: string, input: string, inputLimit: number, outputTokens: number): Promise<string | undefined> {
+export async function boundedText(providers: ProviderService, modelId: string, system: string, input: string, inputLimit: number, outputTokens: number, deadlineMs = DEADLINE_MS): Promise<string | undefined> {
   const clipped = input.trim().slice(0, inputLimit);
   if (!clipped) return undefined;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
+  const timer = setTimeout(() => controller.abort(), deadlineMs);
   try {
     const model = providers.modelById(modelId);
     for await (const event of providers.chat({
