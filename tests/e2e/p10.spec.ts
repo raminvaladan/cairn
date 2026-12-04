@@ -597,6 +597,7 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
       calls({ name: "ask_user", args: { title: "Your name in the form", questions: [{ question: "Have you typed your name in the form?", options: [{ label: "Done", consequence: "The model reads the form and goes on." }, { label: "Not yet", consequence: "The model keeps waiting." }], recommended: "Done", reason: "The model goes on only once your name is there.", reversible: false }] } }),
       calls({ name: "browser_read", args: {} }),
       calls({ name: "browser_click", args: { ref: 3 } }),
+      calls({ name: "browser_click", args: { ref: 4 } }),
       calls({ name: "browser_type", args: { ref: 2, text: "from the model", submit: false } }),
       calls({ name: "browser_read", args: {} }),
       say("I added a guest and left a note; your name is as you typed it."),
@@ -650,6 +651,9 @@ test("P10 3: the person and the model on the same pane — the model clicks and 
   await expect.poll(() => browserBounds(app, form)).toBeNull();
   // One question on the card: one click answers it (item 26.5).
   await question.getByTestId("ask-option").filter({ hasText: "Done" }).click();
+  const blockedClick = page.locator("[data-row=tool][data-tool=browser_click]").nth(1);
+  await expect(blockedClick).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
+  await expect.poll(() => inPane<string>(app, form, `document.getElementById("blocked-count").textContent`)).toBe("0");
   await expect(page.locator("[data-row=assistant]").last()).toContainText("your name is as you typed it", { timeout: 60_000 });
   // The pane was intentionally hidden by Escape above. Reopen it before the person returns to the form.
   await openBrowserTab(page);

@@ -2642,7 +2642,7 @@ export class Agent {
         const hasUnfinishedPlan = v.taskList.some((item) => item.state !== "completed");
         const resumableWithoutChecks = !v.task?.dirty && !v.task?.workersMoved && v.task?.lastOutcome !== "fed_back";
         if (hasUnfinishedPlan && resumableWithoutChecks && (v.taskListTurnId === turn.turnId || turn.trigger === "continue" || turn.trigger === "resume")) {
-          return this.#close(run, "error", "This task stopped before all tracked items were completed. The work so far is kept; continue this task to finish the remaining items.");
+          return this.#close(run, "incomplete_plan", "Paused with unfinished plan items. The work so far is saved. Continue to let Cairn finish them.");
         }
         // The model says it is done: the verify loop, the proof card, learning mode and the queue decide what follows.
         const after = await this.#afterStop(run);
@@ -3898,7 +3898,7 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
   }
 
   /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
-  #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full" | "checks_failed", detail?: string, failure?: ProviderFailure): RunOutcome {
+  #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full" | "checks_failed" | "incomplete_plan", detail?: string, failure?: ProviderFailure): RunOutcome {
     const v = run.view;
     const turn = v.openTurn;
     const steps = turn?.steps ?? 0;
@@ -4101,6 +4101,8 @@ function reasonWords(reason: string): string {
       return "the model was going in circles";
     case "context_full":
       return "the context is full";
+    case "incomplete_plan":
+      return "the plan still has unfinished items";
     default:
       return "an error";
   }

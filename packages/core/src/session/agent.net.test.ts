@@ -154,7 +154,7 @@ describe("the loop", () => {
     consistent(k, sessionId);
   });
 
-  it("keeps exactly one task in progress, by code", async () => {
+  it("keeps exactly one task in progress and pauses with an unfinished plan", async () => {
     const k = await kit({ passport: { tier: "fast" } });
     fake.load({
       turns: [
@@ -164,7 +164,7 @@ describe("the loop", () => {
       ],
     });
     const { sessionId, outcome } = await start(k, "Plan it");
-    expect(outcome).toMatchObject({ status: "failed", reason: "error", detail: expect.stringMatching(/tracked items.*continue/i) });
+    expect(outcome).toMatchObject({ status: "stopped", reason: "incomplete_plan", detail: expect.stringMatching(/unfinished plan items.*continue/i) });
     const events = k.opened.events.read(sessionId);
     const results = events.filter((e) => e.type === "tool.result").map((e) => e.payload);
     expect(results[0]).toMatchObject({ ok: false });
@@ -180,7 +180,7 @@ describe("the loop", () => {
     expect(reqs[2]).toContain("[>] 1. Read the code");
     fake.load({ turns: [say("Still working.")] });
     const continued = await k.agent.run({ action: "continue", sessionId }, { onQuestion: "stop" });
-    expect(continued.outcome).toMatchObject({ status: "failed", reason: "error", detail: expect.stringMatching(/tracked items.*continue/i) });
+    expect(continued.outcome).toMatchObject({ status: "stopped", reason: "incomplete_plan", detail: expect.stringMatching(/unfinished plan items.*continue/i) });
     expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["in_progress", "pending"]);
   });
 

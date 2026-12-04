@@ -26,6 +26,14 @@ describe("Timeline", () => {
     expect(replay.rows).toEqual(live.rows);
   });
 
+  it("shows an unfinished plan as a resumable pause, not an error", () => {
+    seq = 0;
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" }), ev("turn.ended", { reason: "incomplete_plan", detail: "Paused with unfinished plan items.", steps: 1 })]);
+    expect(t.rows.filter((row) => row.kind === "notice").at(-1)).toMatchObject({ kind: "notice", icon: "stopped", text: "Paused with unfinished plan items." });
+    expect(t.lastTurnEnd?.reason).toBe("incomplete_plan");
+    expect(t.rows.some((row) => row.kind === "notice" && row.icon === "failed")).toBe(false);
+  });
+
   it("stops old Thinking on a retry even for logs without an abandonment event", () => {
     seq = 0;
     const t = Timeline.from([created(), ev("turn.started", { trigger: "user" })]);

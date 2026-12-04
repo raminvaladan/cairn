@@ -474,7 +474,7 @@ export class Timeline {
         if (e.payload.reason === "cancelled") this.#notice(e, at, "cancelled", "neutral", "Stopped by you.", undefined);
         else if (e.payload.reason === "error" && this.#stopNotice) this.#notice(e, at, "failed", "danger", this.#stopNotice.what, undefined, { notice: this.#stopNotice });
         else if (e.payload.reason === "error") this.#notice(e, at, "failed", "danger", "The turn stopped on an error.", e.payload.detail);
-        else if (e.payload.reason !== "stop") this.#notice(e, at, "stopped", "warning", STOP_WORDS[e.payload.reason] ?? "The turn stopped.", e.payload.detail);
+        else if (e.payload.reason !== "stop") this.#notice(e, at, "stopped", "warning", e.payload.reason === "incomplete_plan" ? "Paused with unfinished plan items." : STOP_WORDS[e.payload.reason] ?? "The turn stopped.", e.payload.detail);
         return true;
       }
       case "message.user": {
@@ -1071,6 +1071,7 @@ const STOP_WORDS: Record<string, string> = {
   loop_detected: "Paused after repeated steps.",
   context_full: "Stopped: the context is full.",
   checks_failed: "Not done: the checks still fail.",
+  incomplete_plan: "Paused with unfinished plan items.",
 };
 
 export const CHECK_NAMES: Record<CheckKind, string> = { typecheck: "Type check", lint: "Lint", test: "Tests", build: "Build" };

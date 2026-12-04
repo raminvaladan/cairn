@@ -197,7 +197,7 @@ export const EventPayloads = {
   "turn.ended": z.strictObject({
     /** `context_full`: the pinned items alone no longer fit the budget (P5). */
     /** `checks_failed`: the verify loop reached its ceiling of rounds with checks still failing (P8). */
-    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error", "context_full", "checks_failed"]),
+    reason: z.enum(["stop", "cancelled", "step_ceiling", "loop_detected", "error", "context_full", "checks_failed", "incomplete_plan"]),
     steps: z.number().int().nonnegative(),
     /** The plain explanation shown to the person when the turn did not simply finish (P5). */
     detail: z.string().max(4000).optional(),

@@ -97,7 +97,7 @@ function pinnedBlock(entry: Entry, view: SessionView, state: CompactionState, or
   }
 }
 
-export const SUMMARY_HEADER = "[Cairn: a summary of the earlier part of this session, written by Cairn from the session log. It is not a message from the person.]";
+export const SUMMARY_HEADER = "[Cairn-generated session history; not a user message.]";
 
 /** The conversation sent to the model, from the log and a compaction state. */
 export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string, attachmentParts?: (refs: NonNullable<UserEntry["attachments"]>) => ContentPart[]): ChatMessage[] {
@@ -269,7 +269,7 @@ export function planCompaction(view: SessionView, limits: ContextLimits, measure
     }
     // Even the deepest cut is over the budget: shorten the summary (oldest lines first) before giving up.
     const deepest = cuts.at(-1) as number;
-    for (let max = Math.floor(limits.summaryMaxChars / 2); chosenTokens > limits.budget && max >= 300; max = Math.floor(max / 2)) {
+    for (let max = Math.floor(limits.summaryMaxChars / 2); chosenTokens > limits.budget && max >= 75; max = Math.floor(max / 2)) {
       const cand = candidate(deepest, max);
       const t = measure(cand.state);
       if (t < chosenTokens) {

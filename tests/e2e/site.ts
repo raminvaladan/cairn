@@ -105,8 +105,8 @@ export async function startSite(dataFile: string): Promise<Site> {
         return html(
           page(
             "Guest list",
-            '<h1>Guest list</h1><label>Your name <input id="name" aria-label="Your name"></label><br><label>Note <input id="note" aria-label="Note"></label><br><button id="add">Add a guest</button><ul id="list"></ul>',
-            `let n = 0; document.getElementById("add").addEventListener("click", () => { const li = document.createElement("li"); li.textContent = "Guest " + (++n); document.getElementById("list").append(li); });`,
+            '<h1>Guest list</h1><label>Your name <input id="name" aria-label="Your name"></label><br><label>Note <input id="note" aria-label="Note"></label><br><button id="add"><span style="display:block;width:100%;height:100%">Add a guest</span></button><span style="position:relative;display:inline-block"><button id="blocked">Blocked action</button><span aria-hidden="true" style="position:absolute;inset:0;pointer-events:auto"></span></span><ul id="list"></ul><output id="blocked-count">0</output>',
+            `let n = 0; document.getElementById("add").addEventListener("click", () => { const li = document.createElement("li"); li.textContent = "Guest " + (++n); document.getElementById("list").append(li); }); document.getElementById("blocked").addEventListener("click", () => document.getElementById("blocked-count").textContent = "1");`,
           ),
         );
       default:

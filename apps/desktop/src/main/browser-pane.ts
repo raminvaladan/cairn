@@ -297,15 +297,49 @@ class Pane {
       if (!q || q.length < 8) return { ok: false, text: `Element [${ref}] is not visible on the page, so it was not clicked.` };
       const x = (q[0]! + q[2]! + q[4]! + q[6]!) / 4;
       const y = (q[1]! + q[3]! + q[5]! + q[7]!) / 4;
+      const hit = (await d.sendCommand("DOM.getNodeForLocation", { x: Math.round(x), y: Math.round(y) })) as { backendNodeId?: number };
+      if (hit.backendNodeId === undefined) {
+        return { ok: false, text: `Could not verify the mouse target for [${ref}]. Call browser_read to refresh the page.` };
+      }
+      if (hit.backendNodeId !== backendNodeId && !(await this.#containsHit(backendNodeId, hit.backendNodeId))) {
+        return { ok: false, text: `Click on [${ref}] was not sent: another visible element intercepts its center. Call browser_read to refresh the page and choose the visible target.` };
+      }
       const before = this.wc.getURL();
       await d.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await d.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
       await d.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
       await this.#settle();
       const after = this.wc.getURL();
-      return { ok: true, text: `Clicked [${ref}].${after !== before ? ` The page is now ${after}.` : ""} Call browser_read to see what changed.` };
+      return { ok: true, text: `Mouse input was sent to [${ref}]; whether the page action took effect is unverified.${after !== before ? ` The page navigated to ${after}.` : ""} Call browser_read to check the result.` };
     } catch (error) {
       return { ok: false, text: `Could not click [${ref}]: ${firstLine(error)}. Call browser_read again.` };
+    }
+  }
+
+  async #containsHit(targetId: number, hitId: number): Promise<boolean> {
+    const d = this.wc.debugger;
+    const objectGroup = `cairn-click-hit-${crypto.randomUUID()}`;
+    try {
+      const target = (await d.sendCommand("DOM.resolveNode", { backendNodeId: targetId, objectGroup })) as { object: { objectId?: string } };
+      const hit = (await d.sendCommand("DOM.resolveNode", { backendNodeId: hitId, objectGroup })) as { object: { objectId?: string } };
+      if (!target.object.objectId || !hit.object.objectId) throw new Error("The page no longer exposes the requested target");
+      const checked = (await d.sendCommand("Runtime.callFunctionOn", {
+        objectId: target.object.objectId,
+        arguments: [{ objectId: hit.object.objectId }],
+        functionDeclaration: `function (hit) {
+          let node = hit;
+          for (let depth = 0; node && depth < 128; depth++) {
+            if (node === this) return true;
+            node = node.parentNode || node.host;
+          }
+          return node ? null : false;
+        }`,
+        returnByValue: true,
+      })) as { result: { value?: boolean } };
+      if (typeof checked.result.value !== "boolean") throw new Error("The page could not verify the requested target");
+      return checked.result.value;
+    } finally {
+      await d.sendCommand("Runtime.releaseObjectGroup", { objectGroup }).catch(() => undefined);
     }
   }
 
