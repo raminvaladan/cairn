@@ -1151,22 +1151,26 @@ export class Agent {
   }
 
   /** Q1 (items 32.2, 26.5): the person's answer to a card, one per question (an option, or their own words). */
-  answerAsk(sessionId: string, askId: string, answers: readonly { questionId: string; option?: number | undefined; text?: string | undefined }[], remember: boolean): StoredEvent[] {
+  answerAsk(sessionId: string, askId: string, answers: readonly { questionId: string; option?: number | undefined; text?: string | undefined; skipped?: boolean | undefined }[], remember: boolean): StoredEvent[] {
     const target = this.#target(sessionId);
     const ask = target.view.asks.get(askId);
     if (!ask) throw new Error("There is no such question card in this session. Cairn did nothing.");
     if (ask.answered) throw new Error(ask.answered.by === "default" ? "This card already went on with its recommended answers (nobody answered in time). Cairn did nothing." : "This question card was already answered. Cairn did nothing.");
     const texts = ask.questions.map((q) => {
       const a = answers.find((x) => x.questionId === q.id);
+      if (a?.skipped) {
+        if (!q.optional || q.fixed || ask.replacementModels || a.option !== undefined || (a.text?.trim() ?? "") !== "") throw new Error("This question cannot be skipped with this answer. Cairn did nothing.");
+        return { questionId: q.id, text: "", skipped: true as const };
+      }
       const text = a ? answerText(q, a).slice(0, 4000) : "";
       return { questionId: q.id, text, ...(a?.option !== undefined && q.options[a.option] && !a.text?.trim() ? { option: a.option } : {}) };
     });
-    if (texts.some((t) => !t.text)) throw new Error("Answer every question on the card: pick an option or write your own answer. Cairn did nothing.");
+    if (texts.some((t) => !t.text && !("skipped" in t && t.skipped))) throw new Error("Answer every required question on the card: pick an option or write your own answer. Cairn did nothing.");
     if (ask.replacementModels) return this.#answerReplacement(target, ask, texts[0]!);
     let memoryIds: string[] = [];
     if (remember && this.#o.memory) {
       try {
-        memoryIds = this.#o.memory.fileAnswers({ sessionId, projectId: target.view.created?.environmentId, sourceEventId: null, items: ask.questions.map((q, i) => ({ question: q.text, answer: texts[i]!.text })) });
+        memoryIds = this.#o.memory.fileAnswers({ sessionId, projectId: target.view.created?.environmentId, sourceEventId: null, items: ask.questions.flatMap((q, i) => texts[i]!.skipped ? [] : [{ question: q.text, answer: texts[i]!.text }]) });
       } catch (error) {
         this.#o.log.warn("filing an answer failed", { error: error instanceof Error ? error.message : String(error) });
       }

@@ -1,6 +1,7 @@
 import { Check, ChevronRight, CircleDashed, CirclePause, LoaderCircle, Pin, X } from "lucide-react";
 import { useId, useRef, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { cx } from "./presence";
+import { Tooltip } from "./tooltip";
 
 // ─── Buttons ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -42,13 +43,14 @@ export function IconButton({
   children,
   className,
   size = "md",
+  title,
   ...rest
 }: { label: string; size?: "sm" | "md" } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
+    <Tooltip content={title ?? label}>
     <button
       type="button"
       aria-label={label}
-      title={label}
       className={cx(
         "inline-flex shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground disabled:opacity-50",
         size === "sm" ? "size-7" : "size-8",
@@ -58,6 +60,7 @@ export function IconButton({
     >
       {children}
     </button>
+    </Tooltip>
   );
 }
 

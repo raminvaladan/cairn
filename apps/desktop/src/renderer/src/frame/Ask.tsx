@@ -17,6 +17,7 @@ import { useLive } from "../live/store";
 import { Badge, Button } from "../ui/controls";
 import { useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
+import { DecisionStepper } from "./DecisionStepper";
 
 /** The clock time a card goes on with its default, in the person's own clock (pure, for the tests). */
 export function defaultLine(row: Pick<AskRow, "defaultAt" | "questions">): string | undefined {
@@ -37,7 +38,7 @@ export function statusLine(row: Pick<AskRow, "going" | "others" | "answered" | "
   return row.going ? `The work goes on meanwhile: ${row.others === 1 ? "1 other step" : `${row.others} other steps`} in progress, the ones that need this wait.` : "The work has stopped: it waits for your answer.";
 }
 
-type Pick1 = { option?: number; text: string };
+type Pick1 = { option?: number; text: string; skipped?: boolean };
 
 export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: string; stopped: boolean }) {
   const store = useLive();
@@ -46,11 +47,15 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [step, setStep] = useState(0);
   const open = !row.answered;
   const single = row.questions.length === 1;
+  const currentQuestion = row.questions[step];
+  const currentPick = currentQuestion ? picks[currentQuestion.id] : undefined;
+  const hasAnswer = (pick: Pick1 | undefined): boolean => !!pick && (pick.skipped === true || pick.option !== undefined || pick.text.trim() !== "");
   const ready = row.questions.every((q) => {
     const p = picks[q.id];
-    return p && (p.option !== undefined || p.text.trim() !== "");
+    return hasAnswer(p) && (!p?.skipped || (q.optional === true && !q.fixed && !row.replacement));
   });
 
   const send = async (given: Record<string, Pick1>) => {
@@ -60,6 +65,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
     try {
       const answers = row.questions.map((q) => {
         const p = given[q.id] ?? { text: "" };
+        if (p.skipped && q.optional && !q.fixed && !row.replacement) return { questionId: q.id, skipped: true };
         return { questionId: q.id, ...(p.text.trim() ? { text: p.text.trim() } : p.option !== undefined ? { option: p.option } : {}) };
       });
       await store.op({ op: "ask.answer", sessionId, askId: row.askId, answers, remember });
@@ -70,7 +76,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
         if (timeline?.openTurn) {
           const text = row.questions.map((q) => {
             const p = given[q.id]!;
-            return p.text.trim() || q.options[p.option ?? 0]!.label;
+            return p.skipped ? "Skipped" : p.text.trim() || q.options[p.option ?? 0]!.label;
           });
           await store.run({ action: "answer", sessionId, text: text.join("\n") });
         } else {
@@ -94,6 +100,14 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
     // Item 26.5: one click answers a card with one question.
     if (single) void send(next);
   };
+  const skipCurrent = () => {
+    const q = currentQuestion;
+    if (!q?.optional || q.fixed || row.replacement) return;
+    const next: Record<string, Pick1> = { ...picks, [q.id]: { text: "", skipped: true } };
+    setPicks(next);
+    if (step < row.questions.length - 1) setStep((n) => n + 1);
+    else if (row.questions.every((item) => item.id === q.id || hasAnswer(next[item.id]) && (!next[item.id]?.skipped || item.optional === true && !item.fixed))) void send(next);
+  };
 
   return (
     <section
@@ -110,6 +124,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
           <p className="pt-0.5 text-[13.5px] font-medium" dir="auto">
             {row.title}
           </p>
+          {open && !row.replacement && row.questions.length > 1 && <p aria-live="polite" className="mt-0.5 text-[11px] text-muted-foreground" data-testid="ask-progress">Question {step + 1} of {row.questions.length}</p>}
           <p className={cx("mt-0.5 text-[12.5px]", open && (!row.going || stopped) ? "text-info" : "text-muted-foreground")} data-testid="ask-status">
             {statusLine(row, stopped)}
           </p>
@@ -120,17 +135,17 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
           )}
         </div>
       </header>
-      <ol className="flex flex-col gap-2 px-3 pb-2">
-        {row.questions.map((q, qi) => {
+      <ol className={cx("flex flex-col gap-2 px-3 pb-2", open ? "max-h-[min(26vh,13rem)] overflow-y-auto overscroll-contain" : "")}>
+        {(open && !row.replacement ? row.questions.slice(step, step + 1).map((q) => [q, step] as const) : row.questions.map((q, qi) => [q, qi] as const)).map(([q, qi]) => {
           const answer = row.answered?.answers.find((a) => a.questionId === q.id);
           const pick = picks[q.id];
           return (
             <li key={q.id} data-testid="ask-question" className="min-w-0">
-              <p className="text-[13px]" dir="auto">
+              {!open && answer?.skipped ? <p className="text-[13px] text-muted-foreground" data-testid="ask-skipped">Skipped</p> : <p className="text-[13px]" dir="auto">
                 {!single && <span className="mr-1 text-muted-foreground tabular-nums">{qi + 1}.</span>}
                 {q.text}
-              </p>
-              <div className="mt-1.5 flex flex-col gap-1" role="radiogroup" aria-label={q.text}>
+              </p>}
+              {(!answer?.skipped) && <div className="mt-1.5 flex flex-col gap-1" role="radiogroup" aria-label={q.text}>
                 {q.options.map((o, oi) => {
                   const chosen = answer ? answer.option === oi || (answer.option === undefined && answer.text === o.label) : pick?.option === oi;
                   return (
@@ -174,7 +189,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
                     </button>
                   );
                 })}
-              </div>
+              </div>}
               <p className="mt-1 text-[12px] text-muted-foreground" dir="auto" data-testid="ask-reason">
                 Recommended because {q.reason.replace(/^[A-Z]/, (c) => c.toLowerCase()).replace(/\.?$/, ".")}
               </p>
@@ -232,9 +247,7 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
             </span>
             Remember for this project
           </button>}
-          <Button size="sm" variant="primary" disabled={!ready || busy} onClick={() => void send(picks)} data-testid="ask-send">
-            {single ? "Send answer" : "Send answers"}
-          </Button>
+          {row.questions.length > 1 && !row.replacement ? <DecisionStepper current={step} total={row.questions.length} canGoBack={step > 0} canAdvance={hasAnswer(currentPick)} canSkip={!!currentQuestion?.optional && !currentQuestion.fixed} busy={busy} submitLabel="Send answers" onBack={() => setStep((n) => Math.max(0, n - 1))} onNext={() => setStep((n) => Math.min(row.questions.length - 1, n + 1))} onSkip={skipCurrent} onSubmit={() => { if (ready) void send(picks); }} /> : <Button size="sm" variant="primary" disabled={!ready || busy} onClick={() => void send(picks)} data-testid="ask-send">{single ? "Send answer" : "Send answers"}</Button>}
         </footer>
       )}
     </section>

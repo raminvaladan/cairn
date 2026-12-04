@@ -46,7 +46,7 @@ export interface AskRow extends RowBase {
   blocks: string[];
   others: number;
   defaultAt?: string;
-  answered?: { by: "user" | "default" | "cancelled"; answers: { questionId: string; text: string; option?: number | undefined }[]; remember: boolean; remembered: number };
+  answered?: { by: "user" | "default" | "cancelled"; answers: { questionId: string; text: string; option?: number | undefined; skipped?: boolean | undefined }[]; remember: boolean; remembered: number };
 }
 
 /** Q1 (item 32.3): an assumption the model made, and what the person changed it to. */

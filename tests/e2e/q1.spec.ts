@@ -156,12 +156,12 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await page.getByTestId("send-button").click();
   const card = page.getByTestId("ask-card").last();
   await expect(card).toHaveAttribute("data-state", "open-going", { timeout: 60_000 });
-  // The card's shape: 2 questions (the port became an assumption), the recommended option first with its reason.
-  await expect(card.getByTestId("ask-question")).toHaveCount(2);
+  // The card's shape: one active question of two (the port became an assumption), with the recommended option first.
+  await expect(card.getByTestId("ask-question")).toHaveCount(1);
+  await expect(card.getByTestId("ask-progress")).toContainText("Question 1 of 2");
   await expect(card.getByTestId("ask-option").first()).toHaveAttribute("data-recommended", "yes");
   await expect(card.getByTestId("ask-option").first()).toContainText("SQLite");
   await expect(card.getByTestId("ask-reason").first()).toContainText("Recommended because nothing to install");
-  await expect(card).toContainText("Always asked, never assumed: it publishes something.");
   await expect(card.getByTestId("ask-status")).toContainText("The work goes on meanwhile: 1 other step");
   const assumption = page.getByTestId("assumption-card").last();
   await expect(assumption).toContainText("I assumed 3000 because nothing else here uses it.");
@@ -195,6 +195,7 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   const away = page.getByTestId("away-card");
   await expect(away).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId("away-happened")).toContainText("While you were away:");
+  await away.getByTestId("away-expand").click();
   await expect(page.getByTestId("away-left")).toContainText("Left:");
   await expect(page.getByTestId("away-decision")).toContainText("Needs you: an answer to “Before the setup”, and the work waits for it.");
   await expect(card.getByTestId("ask-status")).toContainText("The work has stopped");
@@ -202,12 +203,17 @@ test("Q1 in the packaged app: a card that does not stop the work, an assumption,
   await both("03-coming-back");
   await page.getByTestId("away-dismiss").click();
   await expect(away).toBeHidden();
-  // One click per question, "Remember for this project", send.
+  // The composer presents one question at a time; saved picks persist across steps.
+  await expect(page.getByTestId("composer-decisions").getByTestId("ask-card")).toBeVisible();
+  await expect(card.getByTestId("ask-progress")).toContainText("Question 1 of 2");
   await card.getByTestId("ask-question").nth(0).getByTestId("ask-option").nth(0).click();
-  await card.getByTestId("ask-question").nth(1).getByTestId("ask-option").nth(0).click();
+  await card.getByRole("button", { name: "Next" }).click();
+  await expect(card.getByTestId("ask-progress")).toContainText("Question 2 of 2");
+  await expect(card).toContainText("Always asked, never assumed: it publishes something.");
+  await card.getByTestId("ask-question").nth(0).getByTestId("ask-option").nth(0).click();
   await card.getByTestId("ask-remember").click();
   await both("04-card-answered-before-send");
-  await card.getByTestId("ask-send").click();
+  await card.getByRole("button", { name: "Send answers" }).click();
   await expect(page.getByRole("region", { name: "Questions awaiting answers" })).toHaveCount(0, { timeout: 20_000 });
   const decision = page.locator('[data-row="ask"]').last();
   await revealInTranscript(page, decision);

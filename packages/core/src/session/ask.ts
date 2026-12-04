@@ -35,6 +35,7 @@ export function buildQuestions(input: AskInput): AskQuestion[] {
       recommended: 0,
       reason: q.reason.trim().slice(0, 300),
       reversible: q.reversible && !never,
+      ...(q.optional === true && !never ? { optional: true } : {}),
       ...(never ? { fixed: `Never assumed or answered by a default: ${never}.` } : {}),
     };
   });
@@ -120,10 +121,10 @@ export function answerText(q: AskQuestion, a: { option?: number | undefined; tex
 }
 
 /** How the answers read for the model (a waiting call's result, or a note at a safe point). Data, never a permission. */
-export function answersWords(ask: Pick<AskState, "title" | "questions">, answers: readonly { questionId: string; text: string }[], by: "user" | "default"): string {
+export function answersWords(ask: Pick<AskState, "title" | "questions">, answers: readonly { questionId: string; text: string; skipped?: boolean | undefined }[], by: "user" | "default"): string {
   const lines = ask.questions.map((q) => {
     const a = answers.find((x) => x.questionId === q.id);
-    return `- "${q.text}" → ${a && a.text ? a.text : "(no answer)"}`;
+    return `- "${q.text}" → ${a?.skipped ? "(skipped by the person)" : a && a.text ? a.text : "(no answer)"}`;
   });
   const who = by === "default" ? `Nobody answered in time, so Cairn went on with your recommended answers (marked on the proof card; the person can still change them):` : "The person answered:";
   return `${who}\n${lines.join("\n")}`;

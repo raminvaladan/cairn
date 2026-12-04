@@ -431,7 +431,7 @@ export const SessionOp = z.discriminatedUnion("op", [
     op: z.literal("ask.answer"),
     sessionId,
     askId: z.string().min(1).max(64),
-    answers: z.array(z.strictObject({ questionId: z.string().min(1).max(16), option: z.number().int().nonnegative().optional(), text: z.string().max(4000).optional() })).min(1).max(4),
+    answers: z.array(z.strictObject({ questionId: z.string().min(1).max(16), option: z.number().int().nonnegative().optional(), text: z.string().max(4000).optional(), skipped: z.boolean().optional() }).refine((a) => !(a.skipped && (a.option !== undefined || (a.text?.trim() ?? "") !== "")), "A skipped answer cannot also contain a choice or text.")).min(1).max(4),
     remember: z.boolean(),
   }),
   /** Q1 (item 32.3): the person changes an assumption the model made. */

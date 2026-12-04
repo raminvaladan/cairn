@@ -101,6 +101,21 @@ describe("Q1 item 32.2: the card's shape, enforced by code", () => {
 });
 
 describe("Q1 item 32.6: never assumed, never defaulted", () => {
+  it("allows explicit omission only for optional questions", async () => {
+    const k = await kit();
+    const base = askArgs("Which layout?", ["Compact", "Wide"]) as AskInput;
+    load(calls({ name: "ask_user", args: { ...base, questions: [{ ...base.questions[0]!, reversible: false }, { ...base.questions[0]!, question: "Which accent?", reversible: false, optional: true }] } }), say("Done"));
+    const r = await live(k, "Choose a layout");
+    const opened = await until(() => of(r.events, "ask.opened")[0]);
+    expect(opened.payload.questions[1]).toMatchObject({ optional: true });
+    expect(() => op(k, { op: "ask.answer", sessionId: r.sessionId, askId: opened.payload.askId, remember: false, answers: [{ questionId: "q1", skipped: true }, { questionId: "q2", option: 0 }] })).toThrow(/cannot be skipped/);
+    op(k, { op: "ask.answer", sessionId: r.sessionId, askId: opened.payload.askId, remember: false, answers: [{ questionId: "q1", option: 0 }, { questionId: "q2", skipped: true }] });
+    await until(() => of(log(k, r.sessionId), "ask.answered")[0]);
+    expect(of(log(k, r.sessionId), "ask.answered")[0]?.payload.answers[1]).toMatchObject({ questionId: "q2", skipped: true });
+    await r.done;
+    expect(JSON.stringify(bodies(fake).at(-1)?.messages)).toContain("(skipped by the person)");
+  });
+
   it("delete, publish, pay, send a message, send a lesson: never reversible, whatever the model says", () => {
     for (const t of ["Delete the old build folder?", "Push the branch to origin?", "Publish the package now?", "Pay for the larger plan?", "Send the email to the team?", "Send this lesson to UpFork?", "پوشه را حذف کنم؟", "پیام را بفرستم؟"]) expect(neverReversible([t]), t).toBeDefined();
     expect(neverReversible(["Use tabs or spaces in the new file?"])).toBeUndefined();

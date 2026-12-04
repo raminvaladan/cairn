@@ -20,6 +20,7 @@ export const AskQuestionInput = z.strictObject({
   recommended: z.string().min(1).max(120),
   reason: z.string().min(1).max(300),
   reversible: z.boolean().describe("Undoable cheaply?"),
+  optional: z.boolean().optional().describe("May be explicitly skipped without choosing an answer."),
 });
 
 export const AskInput = z.strictObject({

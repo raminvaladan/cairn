@@ -511,16 +511,22 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         </div>
       )}
       {folder && !!checks?.timingSuggestions?.length && <div className={cx(COLUMN, "pb-2")}><TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} /></div>}
+      <TurnActivity activity={activity} onOutput={() => onOpenTab("output")} />
       {(openAsks.length > 0 || legacyQuestion) && sessionId && (
-        <div className={cx(COLUMN, "max-h-[min(34vh,18rem)] space-y-2 overflow-y-auto py-1")} role="region" aria-label="Questions awaiting answers">
-          {openAsks.map((row) => row.kind === "ask" && <AskCard key={`${sessionId}:${row.id}`} row={row} sessionId={sessionId} stopped={!!timeline?.stoppedFor} />)}
+        <div data-testid="composer-decisions" className={cx(COLUMN, "space-y-2 py-1 mb-2")} role="region" aria-label="Questions awaiting answers">
+          {openAsks.slice(-1).map((row) => row.kind === "ask" && <AskCard key={`${sessionId}:${row.id}`} row={row} sessionId={sessionId} stopped={!!timeline?.stoppedFor} />)}
+          {openAsks.length > 1 && <details className="space-y-2">
+            <summary className="cursor-pointer text-[12px] text-muted-foreground">Earlier questions ({openAsks.length - 1})</summary>
+            <div className="max-h-[min(26vh,13rem)] overflow-y-auto overscroll-contain">
+              {openAsks.slice(0, -1).map((row) => row.kind === "ask" && <AskCard key={`${sessionId}:${row.id}`} row={row} sessionId={sessionId} stopped={!!timeline?.stoppedFor} />)}
+            </div>
+          </details>}
           {legacyQuestion?.kind === "tool" && legacyQuestion.question && (
             <QuestionCard key={`${sessionId}:${legacyQuestion.id}`} question={legacyQuestion.question.question} options={legacyQuestion.question.options}
               onAnswer={async (text) => { follow(); await store.run({ action: "answer", sessionId, text }); }} />
           )}
         </div>
       )}
-      <TurnActivity activity={activity} onOutput={() => onOpenTab("output")} />
       <div data-region="composer">
         <Composer
           sessionId={sessionId}

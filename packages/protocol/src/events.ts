@@ -160,6 +160,8 @@ export const AskQuestion = z.strictObject({
   recommended: z.number().int().nonnegative(),
   reason: z.string().min(1).max(300),
   reversible: z.boolean(),
+  /** Omitted means required, preserving historical event meaning. */
+  optional: z.boolean().optional(),
   fixed: z.string().max(200).optional(),
 });
 export type AskQuestion = z.infer<typeof AskQuestion>;
@@ -536,7 +538,7 @@ export const EventPayloads = {
    */
   "ask.answered": z.strictObject({
     askId: z.string().min(1).max(64),
-    answers: z.array(z.strictObject({ questionId: z.string().max(16), text: z.string().max(4000), option: z.number().int().nonnegative().optional() })).max(4),
+    answers: z.array(z.strictObject({ questionId: z.string().max(16), text: z.string().max(4000), option: z.number().int().nonnegative().optional(), skipped: z.boolean().optional() })).max(4),
     by: z.enum(["user", "default", "cancelled"]),
     remember: z.boolean(),
     memoryIds: z.array(z.string().max(64)).max(4).optional(),
