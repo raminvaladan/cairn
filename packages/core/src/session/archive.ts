@@ -77,9 +77,10 @@ export function autoArchive(opened: OpenedDatabase, agent: Pick<Agent, "isRunnin
 }
 
 /** Deletes a session for ever (asked first in the window); refused while it runs. Its memories stay (item 31.5). */
-export function deleteSession(opened: OpenedDatabase, agent: Pick<Agent, "isRunning">, sessionId: string): void {
+export function deleteSession(opened: OpenedDatabase, agent: Pick<Agent, "isRunning" | "cancelDesktopShutdown">, sessionId: string): void {
   if (!opened.repos.sessions.get(sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted already). Cairn did nothing.");
   if (agent.isRunning(sessionId)) throw new Error("This session is working now, so it was not deleted. Stop it first, then delete it.");
+  agent.cancelDesktopShutdown(sessionId);
   opened.repos.sessions.delete(sessionId);
   const settings = new SettingsService(opened.db);
   const pinned = settings.get(PINNED_KEY);

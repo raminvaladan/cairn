@@ -117,7 +117,10 @@ describe("ST1 item 31.4 and 31.5: delete for ever, and memory untouched", () => 
     const before = memories();
     expect(before).toBeGreaterThan(0);
     // Refused while it runs.
-    expect(() => runSessionOp(kit.opened, { ...kit.agent, isRunning: (id: string) => id === a } as never, { op: "delete", sessionId: a })).toThrow(/working now/);
+    const cancelDesktopShutdown = vi.fn();
+    const workingAgent = { isRunning: (id: string) => id === a, cancelDesktopShutdown };
+    expect(() => runSessionOp(kit.opened, workingAgent as never, { op: "delete", sessionId: a })).toThrow(/working now/);
+    expect(cancelDesktopShutdown).not.toHaveBeenCalled();
     expect(op({ op: "delete", sessionId: a })).toEqual({ op: "delete" });
     expect(kit.opened.repos.sessions.get(a)).toBeUndefined();
     expect(kit.opened.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE session_id = ?", a)!.n).toBe(0);

@@ -178,7 +178,6 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       else opened.repos.sessions.restore(op.sessionId);
       return { op: "archive", archived: op.archived };
     case "delete":
-      agent.cancelDesktopShutdown(op.sessionId);
       deleteSession(opened, agent, op.sessionId);
       return { op: "delete" };
     case "settings.export":
