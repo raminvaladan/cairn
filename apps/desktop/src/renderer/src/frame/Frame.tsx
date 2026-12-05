@@ -575,64 +575,65 @@ export function Frame() {
               )}
             </div>
           </header>
-          <div className="min-h-0 flex-1" inert={detailsOpen}>
-            {page?.kind === "decisions" ? (
-              <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
-            ) : page?.kind === "board" ? (
-              <BoardPage onOpenSession={openSession} />
-            ) : page?.kind === "skills" ? (
-              <SkillsPage />
-            ) : page?.kind === "mcp" ? (
-              <McpPage />
-            ) : page?.kind === "memory" ? (
-              <MemoryPage onOpenSession={openSession} />
-            ) : page?.kind === "knowing" ? (
-              <ProjectKnowledgePage />
-            ) : page?.kind === "environments" ? (
-              <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
-            ) : page?.kind === "environment" ? (
-              <EnvironmentEditor
-                key={page.id ?? "new"}
-                id={page.id}
-                onClose={() => setPage({ kind: "environments" })}
-                onNewSession={(environmentId) => newSession(store.environments.find((e) => e.id === environmentId)?.folders[0]?.path ?? null, environmentId)}
-              />
-            ) : page?.kind === "home" ? (
-              <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
-            ) : (
-              // Folder selection updates the draft in place so the composer keeps its input and selection.
-              <Session key={target.kind === "session" ? `session:${target.id}` : "draft"} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
-                welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
-            )}
+          <div className="relative flex min-h-0 flex-1">
+            <div className="min-h-0 min-w-0 flex-1" inert={detailsOpen}>
+              {page?.kind === "decisions" ? (
+                <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
+              ) : page?.kind === "board" ? (
+                <BoardPage onOpenSession={openSession} />
+              ) : page?.kind === "skills" ? (
+                <SkillsPage />
+              ) : page?.kind === "mcp" ? (
+                <McpPage />
+              ) : page?.kind === "memory" ? (
+                <MemoryPage onOpenSession={openSession} />
+              ) : page?.kind === "knowing" ? (
+                <ProjectKnowledgePage />
+              ) : page?.kind === "environments" ? (
+                <EnvironmentsPage onEdit={(id) => setPage({ kind: "environment", id })} onNew={() => setPage({ kind: "environment", id: null })} />
+              ) : page?.kind === "environment" ? (
+                <EnvironmentEditor
+                  key={page.id ?? "new"}
+                  id={page.id}
+                  onClose={() => setPage({ kind: "environments" })}
+                  onNewSession={(environmentId) => newSession(store.environments.find((e) => e.id === environmentId)?.folders[0]?.path ?? null, environmentId)}
+                />
+              ) : page?.kind === "home" ? (
+                <HomePage key={page.environmentId} environmentId={page.environmentId} onOpenSession={openSession} onNewIn={(folder) => newSession(folder)} />
+              ) : (
+                // Folder selection updates the draft in place so the composer keeps its input and selection.
+                <Session key={target.kind === "session" ? `session:${target.id}` : "draft"} target={target} onStarted={openSession} onPickFolder={() => void pickFolder()} onPickEnvironment={(id, folder) => newSession(folder, id)} onNewEnvironment={() => setPage({ kind: "environment", id: null })} onOpenTab={openTab} onConnect={() => openSettings("models")}
+                  welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
+              )}
+            </div>
+            {activeSession && !page && <aside ref={overviewRef} id="session-overview" data-compact-open={overviewOpen || undefined} className="session-overview" aria-label="Session overview" inert={detailsOpen}>
+              <header className="session-overview-header">
+                <h2>Session overview</h2>
+              </header>
+              <div className="session-overview-content">
+                <div className="session-overview-label">Current work</div>
+                <div className="session-overview-row">{status ? STATUS[status].text : "No active work"}</div>
+                {changedFiles > 0 && <button type="button" className="session-overview-row session-summary" onClick={() => openTab("changes")}>
+                  <FileDiff aria-hidden className="size-4" /><span>{changedFiles} {changedFiles === 1 ? "file" : "files"} changed</span>
+                </button>}
+                {(checksPassed || checksFailed) && <button type="button" className={cx("session-overview-row session-summary", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
+                  <BadgeCheck aria-hidden className="size-4" /><span>{checksPassed ? "Checks passed" : "Checks failed"}</span>
+                </button>}
+                {workers.length > 0 && <section aria-label="Worker sessions">
+                  <div className="session-overview-label">Workers</div>
+                  <ul className="max-h-64 overflow-y-auto p-1">
+                    {workers.map((worker) => <li key={worker.id}><button type="button" className="session-overview-row worker-status-row" onClick={() => openSession(worker.id)}>
+                      <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(worker.title)}>{worker.title}</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
+                    </button></li>)}
+                  </ul>
+                </section>}
+                <Menu label="More session views" align="start" triggerClassName="session-overview-row" trigger={<><MoreHorizontal aria-hidden className="size-4" /><span>More views</span></>} items={PANEL_TABS.map((item) => ({ id: item.id, label: item.label, onSelect: () => openTab(item.id) }))} />
+              </div>
+            </aside>}
           </div>
         </main>
-
-        {activeSession && !page && <aside ref={overviewRef} id="session-overview" data-compact-open={overviewOpen || undefined} className="session-overview" aria-label="Session overview" inert={detailsOpen}>
-          <header className="session-overview-header">
-            <h2>Session overview</h2>
-          </header>
-          <div className="session-overview-content">
-            <div className="session-overview-label">Current work</div>
-            <div className="session-overview-row">{status ? STATUS[status].text : "No active work"}</div>
-            {changedFiles > 0 && <button type="button" className="session-overview-row session-summary" onClick={() => openTab("changes")}>
-              <FileDiff aria-hidden className="size-4" /><span>{changedFiles} {changedFiles === 1 ? "file" : "files"} changed</span>
-            </button>}
-            {(checksPassed || checksFailed) && <button type="button" className={cx("session-overview-row session-summary", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
-              <BadgeCheck aria-hidden className="size-4" /><span>{checksPassed ? "Checks passed" : "Checks failed"}</span>
-            </button>}
-            {workers.length > 0 && <section aria-label="Worker sessions">
-              <div className="session-overview-label">Workers</div>
-              <ul className="max-h-64 overflow-y-auto p-1">
-                {workers.map((worker) => <li key={worker.id}><button type="button" className="session-overview-row worker-status-row" onClick={() => openSession(worker.id)}>
-                  <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(worker.title)}>{worker.title}</span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
-                </button></li>)}
-              </ul>
-            </section>}
-            <Menu label="More session views" align="start" triggerClassName="session-overview-row" trigger={<><MoreHorizontal aria-hidden className="size-4" /><span>More views</span></>} items={PANEL_TABS.map((item) => ({ id: item.id, label: item.label, onSelect: () => openTab(item.id) }))} />
-          </div>
-        </aside>}
 
         {detailsPresence.mounted && (
           <aside

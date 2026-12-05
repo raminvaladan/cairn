@@ -134,8 +134,13 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await expect(running.page.getByTestId("session-title")).toHaveText(sessionTitle, { timeout: 30_000 });
 
     await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 780));
-    const overview = running.page.getByRole("complementary", { name: "Session overview" });
+    const workspace = running.page.getByRole("main", { name: "Session" });
+    const overview = workspace.getByRole("complementary", { name: "Session overview" });
     await expect(overview).toBeVisible();
+    const workspaceBounds = (await workspace.boundingBox())!;
+    const overviewBounds = (await overview.boundingBox())!;
+    expect(overviewBounds.x + overviewBounds.width).toBeLessThan(workspaceBounds.x + workspaceBounds.width);
+    expect(overviewBounds.x).toBeGreaterThan(workspaceBounds.x + workspaceBounds.width / 2);
     const compact = running.page.getByRole("button", { name: "Session overview", exact: true });
     await expect(compact).toBeHidden();
     await expect(overview.getByText("Done", { exact: true })).toBeVisible();
