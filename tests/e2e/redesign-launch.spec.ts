@@ -117,7 +117,8 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await expect(running.page.getByTestId("folder-picker")).toContainText("project");
     await running.page.getByTestId("model-picker").click();
     await running.page.getByTestId("model-option-fake-model").click();
-    fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], turns: [say("Make a focused login form with accessible labels."), say("Task completed."), say("Accessible login form")] });
+    const sessionTitle = "فرم ورود Cairn";
+    fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], turns: [say("Make a focused login form with accessible labels."), say("Task completed."), say(sessionTitle)] });
     const original = "Make a login form";
     await running.page.locator("#composer").fill(original);
     await expect(running.page.getByTestId("send-button")).toBeEnabled();
@@ -130,7 +131,7 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await review.getByRole("button", { name: "Use refined prompt" }).click();
     await expect(running.page.getByTestId("transcript")).toContainText("Make a focused login form with accessible labels.", { timeout: 30_000 });
     await expect(running.page.getByTestId("transcript")).toContainText("Additional user notes: Keep the existing brand colors.");
-    await expect(running.page.getByTestId("session-title")).toHaveText("Accessible login form", { timeout: 30_000 });
+    await expect(running.page.getByTestId("session-title")).toHaveText(sessionTitle, { timeout: 30_000 });
 
     await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 780));
     const overview = running.page.getByRole("complementary", { name: "Session overview" });
@@ -139,6 +140,41 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await expect(compact).toBeHidden();
     await expect(overview.getByText("Done", { exact: true })).toBeVisible();
     await running.page.screenshot({ path: test.info().outputPath("session-overview-wide.png") });
+    await running.page.emulateMedia({ colorScheme: null, reducedMotion: null });
+    const row = running.page.getByTestId("session-row").filter({ hasText: sessionTitle });
+    const tooltip = running.page.getByRole("tooltip").filter({ hasText: sessionTitle });
+    for (const theme of ["light", "dark"] as const) {
+      await running.page.evaluate((choice) => window.cairn.setTheme(choice), theme);
+      await row.hover();
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toHaveAttribute("data-side", "right");
+      await expect(tooltip).toHaveCSS("background-color", theme === "light" ? "rgb(255, 255, 255)" : "rgb(17, 17, 17)");
+      await expect(tooltip.locator('svg[aria-hidden="true"]')).toHaveCount(2);
+      await expect(tooltip.getByText(sessionTitle)).toHaveAttribute("dir", "rtl");
+      await expect(tooltip).toContainText("project");
+      expect((await tooltip.boundingBox())!.x).toBeGreaterThan((await row.boundingBox())!.x + (await row.boundingBox())!.width);
+      await running.page.screenshot({ path: test.info().outputPath(`session-preview-${theme}.png`) });
+      await running.page.getByTestId("session-title").hover();
+      await expect(tooltip).toBeHidden();
+    }
+    await row.focus();
+    await expect(tooltip).toBeVisible();
+    expect(await row.getAttribute("aria-describedby")).toBe(await tooltip.getAttribute("id"));
+    await running.page.keyboard.press("Escape");
+    await expect(tooltip).toBeHidden();
+    await expect(row).toBeFocused();
+    for (const side of ["left", "bottom", "top"] as const) {
+      await row.evaluate((element, edge) => {
+        element.blur();
+        const width = edge === "left" ? 220 : innerWidth - 4;
+        const y = edge === "left" ? innerHeight / 2 : edge === "top" ? innerHeight - 34 : 2;
+        Object.defineProperty(element, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(innerWidth - width - 2, y, width, 32) });
+      }, side);
+      await row.focus();
+      await expect(tooltip).toHaveAttribute("data-side", side);
+      await running.page.keyboard.press("Escape");
+    }
+    await row.evaluate((element) => { element.blur(); Reflect.deleteProperty(element, "getBoundingClientRect"); });
     await overview.getByRole("button", { name: "More session views" }).press("ArrowDown");
     await expect(running.page.getByRole("menuitem", { name: "Changes" })).toBeVisible();
     await running.page.keyboard.press("Escape");

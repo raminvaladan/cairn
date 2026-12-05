@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ChevronDown, LogOut, MoreHorizontal, FolderGit2, House, Pin, PinOff, Plus, Search, Trash2, UserRound, X } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Folder, LogOut, MessageSquare, MoreHorizontal, FolderGit2, House, Pin, PinOff, Plus, Search, Trash2, UserRound, Users, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { SessionState, SessionSummary } from "@cairn/protocol";
 import { Button, IconButton, Kbd } from "../ui/controls";
@@ -59,10 +59,24 @@ interface RowActions {
 function SessionRow({ session, active, onOpen, child = false, actions }: { session: SessionSummary; active: boolean; onOpen: () => void; child?: boolean; actions: RowActions }) {
   const menu = useRef<(() => void) | null>(null);
   const archived = session.archived !== undefined;
+  const project = session.environmentName;
+  const updated = when(session.updatedAt);
   return (
     <li className="group/row relative">
       {/* Clickable anywhere on the row (house rule): the whole row is the button; a right-click opens its menu. */}
-      <Tooltip content={`${child ? "Worker · " : ""}${session.title} · ${STATE_WORDS[session.state]}${archived ? " · Archived" : ""}`}><button
+      <Tooltip placement="right" className="session-preview-tooltip" content={
+        <div className="min-w-0 space-y-1.5" dir="ltr">
+          <div className="flex items-start gap-2">
+            {child ? <Users aria-hidden className="mt-0.5 size-4 shrink-0 text-info" /> : <MessageSquare aria-hidden className="mt-0.5 size-4 shrink-0 text-info" />}
+            <span className="min-w-0 flex-1 text-[13px] font-semibold [overflow-wrap:anywhere]" dir={blockDirection(session.title)}>{persianLetters(session.title)}</span>
+            {updated && <time dateTime={session.updatedAt} className="shrink-0 text-muted-foreground">{updated}</time>}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            {project && <span className="flex min-w-0 items-center gap-1"><Folder aria-hidden className="size-3.5 shrink-0" /><bdi className="[overflow-wrap:anywhere]">{persianLetters(project)}</bdi></span>}
+            <span>{STATE_WORDS[session.state]}{archived ? " · Archived" : ""}</span>
+          </div>
+        </div>
+      }><button
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={onOpen}
@@ -205,7 +219,7 @@ export function Sidebar({
   return (
     <nav aria-label="Sessions" className="flex h-full min-h-0 flex-col" data-region="sidebar" data-compact={compact || undefined}>
       <div className="sidebar-destinations flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2 pt-1.5">
-        <Tooltip content="New session"><button type="button" onClick={onNewSession} aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
+        <Tooltip content="New session" icon={<Plus className="size-3.5" />} placement="right"><button type="button" onClick={onNewSession} aria-keyshortcuts="Control+N" className={cx(ROW, "text-foreground/80 hover:bg-muted/60 hover:text-foreground")}>
           <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">New session</span>
           <Kbd>Ctrl N</Kbd>
@@ -376,7 +390,7 @@ function SidebarAccount({ compact, onAccount }: { compact: boolean; onAccount: (
   const trigger = <><span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-info-soft text-[11px] font-semibold text-info" aria-hidden>{picture ? <img src={picture} alt="" className="size-full object-cover" onError={() => setFailedPicture(picture)} /> : signedIn ? initials : <UserRound className="size-4" />}</span><span className={cx("min-w-0 flex-1 truncate", compact && "sr-only")} dir="auto">{signedIn ? persianLetters(identity) : "Sign in to UpFork"}</span></>;
   if (signedIn) return <Menu label="Account settings" prefer="above" triggerTestId="sidebar-account" trigger={trigger} triggerClassName={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")} items={[{ id: "account-settings", label: "Account settings", onSelect: onAccount }, "separator", { id: "sign-out", label: signingOut ? "Signing out…" : "Sign out", icon: <LogOut aria-hidden className="size-3.5" />, disabled: signingOut, onSelect: () => { setSigningOut(true); void store.op({ op: "upfork.signout" }).then((result) => toast(result.words, { tone: "success" }), (error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" })).finally(() => setSigningOut(false)); } }]} />;
   return (
-    <Tooltip content={label}><button type="button" data-testid="sidebar-account" aria-label={label} onClick={onAccount} className={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")}>
+    <Tooltip content={label} icon={<UserRound className="size-3.5" />} placement="right"><button type="button" data-testid="sidebar-account" aria-label={label} onClick={onAccount} className={cx(ROW, "sidebar-account h-9 text-foreground hover:bg-accent")}>
       {trigger}
     </button></Tooltip>
   );

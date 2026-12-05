@@ -471,7 +471,7 @@ export function Frame() {
       </div>
       <div className="relative flex min-h-0 flex-1 overflow-hidden shell-plane">
         <nav aria-label="Cairn destinations" className="destination-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2" data-testid="destination-rail" data-region="sidebar">
-          <IconButton label={showSidebar ? "Hide session navigation (Ctrl+B)" : "Show session navigation (Ctrl+B)"} onClick={toggleSidebar} aria-keyshortcuts="Control+B" aria-expanded={showSidebar} aria-controls="workspace-navigation">
+          <IconButton label={showSidebar ? "Hide session navigation (Ctrl+B)" : "Show session navigation (Ctrl+B)"} tooltipPlacement="right" onClick={toggleSidebar} aria-keyshortcuts="Control+B" aria-expanded={showSidebar} aria-controls="workspace-navigation">
             <PanelLeft aria-hidden className="size-4" />
           </IconButton>
           <div className="my-1 h-px w-7 bg-border" />
@@ -485,7 +485,7 @@ export function Frame() {
             { label: "MCP", testId: "mcp-button", icon: <Plug aria-hidden className="size-4" />, active: page?.kind === "mcp", run: () => setPage({ kind: "mcp" }) },
             { label: "Settings", testId: "settings-button", icon: <Settings aria-hidden className="size-4" />, active: false, run: () => openSettings() },
           ] satisfies { label: string; testId: string; icon: React.ReactNode; active: boolean; run: () => void; count?: number }[]).map((destination) => <span key={destination.label} className="relative">
-            <IconButton label={destination.label} onClick={destination.run} aria-current={destination.active ? "page" : undefined} data-testid={destination.testId} className={destination.active ? "bg-info-soft text-info" : undefined}>{destination.icon}</IconButton>
+            <IconButton label={destination.label} tooltipPlacement="right" onClick={destination.run} aria-current={destination.active ? "page" : undefined} data-testid={destination.testId} className={destination.active ? "bg-info-soft text-info" : undefined}>{destination.icon}</IconButton>
             {destination.count !== undefined && destination.count > 0 && <span data-testid="decisions-count" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-warning px-1 text-center text-[10px] leading-4 text-white tabular-nums">{destination.count}</span>}
           </span>)}
         </nav>

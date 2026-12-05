@@ -44,10 +44,11 @@ export function IconButton({
   className,
   size = "md",
   title,
+  tooltipPlacement,
   ...rest
-}: { label: string; size?: "sm" | "md" } & ButtonHTMLAttributes<HTMLButtonElement>) {
+}: { label: string; size?: "sm" | "md"; tooltipPlacement?: "top" | "bottom" | "left" | "right" } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <Tooltip content={title ?? label}>
+    <Tooltip content={title ?? label} icon={children} {...(tooltipPlacement ? { placement: tooltipPlacement } : {})}>
     <button
       type="button"
       aria-label={label}
