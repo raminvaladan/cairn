@@ -143,7 +143,7 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     expect(overviewBounds.x).toBeGreaterThan(workspaceBounds.x + workspaceBounds.width / 2);
     const compact = running.page.getByRole("button", { name: "Session overview", exact: true });
     await expect(compact).toBeHidden();
-    await expect(overview.getByText("Done", { exact: true })).toBeVisible();
+    await expect(overview.getByRole("button")).toHaveText(["Changes", "Created chats", "Sources", "Context", "Output", "Proof", "View all"]);
     await running.page.screenshot({ path: test.info().outputPath("session-overview-wide.png") });
     await running.page.emulateMedia({ colorScheme: null, reducedMotion: null });
     const row = running.page.getByTestId("session-row").filter({ hasText: sessionTitle });
@@ -180,9 +180,36 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
       await running.page.keyboard.press("Escape");
     }
     await row.evaluate((element) => { element.blur(); Reflect.deleteProperty(element, "getBoundingClientRect"); });
-    await overview.getByRole("button", { name: "More session views" }).press("ArrowDown");
-    await expect(running.page.getByRole("menuitem", { name: "Changes" })).toBeVisible();
-    await running.page.keyboard.press("Escape");
+    const marker = running.page.getByRole("button", { name: /^Jump to message 1/ });
+    await marker.focus();
+    await expect(running.page.getByRole("tooltip").filter({ hasText: "Task completed." })).toBeVisible();
+    await marker.press("Enter");
+    await overview.getByRole("button", { name: "View all" }).click();
+    const details = workspace.getByRole("complementary", { name: "Session details" });
+    await expect(details.getByRole("tab", { name: "Browser" })).toBeVisible();
+    await expect(details.getByRole("tab", { name: "Tasks" })).toBeVisible();
+    const divider = workspace.getByRole("separator", { name: "Resize session details" });
+    const before = (await details.boundingBox())!.width;
+    await divider.press("ArrowLeft");
+    expect((await details.boundingBox())!.width).toBeGreaterThan(before);
+    const split = (await divider.boundingBox())!;
+    const beforeDrag = (await details.boundingBox())!.width;
+    await running.page.mouse.move(split.x + 4, split.y + 35);
+    await running.page.mouse.down();
+    await running.page.mouse.move(split.x - 18, split.y + 35);
+    await running.page.mouse.up();
+    expect((await details.boundingBox())!.width).toBeGreaterThan(beforeDrag);
+    const composer = running.page.locator("#composer");
+    expect((await composer.boundingBox())!.x + (await composer.boundingBox())!.width).toBeLessThan((await details.boundingBox())!.x);
+    const nav = running.page.getByRole("separator", { name: "Resize session navigation" });
+    const area = (await nav.boundingBox())!;
+    const navWidth = Number(await nav.getAttribute("aria-valuenow"));
+    await running.page.mouse.move(area.x + 4, area.y + 35);
+    await running.page.mouse.down();
+    await running.page.mouse.move(area.x + 30, area.y + 35);
+    await running.page.mouse.up();
+    expect(Number(await nav.getAttribute("aria-valuenow"))).toBeGreaterThan(navWidth);
+    await details.getByRole("button", { name: "Close Session details (Ctrl+J)" }).click();
 
     await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(900, 740));
     await expect(overview).toBeHidden();

@@ -513,8 +513,10 @@ test("menus, pickers, the palette, dialogs and drawers close on Escape and on an
   await page.keyboard.press("Control+J");
   await expect(page.getByRole("complementary", { name: "Session details" })).toBeVisible();
   await page.mouse.click(100, 300);
+  await expect(page.getByRole("complementary", { name: "Session details" })).toBeVisible();
+  await page.keyboard.press("Control+J");
   await expect(page.getByRole("complementary", { name: "Session details" })).toHaveCount(0);
-  results["drawers"] = "Outside press closes Session details. Compact rail remains operable.";
+  results["drawers"] = "Inline details remains open while the workspace is used. Compact rail remains operable.";
   p2["dismissal"] = results;
   expect(await cspViolations(page)).toBe(0);
 });
@@ -638,12 +640,10 @@ test("a 5,000-event transcript scrolls top to bottom with few rows in the page, 
   await expect(page.locator("[data-testid=transcript] [role=article]").first()).toHaveAttribute("aria-setsize", String(seeded.rows), { timeout: 30_000 });
   const count = await page.locator("[data-testid=transcript] [role=article]").first().getAttribute("aria-setsize");
   expect(Number(count)).toBe(seeded.rows);
-  const messageMap = page.getByRole("button", { name: "Your messages" });
-  await expect(messageMap).toBeVisible();
-  await messageMap.click();
-  const messageList = page.getByRole("group", { name: "Your sent messages" }).locator("ul");
-  const earlierMessage = messageList.getByRole("button").first();
-  const preview = (await earlierMessage.locator("span.line-clamp-2").innerText()).trim();
+  const messageMap = page.getByRole("complementary", { name: "Your messages" });
+  const earlierMessage = messageMap.getByRole("button", { name: /^Jump to message 1:/ });
+  await earlierMessage.focus();
+  const preview = (await page.getByRole("tooltip").locator("p").nth(1).innerText()).trim();
   await earlierMessage.click();
   const targetRow = page.locator("[data-testid=transcript] [role=article]:focus");
   await expect(targetRow).toHaveAttribute("data-index", "0");

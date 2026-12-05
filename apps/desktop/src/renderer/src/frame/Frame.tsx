@@ -1,4 +1,4 @@
-import { BadgeCheck, FileDiff, Maximize2, Minimize2, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings, Users } from "lucide-react";
+import { ChevronRight, Maximize2, Minimize2, Paperclip, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionState } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
@@ -6,8 +6,9 @@ import { useLive } from "../live/store";
 import { Badge, Button, IconButton } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { Menu } from "../ui/menu";
-import { bridge, cx, useLayer, usePresence } from "../ui/presence";
-import { PANEL_TABS, Panel } from "./Panel";
+import { bridge, useLayer } from "../ui/presence";
+import { PANEL_TABS, Panel, sessionSources } from "./Panel";
+import { PaneDivider, usePaneWidth } from "./PaneDivider";
 import { Palette, type Command } from "./Palette";
 import { Session, folderName, type SessionTarget } from "./Session";
 import { EnvironmentEditor, EnvironmentsPage } from "./Environments";
@@ -115,11 +116,16 @@ export function Frame() {
   const showSidebar = sidebarWanted ?? sidebarInline;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailsWide, setDetailsWide] = useState(false);
+  const [savedSidebar, setSidebarWidth] = usePaneWidth("cairn.sidebar-width", 240);
+  const [savedDetails, setDetailsWidth] = usePaneWidth("cairn.details-width", 410);
+  const sidebarMax = Math.max(220, Math.min(420, width - 645));
+  const sidebarWidth = Math.max(184, Math.min(sidebarMax, savedSidebar));
+  const detailsMax = Math.max(260, Math.min(700, width - (sidebarInline && showSidebar ? sidebarWidth + 8 : 0) - 48 - 380));
+  const detailsWidth = Math.max(260, Math.min(detailsMax, savedDetails));
   const [tab, setTab] = useState("changes");
   const [proofId, setProofId] = useState<string>();
   const [changesEntry, setChangesEntry] = useState(0);
   const detailsRef = useRef<HTMLElement>(null);
-  const sessionHeader = useRef<HTMLElement>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const overviewRef = useRef<HTMLElement>(null);
@@ -131,12 +137,10 @@ export function Frame() {
   useLayer(overviewOpen, [overviewRef, overviewButton], dismissOverview, { floating: true });
   const detailsReturnFocus = useRef<HTMLElement | null>(null);
   const detailsFocused = useRef(false);
-  const detailsPresence = usePresence(detailsOpen, 180);
-  const closeDetails = useCallback(() => setDetailsOpen(false), []);
+  const closeDetails = useCallback(() => { setDetailsOpen(false); setDetailsWide(false); }, []);
   const openTab = useCallback((id?: string, proofTarget?: string) => {
     if (!detailsFocused.current) {
       detailsReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setDetailsWide(false);
     }
     if (id) setTab(id);
     setProofId(proofTarget);
@@ -148,7 +152,7 @@ export function Frame() {
     else openTab();
   }, [detailsOpen, closeDetails, openTab]);
   const toggleSidebar = useCallback(() => setSidebarWanted((v) => !(v ?? sidebarInline)), [sidebarInline]);
-  useLayer(detailsOpen, [detailsRef, sessionHeader], closeDetails);
+
   useLayoutEffect(() => {
     if (detailsOpen && !detailsFocused.current) {
       detailsFocused.current = true;
@@ -358,19 +362,18 @@ export function Frame() {
       folderLock.current = false;
     }
   };
-  // Browser activity takes the Browser tab to the front while the user has details open.
+  // An explicit Browser reveal opens the full details pane for the current environment.
   const environmentId = timeline?.environmentId;
   useEffect(() => {
-    if (!detailsOpen) return;
     const browser = bridge()?.browser;
     const stopReveal = browser?.onReveal((r) => {
-      if (environmentId && r.environmentId === environmentId) setTab("browser");
+      if (environmentId && r.environmentId === environmentId) openTab("browser");
     });
     const stopDismiss = browser?.onDismiss((r) => {
       if (environmentId && r.environmentId === environmentId) closeDetails();
     });
     return () => { stopReveal?.(); stopDismiss?.(); };
-  }, [environmentId, detailsOpen, closeDetails]);
+  }, [environmentId, openTab, closeDetails]);
 
   useEffect(() => {
     if (page) closeDetails();
@@ -455,12 +458,36 @@ export function Frame() {
       activePage={page}
     />
   );
-  const latestProof = timeline?.cards.at(-1);
-  const lastProof = latestProof?.card;
-  const changedFiles = lastProof?.files.length ?? 0;
-  const checks = lastProof?.checks.filter((check) => typeof check.result === "object") ?? [];
-  const checksPassed = checks.length > 0 && checks.every((check) => typeof check.result === "object" && check.result.ok);
-  const checksFailed = checks.some((check) => typeof check.result === "object" && !check.result.ok);
+  const lastProof = timeline?.cards.at(-1)?.card;
+  const rows = timeline?.rows ?? [];
+  const sources = sessionSources(rows);
+  const tools = rows.filter((row) => row.kind === "tool");
+  const commandRuns = tools.filter((row) => row.tool === "run_command");
+  const changedPaths = new Set(tools.flatMap((row) => row.files.map((file) => file.path)));
+  const changedCount = Math.max(lastProof?.files.length ?? 0, changedPaths.size);
+  const branch = session?.branches?.find(Boolean);
+  const contextCount = activeSession ? store.contexts.get(activeSession)?.items.length : undefined;
+  const overviewSections = [
+    { id: "changes", label: "Changes", value: (
+      <div className="overview-entry">
+        {branch && <><GitBranch aria-hidden className="size-3.5 shrink-0" /><bdi className="min-w-0 flex-1 truncate">{branch}</bdi></>}
+        <span className="shrink-0">{changedCount ? `${changedCount} ${changedCount === 1 ? "file" : "files"} changed` : "No file changes"}</span>
+      </div>
+    ) },
+    { id: "chats", label: "Created chats", value: workers.length ? workers.slice(0, 3).map((worker) => (
+      <button key={worker.id} className="overview-entry" type="button" onClick={() => openSession(worker.id)}>
+        <MessageSquare aria-hidden className="size-3.5 shrink-0" />
+        <bdi className="min-w-0 flex-1 truncate">{worker.title}</bdi>
+        <span className="shrink-0 capitalize">{worker.state}</span>
+      </button>
+    )) : <p>No created chats</p> },
+    { id: "sources", label: "Sources", value: sources.length ? sources.slice(-3).map((source) => (
+      <div key={source.ref} className="overview-entry"><Paperclip aria-hidden className="size-3.5 shrink-0" /><bdi className="truncate">{source.name ?? source.ref}</bdi></div>
+    )) : <p>No sources</p> },
+    { id: "context", label: "Context", value: <p>{contextCount === undefined ? "Context details" : `${contextCount} context items`}</p> },
+    { id: "output", label: "Output", value: <p>{commandRuns.length ? `${commandRuns.length} command runs` : "No command output"}</p> },
+    { id: "proof", label: "Proof", value: <p>{lastProof ? `${lastProof.checks.length} recorded checks` : "No proof recorded"}</p> },
+  ];
 
   return (
     <div className="relative flex h-full min-w-0 flex-col overflow-hidden bg-background" data-testid="frame">
@@ -489,12 +516,13 @@ export function Frame() {
             {destination.count !== undefined && destination.count > 0 && <span data-testid="decisions-count" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-warning px-1 text-center text-[10px] leading-4 text-white tabular-nums">{destination.count}</span>}
           </span>)}
         </nav>
-        <aside hidden={!showSidebar} aria-label="Session navigation" inert={detailsOpen && detailsWide} className={`workspace-sidebar flex min-w-0 shrink-0 flex-col border-r ${showSidebar && !sidebarInline ? "workspace-sidebar-drawer" : ""}`} data-testid="sidebar">
+        <aside hidden={!showSidebar} aria-label="Session navigation" id="session-navigation-pane" style={{ width: sidebarWidth }} className={`workspace-sidebar flex min-w-0 shrink-0 flex-col border-r ${showSidebar && !sidebarInline ? "workspace-sidebar-drawer" : ""}`} data-testid="sidebar">
           <div className="min-h-0 flex-1" id="workspace-navigation">{sidebar}</div>
         </aside>
 
+        {showSidebar && sidebarInline && <PaneDivider target="session-navigation-pane" label="Resize session navigation" width={sidebarWidth} min={184} max={sidebarMax} direction={1} onResize={setSidebarWidth} />}
         <main className="workspace-main relative flex min-w-0 flex-1 flex-col" aria-label="Session">
-          <header ref={sessionHeader} className="session-header flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
+          <header className="session-header flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
             <h2 className="min-w-0 truncate text-[13.5px] font-medium tracking-[-0.01em]" dir={blockDirection(title)} data-testid="session-title">
               {persianLetters(title)}
             </h2>
@@ -565,7 +593,7 @@ export function Frame() {
               )}
               {!page && (
                 <>
-                  {activeSession && <button ref={overviewButton} type="button" className="session-details-trigger session-overview-compact" onClick={() => setOverviewOpen((open) => !open)} aria-label="Session overview" aria-expanded={overviewOpen} aria-controls="session-overview" title="Session overview">
+                  {!detailsOpen && <button ref={overviewButton} type="button" className="session-details-trigger session-overview-compact" onClick={() => setOverviewOpen((open) => !open)} aria-label="Session overview" aria-expanded={overviewOpen} aria-controls="session-overview" title="Session overview">
                     <Users aria-hidden className="size-4" />
                   </button>}
                   <button ref={detailsButton} type="button" className="session-details-trigger" onClick={togglePanel} aria-label="Session details" aria-expanded={detailsOpen} aria-controls={detailsOpen ? "session-details" : undefined} aria-keyshortcuts="Control+J" title="Session details (Ctrl+J)">
@@ -576,7 +604,7 @@ export function Frame() {
             </div>
           </header>
           <div className="relative flex min-h-0 flex-1">
-            <div className="min-h-0 min-w-0 flex-1" inert={detailsOpen}>
+            <div className="min-h-0 min-w-0 flex-1" hidden={detailsOpen && detailsWide}>
               {page?.kind === "decisions" ? (
                 <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
               ) : page?.kind === "board" ? (
@@ -606,65 +634,43 @@ export function Frame() {
                   welcome={!setupDone && store.ready && !store.error && store.sessions.length === 0 ? <FirstRun onPickFolder={() => void pickFolder()} onNewProject={() => void pickFolder(true)} onNetwork={() => openSettings("network")} onSkip={finishSetup} /> : undefined} />
               )}
             </div>
-            {activeSession && !page && <aside ref={overviewRef} id="session-overview" data-compact-open={overviewOpen || undefined} className="session-overview" aria-label="Session overview" inert={detailsOpen}>
-              <header className="session-overview-header">
-                <h2>Session overview</h2>
-              </header>
-              <div className="session-overview-content">
-                <div className="session-overview-label">Current work</div>
-                <div className="session-overview-row">{status ? STATUS[status].text : "No active work"}</div>
-                {changedFiles > 0 && <button type="button" className="session-overview-row session-summary" onClick={() => openTab("changes")}>
-                  <FileDiff aria-hidden className="size-4" /><span>{changedFiles} {changedFiles === 1 ? "file" : "files"} changed</span>
-                </button>}
-                {(checksPassed || checksFailed) && <button type="button" className={cx("session-overview-row session-summary", checksPassed ? "text-success" : "text-danger")} onClick={() => openTab("proof", latestProof?.id)}>
-                  <BadgeCheck aria-hidden className="size-4" /><span>{checksPassed ? "Checks passed" : "Checks failed"}</span>
-                </button>}
-                {workers.length > 0 && <section aria-label="Worker sessions">
-                  <div className="session-overview-label">Workers</div>
-                  <ul className="max-h-64 overflow-y-auto p-1">
-                    {workers.map((worker) => <li key={worker.id}><button type="button" className="session-overview-row worker-status-row" onClick={() => openSession(worker.id)}>
-                      <span className={`worker-dot worker-dot-${worker.state}`} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate text-left" dir={blockDirection(worker.title)}>{worker.title}</span>
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{worker.state === "done" ? "Complete" : worker.state === "running" ? "Working" : worker.state === "waiting" ? "Waiting" : worker.state === "failed" ? "Failed" : worker.state === "stopped" || worker.state === "cancelled" ? "Stopped" : worker.state === "interrupted" ? "Interrupted" : "New"}</span>
-                    </button></li>)}
-                  </ul>
-                </section>}
-                <Menu label="More session views" align="start" triggerClassName="session-overview-row" trigger={<><MoreHorizontal aria-hidden className="size-4" /><span>More views</span></>} items={PANEL_TABS.map((item) => ({ id: item.id, label: item.label, onSelect: () => openTab(item.id) }))} />
-              </div>
-            </aside>}
+            {!page && (detailsOpen ? (
+              <>
+                {!detailsWide && <PaneDivider target="session-details" label="Resize session details" width={detailsWidth} min={260} max={detailsMax} direction={-1} onResize={setDetailsWidth} />}
+                <aside ref={detailsRef} id="session-details" aria-label="Session details" data-testid="panel" style={{ width: detailsWide ? "100%" : detailsWidth }}
+                  className="session-details flex min-h-0 shrink-0 flex-col"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && !event.defaultPrevented) closeDetails();
+                  }}>
+                  <div className="flex h-10 shrink-0 items-center gap-1 border-b px-3">
+                    <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Session details</h2>
+                    <IconButton label={detailsWide ? "Restore details width" : "Expand details to full width"} onClick={() => setDetailsWide((wide) => !wide)} aria-pressed={detailsWide}>
+                      {detailsWide ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}
+                    </IconButton>
+                    <IconButton label="Close Session details (Ctrl+J)" onClick={closeDetails} aria-keyshortcuts="Control+J">
+                      <X aria-hidden className="size-4" />
+                    </IconButton>
+                  </div>
+                  <div className="min-h-0 flex-1" data-region="panel">
+                    <Panel tab={tab} onTab={(id) => { setTab(id); setProofId(undefined); }} sessionId={activeSession} proofId={proofId} changesEntry={changesEntry} workers={workers} onOpenSession={openSession} />
+                  </div>
+                </aside>
+              </>
+            ) : (
+              <aside ref={overviewRef} id="session-overview" data-compact-open={overviewOpen || undefined} className="session-overview" aria-label="Session overview">
+                {overviewSections.map(({ id, label, value }) => (
+                  <section key={id} className="overview-section" aria-label={label}>
+                    <button type="button" className="overview-heading" onClick={() => openTab(id)}>
+                      {label}<ChevronRight aria-hidden className="size-3.5" />
+                    </button>
+                    {value}
+                  </section>
+                ))}
+                <button type="button" className="overview-view-all" onClick={() => openTab("changes")}>View all <ChevronRight aria-hidden className="size-4" /></button>
+              </aside>
+            ))}
           </div>
         </main>
-
-        {detailsPresence.mounted && (
-          <aside
-            ref={detailsRef}
-            id="session-details"
-            aria-label="Session details"
-            inert={!detailsOpen}
-            data-testid="panel"
-            data-state={detailsPresence.state}
-            data-wide={detailsWide || undefined}
-            className="session-details absolute bottom-0 right-0 top-12 z-30 flex min-w-0 flex-col bg-card"
-            onAnimationEnd={(event) => {
-              if (event.target === event.currentTarget) detailsPresence.onAnimationEnd();
-            }}
-          >
-            <div className="flex h-12 shrink-0 items-center gap-1 border-b pl-4 pr-2.5">
-              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Session details</h2>
-              {(tab === "changes" || tab === "browser" || detailsWide) && (
-                <IconButton label={detailsWide ? "Restore details width" : "Expand details to full width"} onClick={() => setDetailsWide((wide) => !wide)} aria-pressed={detailsWide}>
-                  {detailsWide ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}
-                </IconButton>
-              )}
-              <IconButton label="Close Session details (Ctrl+J)" onClick={closeDetails} aria-keyshortcuts="Control+J">
-                <X aria-hidden className="size-4" />
-              </IconButton>
-            </div>
-            <div className="min-h-0 flex-1" data-region="panel">
-              <Panel tab={tab} onTab={(id) => { setTab(id); setProofId(undefined); }} sessionId={activeSession} active={detailsOpen} proofId={proofId} changesEntry={changesEntry} />
-            </div>
-          </aside>
-        )}
       </div>
 
       <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />

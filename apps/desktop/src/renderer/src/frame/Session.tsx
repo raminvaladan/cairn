@@ -1,4 +1,4 @@
-import { FolderGit2, FolderOpen, ListChecks, Plus, MessageSquareText, X } from "lucide-react";
+import { Bookmark, FolderGit2, FolderOpen, ListChecks, Plus } from "lucide-react";
 import { PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CheckKind, Mode } from "@cairn/protocol";
@@ -8,8 +8,9 @@ import { formatDuration, isActivityRow, taskState, turnActivity, type Row, type 
 import { useLive } from "../live/store";
 import { Button, StateIcon } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
-import { cx, useLayer } from "../ui/presence";
+import { cx } from "../ui/presence";
 import { Transcript } from "../ui/transcript";
+import { Tooltip } from "../ui/tooltip";
 import { Composer, type ComposerProps } from "./Composer";
 import { COLUMN, QuestionCard, TimelineRow } from "./TimelineRows";
 import { TimingSuggestionCards } from "./TimingSuggestions";
@@ -283,17 +284,38 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
 
   // ─── The timeline ───
   const allRows = timeline?.rows;
-  const rows = allRows?.filter((row) => !isActivityRow(row) && !(row.kind === "ask" && !row.answered)) ?? [];
-  const userMessages = rows.flatMap((row, index) => row.kind === "user" ? [{ index, id: row.id, text: row.text }] : []);
-  const [messageMapOpen, setMessageMapOpen] = useState(false);
+  const rows = useMemo(() => allRows?.filter((row) => !isActivityRow(row) && !(row.kind === "ask" && !row.answered)) ?? [], [allRows]);
+  const userMessages = useMemo(() => {
+    const messages: { index: number; id: string; text: string; reply?: string }[] = [];
+    rows.forEach((row, index) => {
+      if (row.kind === "user") messages.push({ index, id: row.id, text: row.text });
+      if (row.kind === "assistant" && !row.learning && row.text.trim()) {
+        const message = messages.at(-1);
+        if (message) message.reply = row.text;
+      }
+    });
+    return messages;
+  }, [rows]);
+  const [activeMessageId, setActiveMessageId] = useState<string>();
   const [jumpTo, setJumpTo] = useState<{ index: number }>();
-  const messageMapRef = useRef<HTMLElement>(null);
-  const dismissMessageMap = useCallback((reason: "escape" | "outside") => {
-    setMessageMapOpen(false);
-    if (reason === "escape") messageMapRef.current?.querySelector<HTMLButtonElement>(".message-map-trigger")?.focus();
-  }, []);
-  useLayer(messageMapOpen, [messageMapRef], dismissMessageMap, { floating: true });
-  useEffect(() => { setMessageMapOpen(false); setJumpTo(undefined); }, [sessionId]);
+  useEffect(() => { setJumpTo(undefined); setActiveMessageId(undefined); }, [sessionId]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || userMessages.length === 0) return;
+    const syncActive = () => {
+      const articles = [...el.querySelectorAll<HTMLElement>('[role="article"][data-index]')];
+      const top = el.getBoundingClientRect().top;
+      const firstVisible = articles.find((article) => article.getBoundingClientRect().bottom > top + 8);
+      const visibleIndex = Number(firstVisible?.dataset["index"] ?? 0);
+      const current = userMessages.findLast((message) => message.index <= visibleIndex) ?? userMessages[0];
+      if (current) setActiveMessageId(current.id);
+    };
+    syncActive();
+    el.addEventListener("scroll", syncActive, { passive: true });
+    const observer = new MutationObserver(syncActive);
+    observer.observe(el, { childList: true, subtree: true });
+    return () => { el.removeEventListener("scroll", syncActive); observer.disconnect(); };
+  }, [rows, userMessages]);
   const openAsks = allRows?.filter((row) => row.kind === "ask" && !row.answered) ?? [];
   const legacyQuestion = running ? allRows?.find((row) => row.kind === "tool" && row.callId === timeline?.waiting?.callId && row.question && !row.offer && !openAsks.some((ask) => ask.kind === "ask" && ask.callId === row.callId)) : undefined;
   const activity = turnActivity(timeline, running);
@@ -407,6 +429,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       />
     ) : undefined;
   const context = sessionId ? store.contexts.get(sessionId) : undefined;
+  const pinnedMessages = new Set(context?.items.filter((item) => item.pinned).map((item) => item.id));
   const checks = folder ? store.checks.get(folder) : undefined;
   useEffect(() => {
     if (folder && !store.checks.has(folder)) store.loadChecks(folder).catch(() => undefined);
@@ -450,18 +473,25 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   else if (rows.length === 0 && target.kind === "draft" && store.ready && !store.accounts.some((account) => account.hasKey) && onConnect)
     body = <Empty state="empty" title="Connect a model to start" line="Add a provider key, then describe your first task below." action={{ label: "Manage model accounts", run: onConnect }} />;
   else if (rows.length === 0) body = <Empty state="empty" title="Nothing here yet" line="Describe a task below to start." />;
-  else body = <div className="transcript-with-map flex min-h-0 min-w-0 flex-1">
-    <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} jumpTo={jumpTo} className="fade-bottom min-w-0 flex-1 pb-4 [--fade:20px]" />
-    {userMessages.length > 0 && <aside ref={messageMapRef} className="message-map" aria-label="Your messages">
-      <button type="button" className="message-map-trigger" aria-expanded={messageMapOpen} aria-controls="message-map-list" onClick={() => setMessageMapOpen((open) => !open)} title="Jump to one of your messages">
-        <MessageSquareText aria-hidden className="size-4" /><span className="sr-only">Your messages ({userMessages.length})</span>
-      </button>
-      {messageMapOpen && <div id="message-map-list" className="message-map-list" role="group" aria-label="Your sent messages">
-        <div className="flex items-center justify-between border-b px-3 py-2"><h3 className="text-xs font-semibold">Your messages</h3><button type="button" aria-label="Close message list" className="rounded p-1 hover:bg-accent focus-visible:outline-ring" onClick={() => { setMessageMapOpen(false); messageMapRef.current?.querySelector<HTMLButtonElement>(".message-map-trigger")?.focus(); }}><X aria-hidden className="size-3.5" /></button></div>
-        <ul className="max-h-[min(60vh,28rem)] overflow-y-auto p-1">{userMessages.map((message, ordinal) => <li key={message.id}><button type="button" className="message-map-item" onClick={() => { setJumpTo({ index: message.index }); setMessageMapOpen(false); }} title={message.text}>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{ordinal + 1}</span><span className="line-clamp-2 min-w-0 flex-1 text-left" dir="auto">{message.text || "Attachment"}</span>
-        </button></li>)}</ul>
-      </div>}
+  else body = <div className="relative flex min-h-0 min-w-0 flex-1">
+    <Transcript count={rows.length} renderRow={renderRow} rowKey={rowKey} label="Transcript" scrollerRef={setScroller} jumpTo={jumpTo} className="fade-bottom min-w-0 flex-1 pb-4 pl-8 [--fade:20px]" />
+    {userMessages.length > 0 && <aside className="absolute inset-y-3 left-1 z-10 flex w-6 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden py-1" aria-label="Your messages">
+      {userMessages.map((message, ordinal) => <Tooltip key={message.id} placement="right" delay={180} className="w-72 max-w-[calc(100vw-4rem)]" content={<div className="space-y-2">
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">You</p>
+            {pinnedMessages.has(message.id) && <Bookmark aria-label="Pinned in context" role="img" className="size-3.5 text-info" />}
+          </div>
+          <p dir="auto" className="line-clamp-4 whitespace-pre-wrap text-start text-xs">{message.text || "Attachment"}</p>
+        </div>
+        {message.reply && <div className="border-t pt-2"><p className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Reply</p><p dir="auto" className="line-clamp-3 whitespace-pre-wrap text-start text-xs">{message.reply}</p></div>}
+      </div>}>
+        <button type="button" aria-label={`Jump to message ${ordinal + 1}: ${message.text.slice(0, 100) || "Attachment"}`} aria-current={activeMessageId === message.id ? "location" : undefined}
+          onClick={() => setJumpTo({ index: message.index })}
+          className={cx("flex h-4 w-6 shrink-0 items-center justify-start rounded px-1 text-muted-foreground hover:text-foreground focus-visible:outline-ring", activeMessageId === message.id && "text-info")}>
+          <span className={cx("h-0.5 rounded-full bg-current", activeMessageId === message.id ? "w-4" : "w-2 opacity-60")} />
+        </button>
+      </Tooltip>)}
     </aside>}
   </div>;
 

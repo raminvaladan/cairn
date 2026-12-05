@@ -1,6 +1,6 @@
-import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, SquareTerminal } from "lucide-react";
+import { BadgeCheck, FileDiff as FileDiffIcon, Globe, Layers, ListChecks, MessageSquare, Paperclip, SquareTerminal } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ContextItemView } from "@cairn/protocol";
+import type { ContextItemView, SessionSummary } from "@cairn/protocol";
 import { formatDuration, isActivityRow, shortPath, taskState, toolSubject, type Row, type ToolRow } from "../lib/timeline";
 import { Changes as SessionChanges } from "./Changes";
 import { ProofCard } from "./ProofCard";
@@ -14,12 +14,32 @@ import { cx } from "../ui/presence";
 
 export const PANEL_TABS = [
   { id: "changes", label: "Changes", icon: <FileDiffIcon aria-hidden className="size-3.5" /> },
+  { id: "chats", label: "Created chats", icon: <MessageSquare aria-hidden className="size-3.5" /> },
+  { id: "sources", label: "Sources", icon: <Paperclip aria-hidden className="size-3.5" /> },
   { id: "browser", label: "Browser", icon: <Globe aria-hidden className="size-3.5" /> },
   { id: "context", label: "Context", icon: <Layers aria-hidden className="size-3.5" /> },
   { id: "tasks", label: "Tasks", icon: <ListChecks aria-hidden className="size-3.5" /> },
   { id: "output", label: "Output", icon: <SquareTerminal aria-hidden className="size-3.5" /> },
   { id: "proof", label: "Proof", icon: <BadgeCheck aria-hidden className="size-3.5" /> },
 ];
+
+export function sessionSources(rows: readonly Row[]) {
+  const attachments = rows.flatMap((row) => row.kind === "user" ? row.attachments ?? [] : []);
+  return [...new Map(attachments.map((source) => [source.ref, source])).values()];
+}
+
+function Sources({ rows }: { rows: readonly Row[] }) {
+  const sources = sessionSources(rows);
+  return sources.length ? <ul className="divide-y p-3">{sources.map((source) => (
+    <li key={source.ref} className="flex items-start gap-2 py-2 text-sm">
+      <Paperclip aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <bdi>{source.name ?? source.ref}</bdi>
+        {source.name && !source.stored && <p className="text-xs text-muted-foreground" dir="auto">{source.ref}</p>}
+      </div>
+    </li>
+  ))}</ul> : <Empty icon={<Paperclip aria-hidden className="size-4" />} title="No sources">Files and links attached to messages appear here.</Empty>;
+}
 
 /** A quiet empty state: what this place will hold, in one line, and nothing that pretends to work. */
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -241,7 +261,7 @@ const CHANGES_VIEWS = [
   { value: "git", label: "Git" },
 ] as const;
 
-export function Panel({ tab, onTab, sessionId, active = true, proofId, changesEntry = 0 }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined; active?: boolean; proofId?: string | undefined; changesEntry?: number }) {
+export function Panel({ tab, onTab, sessionId, active = true, proofId, changesEntry = 0, workers = [], onOpenSession }: { tab: string; onTab: (id: string) => void; sessionId: string | undefined; active?: boolean; proofId?: string | undefined; changesEntry?: number; workers?: SessionSummary[]; onOpenSession?: (id: string) => void }) {
   const store = useLive();
   const [changesChoice, setChangesChoice] = useState<{ entry: number; view: "session" | "git" }>();
   const changesView = changesChoice?.entry === changesEntry ? changesChoice.view : "session";
@@ -302,6 +322,12 @@ export function Panel({ tab, onTab, sessionId, active = true, proofId, changesEn
               Each environment has its own browser, with its own cookies. Open a session to use it.
             </Empty>
           ))}
+        {tab === "chats" && (workers.length ? <ul className="divide-y p-3">{workers.map((worker) => (
+          <li key={worker.id}><button type="button" className="overview-entry" onClick={() => onOpenSession?.(worker.id)}>
+            <bdi className="min-w-0 flex-1 truncate">{worker.title}</bdi><span className="capitalize">{worker.state}</span>
+          </button></li>
+        ))}</ul> : <Empty icon={<MessageSquare aria-hidden className="size-4" />} title="No created chats">Worker chats appear here when the session creates them.</Empty>)}
+        {tab === "sources" && <Sources rows={rows} />}
         {tab === "context" && (sessionId ? <Context sessionId={sessionId} /> : none(<Layers aria-hidden className="size-4" />))}
         {tab === "tasks" && (sessionId ? <Tasks sessionId={sessionId} /> : none(<ListChecks aria-hidden className="size-4" />))}
         {tab === "output" && (sessionId ? <Output rows={tools} history={rows.filter(isActivityRow)} /> : none(<SquareTerminal aria-hidden className="size-4" />))}
