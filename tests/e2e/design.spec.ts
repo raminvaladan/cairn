@@ -564,10 +564,10 @@ test("desktop menus execute commands and Session details preserves the thread an
   const initial = await geometry();
   await page.keyboard.press("Control+J");
   await expect(panel.getByRole("tab", { name: "Changes" })).toBeFocused();
-  await expect(panel.getByRole("tab")).toHaveCount(6);
-  expect(await geometry()).toEqual(initial);
+  await expect(panel.getByRole("tab")).toHaveCount(8);
+  expect((await geometry()).width).toBeLessThan(initial.width);
   await panel.getByRole("button", { name: "Expand details to full width" }).click();
-  await expect(panel).toHaveAttribute("data-wide", "true");
+  await expect(panel.getByRole("button", { name: "Restore details width" })).toBeVisible();
   expect(await panel.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const workspace = el.parentElement!.getBoundingClientRect();

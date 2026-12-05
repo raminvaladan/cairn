@@ -604,7 +604,8 @@ export function Frame() {
             </div>
           </header>
           <div className="relative flex min-h-0 flex-1">
-            <div className="min-h-0 min-w-0 flex-1" hidden={detailsOpen && detailsWide}>
+            <div className="min-h-0 min-w-0 flex-1" inert={detailsOpen && detailsWide}
+              style={detailsOpen && detailsWide ? { position: "absolute", inset: `0 ${detailsWidth + 8}px 0 0`, visibility: "hidden" } : undefined}>
               {page?.kind === "decisions" ? (
                 <DecisionsPage onOpenSession={openSession} onOpenSettings={() => openSettings("work")} />
               ) : page?.kind === "board" ? (

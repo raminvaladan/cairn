@@ -183,6 +183,7 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     const marker = running.page.getByRole("button", { name: /^Jump to message 1/ });
     await marker.focus();
     await expect(running.page.getByRole("tooltip").filter({ hasText: "Task completed." })).toBeVisible();
+    await running.page.screenshot({ path: test.info().outputPath("message-preview.png") });
     await marker.press("Enter");
     await overview.getByRole("button", { name: "View all" }).click();
     const details = workspace.getByRole("complementary", { name: "Session details" });
@@ -201,6 +202,7 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     expect((await details.boundingBox())!.width).toBeGreaterThan(beforeDrag);
     const composer = running.page.locator("#composer");
     expect((await composer.boundingBox())!.x + (await composer.boundingBox())!.width).toBeLessThan((await details.boundingBox())!.x);
+    await running.page.screenshot({ path: test.info().outputPath("docked-details.png") });
     const nav = running.page.getByRole("separator", { name: "Resize session navigation" });
     const area = (await nav.boundingBox())!;
     const navWidth = Number(await nav.getAttribute("aria-valuenow"));
