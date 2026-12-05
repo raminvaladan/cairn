@@ -337,6 +337,7 @@ export class Timeline {
   usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false, unpriced: 0 };
   openTurn: { turnId: string; startedAt: number; steps: number; cost: number; tokensOut: number } | undefined;
   lastTurnEnd: { reason: string; detail?: string } | undefined;
+  desktopPower: EventPayload<"desktop.power"> | undefined;
   retrying = false;
   retry: Pick<EventPayload<"error">, "code" | "retry"> | undefined;
   #activeThinking: string | undefined;
@@ -457,6 +458,9 @@ export class Timeline {
         if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") this.contract = undefined;
         this.lastTurnEnd = undefined;
         this.pendingComments = 0;
+        return true;
+      case "desktop.power":
+        this.desktopPower = e.payload;
         return true;
       case "turn.ended": {
         this.#endThinking(at, e.seq);

@@ -20,6 +20,7 @@ import { Agent, SessionBusyError, folderKey, type AgentLimits } from "./session/
 import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
 import { proposePromptRefinement } from "./session/prompt-refinement.js";
+import { DesktopPower } from "./session/desktop-power.js";
 import { suggestSessionTitle } from "./session/title-suggestion.js";
 import { createProject, EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
@@ -114,6 +115,13 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   // secure storage and the provider service share it. `@cairn/db` lives in the core because Electron's main must not
   // import it (brief §3.1).
   const databases = new Map<string, OpenedDatabase>();
+  const desktopPower = opts.runtime === "electron" && process.platform === "win32" && !opts.tools
+    ? new DesktopPower(undefined, () => {
+        for (const { db } of databases.values()) {
+          if (db.get<{ busy: number }>("PRAGMA wal_checkpoint(FULL)")?.busy !== 0) throw new Error("Could not save Cairn's work before shutdown.");
+        }
+      })
+    : undefined;
   function database(dir: string): OpenedDatabase {
     let opened = databases.get(dir);
     if (!opened) {
@@ -237,6 +245,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       backgrounds.set(dir, background);
       const tools = opts.tools ?? createDefaultTools({ background });
       a = new Agent({
+        ...(desktopPower ? { desktopPower } : {}),
         opened: database(dir),
         providers: providers(dir),
         log: opts.log,
@@ -664,6 +673,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
   };
 
   function closeAll(): void {
+    desktopPower?.cancel();
     for (const w of proxyWaits.values()) clearTimeout(w.timer);
     proxyWaits.clear();
     for (const w of [...browserWaits.values()]) w.resolve({ ok: false, text: "Cairn is closing." });

@@ -25,6 +25,7 @@ import { taskListTool } from "./loop-tools.js";
 import { GIT_TOOLS } from "./git-tools.js";
 import type { GateDecision, Tool } from "./tool.js";
 import { makeServices, toolCtx } from "./__test__/test-helpers.js";
+import { makeWindowsAppsTool } from "./windows-apps.js";
 
 const MODES: Mode[] = ["manual", "accept_edits", "plan", "bypass", "auto"];
 const runCommandTool = makeRunCommandTool({ background: new BackgroundProcesses() });
@@ -364,3 +365,25 @@ function buildOutsideInput(name: string, outside: string): Record<string, unknow
       return { path: outside };
   }
 }
+
+describe("desktop app permissions", () => {
+  const tool = makeWindowsAppsTool(async () => ({ action: "list", apps: [] }));
+  const identity = { pid: 4321, createdAt: "2026-01-02T03:04:05.000Z" };
+  it("allows discovery and inspection in every mode, including Plan", () => {
+    for (const mode of MODES) {
+      expect(isAllow(decide(tool, { action: "list" }, mode)), `list in ${mode}`).toBe(true);
+      expect(isAllow(decide(tool, { action: "inspect", identity }, mode)), `inspect in ${mode}`).toBe(true);
+    }
+  });
+  it("asks for every app state change in Manual, Accept edits, Auto and Bypass; Plan refuses", () => {
+    const change = { action: "close", identity };
+    for (const mode of MODES) {
+      const decision = decide(tool, change, mode);
+      if (mode === "plan") expect(isDeny(decision), mode).toBe(true);
+      else {
+        expect(isAsk(decision), mode).toBe(true);
+        if ("ask" in decision) expect(decision.ask.remember).toBe(false);
+      }
+    }
+  });
+});

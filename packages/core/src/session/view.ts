@@ -15,6 +15,7 @@ export interface UserEntry {
   seq: number;
   text: string;
   attachments?: EventPayload<"message.user">["attachments"];
+  source?: EventPayload<"message.user">["source"];
   lang: string;
   turnId: string | null;
 }
@@ -522,7 +523,7 @@ Their comment: ${e.payload.text}]`,
         this.partial = undefined;
         return;
       case "message.user":
-        this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId, ...(e.payload.attachments.length ? { attachments: e.payload.attachments } : {}) });
+        this.entries.push({ kind: "user", id: `u:${e.id}`, seq: e.seq, text: e.payload.text, lang: e.payload.lang, turnId: e.turnId, ...(e.payload.source ? { source: e.payload.source } : {}), ...(e.payload.attachments.length ? { attachments: e.payload.attachments } : {}) });
         if (e.payload.source !== "checks" && e.payload.source !== "learning") this.lang = e.payload.lang;
         if (e.payload.source === "learning" && this.task) this.task.learningAsked = true;
         return;

@@ -159,6 +159,14 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const toast = useToast();
   const sessionId = target.kind === "session" ? target.id : undefined;
   const timeline: Timeline | undefined = sessionId ? store.timelines.get(sessionId) : undefined;
+  const shutdownAt = timeline?.desktopPower?.state === "countdown" ? timeline.desktopPower.at : undefined;
+  const shutdownClock = useClock(shutdownAt !== undefined);
+  const shutdownSeconds = shutdownAt === undefined || shutdownClock === undefined ? 15 : Math.max(0, Math.ceil((shutdownAt - shutdownClock) / 1000));
+  useEffect(() => {
+    if (!sessionId || !shutdownAt || shutdownSeconds > 0) return;
+    const timer = setTimeout(() => { void store.open(sessionId, true).catch(() => undefined); }, 5_500);
+    return () => clearTimeout(timer);
+  }, [sessionId, shutdownAt, shutdownSeconds, store]);
   // Q1 (item 26.6): three lines when the person comes back to a session that moved while they were not looking.
   const away = useAway(sessionId, timeline);
   const summary = sessionId ? store.sessions.find((s) => s.id === sessionId) : undefined;
@@ -512,6 +520,26 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       )}
       {folder && !!checks?.timingSuggestions?.length && <div className={cx(COLUMN, "pb-2")}><TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} /></div>}
       <TurnActivity activity={activity} onOutput={() => onOpenTab("output")} />
+      {sessionId && timeline?.desktopPower && timeline.desktopPower.state !== "cancelled" && (
+        <div className={cx(COLUMN, "pb-2")}>
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-accent px-3 py-1 text-[13px]" data-testid="desktop-power">
+            <span role="status">{{
+              waiting: "Shutdown scheduled after this task succeeds.",
+              countdown: shutdownSeconds > 0 ? `Shutdown in ${shutdownSeconds} s. Save any open work.` : "Waiting for Windows to confirm shutdown.",
+              requested: "Windows received the shutdown request.",
+              failed: "Windows shutdown could not be started.",
+            }[timeline.desktopPower.state]}</span>
+            {(timeline.desktopPower.state === "waiting" || timeline.desktopPower.state === "countdown") && (
+              <Button size="sm" variant="ghost" onClick={() => {
+                void store.op({ op: "desktop.shutdown.cancel", sessionId }).then(async ({ cancelled }) => {
+                  if (cancelled) await store.open(sessionId, true);
+                  else toast("No active Cairn shutdown can be cancelled.");
+                }).catch((error: unknown) => toast(error instanceof Error ? error.message : String(error), { tone: "danger" }));
+              }}>Cancel shutdown</Button>
+            )}
+          </div>
+        </div>
+      )}
       {(openAsks.length > 0 || legacyQuestion) && sessionId && (
         <div data-testid="composer-decisions" className={cx(COLUMN, "space-y-2 py-1 mb-2")} role="region" aria-label="Questions awaiting answers">
           {openAsks.slice(-1).map((row) => row.kind === "ask" && <AskCard key={`${sessionId}:${row.id}`} row={row} sessionId={sessionId} stopped={!!timeline?.stoppedFor} />)}

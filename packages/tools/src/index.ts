@@ -20,9 +20,11 @@ export * from "./know-tools.js";
 export * from "./facts.js";
 export * from "./timing.js";
 export * from "./folder-access.js";
+export * from "./windows-apps.js";
 
 import { BROWSER_TOOLS } from "./browser-tools.js";
 import { requestFolderAccessTool } from "./folder-access.js";
+import { makeWindowsAppRunner, makeWindowsAppsTool } from "./windows-apps.js";
 import { GIT_TOOLS } from "./git-tools.js";
 import { fetchUrlTool } from "./fetch-url.js";
 import { FILE_TOOLS, FILE_TOOL_NAMES } from "./fs-tools.js";
@@ -34,6 +36,8 @@ import type { Tool } from "./tool.js";
 export interface ToolSetOptions {
   /** Running background commands, so the session can end them on cancel. One per agent. */
   background: BackgroundProcesses;
+  /** Overridable native Windows action runner for app discovery and control. */
+  windowsAppRunner?: import("./windows-apps.js").WindowsAppRunner;
 }
 
 /**
@@ -41,7 +45,8 @@ export interface ToolSetOptions {
  * `grep`, `run_command` and `fetch_url`, and the browser pane's tools (P10). The loop registers these with the permission engine and the guards.
  */
 export function createDefaultTools(options: ToolSetOptions): Tool<unknown>[] {
-  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), fetchUrlTool, ...BROWSER_TOOLS, ...GIT_TOOLS, ...KNOW_TOOLS, requestFolderAccessTool];
+  const windowsApps = process.platform === "win32" ? [makeWindowsAppsTool(options.windowsAppRunner ?? makeWindowsAppRunner())] : [];
+  return [...FILE_TOOLS, grepTool, makeRunCommandTool({ background: options.background }), ...windowsApps, fetchUrlTool, ...BROWSER_TOOLS, ...GIT_TOOLS, ...KNOW_TOOLS, requestFolderAccessTool];
 }
 
 /** The file tools only (for the confinement structural test and for callers that want nothing else). */
@@ -60,6 +65,7 @@ export function relevantToolNames(allNames: readonly string[], context: { tier: 
   const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition", "criteria", "request_folder_access"]);
   const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
   if (mentionsWeb) core.add("fetch_url");
+  if (/\b(apps?|windows|desktop|close|focus|open|window)\b/i.test(context.firstMessage) || /برنامه|پنجره|ویندوز|ببند/u.test(context.firstMessage)) core.add("desktop_app");
   // The pane's tools (P10) only when the task is about a page the model should look at.
   if (/\b(browser|localhost|127\.0\.0\.1|web ?page|page|screenshot|console|click)\b/i.test(context.firstMessage)) for (const n of ["browser_open", "browser_read", "browser_click", "browser_type", "browser_console", "browser_network", "browser_screenshot"]) core.add(n);
   // Git and GitHub (P12) only when the task is about them.

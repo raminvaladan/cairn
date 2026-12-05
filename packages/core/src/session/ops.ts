@@ -178,6 +178,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       else opened.repos.sessions.restore(op.sessionId);
       return { op: "archive", archived: op.archived };
     case "delete":
+      agent.cancelDesktopShutdown(op.sessionId);
       deleteSession(opened, agent, op.sessionId);
       return { op: "delete" };
     case "settings.export":
@@ -186,7 +187,7 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "settings.import", ...importSettings(opened, op.file) };
     case "read":
       if (!opened.repos.sessions.get(op.sessionId)) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
-      return { op: "read", events: opened.events.read(op.sessionId) };
+      return { op: "read", events: agent.reconcileDesktopShutdown(op.sessionId, opened.events.read(op.sessionId)) };
     case "mode":
       return { op: "mode", events: agent.setMode(op.sessionId, op.mode) };
     case "model":
@@ -289,6 +290,8 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       return { op: "queue.add", events: agent.queueAdd(op.sessionId, op.text, op.when) };
     case "queue.remove":
       return { op: "queue.remove", events: agent.queueRemove(op.sessionId, op.queueId) };
+    case "desktop.shutdown.cancel":
+      return { op: "desktop.shutdown.cancel", cancelled: agent.cancelDesktopShutdown(op.sessionId) };
     case "queue.change":
       return { op: "queue.change", events: agent.queueChange(op.sessionId, op.queueId, { text: op.text, when: op.when, index: op.index }) };
     case "ask.answer":

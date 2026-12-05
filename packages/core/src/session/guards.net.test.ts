@@ -12,7 +12,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Mode, StoredEvent } from "@cairn/protocol";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
+import { createLogger } from "@cairn/logging";
 import { KEY, bodies, calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
+import { Agent } from "./agent.js";
+import { DesktopPower } from "./desktop-power.js";
 
 const SECRET = "SECRET_TOKEN=do-not-send-this-anywhere-9z7";
 const fake = new FakeProvider({ script: {} });
@@ -46,6 +49,28 @@ function start(text: string, mode: Mode, onEvent?: (e: StoredEvent) => void) {
 const typesOf = (events: StoredEvent[]): string[] => events.map((e) => e.type);
 
 describe("guards through the loop", () => {
+  it.each([false, true])("asks before shutdown and checks task completion (unfinished: %s)", async (unfinished) => {
+    let hostCalls = 0;
+    const power = new DesktopPower(async () => { hostCalls++; });
+    const agent = new Agent({ opened: kit.opened, providers: kit.providers, desktopPower: power, log: createLogger({ name: "test", src: "core" }) });
+    const schedule = calls({ name: "desktop_shutdown", args: { when: "after_success" } });
+    fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns: unfinished ? [schedule, calls({ name: "task_list", args: { items: [{ text: "Verify work", state: "in_progress" }] } }), say("More remains.")] : [schedule, say("Work complete.")] });
+    try {
+      const first = await agent.run({
+        action: "start", title: "Power fixture", model: { accountId: kit.accountId, modelKey: "fake-model" },
+        folders: [project], mode: "bypass", text: "Finish the work and shut down the computer.",
+      }, { onQuestion: "stop" });
+      expect(first.outcome.status).toBe("needs_user");
+      const asked = kit.opened.events.read(first.sessionId).find((event) => event.type === "permission.asked");
+      expect(asked?.payload).toMatchObject({ always: false, sentence: expect.stringMatching(/shut down/i) });
+      const resumed = await agent.run({ action: "answer", sessionId: first.sessionId, text: "yes" }, { onQuestion: "stop" });
+      expect(resumed.outcome.reason).toBe(unfinished ? "incomplete_plan" : "stop");
+      const states = kit.opened.events.read(first.sessionId).flatMap((event) => event.type === "desktop.power" ? [event.payload.state] : []);
+      expect(states).toEqual(["waiting", unfinished ? "cancelled" : "countdown"]);
+      expect(hostCalls).toBe(0);
+    } finally { power.cancel(); }
+  });
+
   it("refuses a destructive command in Bypass with a guard.refused event; the fake never runs it", async () => {
     fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns: [calls({ name: "run_command", args: { command: "rm -rf /" } }), say("I could not do that.")] });
     const events: StoredEvent[] = [];

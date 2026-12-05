@@ -66,6 +66,30 @@ export class PermissionEngine implements PermissionGate {
   check(req: GateRequest): GateDecision {
     const { tool, input, mode } = req;
 
+    if (tool.name === "desktop_shutdown") {
+      if (mode === "plan") return { decision: "deny", by: "mode", reason: "Switch out of Plan mode to request shutdown." };
+      const after = (input as { when?: unknown } | null)?.when === "after_success";
+      return { ask: dangerousAsk(
+        after ? "Shut down this computer when this task succeeds?" : "Shut down this computer now?",
+        "Cairn allows 15 seconds to cancel. Windows may ask you to save open work.",
+        after ? "After successful completion" : "15 seconds after approval",
+      ) };
+    }
+
+    // Native Windows reads are available in every mode. A state change is always a conscious desktop action: Plan
+    // refuses it; Manual, Auto and Bypass all ask before changing app state.
+    if (tool.name === "desktop_app") {
+      const action = (input as { action?: unknown } | null)?.action;
+      if (action === "list" || action === "inspect") return { decision: "allow", by: "mode" };
+      if (mode === "plan") return { decision: "deny", by: "mode", reason: "Plan mode is read-only. Switch mode to act on a Windows app." };
+      const name = (input as { name?: unknown } | null)?.name;
+      const executable = (input as { executable?: unknown } | null)?.executable;
+      const identity = (input as { identity?: { pid?: unknown } } | null)?.identity;
+      const target = typeof name === "string" ? name : typeof executable === "string" ? executable : identity?.pid ? `process ${identity.pid}` : "the displayed app windows";
+      const verb = action === "focus" ? "focus" : action === "invoke" ? "invoke a control in" : action === "close" ? "close" : action === "closeAll" ? "close all displayed eligible" : action === "open" ? "open" : "change";
+      return { ask: { sentence: `Cairn wants to ${verb} ${target}.`, detail: JSON.stringify(input).slice(0, 4000), risk: "high", remember: false } };
+    }
+
     // ── Guard 3: destructive commands are refused in every mode, before rules or mode (§5.6). ──
     if (tool.kind === "command") {
       const command = commandOf(input);

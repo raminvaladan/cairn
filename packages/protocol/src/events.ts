@@ -1116,6 +1116,10 @@ export const EventPayloads = {
       .max(32)
       .optional(),
   }),
+  "desktop.power": z.strictObject({
+    state: z.enum(["waiting", "countdown", "cancelled", "requested", "failed"]),
+    at: z.number().int().positive().optional(),
+  }),
   "error": z.strictObject({
     where: z.enum(["provider", "tool", "core", "db"]),
     code: z.string().max(128),

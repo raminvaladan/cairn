@@ -365,6 +365,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("pin"), sessionId, pinned: z.boolean() }),
   z.strictObject({ op: z.literal("rename"), sessionId, title: z.string().min(1).max(400) }),
   z.strictObject({ op: z.literal("prompt.refine"), original: z.string().min(1).max(8000), model: modelRef }),
+  z.strictObject({ op: z.literal("desktop.shutdown.cancel"), sessionId }),
   z.strictObject({ op: z.literal("session.suggest-title"), sessionId, expectedTitle: z.string().min(1).max(80) }),
   /** ST1 (item 31): archive or restore a session; delete one for ever (refused while it runs). */
   z.strictObject({ op: z.literal("archive"), sessionId, archived: z.boolean() }),
@@ -472,6 +473,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("pin") }),
   z.strictObject({ op: z.literal("rename") }),
   z.strictObject({ op: z.literal("prompt.refine"), proposal: z.string().max(8000).nullable() }),
+  z.strictObject({ op: z.literal("desktop.shutdown.cancel"), cancelled: z.boolean() }),
   z.strictObject({ op: z.literal("session.suggest-title"), applied: z.boolean() }),
   z.strictObject({ op: z.literal("archive"), archived: z.boolean() }),
   z.strictObject({ op: z.literal("delete") }),

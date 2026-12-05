@@ -26,6 +26,7 @@ import { busyNotice, connectionNotice, noticeText, pathWhy, refusedNotice, signI
 import { Confiner, KNOW_TOOL_NAMES, LOAD_SKILL, LOOP_TOOLS, RECALL, REMEMBER, recallTool, rememberTool, type MemoryHost, classifyCommand, lineCounts, loadSkillTool, PermissionEngine, ToolRegistry, detectShell, relevantToolNames, rulePatternFor, type GitHost, type KnowHost, type Origin, type PermissionGate, type ShellInfo, type SkillHost, type Tool, type ToolOutcome, type ToolServices, type Expected } from "@cairn/tools";
 import type { ProviderService } from "../providers.js";
 import { explicitlyNamesPath, ReadFolderGrants } from "./read-grants.js";
+import { DESKTOP_SHUTDOWN, desktopShutdownTool, type DesktopPower } from "./desktop-power.js";
 import { buildMessages, contextItems, currentState, planCompaction, type ContextLimits } from "../context/manager.js";
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
 import { estimateRequest, estimateTokens } from "../context/tokens.js";
@@ -215,6 +216,7 @@ export const DEFAULT_LIMITS: AgentLimits = {
 };
 
 export interface AgentOptions {
+  desktopPower?: DesktopPower;
   opened: OpenedDatabase;
   providers: ProviderService;
   log: Logger;
@@ -370,12 +372,32 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.#o = options;
     this.#limits = { ...DEFAULT_LIMITS, ...options.limits, loop: { ...DEFAULT_LIMITS.loop, ...options.limits?.loop }, context: { ...options.limits?.context } };
-    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.limits?.contract === false ? [] : [criteriaTool]), ...(options.tools ?? [])], {
+    const powerTool = options.desktopPower ? [desktopShutdownTool((sessionId, when) => {
+      const run = this.#active.get(sessionId);
+      if (!run?.view.openTurn || run.view.parentSessionId) return "Only the user's active session can schedule shutdown.";
+      return options.desktopPower?.schedule(sessionId, when, (payload) => {
+        this.#write(this.#target(sessionId), [{ type: "desktop.power", payload }]);
+      });
+    })] : [];
+    this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.limits?.contract === false ? [] : [criteriaTool]), ...(options.tools ?? []), ...powerTool], {
       dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
     });
     this.#gate = options.gate;
     this.#shell = options.shell ?? detectShell();
     this.#ulid = options.ulid ?? defaultUlid;
+  }
+
+  cancelDesktopShutdown(sessionId: string): boolean {
+    return this.#o.desktopPower?.cancel(sessionId) ?? false;
+  }
+
+  reconcileDesktopShutdown(sessionId: string, events: StoredEvent[]): StoredEvent[] {
+    if (!this.#o.desktopPower || this.#o.desktopPower.active(sessionId)) return events;
+    const last = events.findLast((event) => event.type === "desktop.power");
+    if (last?.type === "desktop.power" && (last.payload.state === "waiting" || last.payload.state === "countdown")) {
+      return [...events, ...this.#write(this.#target(sessionId), [{ type: "desktop.power", payload: { state: "cancelled" } }])];
+    }
+    return events;
   }
 
   /** The shell commands run in (named to the model in the environment block). */
@@ -1726,6 +1748,7 @@ export class Agent {
       ]);
       return "next";
     }
+    this.#o.desktopPower?.complete(run.sessionId);
     return outcome;
   }
 
@@ -2977,6 +3000,11 @@ export class Agent {
     // message, stable for the session so the cache holds. A strong model is shown every tool.
     const firstMessage = v.entries.find((e) => e.kind === "user")?.text ?? "";
     const keep = new Set(relevantToolNames(this.#tools.names, { tier: worker ? "strong" : passport.tier, firstMessage }));
+    const userRequest = v.entries.findLast((e) => e.kind === "user" && (!e.source || e.source === "queue"));
+    const currentText = userRequest?.kind === "user" ? userRequest.text : "";
+    if (worker) keep.delete(DESKTOP_SHUTDOWN);
+    else if (this.#o.desktopPower && /\b(shut\s*down|power\s*off|turn\s+(?:the\s+\w+\s+)?off)\b|خاموش/ui.test(currentText)) keep.add(DESKTOP_SHUTDOWN);
+    if (this.#tools.get("desktop_app") && /\b(apps?|windows?|desktop|close|focus|open|click)\b|برنامه|پنجره|ویندوز|ببند/ui.test(currentText)) keep.add("desktop_app");
     // P13: skills. A lower-tier model gets the one matching skill whole; a strong one the list and load_skill (D-P13-03).
     const skills = this.#skillsFor(v, passport.tier, firstMessage);
     if (skills.text) layers.slow.push(skills.text);
@@ -3899,6 +3927,7 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
 
   /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
   #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full" | "checks_failed" | "incomplete_plan", detail?: string, failure?: ProviderFailure): RunOutcome {
+    if (reason !== "stop") this.cancelDesktopShutdown(run.sessionId);
     const v = run.view;
     const turn = v.openTurn;
     const steps = turn?.steps ?? 0;
