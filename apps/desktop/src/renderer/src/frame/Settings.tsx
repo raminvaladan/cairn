@@ -547,6 +547,7 @@ function AccountsRow({ def, fail }: { def: SettingDef; fail: (e: unknown) => voi
     try {
       const r = await bridge.providers.test(a.id);
       if (!r.ok) throw new Error(r.error);
+      if (r.report.ok) await store.refreshAccounts();
       toast(r.report.summary, { tone: r.report.ok ? "success" : "danger" });
     } catch (e) {
       fail(e);

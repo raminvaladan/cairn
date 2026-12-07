@@ -83,12 +83,13 @@ export async function discoverModels(opts: DiscoverOptions & { retryPauseMs?: nu
     cursor = parsed.next;
     if (!cursor) break;
   }
+  await fillPublicContext(opts, listed);
   const seen = new Set<string>();
   const models = listed
     .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
     .map((m) => {
       const known = opts.catalog.find(opts.provider, m.id);
-      const passport = known ?? opts.catalog.passportFor(opts.provider, opts.adapter.format, m);
+      const passport = opts.catalog.passportFor(opts.provider, opts.adapter.format, m);
       return { passport: m.chatImageOutput ? { ...passport, chatImageOutput: true } : passport, inCatalog: known !== undefined };
     })
     .sort((a, b) => Number(b.inCatalog) - Number(a.inCatalog) || a.passport.displayName.localeCompare(b.passport.displayName));
@@ -116,7 +117,33 @@ export async function currentModelList(opts: Omit<DiscoverOptions, "catalog" | "
   } catch {
     return undefined;
   }
-  return !cursor && models.size > 0 ? models : undefined;
+  if (cursor || models.size === 0) return undefined;
+  await fillPublicContext(opts, [...models.values()]);
+  return models;
+}
+
+/** APInex publishes context metadata separately for offers whose authenticated list only returns an ID. */
+async function fillPublicContext(opts: Omit<DiscoverOptions, "catalog" | "provider">, models: ListedModel[]): Promise<void> {
+  const missing = models.filter((model) => model.contextWindow === undefined);
+  if (opts.adapter.format !== "openai" || missing.length === 0) return;
+  if (URL.parse(opts.endpoint.baseUrl)?.origin !== "https://api.apinex.bond") return;
+
+  try {
+    const deadline = AbortSignal.timeout(5_000);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
+    const res = await send({ url: "https://apinex.bond/api/public/models", method: "GET", headers: { accept: "application/json" } }, { route: opts.route, timeouts: opts.timeouts, signal });
+    const body = await res.text();
+    if (res.status !== 200) return;
+    const catalog = JSON.parse(body) as { models?: unknown } | null;
+    const parsed = opts.adapter.parseModels({ data: catalog?.models });
+    const windows = new Map(parsed.models.map((model) => [model.id, model.contextWindow]));
+    for (const model of missing) {
+      const size = windows.get(model.id);
+      if (size !== undefined) model.contextWindow = size;
+    }
+  } catch {
+    // The authenticated list still determines availability when the public catalog is unreachable.
+  }
 }
 
 export const PROBE_TOOL = "cairn_probe";

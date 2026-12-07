@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { expect, test, type Page } from "@playwright/test";
 import { FakeProvider } from "@cairn/providers/fake";
 import { bounded, closeApp, expectNoCairnProcesses, launch, type CairnApp, type Launched } from "./app.js";
-import { ORIGINAL, addFakeAccount as addAccount, answerFolderDialog, calls, makeProject, revealInTranscript, say, script as load, type Turn } from "./live.js";
+import { FAKE_KEY, ORIGINAL, addFakeAccount as addAccount, answerFolderDialog, calls, makeProject, revealInTranscript, say, script as load, type Turn } from "./live.js";
 import { recordMetric } from "./metrics.js";
 
 const OUT = "artifacts/p7";
@@ -39,6 +39,33 @@ test.afterEach(async () => {
 });
 
 const script = (turns: Turn[]): void => load(fake, turns);
+
+test("composer displays the provider context window and marks the one-million fallback", async () => {
+  project = makeProject();
+  current = await launch();
+  const { page } = current;
+  await addFakeAccount(page);
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId("model-option-fake-model").click();
+  const meter = page.getByTestId("context-meter");
+  await expect(meter).toContainText("0 / ≈1M");
+  await expect(meter).toHaveAttribute("title", /Estimated capacity/);
+
+  fake.load({
+    dialect: "router",
+    acceptKeys: [FAKE_KEY],
+    models: [{ id: "fake-model", listing: { context_length: 123_456 } }, { id: "fake-other" }],
+  });
+  await page.evaluate(async () => {
+    const accounts = await window.cairn.providers.list();
+    if (!accounts.ok || !accounts.accounts[0]) throw new Error("Missing test provider account.");
+    const reply = await window.cairn.providers.test(accounts.accounts[0].id);
+    if (!reply.ok || !reply.report.ok) throw new Error("Could not refresh model metadata.");
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(meter).toHaveAttribute("title", "0 of 123,456 context tokens");
+  await expect(meter).not.toContainText("≈");
+});
 
 test("read-only external folder permission offers once, session and deny in the packaged app", async () => {
   test.setTimeout(120_000);

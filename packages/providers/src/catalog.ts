@@ -53,7 +53,8 @@ export class Catalog {
    * conservative one built from what the listing said, to be refined by the capability probe.
    */
   passportFor(provider: string, format: ApiFormat, listed: ListedModel): ModelPassport {
-    return applyProvisionalTier(this.find(provider, listed.id) ?? conservativePassport(provider, format, listed));
+    const known = this.find(provider, listed.id);
+    return applyProvisionalTier(known ? { ...known, ...listedContext(listed) } : conservativePassport(provider, format, listed));
   }
 }
 
@@ -66,8 +67,15 @@ export function applyProvisionalTier(passport: ModelPassport): ModelPassport {
   return { ...passport, tier: "strong", ...(slow ? { slow: true } : {}) };
 }
 
+export function listedContext(listed: ListedModel): { contextWindow: number; contextWindowSource: "provider" | "default" } {
+  const size = listed.contextWindow;
+  return size !== undefined && Number.isSafeInteger(size) && size > 0
+    ? { contextWindow: size, contextWindowSource: "provider" }
+    : { contextWindow: 1_000_000, contextWindowSource: "default" };
+}
+
 /**
- * Safe defaults for an unknown model: small context and output (unless the listing said more), tools unknown until
+ * Defaults for an unknown model: assume one million context tokens when unlisted, tools unknown until
  * probed, no parallel tools, no vision or thinking, no price (cost shown as unknown), restart on a drop.
  */
 export function conservativePassport(provider: string, format: ApiFormat, listed: ListedModel): ModelPassport {
@@ -80,7 +88,7 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
     displayName: listed.displayName ?? listed.id,
     format,
     provider,
-    contextWindow: listed.contextWindow ?? 16_000,
+    ...listedContext(listed),
     maxOutputTokens: listed.maxOutputTokens ?? 4_096,
     tools: listed.tools?.supported === false ? { supported: "no", parallel: false, forced: false } : { supported: "unknown", parallel: listed.tools?.parallel ?? false, forced: listed.tools?.forced ?? false },
     vision: listed.vision ?? false,
@@ -92,7 +100,7 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
     tier: "unknown",
     roles: ["worker"],
     quirks: [
-      fromListing ? "Not in Cairn's catalog: limits, prices and capabilities as the provider's model list states them; tools unproved until probed." : "Not in Cairn's catalog: limits are conservative until probed.",
+      fromListing ? "Not in Cairn's catalog: limits, prices and capabilities as the provider's model list states them; tools unproved until probed." : "Not in Cairn's catalog: use listing limits when available and keep tool support unproved until probed.",
       ...(listed.reasoning?.mandatory ? ["Always reasons before answering: its output limit covers the reasoning too."] : []),
     ],
     resume: "restart",

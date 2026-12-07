@@ -279,7 +279,15 @@ export function Composer(p: ComposerProps) {
   const autoSelection = p.timeline?.replacement ?? p.timeline?.autoSwitch;
   const autoChip = p.modelValue === AUTO ? (autoSelection?.to === p.timeline?.modelId && autoSelection ? { name: p.modelName(autoSelection.to), reason: autoSelection.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
 
+  const contextWindow = p.effectiveModel?.contextWindow ?? p.context?.budget;
+  const contextSource = p.effectiveModel?.contextWindowSource;
   const used = p.context ? p.context.fixedTokens + p.context.items.filter((i) => i.state === "in" || i.state === "trimmed").reduce((n, i) => n + i.tokens, 0) : 0;
+
+  const contextLabel = contextWindow === undefined ? undefined : [
+    `${used.toLocaleString("en-US")} of ${contextWindow.toLocaleString("en-US")} context tokens`,
+    ...(contextSource === "default" ? ["Estimated capacity (provider did not list a limit)"] : []),
+    ...(p.context && p.context.budget !== contextWindow ? [`Cairn input budget: ${p.context.budget.toLocaleString("en-US")} tokens`] : []),
+  ].join(". ");
 
   return (
     <div className={cx(COLUMN, "pb-3")}>
@@ -433,9 +441,9 @@ export function Composer(p: ComposerProps) {
             <GraduationCap aria-hidden className="size-3.5" />
           </IconButton>
           <KeepAwakeToggle />
-          {p.context && (
-            <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`Context: ${used} of ${p.context.budget} tokens. Open the context panel`} data-testid="context-meter">
-              <ContextMeter used={used} total={p.context.budget} />
+          {contextWindow !== undefined && (
+            <button type="button" onClick={p.onOpenContext} className="flex h-7 shrink-0 items-center rounded-lg px-1.5 transition-colors hover:bg-accent" aria-label={`${contextLabel}. Open the context panel`} title={contextLabel} data-testid="context-meter">
+              <ContextMeter used={used} total={contextWindow} budget={p.context?.budget} estimated={contextSource === "default"} />
             </button>
           )}
           {p.running && canQueue && (

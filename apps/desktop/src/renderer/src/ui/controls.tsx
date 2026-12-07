@@ -253,20 +253,20 @@ export function ContextChip({
 }
 
 /** The context meter of the composer (brief §6.1): used of total, as a ring and as words. */
-export function ContextMeter({ used, total }: { used: number; total: number }) {
-  const share = Math.min(1, used / total);
+export function ContextMeter({ used, total, budget, estimated }: { used: number; total: number; budget?: number | undefined; estimated?: boolean }) {
+  const share = Math.min(1, used / (budget ?? total));
   const r = 6;
   const c = 2 * Math.PI * r;
   const tone = share > 0.9 ? "text-danger" : share > 0.75 ? "text-warning" : "text-muted-foreground";
   return (
-    <span className={cx("inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap tabular-nums", tone)} title="Context used">
+    <span className={cx("inline-flex items-center gap-1.5 text-[12px] whitespace-nowrap tabular-nums", tone)}>
       <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 -rotate-90">
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
         <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${c * share} ${c}`} />
       </svg>
       <span>
         <span className="visually-hidden">Context </span>
-        {formatTokens(used)} / {formatTokens(total)}
+        {formatTokens(used)} / {estimated ? "≈" : ""}{formatTokens(total)}
       </span>
     </span>
   );

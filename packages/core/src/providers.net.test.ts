@@ -80,6 +80,36 @@ describe("provider service", () => {
     }
   });
 
+  it("refreshes stored model contexts through the account list and connection test", async () => {
+    const modelDir = mkdtempSync(join(dir, "contexts-"));
+    fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "missing" }, { id: "declared", listing: { context_length: 123_456 } }] });
+    const { server, sent, ready } = core();
+    try {
+      await ready;
+      await server.handle({ v: 1, kind: "providers.add", id: "context-add", dir: modelDir, input: { provider: "custom", format: "openai", label: "Local", baseUrl: fake.baseUrl, apiKey: KEY } });
+      const added = sent.at(-1);
+      if (added?.kind !== "providers.add.result" || !added.outcome.ok) throw new Error("The custom account was not added.");
+      const { account } = added.outcome;
+      const service = server.providers(modelDir);
+      const declared = account.models.find((model) => model.modelKey === "declared")!;
+      const missing = service.modelFor(account.id, "missing");
+      expect(missing.passport).toMatchObject({ contextWindow: 1_000_000, contextWindowSource: "default" });
+      service.setModels(account.id, ["declared"]);
+      fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "missing" }, { id: "declared", listing: { contextWindow: "2M" } }] });
+      await server.handle({ v: 1, kind: "providers.list", id: "context-list", dir: modelDir });
+      expect(sent.at(-1)).toMatchObject({ kind: "providers.list.result", accounts: [{ models: expect.arrayContaining([
+        expect.objectContaining({ id: declared.id, enabled: true, contextWindow: 2_000_000, contextWindowSource: "provider" }),
+      ]) }] });
+
+      fake.load({ dialect: "router", acceptKeys: [KEY], models: [{ id: "missing", listing: { contextWindow: "128K" } }, { id: "declared" }] });
+      expect((await service.test(account.id)).ok).toBe(true);
+      expect(service.modelFor(account.id, "missing").passport).toMatchObject({ contextWindow: 128_000, contextWindowSource: "provider" });
+      expect(service.modelFor(account.id, "declared").passport.contextWindow).toBe(2_000_000);
+    } finally {
+      server.close();
+    }
+  });
+
   it("refuses to store a key before secure storage is unlocked, in plain words", async () => {
     fake.load({ acceptKeys: [KEY], models: [{ id: "m1" }] });
     const { server, sent } = core(false);

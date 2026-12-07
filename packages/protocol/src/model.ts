@@ -191,6 +191,9 @@ export const ModelPrices = z.strictObject({
 });
 export type ModelPrices = z.infer<typeof ModelPrices>;
 
+export const ContextWindowSource = z.enum(["provider", "default"]);
+export type ContextWindowSource = z.infer<typeof ContextWindowSource>;
+
 export const ModelPassport = z.strictObject({
   /** The provider's model id. */
   modelKey: z.string().min(1).max(200),
@@ -199,6 +202,7 @@ export const ModelPassport = z.strictObject({
   /** A known provider's id from the catalog (`openai`, `anthropic`, …) or `custom`. */
   provider: z.string().min(1).max(64),
   contextWindow: z.number().int().positive(),
+  contextWindowSource: ContextWindowSource.optional(),
   maxOutputTokens: z.number().int().positive(),
   /** `forced`: the model accepts "you must call a tool" (some reject it with a 400; the adapter then asks with auto). */
   tools: z.strictObject({ supported: z.enum(["yes", "no", "unknown"]), parallel: z.boolean(), forced: z.boolean() }),

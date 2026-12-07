@@ -313,12 +313,24 @@ export function keptDetails(fragments: readonly Record<string, unknown>[]): Reco
   return merged.some(stateful) ? merged.slice(0, 256) : undefined;
 }
 
+function contextTokens(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const match = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(value.trim());
+  if (!match) return undefined;
+  const unit = match[2]?.toLowerCase();
+  const tokens = Number(match[1]) * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1);
+  return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined;
+}
+
 /** One row of `GET /models`: OpenAI lists ids; OpenRouter-style routers add limits, prices and capabilities. */
 function listedModel(m: unknown): ListedModel {
   const out: ListedModel = { id: str(dig(m, "id")) as string };
   const name = str(dig(m, "name"));
   if (name) out.displayName = name.slice(0, 200);
-  const ctx = int(dig(m, "context_length")) ?? int(dig(m, "top_provider", "context_length"));
+  const fields = ["context_length", "context_window", "contextLength", "contextWindow"];
+  const ctx = fields.map((field) => contextTokens(dig(m, field))).find((value) => value !== undefined)
+    ?? contextTokens(dig(m, "top_provider", "context_length"));
   if (ctx) out.contextWindow = ctx;
   const maxOut = int(dig(m, "top_provider", "max_completion_tokens")) ?? int(dig(m, "maximum_output_length"));
   if (maxOut) out.maxOutputTokens = maxOut;

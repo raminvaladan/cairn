@@ -26,7 +26,7 @@ import { UpForkOpResults, UpForkOps } from "./upfork.js";
 import { MemoryOpResults, MemoryOps } from "./memory.js";
 import { KnowingOpResults, KnowingOps } from "./knowing.js";
 import { BrowserDownloadAsk, BrowserReveal, BrowserState, BrowserStateReply, CoreBrowserCall, CoreBrowserResult, type PaneBounds } from "./browser.js";
-import { ApiFormat, ConnectionReport, ImageMediaType, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
+import { ApiFormat, ConnectionReport, ContextWindowSource, ImageMediaType, ModelPassport, ModelPrices, NetworkSettings, ProviderFailure } from "./model.js";
 import { CheckKind, EventEnvelope, Mode, QueueWhen, Sha256 } from "./events.js";
 import { EnvironmentSave, EnvironmentView, FolderView, RemovalPlan, RemovalReport, VariableValue } from "./environments.js";
 
@@ -658,6 +658,7 @@ export const ModelView = z.strictObject({
   /** Q1 (items 32.9, 28.4): how the model works while the person decides (the tier's safe default until Bench measures it). */
   working: ModelPassport.shape.working,
   contextWindow: z.number().int().positive(),
+  contextWindowSource: ContextWindowSource.optional(),
   prices: ModelPrices.nullable(),
   inCatalog: z.boolean(),
   example: z.boolean(),

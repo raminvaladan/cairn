@@ -121,6 +121,10 @@ describe("catalog (brief §4.2)", () => {
   it("gives a catalog passport when it knows the model, a conservative one when not", () => {
     const cat = Catalog.bundled();
     expect(cat.passportFor("anthropic", "anthropic", { id: "claude-sonnet-5-5" })).toMatchObject({ source: "catalog", tier: "strong" });
+    expect(cat.passportFor("anthropic", "anthropic", { id: "claude-sonnet-5-5", contextWindow: 234_567 }))
+      .toMatchObject({ source: "catalog", contextWindow: 234_567, contextWindowSource: "provider" });
+    expect(cat.passportFor("custom", "openai", { id: "local-llama" }))
+      .toMatchObject({ contextWindow: 1_000_000, contextWindowSource: "default" });
     const unknown = cat.passportFor("custom", "openai", { id: "local-llama", contextWindow: 32_000 });
     expect(unknown).toMatchObject({ source: "conservative", contextWindow: 32_000, prices: null, tools: { supported: "unknown" }, resume: "restart" });
   });
@@ -178,6 +182,25 @@ describe("anthropic request shape (docs read 2026-11-12)", () => {
 });
 
 describe("openai-compatible request shape (docs read 2026-11-12)", () => {
+  it("uses exact window counts and accepts compact APInex catalog labels", () => {
+    const data = [
+      { id: "integer", context_length: 123_456, contextWindow: "1M" },
+      { id: "apinex", contextWindow: "1M" },
+      { id: "decimal", contextWindow: "1.25M" },
+      { id: "other", context_length: 0, context_window: "64000" },
+      { id: "nested", top_provider: { context_length: 32_000 } },
+      { id: "invalid", contextWindow: "unlimited" },
+    ];
+    expect(openaiAdapter.parseModels({ data }).models).toEqual([
+      { id: "integer", contextWindow: 123_456 },
+      { id: "apinex", contextWindow: 1_000_000 },
+      { id: "decimal", contextWindow: 1_250_000 },
+      { id: "other", contextWindow: 64_000 },
+      { id: "nested", contextWindow: 32_000 },
+      { id: "invalid" },
+    ]);
+  });
+
   it("uses the passport's output-limit field, Bearer auth, usage in the stream, tool results as tool messages", () => {
     const req: ChatRequest = {
       ...REQ,

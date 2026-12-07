@@ -14,7 +14,7 @@ export function modelOptions(models: readonly PickModel[]): PickerOption[] {
         label: m.displayName,
         group: "Mine",
         testId: `model-option-${m.modelKey}`,
-        hint: [m.slow ? `${TIER_NAMES[m.tier]} · Slow` : TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context`, priceWords(m), m.accountLabel].join(" · "),
+        hint: [m.slow ? `${TIER_NAMES[m.tier]} · Slow` : TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context${m.contextWindowSource === "default" ? " (estimated)" : ""}`, priceWords(m), m.accountLabel].join(" · "),
         keywords: `${m.modelKey} ${marks.join(" ")} ${m.tier}`,
         // B1: a router's free offer says, under its name, who may see the prompts (one plain line, no choice taken).
         ...(isRoutedFree(m)

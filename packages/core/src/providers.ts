@@ -28,6 +28,7 @@ import {
   costOf,
   discoverModels,
   currentModelList,
+  listedContext,
   type ListedModel,
   probeCapabilities,
   resolveRoute,
@@ -61,6 +62,8 @@ const newSecretName = (): string => `provider.${randomUUID()}.apiKey`;
 const secretName = (account: ProviderAccount): string => account.secretRef ?? "";
 
 export class ProviderService {
+  #contextRefreshes = new Map<string, { started: number; pending: boolean; work: Promise<void> }>();
+
   constructor(private readonly o: ProviderServiceOptions) {}
 
   private get repos() {
@@ -88,6 +91,42 @@ export class ProviderService {
       secrets = undefined;
     }
     return this.repos.providers.accounts().map((a) => this.view(a, a.secretRef !== null && (secrets?.has(secretName(a)) ?? false)));
+  }
+
+  async listWithCurrentContext(): Promise<AccountView[]> {
+    await Promise.all(this.list().filter((account) => account.hasKey && account.models.length > 0)
+      .map((account) => this.refreshModelContexts(account.id)));
+    return this.list();
+  }
+
+  private refreshModelContexts(accountId: string, force = false): Promise<void> {
+    const now = Date.now();
+    const previous = this.#contextRefreshes.get(accountId);
+    if (previous && (previous.pending || (!force && now - previous.started < 5 * 60_000))) return previous.work;
+    const refresh = {
+      started: now,
+      pending: true,
+      work: this.loadModelContexts(accountId).finally(() => { refresh.pending = false; }),
+    };
+    this.#contextRefreshes.set(accountId, refresh);
+    return refresh.work;
+  }
+
+  private async loadModelContexts(accountId: string): Promise<void> {
+    const listed = await this.currentModelList(accountId, AbortSignal.timeout(8_000));
+    if (!listed) return;
+    this.o.opened.db.transaction(() => {
+      for (const row of this.repos.providers.models(accountId)) {
+        const model = listed.get(row.modelKey);
+        const parsed = ModelPassportSchema.safeParse(row.passport);
+        if (!model || !parsed.success) continue;
+        const context = listedContext(model);
+        const saved = parsed.data;
+        if (context.contextWindowSource === "default" && saved.contextWindowSource === "provider") continue;
+        if (context.contextWindow === saved.contextWindow && context.contextWindowSource === saved.contextWindowSource) continue;
+        this.repos.providers.updatePassport(accountId, row.modelKey, { ...saved, ...context });
+      }
+    });
   }
 
   private view(account: ProviderAccount, hasKey: boolean): AccountView {
@@ -142,6 +181,7 @@ export class ProviderService {
     const settings = this.network();
     const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
     const report = await testConnection({ adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"), endpoint, route, timeouts: settings.timeouts, ...(signal ? { signal } : {}) });
+    if (report.ok) await this.refreshModelContexts(accountId, true);
     this.o.log.info("connection test", { accountId, ok: report.ok, route: route.kind, kind: report.failure?.kind, code: report.failure?.code, steps: report.steps.map((s) => `${s.step}:${s.ok ? "ok" : "fail"}:${s.ms}`) });
     return report;
   }
@@ -164,6 +204,7 @@ export class ProviderService {
     if (!account.secretRef) throw new Error("This account has no stored key to replace. Remove it and add it again.");
     this.o.secrets().set(account.secretRef, apiKey);
     this.o.log.info("provider key entered again", { accountId });
+    await this.refreshModelContexts(accountId, true);
     this.o.onCredentialsChanged?.(accountId);
     return report;
   }
@@ -256,7 +297,7 @@ export class ProviderService {
   /** Runs the capability probe on a model the catalog does not know, and stores what it found. */
   async probe(accountId: string, modelKey: string, signal?: AbortSignal): Promise<{ passport: ModelPassport; finding: string }> {
     const { account, endpoint } = this.endpoint(accountId);
-    const { passport } = this.model(accountId, modelKey);
+    const { id, passport } = this.model(accountId, modelKey);
     const settings = this.network();
     const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
     const outcome = await probeCapabilities({
@@ -268,9 +309,14 @@ export class ProviderService {
       retry: { maxAttempts: 2, baseDelayMs: 500, maxDelayMs: 2_000, maxRetryAfterMs: 10_000 },
       ...(signal ? { signal } : {}),
     });
-    this.repos.providers.updatePassport(accountId, modelKey, outcome.passport);
-    this.o.log.info("capability probe", { accountId, modelKey, tools: outcome.passport.tools.supported, finding: outcome.finding });
-    return outcome;
+    // Discovery may have refreshed the model's limit while the capability probe was running.
+    const latest = ModelPassportSchema.safeParse(this.repos.providers.getModel(id)?.passport);
+    const updated = latest.success
+      ? { ...outcome.passport, contextWindow: latest.data.contextWindow, contextWindowSource: latest.data.contextWindowSource }
+      : outcome.passport;
+    if (latest.success) this.repos.providers.updatePassport(accountId, modelKey, updated);
+    this.o.log.info("capability probe", { accountId, modelKey, tools: updated.tools.supported, finding: outcome.finding });
+    return { ...outcome, passport: updated };
   }
 
   /**
@@ -342,6 +388,7 @@ function modelView(m: Model): ModelView {
     ...(passport?.slow ? { slow: true } : {}),
     ...(p.success && p.data.working ? { working: p.data.working } : {}),
     contextWindow: p.success ? p.data.contextWindow : 1,
+    ...(passport?.contextWindowSource ? { contextWindowSource: passport.contextWindowSource } : {}),
     prices: p.success ? p.data.prices : null,
     inCatalog: p.success ? p.data.source === "catalog" : false,
     example: p.success ? p.data.example === true : false,

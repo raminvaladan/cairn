@@ -533,7 +533,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           send({ v, kind: "settings.theme.result", replyTo: msg.id, theme: readTheme(msg.dir) });
           return;
         case "providers.list":
-          send({ v, kind: "providers.list.result", replyTo: msg.id, accounts: providers(msg.dir).list() });
+          send({ v, kind: "providers.list.result", replyTo: msg.id, accounts: await providers(msg.dir).listWithCurrentContext() });
           return;
         case "providers.add": {
           // `msg.input.apiKey` is the key: it goes to the provider's own address and into secure storage, nowhere else.
