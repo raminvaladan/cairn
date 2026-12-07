@@ -682,6 +682,14 @@ behind the same event.
 **D-P5-07. Step ceilings by tier: 200 frontier, 120 strong, 50 fast, 30 unknown model calls per turn.** A step is one
 model call. Reaching it ends the turn with a plain explanation; `continue` starts a new turn. A setting.
 
+**D-P5-07a. A finishing allowance at the ceiling while the plan is unfinished (Ramin's report, 2026-12-07).** His words
+for the defect: the model still stops at the last task-list item, though an earlier update said it was fixed. Once the
+turn reaches its tier's ceiling and the plan written in it (or carried into it by Continue or resume) still has
+unfinished items, the turn gets `PLAN_FINISH_STEPS` (12) more model calls to finish them and send the reply; while it does,
+the request says so, and the stop names the items still unfinished and says Continue finishes them. A turn with no plan
+keeps the plain ceiling, unchanged. The allowance is bounded on purpose: the ceiling still ends the turn, so a model going
+in circles cannot spend without limit, and the verify loop's own rounds are untouched (D-P13-05).
+
 **D-P5-08. The loop detector's thresholds:** the same call with the same result 3 times within the last 8 calls of
 the turn; a file that returns to a version it already had 2 times in the turn (one revert is a correction). The same
 call with a different result is not a loop. Both stop the turn with the words in `context/loop-detector.ts`.

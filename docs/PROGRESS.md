@@ -6777,6 +6777,39 @@ Focused provider, core and timeline tests passed 36/36. The initial independent 
 
 The full Vitest suite passed with 1,048 passed and 15 skipped. Typecheck, lint and build passed. After the layout adjustment, renderer and e2e typechecks, lint of the revised files, and the renderer build passed again. The exact final unpacked Windows build passed 2/2, including native video playback, image viewer Escape and focus, adequate native control width, reopening the same session after a full app relaunch, and Phase 3 clipboard and attachment behavior. The isolation report found no leftover processes, ports or personal-profile writes. Evidence: artifacts/cairn-redesign-phase4-supervisor.log, artifacts/cairn-redesign-phase4-exact-windows.log and artifacts/redesign-phase4/generated-media.png. Handover for Phase 5: keep the generated viewer and confirm playback at desktop minimum size and in both themes.
 
+## The step ceiling at the last plan item (2026-12-07)
+
+**The report.** Ramin: the model still stops when it reaches the last item of its task list, though an earlier update said
+it was fixed — this time on a model whose tier Cairn does not know (`STEP_CEILINGS.unknown` = 30), in a turn that ended
+`step_ceiling` with 29 of 30 steps used and its last plan item still `in_progress`.
+
+**What the code did.** `#drive` stopped the turn as soon as `turn.steps >= ceiling`, before the next model call, so the
+call that would have finished the item and written the reply was never made. The tier's ceiling is the only budget for a
+turn (D-P5-07); a verify round gets a fresh turn, but a long task under one message does not.
+
+**The change.** `#stepBudget` gives a bounded finishing allowance: once the ceiling is reached while the plan written in
+the turn (or carried into it by Continue or resume) still has unfinished items, the turn gets `PLAN_FINISH_STEPS` (12)
+more model calls. During them the request carries a note asking the model to finish the last item from the results it
+already has, update `task_list` when the work is really done, send the final reply, and report anything it could not
+complete. If the allowance is used up too, the stop names the unfinished items and says Continue finishes them. A turn
+with no plan keeps the plain ceiling, word for word as before. The allowance is deliberately bounded: the tier's ceiling
+still ends the turn, so a model going in circles cannot spend without limit, and D-P13-05's verify loop (no ceiling of
+rounds) is untouched. Recorded as D-P5-07a in `docs/DECISIONS.md`.
+
+**Tests** (`packages/core/src/session/agent.net.test.ts`, the fake provider, unknown tier, ceiling 30):
+
+- a one-item plan, stop reached at step 30, finishes at step 32 with its reply — the reported case (`done`, steps 32);
+  this test failed before the change with `stopped`, steps 30;
+- the same for a three-item plan stopped mid-way, not only at the last item;
+- the earlier Codex cases stay green: a long plan finished at the last item, and the allowance exhausted at 42 steps with
+  the task list left untouched;
+- with no plan, the plain 30-step stop and its exact words, and Continue going on, unchanged.
+
+**Checks.** `pnpm typecheck` and `pnpm lint` pass. The whole suite passes: 1,094 tests passing, 15 skipped, 0 failing
+(`artifacts/step-ceiling-suite.log`, 673.94 s). Not done here: the packaged desktop build, and the separate defect that
+`browser_click` reports success without confirming the page moved (see `docs/evidence/STOP-DIAGNOSIS.md`), which stops
+turns as `loop_detected` and is the other stop Ramin met.
+
 ## Desktop redesign phase 5 — Whole-app alignment and launch (2026-12-03)
 
 Cairn now opens an empty New session on ordinary startup. Its profile remembers the project folder and optional environment identity separately from the account-qualified model choice or Auto. Migration seeds missing choices from usable session metadata without opening the transcript. A missing project shows a notice and a missing manual model stays selected as unavailable. Automatic provider fallback does not overwrite the user’s recorded model preference. Existing history is opened through navigation. The folder restore still requires the existing saved-environment admission path.
@@ -6817,6 +6850,29 @@ matching read evidence; failed/no-op interleavings still stop at the threshold; 
 timeline. Unverified: why the original model repeated reads, any provider/upstream contribution, and successful
 browser clicks whose side effects are not visible in the text snapshot. No live paid API, user logs or credentials were
 used. Whole-suite verification, commit and push remain with the supervisor.
+
+### P0 follow-up: the person's own two stops, read from the log (2026-12-03)
+
+The field review asked which side stopped the model twice. Answered from the person's own `cairn.db`, not a fixture:
+session `01M8Y0WA34T7W3MKHMZRTSEK4M`, read-only, structure only (event number, time, type, reason, tool name, call id,
+success, shortened output hash — no output text, since that session's subject is a wallet file). Both tables are in
+`docs/evidence/STOP-DIAGNOSIS.md`; the reader script is `artifacts/stop-evidence/extract.mjs` (temporary tooling, which
+Git ignores), re-runnable with `node --disable-warning=ExperimentalWarning artifacts/stop-evidence/extract.mjs`.
+
+Both stops are `turn.ended` with `reason: "loop_detected"`: seq 1207 at `13:55:26.230Z` after 28 steps, and seq 1361 at
+`14:12:01.630Z` after 9 steps in the turn the person started with Continue at `14:07:45`. In each, three `browser_read`
+calls with input `{}` returned the same output hash `c0ff2bb436e4aba7` — the page never changed — with successful
+`browser_click` calls between them. The guard was right about the evidence it holds.
+
+The fault is Cairn's, not the provider's: `loop_detected` is written by `detectLoop` by code over the log; no `error`,
+no `ProviderFailure` and no `work.waiting` appears in either window; every read returned `ok: true` with a full 1,687-byte
+answer. The provider's own trouble that day is separate and recovered without stopping the work: `core.log` shows
+`provider_overloaded` waits at `13:18:27` (over after 5,011 ms), `17:05:39`, and `16:32:50`, where the person answered with
+`model.switched`. None is at 13:55 or 14:12. The upstream cause of both stops is `browser_click`, which reports
+`ok: true` without confirming that the page moved, so the model retries its only observation until the guard fires. That
+click defect is **not** fixed here and has no test; it is reproduced by hand with a one-button page whose counter stays at
+zero after a reported `Clicked [1].`
+
 
 Supervisor verification. Typecheck, lint and build passed. The first combined Vitest run completed with 1,052 passing tests and one skipped test from a failed 60-second setup hook in the 10,000-file tools benchmark. All net files completed without failures. The separately rerun complete unit project passed all 665 tests, including the filesystem benchmark. Together the accepted receipts cover 1,053 passing tests and 15 regular skips on the same runtime revision. The intermediate max-worker combined run ended without a final test summary and is not acceptance evidence. See artifacts/cairn-field-phase0-verification.log and artifacts/cairn-field-phase0-unit-gate.log.
 
