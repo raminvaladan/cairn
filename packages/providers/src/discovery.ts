@@ -131,7 +131,7 @@ async function fillPublicContext(opts: Omit<DiscoverOptions, "catalog" | "provid
   try {
     const deadline = AbortSignal.timeout(5_000);
     const signal = opts.signal ? AbortSignal.any([opts.signal, deadline]) : deadline;
-    const res = await send({ url: "https://apinex.bond/api/public/models", method: "GET", headers: { accept: "application/json" } }, { route: opts.route, timeouts: opts.timeouts, signal });
+    const res = await send({ url: "https://apinex.bond/api/public/models", method: "GET", headers: { accept: "application/json", "user-agent": "Cairn Desktop" } }, { route: opts.route, timeouts: opts.timeouts, signal });
     const body = await res.text();
     if (res.status !== 200) return;
     const catalog = JSON.parse(body) as { models?: unknown } | null;
