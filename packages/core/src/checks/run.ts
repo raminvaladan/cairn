@@ -10,6 +10,8 @@ import { childEnvironment, killTree } from "@cairn/tools";
 
 /** A check that runs longer than this is stopped (D-P8-03): ten minutes covers a cold build on this laptop. */
 export const CHECK_TIMEOUT_MS = 600_000;
+/** The setting the loop is built with: the fallback, not a limit someone chose. */
+export const DEFAULT_CHECK_TIMEOUT = CHECK_TIMEOUT_MS;
 const MAX_CAPTURE = 5_000_000;
 /** The longest a check may ever run, whatever its measured time. */
 export const CHECK_TIMEOUT_CEILING_MS = 60 * 60_000;
@@ -18,9 +20,14 @@ export const CHECK_TIMEOUT_CEILING_MS = 60 * 60_000;
  * The limit for one run of a check (P19 follow-up): ten minutes, or three times what this command took here before,
  * up to an hour. This repository's whole Vitest run takes close to ten minutes on a busy laptop and was killed at the
  * flat limit, mid-run, reported as a failed test run. An explicit limit (tests) wins.
+ *
+ * The loop passes the setting it was built with, which is {@link DEFAULT_CHECK_TIMEOUT}. Handing that fallback in must
+ * not cancel the growth, or a suite of over 200 s is always stopped at ten minutes however often it is measured
+ * (found 2026-12-07: Cairn's own `pnpm test` took 674 s and was killed at 600 s). A limit someone really chose is
+ * kept as it is.
  */
 export function checkTimeoutFor(expectedMs: number | undefined, override?: number): number {
-  if (override !== undefined) return override;
+  if (override !== undefined && override !== DEFAULT_CHECK_TIMEOUT) return override;
   if (expectedMs === undefined || !Number.isFinite(expectedMs)) return CHECK_TIMEOUT_MS;
   return Math.min(CHECK_TIMEOUT_CEILING_MS, Math.max(CHECK_TIMEOUT_MS, Math.round(expectedMs * 3)));
 }
@@ -55,7 +62,8 @@ export function checkEnvironment(source: NodeJS.ProcessEnv = process.env): Recor
 
 export function runCheck(o: { command: string; cwd: string; shell: ShellInfo; signal: AbortSignal; timeoutMs?: number; env?: Record<string, string>; onOutput?: (text: string) => void }): Promise<CheckRun> {
   const started = performance.now();
-  const timeoutMs = o.timeoutMs ?? CHECK_TIMEOUT_MS;
+  // An explicit limit wins; the unchanged fallback still grows to three times a measured time (see checkTimeoutFor).
+  const timeoutMs = checkTimeoutFor(undefined, o.timeoutMs);
   return new Promise<CheckRun>((resolve) => {
     if (o.signal.aborted) {
       resolve({ exitCode: -1, output: "", durationMs: 0, stopped: "cancelled" });

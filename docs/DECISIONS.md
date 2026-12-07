@@ -690,6 +690,13 @@ the request says so, and the stop names the items still unfinished and says Cont
 keeps the plain ceiling, unchanged. The allowance is bounded on purpose: the ceiling still ends the turn, so a model going
 in circles cannot spend without limit, and the verify loop's own rounds are untouched (D-P13-05).
 
+**D-P8-03. A check's time limit grows with its measured time (P19 follow-up; fixed 2026-12-07).** Ten minutes is the
+fallback, not a ceiling: a check whose command Cairn has measured in this project gets three times its median, up to an
+hour. The loop hands in the setting it was built with, which *is* that fallback, and until 2026-12-07 that value won as an
+"explicit limit", so the growth never applied (a suite measured at 594–599 s, 551 s and 578 s was still stopped at 600 s:
+Cairn's own `pnpm test` took 674 s and was reported as a stopped check). Now the unchanged fallback does not cancel the
+growth; a limit someone really chose is kept as it is. Recorded in PROGRESS.
+
 **D-P5-08. The loop detector's thresholds:** the same call with the same result 3 times within the last 8 calls of
 the turn; a file that returns to a version it already had 2 times in the turn (one revert is a correction). The same
 call with a different result is not a loop. Both stop the turn with the words in `context/loop-detector.ts`.

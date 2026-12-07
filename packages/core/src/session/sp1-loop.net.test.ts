@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { greenFor } from "../checks/green.js";
+import { checkTimeoutFor, DEFAULT_CHECK_TIMEOUT } from "../checks/run.js";
 import { BackupStore } from "@cairn/db";
 
 const fake = new FakeProvider({ script: {} });
@@ -182,6 +183,45 @@ describe("SP1 item 21.5: one heavy job at a time across sessions", () => {
     expect(kit.heavy.waiting).toBe(0);
     releaseOther();
   }, 120_000);
+});
+
+describe("a check's time limit on the loop", () => {
+  it("grows from this project's measured run, so a suite longer than the ten-minute fallback is not stopped", async () => {
+    // Two tasks: the first measures the sample's test command (a real `npm run test`), the second is measured against it.
+    kit.close();
+    kit = await makeKit(fake, { realTools: true, shell: detectShell(), timing: true });
+    confirm();
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: sample.good, new: "return b + a;" } }), say("Done."));
+    const events: StoredEvent[] = [];
+    const first = await kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text: "Swap the operands" }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+    expect(first.outcome.status).toBe("done");
+    const env = kit.opened.repos.sessions.get(first.sessionId)!.environmentId!;
+    // The first task's own real run is remembered; Cairn is then told this command takes close to eleven minutes here
+    // (the case that used to be stopped at ten, whatever else the store held).
+    expect(kit.timing.runs(env, "npm run test").length).toBeGreaterThan(0);
+    const measured = 674_000;
+    for (let i = 0; i < 3; i++) kit.timing.record(env, { command: "npm run test", ms: measured, exitCode: 0, kind: "check" });
+    expect(kit.timing.expected(env, "npm run test")!.ms).toBe(measured);
+
+    // The second task changes a file, so its verify round runs the check again and the row carries the measured time.
+    events.length = 0;
+    const row = { expectedMs: 0, ran: false };
+    const watch = (e: StoredEvent) => {
+      events.push(e);
+      if (e.type === "check.started" && e.payload.expectedMs !== undefined) {
+        row.expectedMs = e.payload.expectedMs;
+        row.ran = true;
+      }
+    };
+    load(contract(), calls({ name: "edit_file", args: { path: sample.file, old: "return b + a;", new: "return a + b;" } }), say("Done."));
+    const second = await kit.agent.run({ action: "send", sessionId: first.sessionId, text: "Put it back" }, { onQuestion: "stop", onEvent: watch });
+    expect(second.outcome.status).toBe("done");
+    // The loop read the measured time for the row, and its limit is three times that, not the ten-minute fallback.
+    expect(row.ran).toBe(true);
+    expect(row.expectedMs).toBe(measured);
+    expect(checkTimeoutFor(row.expectedMs, DEFAULT_CHECK_TIMEOUT)).toBe(3 * measured);
+    expect(checkTimeoutFor(row.expectedMs, DEFAULT_CHECK_TIMEOUT)).toBeGreaterThan(DEFAULT_CHECK_TIMEOUT);
+  }, 180_000);
 });
 
 describe("SP1 item 21.4: the machine guard on the rows and the card", () => {

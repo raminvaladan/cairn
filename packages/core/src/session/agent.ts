@@ -45,7 +45,7 @@ import { mergePauses, pausesOf, proofCard } from "./proof.js";
 import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts, largeLimits, type LargeLimits } from "./contract.js";
 import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
-import { CHECK_TIMEOUT_MS, checkEnvironment, checkTimeoutFor, runCheck, timeoutWords } from "../checks/run.js";
+import { DEFAULT_CHECK_TIMEOUT, checkEnvironment, checkTimeoutFor, runCheck, timeoutWords } from "../checks/run.js";
 import { affectedPlan, bailPlan, failureExcerpt, runnerOf, type AffectedPlan, type BailPlan } from "../checks/fast.js";
 import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
@@ -183,7 +183,7 @@ export interface AgentLimits {
   context: Partial<Omit<ContextLimits, "budget">>;
   /** Overrides the no-progress setting: the same failure this many rounds in a row stops the verify loop (P13). */
   noProgressRounds?: number;
-  /** The most one check may run (P8). */
+  /** The most one check may run (P8); the fallback, which still grows to three times a measured time (see run.ts). */
   checkTimeoutMs: number;
   /**
    * SP1's measurement only (never a person's setting): false runs the verify rounds as before SP1, with no affected
@@ -213,7 +213,7 @@ export const DEFAULT_LIMITS: AgentLimits = {
   maxResultChars: 1_000_000,
   loop: DEFAULT_LOOP_LIMITS,
   context: {},
-  checkTimeoutMs: CHECK_TIMEOUT_MS,
+  checkTimeoutMs: DEFAULT_CHECK_TIMEOUT,
 };
 
 export interface AgentOptions {
@@ -1427,7 +1427,7 @@ export class Agent {
         this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: "test", command: testCheck.command, round, ran: plan.command.slice(0, 4200), scope: "criteria", criteria: named.map((c) => c.id), ...(machine ? { machine } : {}) } }]);
         let r: Awaited<ReturnType<typeof runCheck>>;
         try {
-          r = await runCheck({ command: plan.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+          r = await runCheck({ command: plan.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#checkLimit(v.created?.environmentId, testCheck.command), env });
         } finally {
           release?.();
         }
@@ -1826,6 +1826,16 @@ export class Agent {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The limit for one run of a check here: three times what this command took in this project, so a suite that takes
+   * longer than the ten-minute fallback is not killed mid-run (see checkTimeoutFor). Without a timing service, the
+   * fallback.
+   */
+  #checkLimit(environmentId: string | undefined, command: string): number {
+    const timing = this.#o.timing && environmentId ? this.#o.timing.host(environmentId) : undefined;
+    return checkTimeoutFor(this.#safeExpected(timing, command)?.ms, this.#limits.checkTimeoutMs);
   }
 
   #expectedOf(services: ToolServices, input: unknown): Expected | undefined {

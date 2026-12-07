@@ -6777,6 +6777,37 @@ Focused provider, core and timeline tests passed 36/36. The initial independent 
 
 The full Vitest suite passed with 1,048 passed and 15 skipped. Typecheck, lint and build passed. After the layout adjustment, renderer and e2e typechecks, lint of the revised files, and the renderer build passed again. The exact final unpacked Windows build passed 2/2, including native video playback, image viewer Escape and focus, adequate native control width, reopening the same session after a full app relaunch, and Phase 3 clipboard and attachment behavior. The isolation report found no leftover processes, ports or personal-profile writes. Evidence: artifacts/cairn-redesign-phase4-supervisor.log, artifacts/cairn-redesign-phase4-exact-windows.log and artifacts/redesign-phase4/generated-media.png. Handover for Phase 5: keep the generated viewer and confirm playback at desktop minimum size and in both themes.
 
+## A check's time limit never grew (2026-12-07)
+
+**What happened.** After the step-ceiling fix, Cairn's own `pnpm test` check (the one this repository defines as "done")
+was stopped at 600 s and reported as a failed test run. It was not a failing test: the same command run by hand finished
+in 673.94 s with 1,094 tests passing and 15 skipped. The 600 s stop is Cairn's `CHECK_TIMEOUT_MS`, and it should not have
+been used: D-P8-03 and its P19 follow-up say a check gets **three times** the time the command was measured at here, up
+to an hour, exactly because this suite runs near ten minutes.
+
+**The cause, in code.** `checkTimeoutFor(expectedMs, override)` returned the `override` first. The loop calls it as
+`checkTimeoutFor(expected?.ms, this.#limits.checkTimeoutMs)`, and `checkTimeoutMs` defaults to `CHECK_TIMEOUT_MS` itself —
+so the loop always handed in 600_000 as an "explicit limit", which won over the measured time every time. The growth was
+never applied by the loop, whichever run it had measured. The stored evidence agrees: of this project's 56 recorded check
+runs, none ever exceeded 600 s (599 s was the highest), while `run_command` runs of the same suite reached 601 s and 674 s
+and were kept; the three runs of 551 s, 579 s and 595 s could not have got past their measured limit with 3× applied
+(that would have been 1,653 s, 1,737 s and 1,785 s), so the flat limit was in force.
+
+**The change.** `DEFAULT_CHECK_TIMEOUT` names the fallback, and `checkTimeoutFor` treats that unchanged value as "no
+choice made": the measured time still applies. A limit someone really chose is kept as before. `runCheck` itself also
+grows the fallback rather than passing it to `spawn` verbatim, so no caller can cancel the growth by accident.
+`#checkLimit` is the one place the loop works out a check's limit; the acceptance-criteria run (which reads a named test
+from the whole suite) uses it too.
+
+**Tests.** `checkTimeout.test.ts` (the unit test failed before the change: `674_000` with the default override returned
+600_000) and `sp1-loop.net.test.ts`, which runs the real loop against `npm run test` in the sample project: the check's
+row carries the measured time, and the limit for that row is `3 × 674 s`. Both tests were checked by putting the old
+condition back: both fail, and pass again with the fix.
+
+**Not done here.** The packaged desktop build was not run. The running app keeps its old code until rebuilt; after a
+rebuild, the next check here reads this project's 551 s, 579 s and 595 s as its median (about 580 s) and gets ~29 minutes
+instead of 10.
+
 ## The step ceiling at the last plan item (2026-12-07)
 
 **The report.** Ramin: the model still stops when it reaches the last item of its task list, though an earlier update said
