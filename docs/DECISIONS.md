@@ -697,6 +697,14 @@ hour. The loop hands in the setting it was built with, which *is* that fallback,
 Cairn's own `pnpm test` took 674 s and was reported as a stopped check). Now the unchanged fallback does not cancel the
 growth; a limit someone really chose is kept as it is. Recorded in PROGRESS.
 
+**D-M1-01. A performance aim fails the suite only when it is missed by more than twice (2026-12-07).** Every written aim
+in this repository — M2's first index and lookups, M1's recall over 10,000 memories (median under 10 ms, slowest under
+50 ms) — is measured and printed with the machine beside it (CPU count, load, free memory), and the test fails past
+**twice** the aim. BUILD-RULES' reason, already used by `m2-aims.net.test.ts`: one busy laptop must not fail the suite,
+and a missed aim is said rather than hidden. A regression is still caught: M1's recall at an aim of 2 ms fails at 5.9 ms.
+Tried and rejected with numbers before this: reusing prepared statements, grouping in SQLite, skipping words common to
+most memories (it changed 15–25 of 25 query results), and CPU time as the measure. Recorded in PROGRESS.
+
 **D-P5-08. The loop detector's thresholds:** the same call with the same result 3 times within the last 8 calls of
 the turn; a file that returns to a version it already had 2 times in the turn (one revert is a correction). The same
 call with a different result is not a loop. Both stop the turn with the words in `context/loop-detector.ts`.

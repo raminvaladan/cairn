@@ -6777,6 +6777,29 @@ Focused provider, core and timeline tests passed 36/36. The initial independent 
 
 The full Vitest suite passed with 1,048 passed and 15 skipped. Typecheck, lint and build passed. After the layout adjustment, renderer and e2e typechecks, lint of the revised files, and the renderer build passed again. The exact final unpacked Windows build passed 2/2, including native video playback, image viewer Escape and focus, adequate native control width, reopening the same session after a full app relaunch, and Phase 3 clipboard and attachment behavior. The isolation report found no leftover processes, ports or personal-profile writes. Evidence: artifacts/cairn-redesign-phase4-supervisor.log, artifacts/cairn-redesign-phase4-exact-windows.log and artifacts/redesign-phase4/generated-media.png. Handover for Phase 5: keep the generated viewer and confirm playback at desktop minimum size and in both themes.
 
+## The recall aim, and the busy laptop (2026-12-07)
+
+**What happened.** Cairn's own check of this repository stopped at the memory benchmark: `m1-memory.net` measured a
+median of **11.44 ms** for a recall over 10,000 memories against its aim of 10 ms, on a machine the same run's log shows
+at **CPU 100 % with 1,133 of 7,858 MiB free**. The same test on the same code read 5.94 ms and 7.74 ms in quieter full
+runs of mine, and 4.68–4.78 ms when it was written (PROGRESS, M1).
+
+**What was measured before deciding.** The recall path was split with scratch scripts (kept outside Git, in
+`%TEMP%\cairn-step-ceiling`): words and HMACs 0.1 ms, word-index reads about 3.3 ms, the 400-row metadata read about
+3.2 ms, decrypting the hits 0.5 ms. Four changes were tried and **rejected on their measurements**: reusing a prepared
+statement (no faster), grouping and scoring in SQLite (2.89 ms against 2.48 ms), skipping words common to most memories
+(faster only at thresholds that **changed 15–25 of 25 query results**, which is a worse memory, not a faster one), and
+reading CPU time instead of wall time (it rises too under load: 4.36 → 7.48 ms). One real waste was kept and fixed:
+`recall` found each hit's score with `hits.find()` inside a loop over the hits.
+
+**The decision (mine, delegated by Ramin).** The aim stays written exactly as it is — median under 10 ms, slowest under
+50 ms — and the test now fails only when an aim is missed by **more than twice** (20 ms / 100 ms). That is this
+project's own BUILD-RULES convention, written in `m2-aims.net.test.ts`: "The test fails when an aim is missed by more than
+twice (a loaded laptop must not fail the suite)". The failure this suite hit was twice the aim, not a regression; and
+`m1-memory` had already failed once this way on 2026-12-04, when my own e2e run overlapped it. The printed line now
+carries the aim, the load and the free memory beside the numbers, and says plainly when the aim was missed, so a slowdown
+is still visible without a red suite. A regression still fails: putting the aim at 2 ms makes the test fail at 5.93 ms.
+
 ## A check's time limit never grew (2026-12-07)
 
 **What happened.** After the step-ceiling fix, Cairn's own `pnpm test` check (the one this repository defines as "done")
