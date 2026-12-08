@@ -518,6 +518,23 @@ describe("resume", () => {
     expect(events.find((e) => e.type === "tool.result")?.payload).toMatchObject({ code: "interrupted", ok: false });
     expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("This call was interrupted: Cairn stopped while it was running");
   });
+
+  it("a message sent to a session left with an open turn is kept and read after the interrupted work", async () => {
+    // Ramin, 2026-12-08 (0.1.6): the laptop shut down mid-turn; in the morning the session refused every message with
+    // "This session has a turn that did not finish. Continue it first." and the core dropped the words if they got in.
+    const k = await kit();
+    fake.load({ turns: [calls({ name: "hang", args: {} }), say("Recovered."), say("Now your message.")] });
+    const started = new Promise<string>((resolve) => void start(k, "Hang", { onEvent: (e) => e.type === "tool.started" && resolve(e.sessionId) }));
+    const sessionId = await started;
+    // The core stopped while the call ran (as a shutdown does): a new agent sends a message into that open turn.
+    const sent = await k.restart().run({ action: "send", sessionId, text: "Also check the logs" }, { onQuestion: "stop" });
+    expect(sent.outcome.status).toBe("done");
+    const events = k.opened.events.read(sessionId);
+    const said = events.filter((e) => e.type === "message.user").map((e) => (e.payload as { text: string }).text);
+    expect(said).toContain("Also check the logs");
+    expect(JSON.stringify(bodies(fake).at(-1)?.messages)).toContain("Also check the logs");
+    consistent(k, sessionId);
+  });
 });
 
 async function waitFor(check: () => boolean, ms = 5_000): Promise<void> {

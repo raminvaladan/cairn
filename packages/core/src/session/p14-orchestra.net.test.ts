@@ -481,6 +481,28 @@ describe("P14 the rules by code", () => {
     expect(workerModel(lead, [lead, priced("dear", "frontier", 5)])).toBeUndefined();
     expect(workerModel(priced("x", "strong", null), [priced("mini", "fast", 0.25)])).toBeUndefined();
   });
+  /**
+   * Ramin, 2026-12-08: on his own machine the orchestra was never offered, so a task he approved as orchestra work was
+   * done by the leader alone. The cause is here. His leader was a free model priced 0, and his provider's list marks
+   * almost every model's tool support "unknown" (534 of 581 enabled models), so no candidate passed the old test of
+   * `tools.supported === "yes"` and *no cheaper worker existed at all*. Tool support that Cairn has not proved yet is
+   * not a model that cannot use tools: a worker runs with tools whatever a passport says, and its checks judge the work.
+   */
+  const pricedTools = (id: string, tier: "frontier" | "strong" | "fast" | "unknown", price: number, tools: "yes" | "no" | "unknown"): Priced => ({
+    id,
+    displayName: id,
+    modelKey: id,
+    providerAccountId: "a1",
+    passport: testPassport("openai", { tier, tools: { supported: tools, parallel: false, forced: false }, prices: { currency: "USD", inputPerMTok: price, outputPerMTok: price * 5, cachedInputPerMTok: price / 10 } }),
+  });
+  it("a free leader's workers are that same model, so nothing is paid for them", () => {
+    // Ramin, 2026-12-08: "when the model is free, the workers must be that same model too." Nothing costs less than
+    // nothing, and the same model keeps the quality the person chose; the workers' fresh contexts are the saving.
+    const free = pricedTools("free", "strong", 0, "unknown");
+    expect(workerModel(free, [free, pricedTools("free-sibling", "strong", 0, "unknown"), pricedTools("paid", "fast", 0.5, "unknown")])?.id).toBe("free");
+    // The same holds when only paid models are set up beside it: a free leader never sends work to a paid model.
+    expect(workerModel(free, [free, pricedTools("paid", "fast", 0.5, "yes")])?.id).toBe("free");
+  });
   it("the second model is the strongest other model, another account first; none when only one", () => {
     const w = priced("w", "strong", 3);
     expect(secondModel(w, [w, priced("f", "fast", 1), priced("s2", "strong", 2, "a2"), priced("s1", "strong", 2)])?.id).toBe("s2");

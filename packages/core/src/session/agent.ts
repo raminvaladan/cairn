@@ -51,7 +51,7 @@ import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
 import { confirmedChecks, considerTiming } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
-import { AttachmentError, attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
+import { attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
 import { isExplanatoryRequest, isTechnicalTask, lessonFitsTask } from "../upfork/relevance.js";
 import { upforkReference } from "../upfork/reference.js";
 import { Masker } from "../environments/mask.js";
@@ -741,7 +741,8 @@ export class Agent {
       if (action.action !== "start") await this.#ensureWorktrees(run);
       let attachments: EventPayload<"message.user">["attachments"] = [];
       if (action.action === "send" && action.attachments?.length) {
-        if (run.view.openTurn) throw new AttachmentError("This turn is still open. Continue it before sending attachments.");
+        // Ramin, 2026-12-08 (0.1.6): a turn Cairn left open takes the attachments too: the message goes into it, and the
+        // model reads both when it picks up where the log ends. They used to be refused with no way to send at all.
         attachments = storeAttachments(action.attachments, this.#o.backups, this.#o.providers.modelById(run.view.modelId).passport.vision);
       }
       opts.onAccepted?.(sessionId);
@@ -2539,8 +2540,14 @@ export class Agent {
       case "send":
       case "continue": {
         if (open) {
-          // A turn left open (a crash, or a headless run that stopped for a question) is finished first.
+          // A turn left open (a crash, a closed laptop, or a headless run that stopped for a question) is finished first.
           resumed();
+          // Ramin, 2026-12-08 (0.1.6): the person's words must not be dropped by that. They join the interrupted turn's
+          // conversation, so the model reads them as soon as it picks up where the log ends.
+          if (action.action === "send") {
+            this.#write(run, [{ type: "message.user", turnId: open.turnId, payload: { text: action.text, attachments, lang: detectLang(action.text) } }]);
+            run.mustCall = true;
+          }
           return undefined;
         }
         const turnId = this.#ulid();
