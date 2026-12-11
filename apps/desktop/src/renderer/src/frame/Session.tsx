@@ -6,7 +6,6 @@ import { CairnMark } from "../brand/CairnMark";
 import { AUTO, autoChoice, mineModels, type PickModel } from "../lib/models";
 import { formatDuration, isActivityRow, taskState, turnActivity, type Row, type TaskView, type Timeline } from "../lib/timeline";
 import { useLive } from "../live/store";
-import { initialSessionTitle } from "../live/title";
 import { Button, StateIcon } from "../ui/controls";
 import { Dialog, useToast } from "../ui/dialog";
 import { cx } from "../ui/presence";
@@ -179,15 +178,27 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const modelMessageId = timeline?.rows.filter((row) => row.kind === "assistant" && !row.streaming).at(-1)?.id;
   const followupRequest = useRef(0);
   const outcome = sessionId ? store.outcomes.get(sessionId) : undefined;
+  const completed = !running && (outcome?.status === "done" || (!outcome && timeline?.lastTurnEnd?.reason === "stop"));
+  const expectedTitle = summary?.title;
+  const titleReady = useRef<Promise<void> | undefined>(undefined);
+  const listed = expectedTitle !== undefined;
+  useEffect(() => {
+    titleReady.current = sessionId && modelMessageId && completed && expectedTitle
+      ? store.suggestTitle(sessionId, modelMessageId, expectedTitle)
+      : undefined;
+  }, [sessionId, modelMessageId, completed, expectedTitle, store]);
   useEffect(() => {
     const request = ++followupRequest.current;
     setFollowup(undefined);
-    if (!sessionId || !modelMessageId || running || outcome?.status !== "done") return;
-    void store.op({ op: "session.suggest-followup", sessionId }).then((result) => {
-      if (request === followupRequest.current && result.op === "session.suggest-followup" && result.suggestion) setFollowup({ value: result.suggestion, sessionId, modelMessageId });
+    if (!sessionId || !modelMessageId || !completed || !listed || outcome?.status !== "done") return;
+    void (titleReady.current ?? Promise.resolve()).then(() => {
+      if (request === followupRequest.current) return store.op({ op: "session.suggest-followup", sessionId });
+      return undefined;
+    }).then((result) => {
+      if (request === followupRequest.current && result?.suggestion) setFollowup({ value: result.suggestion, sessionId, modelMessageId });
     }).catch(() => undefined);
     return () => { followupRequest.current++; };
-  }, [sessionId, modelMessageId, running, outcome?.status, outcome?.reason, store]);
+  }, [sessionId, modelMessageId, completed, listed, outcome?.status, store]);
   const models = useMemo(() => mineModels(store.accounts), [store.accounts]);
   const modelName = useCallback((id: string) => models.find((m) => m.id === id)?.displayName ?? "a model no longer configured", [models]);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
@@ -275,8 +286,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       const environmentId = target.kind === "draft" ? target.environmentId : undefined;
       const model = resolve(draftModel);
       if ((!folder && !environmentId) || !model) throw new Error("Choose a project and model before sending.");
-      const title = initialSessionTitle(text);
-      const id = await store.run({ action: "start", title, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message }, { suggestTitle: true });
+      const id = await store.run({ action: "start", title: "New session", model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
       onStarted(id);
       return;
     }

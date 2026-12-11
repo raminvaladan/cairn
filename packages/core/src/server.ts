@@ -476,11 +476,12 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
               const session = opened.repos.sessions.get(msg.op.sessionId);
               let applied = false;
               if (session && opened.repos.sessions.canSuggestTitle(session.id, msg.op.expectedTitle)) {
-                const first = opened.events.read(session.id).find((event) => event.type === "message.user" && !(event.payload as { source?: string }).source);
+                const events = opened.events.read(session.id);
+                const first = events.find((event) => event.type === "message.user" && !event.payload.source);
                 if (first?.type === "message.user") {
                   const provider = providers(msg.dir);
-                  const selected = provider.modelById(session.modelId);
-                  const suggestion = await suggestSessionTitle(provider, selected.id, first.payload.text);
+                  const model = events.findLast((event) => event.type === "message.model.completed");
+                  const suggestion = await suggestSessionTitle(provider, model?.type === "message.model.completed" ? model.payload.modelId : session.modelId, first.payload.text);
                   if (suggestion) applied = opened.repos.sessions.suggestTitle(session.id, msg.op.expectedTitle, suggestion);
                 }
               }

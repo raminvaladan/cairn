@@ -47,7 +47,7 @@ export class LiveStore {
   /** Runs accepted by the core and not yet ended, as this window saw them. */
   readonly running = new Set<string>();
   readonly outcomes = new Map<string, RunOutcome>();
-  readonly #pendingTitles = new Map<string, { expectedTitle: string; cancelled: boolean }>();
+  readonly #titleRequests = new Map<string, { messageId: string; request: Promise<void> }>();
   readonly contexts = new Map<string, ContextSnapshot>();
   readonly browserDownloads = new Map<string, BrowserDownloadAsk>();
   /** Sessions whose picker is on Auto (kept here, not in a component, so it survives the view being rebuilt). */
@@ -287,14 +287,13 @@ export class LiveStore {
   }
 
   /** Starts an action; resolves with the session id once the core accepted it (events follow on the stream). */
-  async run(action: SessionAction, options?: { suggestTitle?: boolean }): Promise<string> {
+  async run(action: SessionAction): Promise<string> {
     const b = bridge();
     if (!b) throw new Error("This page is not running inside Cairn.");
     const reply = await b.sessions.run(action);
     if (!reply.ok) throw new Error(reply.error);
     this.running.add(reply.sessionId);
     this.outcomes.delete(reply.sessionId);
-    if (action.action === "start" && options?.suggestTitle) this.#pendingTitles.set(reply.sessionId, { expectedTitle: action.title, cancelled: false });
     this.#changed();
     if (action.action === "start") {
       void this.refreshList();
@@ -310,10 +309,19 @@ export class LiveStore {
   }
 
   async cancel(sessionId: string): Promise<void> {
-    const pendingTitle = this.#pendingTitles.get(sessionId);
-    if (pendingTitle) pendingTitle.cancelled = true;
     const reply = await bridge()?.sessions.cancel(sessionId);
     if (reply && !reply.ok) throw new Error(reply.error);
+  }
+
+  /** One title request per completed response, shared across renders and session switches. */
+  suggestTitle(sessionId: string, messageId: string, expectedTitle: string): Promise<void> {
+    const previous = this.#titleRequests.get(sessionId);
+    if (previous?.messageId === messageId) return previous.request;
+    const request = this.op({ op: "session.suggest-title", sessionId, expectedTitle }).then((result) => {
+      if (result.applied) void this.refreshList();
+    }).catch(() => undefined);
+    this.#titleRequests.set(sessionId, { messageId, request });
+    return request;
   }
 
   async setMode(sessionId: string, mode: Mode): Promise<void> {
@@ -367,19 +375,6 @@ export class LiveStore {
     for (const { sessionId, outcome } of batch.outcomes) {
       this.running.delete(sessionId);
       this.outcomes.set(sessionId, outcome);
-      const pendingTitle = this.#pendingTitles.get(sessionId);
-      if (pendingTitle) {
-        // `needs_user` is a pause, not the end of the run. Keep the title
-        // pending until a terminal outcome arrives.
-        if (outcome.status !== "needs_user") this.#pendingTitles.delete(sessionId);
-        // `not_verified` is a proof verdict, not a RunOutcome status: a normal
-        // successful turn still has status `done` and should receive a title.
-        if (!pendingTitle.cancelled && outcome.status === "done") {
-          void this.op({ op: "session.suggest-title", sessionId, expectedTitle: pendingTitle.expectedTitle }).then((result) => {
-            if (result.op === "session.suggest-title") void this.refreshList();
-          }).catch(() => { void this.refreshList(); });
-        }
-      }
       listChanged = true;
       this.#contextSoon(sessionId);
     }

@@ -352,7 +352,12 @@ export function Composer(p: ComposerProps) {
           Message
         </label>
         <div className="relative">
-        {text.length === 0 && !p.running && !sending && p.followup && <div className="pointer-events-none absolute inset-x-4 top-3 z-10 text-left text-[14px] leading-[1.55] text-subtle-foreground" aria-hidden="true"><span className="text-[11px] opacity-70">Suggested · </span><span dir="auto">{p.followup}</span><span className="text-[11px] opacity-70"> · Tab to use</span></div>}
+        {text.length === 0 && !p.running && !sending && p.followup && (
+          <div className="pointer-events-none absolute inset-x-4 top-3 z-10 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 text-subtle-foreground" aria-hidden="true" dir="ltr">
+            <span dir="auto" className="line-clamp-2 text-start text-[14px] leading-[1.55] [overflow-wrap:anywhere]">{p.followup}</span>
+            <kbd dir="ltr" className="mt-0.5 whitespace-nowrap rounded border border-border px-1.5 py-0.5 text-[11px] leading-none">Tab to use</kbd>
+          </div>
+        )}
         <textarea
           id="composer"
           ref={area}

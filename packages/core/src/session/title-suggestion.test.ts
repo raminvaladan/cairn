@@ -29,10 +29,10 @@ describe("bounded session title helpers", () => {
   it.each(["Fix the login flow", "بهبود جریان ورود"]) ("accepts concise title %s", async (answer) => {
     const f = fake(answer);
     expect(await suggestSessionTitle(f.providers, "selected-model", "Please improve login")).toBe(answer);
-    expect(f.calls[0]).toMatchObject({ accountId: "selected-account", modelKey: "selected-key", request: { tools: [], maxOutputTokens: 48 } });
+    expect(f.calls[0]).toMatchObject({ accountId: "selected-account", modelKey: "selected-key", request: { tools: [], maxOutputTokens: 512 } });
   });
 
-  it.each(["x".repeat(81), "two\nlines"]) ("rejects malformed title", async (answer) => {
+  it.each(["x".repeat(57), "two\nlines", "Report on https://upfork.dev"]) ("rejects malformed title", async (answer) => {
     expect(await suggestSessionTitle(fake(answer).providers, "selected-model", "Task")).toBeUndefined();
   });
 
@@ -46,18 +46,20 @@ describe("bounded session title helpers", () => {
     expect(f.calls[0]).toMatchObject({ accountId: "selected-account", modelKey: "selected-key", request: { tools: [], maxOutputTokens: 512 } });
   });
 
-  it("allows a slow refinement without extending the title deadline", async () => {
+  it("gives a slower title model time to finish and caps the wait", async () => {
     vi.useFakeTimers();
     try {
       const refinement = fake("Clarify the sign in form", false, 12_000);
-      const title = fake("Sign in form", false, 12_000);
+      const title = fake("گزارش از سایت UpFork", false, 12_000);
+      const stalled = fake("Late title", false, 60_000);
       const pendingRefinement = proposePromptRefinement(refinement.providers, "selected-model", "Improve sign in");
-      const pendingTitle = suggestSessionTitle(title.providers, "selected-model", "Improve sign in");
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(await pendingTitle).toBeUndefined();
-      expect(refinement.calls[0]?.signal?.aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(4_000);
+      const pendingTitle = suggestSessionTitle(title.providers, "selected-model", "سلام لطفاً این سایت را بررسی کن و گزارش بده\nhttps://upfork.dev");
+      const pendingStalled = suggestSessionTitle(stalled.providers, "selected-model", "Improve sign in");
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await pendingTitle).toBe("گزارش از سایت UpFork");
       expect(await pendingRefinement).toBe("Clarify the sign in form");
+      await vi.advanceTimersByTimeAsync(13_000);
+      expect(await pendingStalled).toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 

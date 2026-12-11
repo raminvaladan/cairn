@@ -135,6 +135,8 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     const followupComposer = running.page.locator("#composer");
     const ghost = running.page.locator('div[aria-hidden="true"]').filter({ hasText: "لطفاً تست‌های فرم ورود را هم اجرا کن" });
     await expect(ghost).toBeVisible({ timeout: 30_000 });
+    await expect(ghost.locator('span[dir="auto"]')).toHaveText("لطفاً تست‌های فرم ورود را هم اجرا کن");
+    await expect(ghost.locator('kbd[dir="ltr"]')).toHaveText("Tab to use");
     await followupComposer.focus();
     await running.page.keyboard.press("Tab");
     await expect(followupComposer).toHaveValue("لطفاً تست‌های فرم ورود را هم اجرا کن");

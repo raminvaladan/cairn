@@ -1,6 +1,6 @@
 {
   "name": "@cairn/desktop",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "productName": "Cairn Code",
   "private": true,
   "description": "Cairn Code desktop app (UpFork): Electron main, preload, renderer. Reaches core only as a spawned process.",
