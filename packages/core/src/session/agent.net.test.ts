@@ -226,6 +226,88 @@ describe("the loop", () => {
     consistent(k, first.sessionId);
   });
 
+  it("finishes the final plan item and sends the reply after the unknown model's 30th step", async () => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    const plan = (last: "in_progress" | "completed") => calls({
+      name: "task_list",
+      args: { items: [
+        { id: "research", text: "Gather evidence", state: "completed" },
+        { id: "verdict", text: "Write the requested verdict", state: last },
+      ] },
+    });
+    fake.load({ turns: [
+      plan("in_progress"),
+      ...Array.from({ length: 29 }, (_, n) => calls({ name: "echo", args: { text: `Result ${n}` } })),
+      plan("completed"),
+      say("Final verdict."),
+    ] });
+    const { sessionId, outcome } = await start(k, "Research it and report your verdict");
+    expect(outcome).toMatchObject({ status: "done", steps: 32, lastText: "Final verdict." });
+    expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["completed", "completed"]);
+    expect(JSON.stringify(bodies(fake)[30])).toContain("You are in the final steps allowed for this turn.");
+  });
+
+  it("stops once the bounded finishing allowance is exhausted without completing the last item", async () => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    const plan = calls({
+      name: "task_list",
+      args: { items: [
+        { text: "Gather evidence", state: "completed" },
+        { text: "Write the requested verdict", state: "in_progress" },
+      ] },
+    });
+    fake.load({ turns: [
+      plan,
+      ...Array.from({ length: 42 }, (_, n) => calls({ name: "echo", args: { text: `Result ${n}` } })),
+    ] });
+    const { sessionId, outcome } = await start(k, "Research it and report your verdict");
+    expect(outcome).toMatchObject({ status: "stopped", reason: "step_ceiling", steps: 42 });
+    expect(outcome.detail).toContain("12 extra steps to finish the plan");
+    // The stop names what is left, so the person sees it is the unfinished item and not a random stop.
+    expect(outcome.detail).toContain('Still unfinished: "Write the requested verdict"');
+    expect(outcome.detail).toContain("Continue finishes it");
+    expect(consistent(k, sessionId).taskList.at(-1)?.state).toBe("in_progress");
+    expect(bodies(fake)).toHaveLength(42);
+  });
+
+  it("finishes the single plan item the turn stops at, not right before it", async () => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    const plan = (state: "in_progress" | "completed") => calls({
+      name: "task_list",
+      args: { items: [{ id: "verdict", text: "Write the requested verdict", state }] },
+    });
+    fake.load({ turns: [
+      plan("in_progress"),
+      ...Array.from({ length: 29 }, (_, n) => calls({ name: "echo", args: { text: `Result ${n}` } })),
+      plan("completed"),
+      say("Final verdict."),
+    ] });
+    const { sessionId, outcome } = await start(k, "Research it and report your verdict");
+    expect(outcome).toMatchObject({ status: "done", steps: 32, lastText: "Final verdict." });
+    expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["completed"]);
+  });
+
+  it("gives the finishing allowance in the middle of the plan, not only at the last item", async () => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    const plan = (middle: "in_progress" | "completed", last: "pending" | "completed") => calls({
+      name: "task_list",
+      args: { items: [
+        { id: "gather", text: "Gather evidence", state: "completed" },
+        { id: "middle", text: "Write the middle part", state: middle },
+        { id: "last", text: "Write the last part", state: last },
+      ] },
+    });
+    fake.load({ turns: [
+      plan("in_progress", "pending"),
+      ...Array.from({ length: 29 }, (_, n) => calls({ name: "echo", args: { text: `Result ${n}` } })),
+      plan("completed", "completed"),
+      say("Both parts written."),
+    ] });
+    const { sessionId, outcome } = await start(k, "Write both parts and report");
+    expect(outcome).toMatchObject({ status: "done", steps: 32, lastText: "Both parts written." });
+    expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["completed", "completed", "completed"]);
+  });
+
   it("stops at the step ceiling with the plain words, and continue goes on", async () => {
     const k = await kit({ limits: { stepCeiling: 3 } });
     fake.load({ turns: [1, 2, 3, 4].map((n) => calls({ name: "echo", args: { text: `n${n}` } })).concat([say("Finished.")]) });
@@ -435,6 +517,23 @@ describe("resume", () => {
     expect(events.find((e) => e.type === "session.resumed")?.payload).toMatchObject({ reason: "crash" });
     expect(events.find((e) => e.type === "tool.result")?.payload).toMatchObject({ code: "interrupted", ok: false });
     expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("This call was interrupted: Cairn stopped while it was running");
+  });
+
+  it("a message sent to a session left with an open turn is kept and read after the interrupted work", async () => {
+    // Ramin, 2026-12-08 (0.1.6): the laptop shut down mid-turn; in the morning the session refused every message with
+    // "This session has a turn that did not finish. Continue it first." and the core dropped the words if they got in.
+    const k = await kit();
+    fake.load({ turns: [calls({ name: "hang", args: {} }), say("Recovered."), say("Now your message.")] });
+    const started = new Promise<string>((resolve) => void start(k, "Hang", { onEvent: (e) => e.type === "tool.started" && resolve(e.sessionId) }));
+    const sessionId = await started;
+    // The core stopped while the call ran (as a shutdown does): a new agent sends a message into that open turn.
+    const sent = await k.restart().run({ action: "send", sessionId, text: "Also check the logs" }, { onQuestion: "stop" });
+    expect(sent.outcome.status).toBe("done");
+    const events = k.opened.events.read(sessionId);
+    const said = events.filter((e) => e.type === "message.user").map((e) => (e.payload as { text: string }).text);
+    expect(said).toContain("Also check the logs");
+    expect(JSON.stringify(bodies(fake).at(-1)?.messages)).toContain("Also check the logs");
+    consistent(k, sessionId);
   });
 });
 

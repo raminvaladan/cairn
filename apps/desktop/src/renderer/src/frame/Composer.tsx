@@ -11,6 +11,7 @@ import { forecast } from "../lib/forecast";
 import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
 import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type QueuedView, type Timeline } from "../lib/timeline";
+import { idleStatus } from "../lib/status";
 import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
@@ -626,6 +627,8 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
   const usage = t?.usage;
   const prices = p.chosen?.prices ?? null;
   const cost = sessionCostWords(usage, prices !== null);
+  // Which of the lines below applies: an unfinished turn first, then the forecast while typing, then the last ending.
+  const idle = idleStatus(t, p.running, p.typing);
   const parts: string[] = [];
   let tone = "text-muted-foreground";
   let action: { label: string; run: () => void } | undefined;
@@ -649,7 +652,12 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
     if (live !== undefined && !t?.connection && !t?.retrying) parts.push(`≈ ${Math.round(live)} tokens/s`);
     if (left && !t?.connection && !t?.retrying) parts.push(`≈ ${formatDuration(left.ms)} left (estimate)`);
     if (cost) parts.push(cost);
-  } else if (p.typing && p.context) {
+  } else if (idle === "unfinished") {
+    // Ramin, 2026-12-08 (0.1.6): this branch came after the forecast, so a half-typed message hid the one way on.
+    tone = "text-warning";
+    parts.push("This turn did not finish: Cairn stopped while it ran. Continue it, or send your message and Cairn finishes it first.");
+    if (p.onContinue) action = { label: "Continue", run: p.onContinue };
+  } else if (idle === "typing" && p.context) {
     const f = forecast({ turns: t?.turns ?? [], nextTokens: p.used, prices });
     const range = (r: [number, number], fmt: (n: number) => string) => (fmt(r[0]) === fmt(r[1]) ? fmt(r[0]) : `${fmt(r[0])}–${fmt(r[1])}`);
     const bits = [`Estimate: the next request sends ≈ ${contextWords(Math.max(1000, f.nextTokens))} tokens${f.nextCost !== undefined ? ` (≈ ${formatCost(f.nextCost, false).replace("≈ ", "")})` : ""}`];
@@ -663,10 +671,6 @@ function StatusLine(p: ComposerProps & { typing: boolean; used: number; chosen: 
     const loopStopped = t.lastTurnEnd.reason === "loop_detected";
     parts.push(loopStopped ? "Work saved. Continue when ready." : t.lastTurnEnd.reason === "cancelled" ? "Stopped." : (t.lastTurnEnd.detail ?? "The turn stopped."));
     if (p.onContinue) action = { label: loopStopped ? "Continue from here" : "Continue", run: p.onContinue };
-  } else if (t && t.openTurn && !p.running) {
-    tone = "text-warning";
-    parts.push("This turn did not finish: Cairn stopped while it ran.");
-    if (p.onContinue) action = { label: "Continue", run: p.onContinue };
   } else if (cost || speed !== undefined) {
     if (speed !== undefined) parts.push(`≈ ${Math.round(speed)} tokens/s last reply`);
     if (cost) parts.push(cost);

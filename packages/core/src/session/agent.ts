@@ -45,13 +45,13 @@ import { mergePauses, pausesOf, proofCard } from "./proof.js";
 import { CHECKER_DIFF_CHARS, CHECKER_KEY, checkerBrief, checkerFeedback, checkerWhy, parseVerdicts, largeLimits, type LargeLimits } from "./contract.js";
 import { CONTRACT_WAIT_KEY, CRITERIA_TOOL, checkCriteria, contractOf, criteriaFeedback, criteriaPlan, criteriaTool, isTestPath, renderCriteria, resultFor, testResults, waitFor, type CriteriaInput } from "./contract.js";
 import { parseCounts, stripAnsi } from "../checks/counts.js";
-import { CHECK_TIMEOUT_MS, checkEnvironment, checkTimeoutFor, runCheck, timeoutWords } from "../checks/run.js";
+import { DEFAULT_CHECK_TIMEOUT, checkEnvironment, checkTimeoutFor, runCheck, timeoutWords } from "../checks/run.js";
 import { affectedPlan, bailPlan, failureExcerpt, runnerOf, type AffectedPlan, type BailPlan } from "../checks/fast.js";
 import { isRoutedFree, ROUTED_FREE_NOTE } from "@cairn/protocol/model-routing";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY, checkerModelFor, replacementFor, type ConfiguredModel, replacementCost } from "./model-policy.js";
 import { confirmedChecks, considerTiming } from "../checks/store.js";
 import { EnvironmentError } from "../environments/errors.js";
-import { AttachmentError, attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
+import { attachmentParts, readAttachmentPreview, storeAttachments } from "./attachments.js";
 import { isExplanatoryRequest, isTechnicalTask, lessonFitsTask } from "../upfork/relevance.js";
 import { upforkReference } from "../upfork/reference.js";
 import { Masker } from "../environments/mask.js";
@@ -164,8 +164,9 @@ export type AgentKnowing = Pick<KnowingService, "off" | "atTaskStart" | "host" |
 export const LESSONS_AT_START = 3;
 export const LESSONS_ON_ERROR = 2;
 
-/** Model calls allowed in one turn, by the passport's tier (D-P5-07). A setting, not a law of nature. */
+/** Standard model calls allowed in one turn, by the passport's tier (D-P5-07). */
 export const STEP_CEILINGS: Record<ModelPassport["tier"], number> = { frontier: 200, strong: 120, fast: 50, unknown: 30 };
+const PLAN_FINISH_STEPS = 12;
 
 export interface AgentLimits {
   /** Overrides the tier's ceiling. */
@@ -182,7 +183,7 @@ export interface AgentLimits {
   context: Partial<Omit<ContextLimits, "budget">>;
   /** Overrides the no-progress setting: the same failure this many rounds in a row stops the verify loop (P13). */
   noProgressRounds?: number;
-  /** The most one check may run (P8). */
+  /** The most one check may run (P8); the fallback, which still grows to three times a measured time (see run.ts). */
   checkTimeoutMs: number;
   /**
    * SP1's measurement only (never a person's setting): false runs the verify rounds as before SP1, with no affected
@@ -212,7 +213,7 @@ export const DEFAULT_LIMITS: AgentLimits = {
   maxResultChars: 1_000_000,
   loop: DEFAULT_LOOP_LIMITS,
   context: {},
-  checkTimeoutMs: CHECK_TIMEOUT_MS,
+  checkTimeoutMs: DEFAULT_CHECK_TIMEOUT,
 };
 
 export interface AgentOptions {
@@ -740,7 +741,8 @@ export class Agent {
       if (action.action !== "start") await this.#ensureWorktrees(run);
       let attachments: EventPayload<"message.user">["attachments"] = [];
       if (action.action === "send" && action.attachments?.length) {
-        if (run.view.openTurn) throw new AttachmentError("This turn is still open. Continue it before sending attachments.");
+        // Ramin, 2026-12-08 (0.1.6): a turn Cairn left open takes the attachments too: the message goes into it, and the
+        // model reads both when it picks up where the log ends. They used to be refused with no way to send at all.
         attachments = storeAttachments(action.attachments, this.#o.backups, this.#o.providers.modelById(run.view.modelId).passport.vision);
       }
       opts.onAccepted?.(sessionId);
@@ -1426,7 +1428,7 @@ export class Agent {
         this.#write(run, [{ type: "check.started", turnId, stepId, payload: { checkId, kind: "test", command: testCheck.command, round, ran: plan.command.slice(0, 4200), scope: "criteria", criteria: named.map((c) => c.id), ...(machine ? { machine } : {}) } }]);
         let r: Awaited<ReturnType<typeof runCheck>>;
         try {
-          r = await runCheck({ command: plan.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#limits.checkTimeoutMs, env });
+          r = await runCheck({ command: plan.command, cwd, shell: this.#shell, signal: run.abort.signal, timeoutMs: this.#checkLimit(v.created?.environmentId, testCheck.command), env });
         } finally {
           release?.();
         }
@@ -1825,6 +1827,16 @@ export class Agent {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * The limit for one run of a check here: three times what this command took in this project, so a suite that takes
+   * longer than the ten-minute fallback is not killed mid-run (see checkTimeoutFor). Without a timing service, the
+   * fallback.
+   */
+  #checkLimit(environmentId: string | undefined, command: string): number {
+    const timing = this.#o.timing && environmentId ? this.#o.timing.host(environmentId) : undefined;
+    return checkTimeoutFor(this.#safeExpected(timing, command)?.ms, this.#limits.checkTimeoutMs);
   }
 
   #expectedOf(services: ToolServices, input: unknown): Expected | undefined {
@@ -2528,8 +2540,14 @@ export class Agent {
       case "send":
       case "continue": {
         if (open) {
-          // A turn left open (a crash, or a headless run that stopped for a question) is finished first.
+          // A turn left open (a crash, a closed laptop, or a headless run that stopped for a question) is finished first.
           resumed();
+          // Ramin, 2026-12-08 (0.1.6): the person's words must not be dropped by that. They join the interrupted turn's
+          // conversation, so the model reads them as soon as it picks up where the log ends.
+          if (action.action === "send") {
+            this.#write(run, [{ type: "message.user", turnId: open.turnId, payload: { text: action.text, attachments, lang: detectLang(action.text) } }]);
+            run.mustCall = true;
+          }
           return undefined;
         }
         const turnId = this.#ulid();
@@ -2673,14 +2691,15 @@ export class Agent {
         return after;
       }
       const model = this.#o.providers.modelById(v.modelId);
-      // D-P19-14: a worker gets at least a strong model's step budget, like its leader.
-      const ceiling = this.#limits.stepCeiling ?? (v.parentSessionId ? Math.max(STEP_CEILINGS[model.passport.tier], STEP_CEILINGS.strong) : STEP_CEILINGS[model.passport.tier]);
+      const { standard, ceiling, unfinished } = this.#stepBudget(v, model.passport.tier);
       if (turn.steps >= ceiling) {
-        return this.#close(
-          run,
-          "step_ceiling",
-          `Stopped after ${turn.steps} model steps, the limit for one turn with a ${model.passport.tier === "unknown" ? "model of unknown capability" : `${model.passport.tier}-tier model`}. The work so far is kept; continue to let it go on, or switch to a stronger model.`,
-        );
+        const left = unfinished.length > 0
+          ? ` Still unfinished: ${unfinished.slice(0, 5).map((text) => `"${text}"`).join(", ")}${unfinished.length > 5 ? `, and ${unfinished.length - 5} more` : ""}. Continue finishes it.`
+          : "";
+        const detail = ceiling > standard
+          ? `Stopped after ${turn.steps} model steps, including the ${PLAN_FINISH_STEPS} extra steps to finish the plan.${left} The work so far is kept; continue to let it go on, or switch to a stronger model.`
+          : `Stopped after ${turn.steps} model steps, the limit for one turn with a ${model.passport.tier === "unknown" ? "model of unknown capability" : `${model.passport.tier}-tier model`}.${left} The work so far is kept; continue to let it go on, or switch to a stronger model.`;
+        return this.#close(run, "step_ceiling", detail);
       }
       // M1: the memory card, chosen once per session (and again only if memory was switched on or off since).
       if (this.#o.memory && !v.parentSessionId && (!v.memoryCard || !!this.#o.memory.off(v.created?.environmentId) !== !!v.memoryCard.off)) {
@@ -2932,6 +2951,26 @@ export class Agent {
   /** M2: the structure of the map last written in each session (a new `project.known` only when it changed). */
   readonly #knownStructure = new Map<string, { mac: number; tier: string }>();
 
+  /**
+   * How many model calls this turn may make: the tier's ceiling, plus a bounded finishing allowance while the plan has
+   * unfinished items (Ramin, 2026-12-07). The ceiling on its own cut the turn at the last task item, so the model never
+   * wrote it up: the allowance is for finishing the plan and sending the reply, and it is always bounded.
+   */
+  #stepBudget(v: SessionView, tier: ModelPassport["tier"]): { standard: number; ceiling: number; unfinished: string[] } {
+    const override = this.#limits.stepCeiling;
+    const turn = v.openTurn;
+    // The plan belongs to this turn: written in it, or the turn goes on from an earlier one (Continue, a resumed turn).
+    const planBelongsToTurn = turn !== undefined && (v.taskListTurnId === turn.turnId || turn.trigger === "continue" || turn.trigger === "resume");
+    const unfinished = planBelongsToTurn ? v.taskList.filter((item) => item.state !== "completed").map((item) => item.text) : [];
+    if (override !== undefined) return { standard: override, ceiling: override, unfinished };
+    // D-P19-14: a worker gets at least a strong model's step budget, like its leader.
+    const standard = v.parentSessionId ? Math.max(STEP_CEILINGS[tier], STEP_CEILINGS.strong) : STEP_CEILINGS[tier];
+    // One unfinished item is enough (a plan of one, a plan mid-way), and the allowance stays after the last item is
+    // ticked off so the reply has steps left. A turn with no plan at all is not extended: the plain ceiling holds.
+    const finishing = unfinished.length > 0 || (planBelongsToTurn && v.taskList.length > 0);
+    return { standard, ceiling: finishing ? standard + PLAN_FINISH_STEPS : standard, unfinished };
+  }
+
   /** The context limits for a model: the budget from its passport unless overridden (D-P5-05). */
   contextLimits(passport: ModelPassport): ContextLimits & { maxOutputTokens: number } {
     const maxOutputTokens = Math.min(passport.maxOutputTokens, this.#limits.maxOutputTokens);
@@ -2957,6 +2996,10 @@ export class Agent {
     const reference = upforkReference(latestText);
     if (reference) layers.slow.push(reference);
     const cuts = v.openTurn ? (this.#cutTurns.get(v.openTurn.turnId) ?? 0) : 0;
+    const stepBudget = this.#stepBudget(v, passport.tier);
+    if (v.openTurn && v.openTurn.steps >= stepBudget.standard && stepBudget.ceiling > stepBudget.standard) {
+      layers.slow.push("You are in the final steps allowed for this turn. Finish the last plan item using the results already gathered. Update task_list when the work is actually done, then send the requested final reply. Report any work you could not complete.");
+    }
     if (cuts > 0) {
       layers.slow.push(`Your last reply hit the output limit before you acted (${cuts} time${cuts === 1 ? "" : "s"} in this task). Think briefly and act now with one tool call. Write a large file in parts: a short write_file first, then edit_file to add to it.`);
     }

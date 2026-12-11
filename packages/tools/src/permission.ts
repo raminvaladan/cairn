@@ -71,8 +71,9 @@ export class PermissionEngine implements PermissionGate {
       const after = (input as { when?: unknown } | null)?.when === "after_success";
       return { ask: dangerousAsk(
         after ? "Shut down this computer when this task succeeds?" : "Shut down this computer now?",
-        "Cairn allows 15 seconds to cancel. Windows may ask you to save open work.",
-        after ? "After successful completion" : "15 seconds after approval",
+        // Ramin, 2026-12-08: three minutes, so the model can still send its whole final message before Windows closes.
+        "Cairn allows 3 minutes to cancel. Windows may ask you to save open work.",
+        after ? "After successful completion" : "3 minutes after approval",
       ) };
     }
 

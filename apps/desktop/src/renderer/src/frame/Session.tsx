@@ -162,7 +162,9 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
   const timeline: Timeline | undefined = sessionId ? store.timelines.get(sessionId) : undefined;
   const shutdownAt = timeline?.desktopPower?.state === "countdown" ? timeline.desktopPower.at : undefined;
   const shutdownClock = useClock(shutdownAt !== undefined);
-  const shutdownSeconds = shutdownAt === undefined || shutdownClock === undefined ? 15 : Math.max(0, Math.ceil((shutdownAt - shutdownClock) / 1000));
+  // Ramin, 2026-12-08: the countdown is three minutes, so no fixed placeholder: the time left is read from the deadline
+  // itself at every render (15 s was once hard-coded here and would have shown a wrong number on the first frame).
+  const shutdownSeconds = shutdownAt === undefined ? 0 : Math.max(0, Math.ceil((shutdownAt - (shutdownClock ?? Date.now())) / 1000));
   useEffect(() => {
     if (!sessionId || !shutdownAt || shutdownSeconds > 0) return;
     const timer = setTimeout(() => { void store.open(sessionId, true).catch(() => undefined); }, 5_500);
@@ -264,7 +266,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       onStarted(id);
       return;
     }
-    if (timeline?.openTurn) throw new Error("This session has a turn that did not finish. Continue it first.");
+    // Ramin, 2026-12-08 (0.1.6): it used to refuse here ("Continue it first") with no way to send at all. The core now
+    // adds the message to the turn Cairn left open and finishes that work, so the words are never lost.
     if (followsAuto && timeline) {
       const choice = currentAutoChoice();
       if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
@@ -555,7 +558,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           <div className="flex items-center justify-between gap-2 rounded-lg bg-accent px-3 py-1 text-[13px]" data-testid="desktop-power">
             <span role="status">{{
               waiting: "Shutdown scheduled after this task succeeds.",
-              countdown: shutdownSeconds > 0 ? `Shutdown in ${shutdownSeconds} s. Save any open work.` : "Waiting for Windows to confirm shutdown.",
+              countdown: shutdownSeconds > 0 ? `Shutdown in ${formatDuration(shutdownSeconds * 1000)}. Save any open work.` : "Waiting for Windows to confirm shutdown.",
               requested: "Windows received the shutdown request.",
               failed: "Windows shutdown could not be started.",
             }[timeline.desktopPower.state]}</span>

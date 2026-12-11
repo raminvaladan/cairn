@@ -4,7 +4,12 @@ import { z } from "zod";
 import { defineTool } from "@cairn/tools";
 
 export const DESKTOP_SHUTDOWN = "desktop_shutdown";
-const NOTICE_MS = 15_000;
+/**
+ * Ramin, 2026-12-08: three minutes, not fifteen seconds. When shutdown is asked for at the end of a task, the model must
+ * still have time to send its whole final message — the app and the person's screen survive the request otherwise cut
+ * off mid-reply. The person can cancel the whole countdown from the banner at any point of it.
+ */
+const NOTICE_MS = 180_000;
 
 export type PowerUpdate = {
   state: "waiting" | "countdown" | "cancelled" | "requested" | "failed";
@@ -77,7 +82,7 @@ export function desktopShutdownTool(schedule: (sessionId: string, when: "now" | 
       return {
         kind: "result",
         ok: !error,
-        output: error ?? (when === "now" ? "Shutdown requested. The user can cancel during the 15-second countdown." : "Cairn will start a cancellable shutdown countdown after the task succeeds. Continue the requested work."),
+        output: error ?? (when === "now" ? "Shutdown requested. The user has three minutes it can be cancelled in, so send your whole final message now." : "Cairn will start a cancellable three-minute shutdown countdown after the task succeeds. Continue the requested work."),
       };
     },
   });

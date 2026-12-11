@@ -233,6 +233,7 @@ export class MemoryService {
     const limit = Math.min(o.limit ?? lim.count, lowTier(o.tier) ? lim.count : 10);
     const store = this.store();
     const hits = store.search({ text: o.text, links: o.links ?? [], projectId: o.projectId ?? null, limit: limit * 3, ...(o.exclude ? { exclude: o.exclude } : {}) });
+    const why = new Map(hits.map((h) => [h.id, h]));
     const items: MemoryItem[] = [];
     let stale = 0;
     for (const m of store.getMany(hits.map((h) => h.id))) {
@@ -241,9 +242,9 @@ export class MemoryService {
         stale++;
         continue;
       }
-      const h = hits.find((x) => x.id === m.id)!;
-      const why = `${o.why}: ${h.links > 0 ? "it names a file or package this task names" : `${h.words} of its words are in the task`}`;
-      items.push({ memoryId: m.id, layer: m.layer, type: m.type, why: cut(why, 300), chars: this.#line(m, lim.chars, !lowTier(o.tier)).length });
+      const h = why.get(m.id)!;
+      const reason = `${o.why}: ${h.links > 0 ? "it names a file or package this task names" : `${h.words} of its words are in the task`}`;
+      items.push({ memoryId: m.id, layer: m.layer, type: m.type, why: cut(reason, 300), chars: this.#line(m, lim.chars, !lowTier(o.tier)).length });
     }
     return { items, stale };
   }

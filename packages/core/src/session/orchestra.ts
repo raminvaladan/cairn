@@ -107,15 +107,32 @@ export function canLead(p: ModelPassport): boolean {
 }
 
 /**
- * The worker model for a leader: the cheapest enabled model that uses tools, has a known price and costs less than the
- * leader; among equal prices the higher tier. None: the orchestra is not offered (there is nothing cheaper to give work to).
+ * The worker model for a leader: the cheapest enabled model that can take work and costs no more than the leader; among
+ * equal prices the higher tier. Undefined only when the worker would be other than the leader and there is nothing to
+ * give work to.
+ *
+ * Ramin, 2026-12-08 (0.1.6): two rules here each stopped his own machine from ever orchestrating, and every task he
+ * approved as orchestra work was done by the leader alone:
+ *
+ * - Tool support that Cairn has not proved yet is not a refusal. His provider's list marks 534 of 581 enabled models
+ *   "unknown", so requiring `tools.supported === "yes"` left no candidate at all. A worker runs with tools whatever a
+ *   passport says, and its work is judged by the checks that ran (D-P14-03). A passport that says "no" is still left out.
+ * - A free leader (priced 0) has nothing cheaper to give work to, so "cheaper than the leader" emptied the orchestra.
+ *   His words: "when the model is free, the workers must be that same model" — so a free leader's workers are itself.
+ *   Nothing is paid for them, whatever other models say their price is, and the quality is the one the person chose.
+ *   A paid leader's worker may cost its price or less, and the offer still says honestly whether the orchestra comes out
+ *   cheaper (D-P14-04).
+ *
+ * An untiered model is still refused: Cairn cannot judge its quality against the leader's.
  */
 export function workerModel(leader: Priced, enabled: readonly Priced[]): Priced | undefined {
   const lead = priceOf(leader.passport);
   if (lead === undefined) return undefined;
-  const cheaper = enabled.filter((m) => m.id !== leader.id && m.passport.tools.supported === "yes" && m.passport.tier !== "unknown" && (priceOf(m.passport) ?? Infinity) < lead);
-  cheaper.sort((a, b) => priceOf(a.passport)! - priceOf(b.passport)! || RANK[b.passport.tier] - RANK[a.passport.tier] || a.displayName.localeCompare(b.displayName));
-  return cheaper[0];
+  // A free leader's worker is the same model: nothing can cost less than nothing.
+  if (lead === 0) return leader;
+  const eligible = enabled.filter((m) => m.id !== leader.id && m.passport.tools.supported !== "no" && m.passport.tier !== "unknown" && (priceOf(m.passport) ?? Infinity) <= lead);
+  eligible.sort((a, b) => priceOf(a.passport)! - priceOf(b.passport)! || RANK[b.passport.tier] - RANK[a.passport.tier] || a.displayName.localeCompare(b.displayName));
+  return eligible[0];
 }
 
 /**
