@@ -549,6 +549,29 @@ test("desktop menus execute commands and Session details preserves the thread an
   await page.getByRole("menuitem", { name: "Cairn help" }).click();
   await expect(page.getByRole("dialog", { name: /Cairn help/i })).toBeVisible();
   await page.keyboard.press("Escape");
+  const overview = page.getByRole("complementary", { name: "Session overview" });
+  await expect(overview.locator("section button.overview-heading svg:first-child")).toHaveCount(6);
+  await menu("Help").click();
+  await expect(page.getByRole("menuitem", { name: "Check for updates…" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "About Cairn Code" }).click();
+  const about = page.getByRole("dialog", { name: "About Cairn Code" });
+  await expect(about.getByText(/^Version \d+\.\d+\.\d+/)).toBeVisible();
+  await expect(about.getByRole("button", { name: /Cairn Code on UpFork/ })).toBeVisible();
+  await settle(page);
+  await capture(app, "index.html", "about-cairn-light.png");
+  await setTheme(app, [page], "dark");
+  await settle(page);
+  await capture(app, "index.html", "about-cairn-dark.png");
+  await setTheme(app, [page], "light");
+  await page.keyboard.press("Escape");
+  await app.evaluate(({ BrowserWindow, app }) => {
+    BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().startsWith("app://cairn/index.html"))
+      ?.webContents.send("cairn:update-changed", { currentVersion: app.getVersion(), state: "ready", version: "99.1.0" });
+  });
+  await page.getByRole("button", { name: "Cairn Code 99.1.0 update ready" }).click();
+  await expect(about.getByText("Cairn Code 99.1.0 is ready.")).toBeVisible();
+  await expect(about.getByRole("button", { name: "Show downloaded file" })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   const draft = page.locator("#composer");
   await draft.fill("Keep this draft");

@@ -40,17 +40,18 @@ export async function verifyInstaller(publishers: readonly string[], path: strin
   }
 }
 
-/** Electron Builder v26's generic NSIS updater (documentation checked 2026-11-25). */
-export async function startUpdates(o: { window: () => BrowserWindow | undefined; busy: () => boolean; log: Logger }): Promise<void> {
-  if (!app.isPackaged || process.platform !== "win32" || process.env["PORTABLE_EXECUTABLE_DIR"]) return;
-  let config: { publisher?: unknown };
+export function signedUpdatePublisher(): string | undefined {
+  if (!app.isPackaged || process.platform !== "win32" || process.env["PORTABLE_EXECUTABLE_DIR"]) return undefined;
   try {
-    config = JSON.parse(readFileSync(join(process.resourcesPath, "distribution", "update-policy.json"), "utf8")) as typeof config;
+    const config = JSON.parse(readFileSync(join(process.resourcesPath, "distribution", "update-policy.json"), "utf8")) as { publisher?: unknown };
+    return typeof config.publisher === "string" && config.publisher ? config.publisher : undefined;
   } catch {
-    return;
+    return undefined;
   }
-  const publisher = config.publisher;
-  if (typeof publisher !== "string" || !publisher) return;
+}
+
+/** Electron Builder v26's generic NSIS updater for builds provisioned with a trusted publisher. */
+export async function startUpdates(publisher: string, o: { window: () => BrowserWindow | undefined; busy: () => boolean; log: Logger }): Promise<void> {
   const { NsisUpdater } = await import("electron-updater");
   const updater = new NsisUpdater();
   updater.logger = null;

@@ -757,6 +757,10 @@ export const Channel = {
   ping: "cairn:ping",
   coreStatus: "cairn:core-status",
   getCoreStatus: "cairn:get-core-status",
+  updateStatus: "cairn:update-status",
+  updateCheck: "cairn:update-check",
+  updateReveal: "cairn:update-reveal",
+  updateChanged: "cairn:update-changed",
   getTheme: "cairn:get-theme",
   setTheme: "cairn:set-theme",
   /** Main → every window: the theme choice changed (in this window or another). */
@@ -926,11 +930,25 @@ export const SessionStreamBatch = z.strictObject({
 });
 export type SessionStreamBatch = z.infer<typeof SessionStreamBatch>;
 
+export const UpdateStatus = z.strictObject({
+  currentVersion: z.string().min(1).max(80),
+  state: z.enum(["disabled", "idle", "checking", "current", "downloading", "ready", "error"]),
+  version: z.string().min(1).max(40).optional(),
+  progress: z.number().int().min(0).max(100).optional(),
+});
+export type UpdateStatus = z.infer<typeof UpdateStatus>;
+
 /** The typed surface the preload exposes as `window.cairn`. Nothing else crosses into the renderer. */
 export interface CairnBridge {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
   ping(request?: RendererPing): Promise<PingResult>;
   getCoreStatus(): Promise<CoreStatus>;
+  updates: {
+    status(): Promise<UpdateStatus>;
+    check(): Promise<UpdateStatus>;
+    reveal(): Promise<DoneReply>;
+    subscribe(listener: (status: UpdateStatus) => void): () => void;
+  };
   /** Returns a function that stops listening. */
   onCoreStatus(listener: (status: CoreStatus) => void): () => void;
   getTheme(): Promise<ThemeState>;

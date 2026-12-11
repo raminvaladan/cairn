@@ -49,6 +49,7 @@ import {
   BrowserStateReply,
   BrowserStateRequest,
   issueSummary,
+  UpdateStatus,
   type Parser,
   type CairnBridge,
   type PreloadRejection,
@@ -88,6 +89,12 @@ function subscribe<T>(channel: string, schema: Parser<T>, listener: (value: T) =
 
 const bridge: CairnBridge = {
   protocolVersion: PROTOCOL_VERSION,
+  updates: {
+    status: () => call(Channel.updateStatus, EmptyRequest, { v: PROTOCOL_VERSION }, UpdateStatus),
+    check: () => call(Channel.updateCheck, EmptyRequest, { v: PROTOCOL_VERSION }, UpdateStatus),
+    reveal: () => call(Channel.updateReveal, EmptyRequest, { v: PROTOCOL_VERSION }, DoneReply),
+    subscribe: (listener) => subscribe(Channel.updateChanged, UpdateStatus, listener),
+  },
 
   async ping(request) {
     const parsed = RendererPing.safeParse(request ?? { v: PROTOCOL_VERSION });

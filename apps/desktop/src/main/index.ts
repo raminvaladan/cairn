@@ -15,11 +15,12 @@ import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
 import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { isGitHubPage } from "./github-link.js";
-import { SCHEME, callbackFromArgv, isUpForkPage } from "./upfork-link.js";
+import { SCHEME, callbackFromArgv, isUpForkPage, upforkOrigin } from "./upfork-link.js";
 import { openUpForkSignIn } from "./signin-browser.js";
 import { loadOrCreateMasterKey, SecureStorageUnavailableError } from "./secure-storage.js";
 import { resolveDataDir } from "./data-dir.js";
-import { startUpdates } from "./updates.js";
+import { signedUpdatePublisher, startUpdates } from "./updates.js";
+import { UpForkUpdates, markUpForkDownload } from "./upfork-updates.js";
 import { notifyWaiting, notifyWorkEnded, type NotifyDeps } from "./notify.js";
 import { SCRIM_FADE_MS, WINDOW_BACKGROUND, applyTheme, scrimProgress, titleBarOverlay } from "./theme.js";
 import { BrowserPanes } from "./browser-pane.js";
@@ -272,11 +273,16 @@ async function onReady(): Promise<void> {
   await loadThemeChoice(supervisor);
   mainWindow = createWindow("index.html");
   startTray(mainWindow, supervisor);
-  if (returningProfile) {
+  const publisher = signedUpdatePublisher();
+  const updates = registerUpdateIpc();
+  if (publisher && returningProfile) {
     let running = 0;
     supervisor.onRuns((count) => { running = count; });
-    void startUpdates({ window: () => mainWindow, busy: () => running > 0, log })
+    void startUpdates(publisher, { window: () => mainWindow, busy: () => running > 0, log })
       .catch((error: unknown) => log.warn("Cairn update setup failed", { error }));
+  } else if (updates.status().state !== "disabled") {
+    setTimeout(() => void updates.check(), 30_000).unref();
+    setInterval(() => void updates.check(), 60 * 60_000).unref();
   }
   if (galleryRequested) createWindow("gallery.html");
   // The window paints the page's background and caption colours itself: repaint them whenever the effective theme
@@ -285,6 +291,43 @@ async function onReady(): Promise<void> {
   nativeTheme.on("updated", () => panes?.repaint());
 
   if (probeSqliteRequested) void runSqliteProbe(supervisor);
+}
+
+function registerUpdateIpc(): UpForkUpdates {
+  const updates = new UpForkUpdates({
+    cache: join(app.getPath("userData"), "upfork-updates"),
+    version: app.getVersion(),
+    arch: process.arch,
+    kind: process.env["PORTABLE_EXECUTABLE_DIR"] ? "portable" : "setup",
+    enabled: app.isPackaged && process.platform === "win32" && ["x64", "arm64", "ia32"].includes(process.arch)
+      && upforkOrigin() === "https://upfork.dev",
+    fetch: (input, init) => net.fetch(input, init),
+    markAsDownloaded: markUpForkDownload,
+    showFile: (path) => shell.showItemInFolder(path),
+    changed: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(Channel.updateChanged, status);
+    },
+    log,
+  });
+  function trusted(event: Electron.IpcMainInvokeEvent, raw: unknown): boolean {
+    return event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame
+      && isTrustedSender(event.senderFrame?.url, DEV_SERVER) && EmptyRequest.safeParse(raw).success;
+  }
+  ipcMain.handle(Channel.updateStatus, (event, raw: unknown) => {
+    if (!trusted(event, raw)) throw new Error("Not allowed");
+    return updates.status();
+  });
+  ipcMain.handle(Channel.updateCheck, (event, raw: unknown) => {
+    if (!trusted(event, raw)) throw new Error("Not allowed");
+    void updates.check();
+    return updates.status();
+  });
+  ipcMain.handle(Channel.updateReveal, async (event, raw: unknown) => {
+    if (!trusted(event, raw)) throw new Error("Not allowed");
+    return await updates.reveal() ? { v: PROTOCOL_VERSION, ok: true }
+      : { v: PROTOCOL_VERSION, ok: false, error: "The downloaded file is unavailable. Check for updates again." };
+  });
+  return updates;
 }
 
 /**

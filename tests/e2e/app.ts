@@ -44,7 +44,7 @@ interface Rect {
 
 /** The members of Electron's main-process module the tests use. Typed here: `electron` is not resolvable from tests/. */
 export interface ElectronMain {
-  app: { quit(): void; emit(event: "second-instance", info: object, argv: string[]): void };
+  app: { getVersion(): string; quit(): void; emit(event: "second-instance", info: object, argv: string[]): void };
   clipboard: { readText(): string; writeText(text: string): void };
   nativeTheme: { themeSource: "system" | "light" | "dark"; readonly shouldUseDarkColors: boolean };
   screen: {
@@ -69,6 +69,7 @@ export interface ElectronMain {
       setAlwaysOnTop(flag: boolean): void;
       webContents: {
         executeJavaScript(code: string): Promise<unknown>;
+        send(channel: string, value: unknown): void;
         getURL(): string;
         getOSProcessId(): number;
         forcefullyCrashRenderer(): void;

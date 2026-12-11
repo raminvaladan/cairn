@@ -4,6 +4,8 @@ import * as ipc from "./index.js";
 const rendererSchemas = {
   ping: [ipc.RendererPing, ipc.PingResult],
   coreStatus: [ipc.CoreStatus], getCoreStatus: [ipc.CoreStatus],
+  updateStatus: [ipc.EmptyRequest, ipc.UpdateStatus], updateCheck: [ipc.EmptyRequest, ipc.UpdateStatus],
+  updateReveal: [ipc.EmptyRequest, ipc.DoneReply], updateChanged: [ipc.UpdateStatus],
   getTheme: [ipc.ThemeState], setTheme: [ipc.ThemeRequest, ipc.ThemeState], themeChanged: [ipc.ThemeState],
   setScrim: [ipc.ScrimRequest],
   providersList: [ipc.EmptyRequest, ipc.ProvidersListReply],

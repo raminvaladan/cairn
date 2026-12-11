@@ -1,6 +1,6 @@
-import { ChevronRight, Maximize2, Minimize2, Paperclip, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings, Users } from "lucide-react";
+import { ChevronRight, Download, Info, LayoutList, Maximize2, Minimize2, Paperclip, X, Boxes, Brain, CircleHelp, Map as MapIcon, Plug, Sparkles, FolderOpen, GitBranch, GraduationCap, House, MessageSquare, Moon, MoreHorizontal, PanelLeft, PanelRight, Plus, RefreshCw, Search, Settings, Users } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { SessionState } from "@cairn/protocol";
+import type { SessionState, UpdateStatus } from "@cairn/protocol";
 import { CairnMark, Wordmark, type MarkMotion } from "../brand/CairnMark";
 import { useLive } from "../live/store";
 import { Badge, Button, IconButton } from "../ui/controls";
@@ -23,6 +23,7 @@ import { MemoryPage } from "./Memory";
 import { ProjectKnowledgePage } from "./Project";
 import { FirstRun, ProjectLessons } from "./FirstRun";
 import { Help } from "./Help";
+import { About } from "./About";
 import { DesktopMenus } from "./DesktopMenus";
 import { blockDirection, persianLetters } from "../lib/bidi";
 
@@ -167,6 +168,9 @@ export function Frame() {
   }, [detailsOpen]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>();
+  const [updateError, setUpdateError] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SectionId | undefined>(undefined);
   const openSettings = (section?: SectionId) => {
@@ -188,6 +192,32 @@ export function Frame() {
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
   const toast = useToast();
+  useEffect(() => {
+    const updates = bridge()?.updates;
+    if (!updates) return;
+    let useSnapshot = true;
+    const unsubscribe = updates.subscribe((status) => {
+      useSnapshot = false;
+      setUpdateStatus(status);
+    });
+    void updates.status().then((status) => {
+      if (useSnapshot) setUpdateStatus(status);
+    }, () => {
+      if (useSnapshot) setUpdateError("Couldn’t read the update status. Restart Cairn or visit UpFork.");
+    });
+    return () => { useSnapshot = false; unsubscribe(); };
+  }, []);
+  const checkUpdates = useCallback(() => {
+    setAboutOpen(true);
+    setUpdateError(undefined);
+    void bridge()?.updates.check().catch(() => setUpdateError("Couldn’t start the update check. Try again or visit UpFork."));
+  }, []);
+  const revealUpdate = () => {
+    setUpdateError(undefined);
+    void bridge()?.updates.reveal().then((result) => {
+      if (!result.ok) setUpdateError(result.error);
+    }, () => setUpdateError("Couldn’t show the downloaded file. Try again or visit UpFork."));
+  };
 
   // The store reads the core when it is ready, and again after a restart (sessions resume from the log).
   useEffect(() => {
@@ -427,6 +457,8 @@ export function Frame() {
       { id: "mcp", group: "Actions", label: "Open MCP servers and UpFork", icon: <Plug aria-hidden className="size-4" />, run: () => setPage({ kind: "mcp" }) },
       { id: "settings", group: "Actions", label: "Open settings", shortcut: "Ctrl ,", icon: <Settings aria-hidden className="size-4" />, run: () => openSettings() },
       { id: "help", group: "Actions", label: "Open Cairn help", keywords: "guide getting started keyboard shortcuts troubleshooting", icon: <CircleHelp aria-hidden className="size-4" />, run: () => setHelpOpen(true) },
+      { id: "updates", group: "Actions", label: "Check for updates…", icon: <Download aria-hidden className="size-4" />, run: checkUpdates },
+      { id: "about", group: "Actions", label: "About Cairn Code", icon: <Info aria-hidden className="size-4" />, run: () => setAboutOpen(true) },
       {
         id: "ping",
         group: "Actions",
@@ -437,7 +469,7 @@ export function Frame() {
       ...(!page ? PANEL_TABS : []).map((t) => ({ id: `tab-${t.id}`, group: "Panel", label: `Show ${t.label}`, icon: t.icon, run: () => openTab(t.id) })),
       ...store.sessions.map((s) => ({ id: `go-${s.id}`, group: "Sessions", label: s.title, keywords: s.environmentName, icon: <MessageSquare aria-hidden className="size-4" />, run: () => openSession(s.id) })),
     ],
-    [toggleSidebar, togglePanel, newSession, pickFolder, openTab, store.sessions, store.learning, session, page],
+    [toggleSidebar, togglePanel, newSession, pickFolder, openTab, store.sessions, store.learning, session, page, checkUpdates],
   );
 
   const sidebar = (
@@ -495,6 +527,14 @@ export function Frame() {
         <Wordmark opening={opening} onOpened={endOpening} />
         <DesktopMenus commands={commands} detailsOpen={detailsOpen} sidebarOpen={showSidebar} onPalette={() => setPaletteOpen(true)} />
         <span className="min-w-2 flex-1" />
+        {(updateStatus?.state === "downloading" || updateStatus?.state === "ready") && (
+          <button type="button" onClick={() => setAboutOpen(true)} data-testid="update-notice"
+            aria-label={updateStatus.state === "ready" ? `Cairn Code ${updateStatus.version} update ready` : `Downloading Cairn Code ${updateStatus.version}`}
+            className="app-no-drag inline-flex shrink-0 items-center gap-1.5 rounded-md bg-info-soft px-2 py-1 text-xs font-medium text-info hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            <Download aria-hidden className="size-3.5" />
+            <span className="hidden sm:inline">{updateStatus.state === "ready" ? "Update ready" : "Downloading update"}</span>
+          </button>
+        )}
       </div>
       <div className="relative flex min-h-0 flex-1 overflow-hidden shell-plane">
         <nav aria-label="Cairn destinations" className="destination-rail flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2" data-testid="destination-rail" data-region="sidebar">
@@ -662,12 +702,18 @@ export function Frame() {
                 {overviewSections.map(({ id, label, value }) => (
                   <section key={id} className="overview-section" aria-label={label}>
                     <button type="button" className="overview-heading" onClick={() => openTab(id)}>
-                      {label}<ChevronRight aria-hidden className="size-3.5" />
+                      <span className="inline-flex items-center gap-2 [&>svg]:shrink-0 [&>svg]:text-muted-foreground">
+                        {PANEL_TABS.find((item) => item.id === id)?.icon}{label}
+                      </span>
+                      <ChevronRight aria-hidden className="size-3.5 shrink-0" />
                     </button>
                     {value}
                   </section>
                 ))}
-                <button type="button" className="overview-view-all" onClick={() => openTab("changes")}>View all <ChevronRight aria-hidden className="size-4" /></button>
+                <button type="button" className="overview-view-all" onClick={() => openTab("changes")}>
+                  <span className="inline-flex items-center gap-2"><LayoutList aria-hidden className="size-3.5" />View all</span>
+                  <ChevronRight aria-hidden className="size-4 shrink-0" />
+                </button>
               </aside>
             ))}
           </div>
@@ -731,6 +777,13 @@ export function Frame() {
         />
       </Dialog>
       <Help open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <About open={aboutOpen} onClose={() => setAboutOpen(false)} status={updateStatus} error={updateError}
+        onCheck={checkUpdates} onReveal={revealUpdate} onOpenProduct={(url) => {
+          setUpdateError(undefined);
+          void bridge()?.sessions.openExternal(url).then((result) => {
+            if (!result.ok) setUpdateError(result.error);
+          }, () => setUpdateError("Couldn’t open your browser. Visit upfork.dev/products/cairn-code."));
+        }} />
     </div>
   );
 }

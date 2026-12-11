@@ -79,7 +79,7 @@ export function DesktopMenus({ commands, detailsOpen, sidebarOpen, onPalette }: 
     { ref: file, items: [action("new", "New session", "Ctrl+N"), action("open", "Open folder…"), action("project-new", "New project…"), "separator", action("settings", "Settings", "Ctrl+,")] },
     { ref: edit, items: EDIT_ACTIONS.map(([id, label, hint]) => ({ id, label, hint, onSelect: () => runEdit(id) })) },
     { ref: view, items: [action("sidebar", sidebarOpen ? "Collapse sidebar" : "Expand sidebar", "Ctrl+B"), action("panel", detailsOpen ? "Close Session details" : "Session details", "Ctrl+J"), { id: "palette", label: "Command palette", hint: "Ctrl+K", onSelect: onPalette }, "separator", action("environments", "Environments"), action("board", "Overnight board")] },
-    { ref: help, items: [action("help", "Cairn help"), action("ping", "Ping the core")] },
+    { ref: help, items: [action("help", "Cairn help"), action("ping", "Ping the core"), "separator", action("updates", "Check for updates…"), action("about", "About Cairn Code")] },
   ] satisfies { ref: typeof file; items: (MenuItem | "separator")[] }[];
 
   return (
