@@ -286,7 +286,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       const environmentId = target.kind === "draft" ? target.environmentId : undefined;
       const model = resolve(draftModel);
       if ((!folder && !environmentId) || !model) throw new Error("Choose a project and model before sending.");
-      const id = await store.run({ action: "start", title: "New session", model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
+      const id = await store.run({ action: "start", title: "New session", autoTitle: true, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
       onStarted(id);
       return;
     }

@@ -267,14 +267,16 @@ export class CoreSupervisor {
     const child = this.child;
     if (!child || this.status.state !== "ready") return Promise.reject(new Error(`The core is ${this.status.state}.`));
     const id = randomUUID().replace(/-/g, "");
+    // An automatically named session is accepted after its bounded provider request and workspace setup.
+    const acceptTimeoutMs = run.action === "start" && run.autoTitle ? this.opts.providerTimeoutMs : this.opts.requestTimeoutMs;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         const stream = this.streams.get(id);
         if (stream?.accept) {
           stream.accept = undefined;
-          reject(new Error(`The core did not accept the request within ${Math.round(this.opts.requestTimeoutMs / 1000)} s.`));
+          reject(new Error(`The core did not accept the request within ${Math.round(acceptTimeoutMs / 1000)} s.`));
         }
-      }, this.opts.requestTimeoutMs);
+      }, acceptTimeoutMs);
       this.streams.set(id, { dir, accept: { resolve, reject, timer } });
       this.runsChanged();
       child.postMessage({ v: PROTOCOL_VERSION, kind: "session.run", id, dir, run, onQuestion: "wait" });

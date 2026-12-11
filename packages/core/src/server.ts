@@ -21,7 +21,7 @@ import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
 import { proposePromptRefinement, suggestNextMessage } from "./session/prompt-refinement.js";
 import { DesktopPower } from "./session/desktop-power.js";
-import { suggestSessionTitle } from "./session/title-suggestion.js";
+import { fallbackSessionTitle, suggestSessionTitle } from "./session/title-suggestion.js";
 import { createProject, EnvironmentService } from "./environments/service.js";
 import { EnvironmentError } from "./environments/errors.js";
 import { AttachmentError } from "./session/attachments.js";
@@ -483,6 +483,9 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
                   const model = events.findLast((event) => event.type === "message.model.completed");
                   const suggestion = await suggestSessionTitle(provider, model?.type === "message.model.completed" ? model.payload.modelId : session.modelId, first.payload.text);
                   if (suggestion) applied = opened.repos.sessions.suggestTitle(session.id, msg.op.expectedTitle, suggestion);
+                  else if (msg.op.expectedTitle === "New session") {
+                    applied = opened.repos.sessions.fallbackTitle(session.id, msg.op.expectedTitle, fallbackSessionTitle(first.payload.text));
+                  }
                 }
               }
               result = { op: "session.suggest-title", applied };

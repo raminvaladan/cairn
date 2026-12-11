@@ -331,7 +331,15 @@ class SessionsRepo {
     return changed === 1;
   }
 
-  /** Initial title eligibility check; the final mutation must still use suggestTitle's compare-and-set. */
+  /** Replace the initial placeholder while leaving the session eligible for a later model title. */
+  fallbackTitle(id: string, expectedTitle: string, title: string): boolean {
+    return this.c.write(
+      "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ? AND title = ? AND title_source = 'initial'",
+      title, this.c.now(), id, expectedTitle,
+    ) === 1;
+  }
+
+  /** Initial title eligibility check; the final mutation must still use a compare-and-set. */
   canSuggestTitle(id: string, expectedTitle: string): boolean {
     return this.c.db.get<Row>("SELECT id FROM sessions WHERE id = ? AND parent_session_id IS NULL AND title = ? AND title_source = 'initial'", id, expectedTitle) !== undefined;
   }

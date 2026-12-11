@@ -203,8 +203,10 @@ export class FakeProvider {
     const messages = Array.isArray(request.messages) ? request.messages as Array<{ role?: unknown; content?: unknown }> : [];
     const systemMessages = messages.filter((message) => message.role === "system" || message.role === "developer");
     const system = JSON.stringify([request.system ?? "", request.instructions ?? "", ...systemMessages]);
-    if (system.includes("Suggest one short, useful next message")) {
-      const reply = { kind: "text" as const, text: this.script.followupSuggestion };
+    const sideReply = system.includes("Suggest one short, useful next message") ? this.script.followupSuggestion
+      : system.includes("Give this task a concise useful session title") ? this.script.sessionTitleSuggestion : undefined;
+    if (sideReply !== undefined) {
+      const reply = { kind: "text" as const, text: sideReply };
       const wire = renderReply(format, reply, (parsed as { stream?: unknown }).stream === true, 96, { requestNumber: ++this.chats, inputChars: body.length, cachedChars: 0, dialect: this.script.dialect });
       return deliver(res, wire, {}, record);
     }

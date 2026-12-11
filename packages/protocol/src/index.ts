@@ -138,6 +138,7 @@ export const SessionAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("start"),
     title: z.string().min(1).max(400),
+    autoTitle: z.boolean().optional(),
     model: modelRef,
     autoModel: z.boolean().optional(),
     folders: z.array(z.string().min(1).max(4096)).max(64),

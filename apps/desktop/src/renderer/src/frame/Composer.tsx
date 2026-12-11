@@ -386,7 +386,7 @@ export function Composer(p: ComposerProps) {
         )}
         {refining && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Preparing a prompt for your review…</p>}
         {proposal !== undefined && <div className="p-3"><PromptProposal proposal={proposal} notes={proposalNotes} onNotesChange={setProposalNotes} pending={sending} {...(sendError ? { error: sendError } : {})} onBack={() => { setProposal(undefined); setSendError(""); area.current?.focus(); }} onSendOriginal={() => void sendChosen(text.trim() || "Please review the attachments.")} onUseRefined={useRefined} /></div>}
-        {sending && !p.running && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Sending message…</p>}
+        {sending && !p.running && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">{p.timeline ? "Sending message…" : "Naming session…"}</p>}
         <div className="flex min-w-0 items-center gap-1 px-2 pb-2">
           <input ref={filePicker} type="file" multiple hidden aria-label="Choose attachments" onChange={(e) => {
             addFiles(Array.from(e.currentTarget.files ?? []));

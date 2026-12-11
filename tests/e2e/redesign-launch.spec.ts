@@ -95,7 +95,7 @@ test("relaunch opens an empty draft with the last project and model while preser
   }
 });
 
-test("prompt refinement waits for review, sends the chosen text, and titles the completed session", async () => {
+test("prompt refinement waits for review and the session gets its title before the first task reply", async () => {
   test.setTimeout(180_000);
   const fake = new FakeProvider({ script: {} });
   const upfork = new UpForkFake();
@@ -118,7 +118,9 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await running.page.getByTestId("model-picker").click();
     await running.page.getByTestId("model-option-fake-model").click();
     const sessionTitle = "فرم ورود Cairn";
-    fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], followupSuggestion: "لطفاً تست‌های فرم ورود را هم اجرا کن", turns: [say("Make a focused login form with accessible labels."), say("Task completed."), say(sessionTitle)] });
+    fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: "fake-model" }, { id: "fake-other" }], sessionTitleSuggestion: sessionTitle,
+      followupSuggestion: "لطفاً تست‌های فرم ورود را هم اجرا کن",
+      turns: [say("Make a focused login form with accessible labels."), { ...say("Task completed."), delivery: { headersDelayMs: 5_000 } }] });
     const original = "Make a login form";
     await running.page.locator("#composer").fill(original);
     await expect(running.page.getByTestId("send-button")).toBeEnabled();
@@ -129,9 +131,10 @@ test("prompt refinement waits for review, sends the chosen text, and titles the 
     await expect(running.page.getByTestId("transcript")).toHaveCount(0);
     await review.getByLabel("Optional notes").fill("Keep the existing brand colors.");
     await review.getByRole("button", { name: "Use refined prompt" }).click();
+    await expect(running.page.getByTestId("session-title")).toHaveText(sessionTitle, { timeout: 30_000 });
+    await expect(running.page.getByTestId("transcript")).not.toContainText("Task completed.");
     await expect(running.page.getByTestId("transcript")).toContainText("Make a focused login form with accessible labels.", { timeout: 30_000 });
     await expect(running.page.getByTestId("transcript")).toContainText("Additional user notes: Keep the existing brand colors.");
-    await expect(running.page.getByTestId("session-title")).toHaveText(sessionTitle, { timeout: 30_000 });
     const followupComposer = running.page.locator("#composer");
     const ghost = running.page.locator('div[aria-hidden="true"]').filter({ hasText: "لطفاً تست‌های فرم ورود را هم اجرا کن" });
     await expect(ghost).toBeVisible({ timeout: 30_000 });

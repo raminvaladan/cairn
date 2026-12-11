@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderService } from "../providers.js";
-import { suggestSessionTitle } from "./title-suggestion.js";
+import { fallbackSessionTitle, suggestSessionTitle } from "./title-suggestion.js";
 import { proposePromptRefinement } from "./prompt-refinement.js";
 
 function fake(text: string, fail = false, delayMs = 0) {
@@ -32,8 +32,15 @@ describe("bounded session title helpers", () => {
     expect(f.calls[0]).toMatchObject({ accountId: "selected-account", modelKey: "selected-key", request: { tools: [], maxOutputTokens: 512 } });
   });
 
-  it.each(["x".repeat(57), "two\nlines", "Report on https://upfork.dev"]) ("rejects malformed title", async (answer) => {
+  it.each(["x".repeat(57), "two\nlines", "Report on https://upfork.dev", "New session"]) ("rejects malformed title", async (answer) => {
     expect(await suggestSessionTitle(fake(answer).providers, "selected-model", "Task")).toBeUndefined();
+  });
+
+  it("uses the reviewed site's name if the title provider is unavailable", () => {
+    expect(fallbackSessionTitle("سلام عزیزم لطفا لینک زیر رو بررسی کن و یه گزارش مختصر بده\nhttps://upfork.dev"))
+      .toBe("گزارش از سایت upfork.dev");
+    expect(fallbackSessionTitle("Hello, please fix the login form and send me a detailed report."))
+      .toBe("fix the login form and");
   });
 
   it("returns undefined on provider failure", async () => {

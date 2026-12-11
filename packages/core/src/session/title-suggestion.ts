@@ -1,10 +1,27 @@
 import type { ProviderService } from "../providers.js";
+import { detectLang } from "../prompt/system.js";
 
 const INPUT_LIMIT = 4_000;
 // Some models count reasoning toward the same output budget as the visible title.
 const OUTPUT_TOKENS = 1024;
 const TITLE_DEADLINE_MS = 25_000;
 const DEADLINE_MS = 8_000;
+
+export function fallbackSessionTitle(prompt: string): string {
+  const persian = detectLang(prompt) === "fa";
+  const address = prompt.match(/https?:\/\/[^\s<>()[\]،؛]+/i)?.[0];
+  if (address && /بررسی|گزارش|گذارش|review|report|inspect|summari[sz]e/i.test(prompt)) {
+    try {
+      const site = new URL(address).hostname.replace(/^www\./i, "");
+      const label = `${persian ? "گزارش از سایت" : "Report on"} ${site}`;
+      if (label.length <= 56) return label;
+    } catch { /* The prompt may contain a partial address. */ }
+  }
+  const topic = prompt.replace(/https?:\/\/\S+/gi, " ")
+    .replace(/^\s*(?:(?:سلام|درود|عزیزم|لطف(?:اً|ا)|hi|hello|please)[\s،,!]+)+/iu, "")
+    .trim().split(/\s+/).slice(0, 5).join(" ");
+  return Array.from(topic).slice(0, 48).join("").trimEnd() || (persian ? "گفت‌وگوی تازه" : "New task");
+}
 
 /** Run one bounded, tool-free request through the selected model. */
 export async function boundedText(providers: ProviderService, modelId: string, system: string, input: string, inputLimit: number, outputTokens: number, deadlineMs = DEADLINE_MS): Promise<string | undefined> {
@@ -32,6 +49,7 @@ export async function suggestSessionTitle(providers: ProviderService, modelId: s
   const result = await boundedText(providers, modelId, system, prompt, INPUT_LIMIT, OUTPUT_TOKENS, TITLE_DEADLINE_MS);
   const line = result?.trim();
   const title = line?.replace(/^['"“”«»]+|['"“”«»]+$/g, "").replace(/\s+/g, " ").trim();
-  if (!title || title.length > 56 || /[\r\n]|https?:\/\//i.test(line ?? "") || title.split(/\s+/).length > 7) return undefined;
+  if (!title || /^(new session|new task|untitled|گفت‌وگوی تازه)$/i.test(title)
+    || title.length > 56 || /[\r\n]|https?:\/\//i.test(line ?? "") || title.split(/\s+/).length > 7) return undefined;
   return title;
 }

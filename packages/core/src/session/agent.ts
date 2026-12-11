@@ -31,6 +31,7 @@ import { buildMessages, contextItems, currentState, planCompaction, type Context
 import { DEFAULT_LOOP_LIMITS, detectLoop, type LoopLimits } from "../context/loop-detector.js";
 import { estimateRequest, estimateTokens } from "../context/tokens.js";
 import { detectLang, systemLayers, taskListReminder } from "../prompt/system.js";
+import { fallbackSessionTitle, suggestSessionTitle } from "./title-suggestion.js";
 import { SessionView, errorKey, toolCalls, type AskState, type CallState } from "./view.js";
 import { workingOf } from "@cairn/protocol";
 import { applyTaskList, checkAsk, type AskInput } from "@cairn/tools";
@@ -2394,15 +2395,17 @@ export class Agent {
     // P11: a session runs in an environment: the one picked, or a single folder's default one (P7). Several folders
     // without an environment keep the shared "This computer" environment, in exactly those folders, as before.
     const envId = action.environmentId ?? (action.folders.length === 1 ? this.#environmentFor(action.folders).id : undefined);
+    const found = envId ? repos.environments.get(envId) : undefined;
+    if (envId && !found) throw new EnvironmentError("This environment does not exist any more.");
+    const own = envId ? repos.environments.folders(envId) : [];
+    if (envId && own.length === 0) throw new EnvironmentError("This environment has no folder yet. Add one, then start the session.");
+    const suggested = action.autoTitle ? await suggestSessionTitle(this.#o.providers, model.id, action.text) : undefined;
+    const title = action.autoTitle ? suggested ?? fallbackSessionTitle(action.text) : action.title;
     let env: { id: string };
     let folders: string[];
     const worktrees: WorktreeSpec[] = [];
-    if (envId) {
-      const found = repos.environments.get(envId);
-      if (!found) throw new EnvironmentError("This environment does not exist any more.");
+    if (found) {
       env = found;
-      const own = repos.environments.folders(envId);
-      if (own.length === 0) throw new EnvironmentError("This environment has no folder yet. Add one, then start the session.");
       folders = [];
       const token = this.#ulid();
       try {
@@ -2413,7 +2416,7 @@ export class Agent {
           }
           if (!existsSync(f.path)) throw new EnvironmentError(`The folder ${f.path} is not on this computer any more.`);
           if (!this.#o.dataDir) throw new EnvironmentError("Worktrees are not available here (no data folder).");
-          const w = await createWorktree({ dataDir: this.#o.dataDir, source: f.path, title: action.title, token });
+          const w = await createWorktree({ dataDir: this.#o.dataDir, source: f.path, title, token });
           worktrees.push(w);
           folders.push(w.path);
         }
@@ -2426,13 +2429,14 @@ export class Agent {
       env = this.#environmentFor(action.folders);
       folders = [...action.folders];
     }
-    const session = repos.sessions.create({ title: action.title, mode: action.mode, modelId: model.id, environmentId: env.id });
+    const session = repos.sessions.create({ title, mode: action.mode, modelId: model.id, environmentId: env.id });
+    if (suggested) repos.sessions.suggestTitle(session.id, title, title);
     for (const w of worktrees) repos.environments.addWorktree({ environmentId: env.id, sessionId: session.id, sourcePath: w.source, path: w.path, branch: w.branch, baseCommit: w.base });
     if (worktrees.length > 0) this.#o.log.info("worktrees made", { sessionId: session.id, count: worktrees.length });
     const turnId = this.#ulid();
     const view = new SessionView();
     this.#write({ sessionId: session.id, view, opts: { onQuestion: "stop" } }, [
-      { type: "session.created", payload: { environmentId: env.id, folders, title: action.title, mode: action.mode, modelId: model.id, ...(action.autoModel ? { autoModel: true } : {}), ...(worktrees.length > 0 ? { worktrees } : {}) } },
+      { type: "session.created", payload: { environmentId: env.id, folders, title, mode: action.mode, modelId: model.id, ...(action.autoModel ? { autoModel: true } : {}), ...(worktrees.length > 0 ? { worktrees } : {}) } },
       { type: "turn.started", turnId, payload: { trigger: "user" } },
       { type: "message.user", turnId, payload: { text: action.text, attachments, lang: detectLang(action.text) } },
       ...this.#doneEvents(undefined, env.id, turnId),
