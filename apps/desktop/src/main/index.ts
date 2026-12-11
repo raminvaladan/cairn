@@ -301,7 +301,9 @@ function registerUpdateIpc(): UpForkUpdates {
     kind: process.env["PORTABLE_EXECUTABLE_DIR"] ? "portable" : "setup",
     enabled: app.isPackaged && process.platform === "win32" && ["x64", "arm64", "ia32"].includes(process.arch)
       && upforkOrigin() === "https://upfork.dev",
-    fetch: (input, init) => net.fetch(input, init),
+    // Keep updater traffic off the hardened defaultSession. An in-memory
+    // partition has no persisted cookies/cache and is not exposed to windows.
+    fetch: (input, init) => session.fromPartition("cairn-updater").fetch(input, init),
     markAsDownloaded: markUpForkDownload,
     showFile: (path) => shell.showItemInFolder(path),
     changed: (status) => {

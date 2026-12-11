@@ -193,13 +193,22 @@ export class FakeProvider {
     }
     if (req.method !== "POST") return writeWhole(res, { status: 405, headers: {}, body: "" });
 
-    const turn = this.nextTurn();
     let parsed: unknown;
     try {
       parsed = JSON.parse(body) as unknown;
     } catch {
       parsed = {};
     }
+    const request = parsed as { system?: unknown; instructions?: unknown; messages?: unknown };
+    const messages = Array.isArray(request.messages) ? request.messages as Array<{ role?: unknown; content?: unknown }> : [];
+    const systemMessages = messages.filter((message) => message.role === "system" || message.role === "developer");
+    const system = JSON.stringify([request.system ?? "", request.instructions ?? "", ...systemMessages]);
+    if (system.includes("Suggest one short, useful next message")) {
+      const reply = { kind: "text" as const, text: this.script.followupSuggestion };
+      const wire = renderReply(format, reply, (parsed as { stream?: unknown }).stream === true, 96, { requestNumber: ++this.chats, inputChars: body.length, cachedChars: 0, dialect: this.script.dialect });
+      return deliver(res, wire, {}, record);
+    }
+    const turn = this.nextTurn();
     const stream = (parsed as { stream?: unknown }).stream === true;
     const prev = this.previous.get(format) ?? "";
     this.previous.set(format, body);

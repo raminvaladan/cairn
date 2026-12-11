@@ -88,6 +88,8 @@ export const FakeScript = z.strictObject({
   modelsDelayMs: z.number().int().nonnegative().optional(),
   /** Replies to chat requests, in order. */
   turns: z.array(FakeTurn).default([]),
+  /** Independent response for Cairn's short follow-up suggestion request; does not consume turns. */
+  followupSuggestion: z.string().max(240).default(""),
   /** When the turns run out: repeat the last one (default) or answer with a provider error. */
   whenExhausted: z.enum(["repeat_last", "error"]).default("repeat_last"),
 });

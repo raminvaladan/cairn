@@ -73,4 +73,19 @@ describe("UpFork Windows updates", () => {
     expect(current.status().state).toBe("current");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("treats a channel with no artifact as current (204)", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    const { updates } = start(fetch);
+    await updates.check();
+    expect(updates.status().state).toBe("current");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats an equal published version as current", async () => {
+    const fetch = vi.fn(async () => Response.json({ ...artifact, version: "0.1.10", fileName: artifact.fileName.replace(artifact.version, "0.1.10") }));
+    const { updates } = start(fetch, "0.1.10");
+    await updates.check();
+    expect(updates.status().state).toBe("current");
+  });
 });

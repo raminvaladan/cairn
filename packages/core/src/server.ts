@@ -19,7 +19,7 @@ import { ProviderService } from "./providers.js";
 import { Agent, SessionBusyError, folderKey, type AgentLimits } from "./session/agent.js";
 import { probeSqlite } from "./sqlite-probe.js";
 import { runSessionOp } from "./session/ops.js";
-import { proposePromptRefinement } from "./session/prompt-refinement.js";
+import { proposePromptRefinement, suggestNextMessage } from "./session/prompt-refinement.js";
 import { DesktopPower } from "./session/desktop-power.js";
 import { suggestSessionTitle } from "./session/title-suggestion.js";
 import { createProject, EnvironmentService } from "./environments/service.js";
@@ -456,6 +456,20 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
               const selected = provider.modelFor(msg.op.model.accountId, msg.op.model.modelKey);
               const proposal = await proposePromptRefinement(provider, selected.id, msg.op.original);
               result = { op: "prompt.refine", proposal: proposal ?? null };
+            }
+            if (msg.op.op === "session.suggest-followup") {
+              const opened = database(msg.dir);
+              const session = opened.repos.sessions.get(msg.op.sessionId);
+              let suggestion: string | undefined;
+              if (session) {
+                const events = opened.events.read(session.id);
+                const user = [...events].reverse().find((event) => event.type === "message.user" && !(event.payload as { source?: string }).source);
+                const assistant = [...events].reverse().find((event) => event.type === "message.model.completed");
+                const userText = user?.type === "message.user" ? (user.payload as { text?: string }).text : undefined;
+                const assistantText = assistant?.type === "message.model.completed" ? (assistant.payload.content ?? []).map((part) => part.type === "text" ? part.text : "").join("\n") : undefined;
+                if (userText && assistantText) suggestion = await suggestNextMessage(providers(msg.dir), session.modelId, userText, assistantText);
+              }
+              result = { op: "session.suggest-followup", suggestion: suggestion ?? null };
             }
             if (msg.op.op === "session.suggest-title") {
               const opened = database(msg.dir);

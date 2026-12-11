@@ -55,6 +55,7 @@ export interface ComposerProps {
   onOpenContext: () => void;
   onSend: (text: string, attachments: MessageAttachment[]) => Promise<void>;
   onRefine?: (text: string) => Promise<string | undefined>;
+  followup?: string | undefined;
   effectiveModel?: PickModel | undefined;
   onStop: () => void;
   onContinue?: (() => void) | undefined;
@@ -71,6 +72,10 @@ export interface ComposerProps {
   /** P14: before a task that could be split, always ask, automatic, or never (brief §10). */
   orchestra?: OrchestraSetting | undefined;
   onOrchestra?: ((v: OrchestraSetting) => void) | undefined;
+}
+
+export function followupForTurn(result: { value: string; sessionId: string; modelMessageId: string } | undefined, sessionId: string | undefined, modelMessageId: string | undefined): string | undefined {
+  return result && sessionId === result.sessionId && modelMessageId === result.modelMessageId ? result.value : undefined;
 }
 
 /**
@@ -264,6 +269,11 @@ export function Composer(p: ComposerProps) {
   const useRefined = (value: string, notes: string) => void sendChosen(`${value.trim()}${notes.trim() ? `\n\nAdditional user notes: ${notes.trim()}` : ""}`);
   const queue = p.timeline?.queue ?? [];
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !p.running && !sending && !event.nativeEvent.isComposing && event.keyCode !== 229 && text.length === 0 && p.followup) {
+      event.preventDefault();
+      setText(p.followup);
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       void send();
@@ -281,6 +291,7 @@ export function Composer(p: ComposerProps) {
   const autoChip = p.modelValue === AUTO ? (autoSelection?.to === p.timeline?.modelId && autoSelection ? { name: p.modelName(autoSelection.to), reason: autoSelection.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
 
   const contextWindow = p.effectiveModel?.contextWindow ?? p.context?.budget;
+  const placeholder = text.length === 0 && p.followup ? "" : p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error";
   const contextSource = p.effectiveModel?.contextWindowSource;
   const used = p.context ? p.context.fixedTokens + p.context.items.filter((i) => i.state === "in" || i.state === "trimmed").reduce((n, i) => n + i.tokens, 0) : 0;
 
@@ -340,6 +351,8 @@ export function Composer(p: ComposerProps) {
         <label className="visually-hidden" htmlFor="composer">
           Message
         </label>
+        <div className="relative">
+        {text.length === 0 && !p.running && !sending && p.followup && <div className="pointer-events-none absolute inset-x-4 top-3 z-10 text-left text-[14px] leading-[1.55] text-subtle-foreground" aria-hidden="true"><span className="text-[11px] opacity-70">Suggested · </span><span dir="auto">{p.followup}</span><span className="text-[11px] opacity-70"> · Tab to use</span></div>}
         <textarea
           id="composer"
           ref={area}
@@ -352,9 +365,10 @@ export function Composer(p: ComposerProps) {
           }}
           onKeyDown={onKey}
           onPaste={onPaste}
-          placeholder={p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error"}
+          placeholder={placeholder}
           className="block max-h-60 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-1 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-subtle-foreground focus-visible:outline-none"
         />
+        </div>
         {files.length > 0 && (
           <ul className="flex flex-wrap gap-1.5 px-3 py-1" aria-label="Attachments">
             {files.map((file, index) => (

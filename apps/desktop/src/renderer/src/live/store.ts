@@ -369,10 +369,16 @@ export class LiveStore {
       this.outcomes.set(sessionId, outcome);
       const pendingTitle = this.#pendingTitles.get(sessionId);
       if (pendingTitle) {
-        this.#pendingTitles.delete(sessionId);
-        if (!pendingTitle.cancelled && outcome.status === "done") void this.op({ op: "session.suggest-title", sessionId, expectedTitle: pendingTitle.expectedTitle }).then((result) => {
-          if (result.op === "session.suggest-title" && result.applied) void this.refreshList();
-        }).catch(() => undefined);
+        // `needs_user` is a pause, not the end of the run. Keep the title
+        // pending until a terminal outcome arrives.
+        if (outcome.status !== "needs_user") this.#pendingTitles.delete(sessionId);
+        // `not_verified` is a proof verdict, not a RunOutcome status: a normal
+        // successful turn still has status `done` and should receive a title.
+        if (!pendingTitle.cancelled && outcome.status === "done") {
+          void this.op({ op: "session.suggest-title", sessionId, expectedTitle: pendingTitle.expectedTitle }).then((result) => {
+            if (result.op === "session.suggest-title") void this.refreshList();
+          }).catch(() => { void this.refreshList(); });
+        }
       }
       listChanged = true;
       this.#contextSoon(sessionId);
