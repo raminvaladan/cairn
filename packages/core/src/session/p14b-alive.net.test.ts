@@ -8,13 +8,14 @@
  * "never delivered" turn for it.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mode, Notice, StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
 import { createLogger } from "@cairn/logging";
-import { detectShell } from "@cairn/tools";
+import { detectShell, fetchUrlTool, type Tool } from "@cairn/tools";
 import { FakeProvider, testPassport } from "@cairn/providers/fake";
 import { bodies, calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { Connectivity, type Clock } from "../connectivity.js";
@@ -47,9 +48,9 @@ afterEach(async () => {
 const log = createLogger({ name: "core", src: "core", echo: () => {} });
 const FAST = { firstMs: 100, maxMs: 300, refusedMaxMs: 300 };
 
-async function setup(o: { clock?: Clock; realTools?: boolean; models?: string[]; backoff?: typeof FAST } = {}): Promise<void> {
+async function setup(o: { clock?: Clock; realTools?: boolean; models?: string[]; backoff?: typeof FAST; extraTools?: readonly Tool<unknown>[]; toolOverrides?: readonly Tool<unknown>[]; memory?: boolean } = {}): Promise<void> {
   conn = new Connectivity({ log, backoff: o.backoff ?? FAST, internet: async () => internetUp, ...(o.clock ? { clock: o.clock } : {}) });
-  kit = await makeKit(fake, { connectivity: conn, ...(o.realTools ? { realTools: true, shell: detectShell() } : {}), ...(o.models ? { models: o.models } : {}) });
+  kit = await makeKit(fake, { connectivity: conn, ...(o.realTools ? { realTools: true, shell: detectShell() } : {}), ...(o.models ? { models: o.models } : {}), ...(o.extraTools ? { extraTools: o.extraTools } : {}), ...(o.toolOverrides ? { toolOverrides: o.toolOverrides } : {}), ...(o.memory ? { memory: true } : {}) });
   new SettingsService(kit.opened.db).set("learning.mode", false);
 }
 const load = (...turns: Turn[]) => fake.load({ acceptKeys: [KEY], models: [{ id: "fake-model" }], turns });
@@ -403,6 +404,16 @@ describe("P14b orchestrated: a cut while a worker runs pauses and resumes the wo
     const spawned = of(log, "worker.spawned");
     expect(spawned).toHaveLength(1);
     const child = read(spawned[0]!.payload.childSessionId);
+    const workerRequests = fake.requests.filter((q) => q.path.endsWith("/chat/completions") && JSON.parse(q.body).model === "worker-model");
+    const externalSiteCalls = child.filter((e) => e.type === "tool.call.requested" && e.payload.tool === "fetch_url");
+    const workerWriteCalls = child.filter((e) => e.type === "tool.call.requested" && e.payload.tool === "write_file");
+    console.log(`[P0 baseline] child=${spawned[0]!.payload.childSessionId}; worker provider requests=${workerRequests.length}; child event trail=${child.map((e) => e.type).join(" → ")}; fetch_url calls=${externalSiteCalls.length}; write_file requests=${workerWriteCalls.length}`);
+    // Baseline evidence: the provider retries the interrupted request, then the worker makes one write request.
+    // The run deliberately has no site call; the separate loopback fixture controls and counts site requests.
+    expect(workerRequests.length).toBe(3);
+    expect(externalSiteCalls).toHaveLength(0);
+    expect(workerWriteCalls).toHaveLength(1);
+    expect(of(child, "tool.result").filter((e) => e.payload.callId === "wa1")).toHaveLength(1);
     expect(of(child, "connection.waiting")).toHaveLength(1);
     expect(of(child, "connection.resumed")[0]!.payload.how).toBe("path_open");
     // The leader judged the worker by its checks, and not failed for the cut.
@@ -414,5 +425,107 @@ describe("P14b orchestrated: a cut while a worker runs pauses and resumes the wo
     expect(result.pauses).toMatchObject({ count: 1, byReason: [{ reason: "connection", count: 1 }] });
     expect(result.pauses!.totalMs).toBeGreaterThan(500);
     expect(runSessionOp).toBeDefined();
+  }, 120_000);
+});
+
+describe("Phase 0 integrated memory/work baseline", () => {
+  it("captures two local research calls, a confirmed decision, and what a resumed worker actually receives", async () => {
+    const requests: string[] = [];
+    const site = createServer((req, res) => {
+      requests.push(req.url ?? "");
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(req.url === "/a" ? "<h1>Report A</h1><p>alpha protocol stores append-only evidence.</p>" : "<h1>Report B</h1><p>beta protocol stores compact snapshots.</p>");
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    const address = site.address();
+    if (!address || typeof address === "string") throw new Error("loopback site did not bind");
+    const base = "http://127.0.0.1:" + address.port;
+    const controlledFetch: Tool<unknown> = {
+      ...fetchUrlTool,
+      run: (input, ctx) => fetchUrlTool.run(input, { ...ctx, services: { ...ctx.services, allowPrivateNetwork: true } }),
+    };
+
+    try {
+      await setup({ realTools: true, models: ["lead-model", "worker-model"], memory: true, toolOverrides: [controlledFetch] });
+      new SettingsService(kit.opened.db).set(ORCHESTRA_KEY, "auto");
+      kit.opened.repos.providers.updatePassport(kit.accountId, "lead-model", testPassport("openai", { modelKey: "lead-model", displayName: "Lead Model", contextWindow: 200_000, maxOutputTokens: 4_096, tier: "strong", prices: { currency: "USD", inputPerMTok: 3, outputPerMTok: 15, cachedInputPerMTok: 0.3 } }));
+      kit.opened.repos.providers.updatePassport(kit.accountId, "worker-model", testPassport("openai", { modelKey: "worker-model", displayName: "Worker Model", contextWindow: 200_000, maxOutputTokens: 4_096, tier: "fast", prices: { currency: "USD", inputPerMTok: 0.25, outputPerMTok: 1.25, cachedInputPerMTok: 0.025 } }));
+      mkdirSync(join(folder, "test"));
+      writeFileSync(join(folder, "package.json"), JSON.stringify({ name: "bazarian", private: true, scripts: { test: "node --test" } }, null, 2));
+      writeFileSync(join(folder, "test", "base.test.js"), 'const test = require("node:test");\ntest("the controlled project runs", () => {});\n');
+      const found = runSessionOp(kit.opened, kit.agent, { op: "checks", folder });
+      if (found.op !== "checks") throw new Error("wrong op");
+      runSessionOp(kit.opened, kit.agent, { op: "checks.confirm", folder, checks: found.checks.detected });
+      const research = (url: string) => calls({ name: "fetch_url", args: { url } });
+      const decision = "Use the append-only evidence protocol from Report A.";
+      const brief = "Apply the confirmed Report A decision.";
+      const heldApply = held(calls({ name: "write_file", args: { path: "decision.txt", content: decision + "\n" }, id: "apply-bazarian" }));
+      const apply = calls({ name: "write_file", args: { path: "decision.txt", content: decision + "\n" }, id: "apply-bazarian" });
+      fake.load({
+        acceptKeys: [KEY], models: [{ id: "lead-model" }, { id: "worker-model" }],
+        turns: [
+          research(base + "/a"), say("Report A: alpha protocol stores append-only evidence."),
+          research(base + "/b"), say("Comparison: A preserves append-only evidence; B stores compact snapshots."),
+          say("Confirmed: " + decision),
+          calls({ name: "split_task", args: { parts: [{ title: "Apply decision", brief, files: ["decision.txt"] }, { title: "Verify decision", brief: "Check that the selected protocol matches the confirmed comparison.", files: ["verification.txt"] }], reason: "The user confirmed the comparison." } }),
+          calls({ name: "spawn_worker", args: { title: "Apply decision", brief } }),
+          heldApply, apply, say("Applied the confirmed decision."), say("The worker completed the confirmed choice."),
+        ],
+      });
+
+      const started = await kit.agent.run({ action: "start", title: "Bazarian baseline", model: { accountId: kit.accountId, modelKey: "lead-model" }, folders: [folder], mode: "accept_edits", text: "Research Report A at the controlled site." }, { onQuestion: "stop" });
+      expect(started.outcome.status).toBe("done");
+      const compare = await kit.agent.run({ action: "send", sessionId: started.sessionId, text: "Compare Report B at " + base + "/b with Report A." }, { onQuestion: "stop" });
+      expect(compare.outcome.status).toBe("done");
+      const confirm = await kit.agent.run({ action: "send", sessionId: started.sessionId, text: "I confirm: " + decision }, { onQuestion: "stop" });
+      expect(confirm.outcome.status).toBe("done");
+
+      const workerRun = kit.agent.run({ action: "send", sessionId: started.sessionId, text: "Carry out the confirmed choice with a worker." }, { onQuestion: "stop" });
+      const deadline = Date.now() + 20_000;
+      while (!fake.requests.some((q) => q.method === "POST" && JSON.parse(q.body).model === "worker-model")) {
+        if (Date.now() > deadline) {
+          const parentNow = read(started.sessionId);
+          throw new Error("timed out waiting for worker provider request; parent events=" + parentNow.map((e) => e.type + (e.type === "turn.ended" || e.type === "orchestra.offered" || e.type === "orchestra.chosen" || e.type === "question.asked" ? JSON.stringify(e.payload) : "")).join(" → ") + "; models=" + fake.requests.filter((q) => q.path.endsWith("/chat/completions")).map((q) => JSON.parse(q.body).model).join(","));
+        }
+        await sleep(10);
+      }
+      await sleep(200);
+      await fake.cut();
+      await sleep(1_200);
+      await fake.restore();
+      const completed = await workerRun;
+      if (completed.outcome.status !== "done") console.log("[P0 integrated baseline diagnostic] status=" + JSON.stringify(completed.outcome) + "; parent events=" + read(started.sessionId).map((e) => e.type + (e.type === "tool.result" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ") + "; child summaries=" + of(read(started.sessionId), "worker.spawned").map((w) => read(w.payload.childSessionId).map((e) => e.type + (e.type === "tool.result" || e.type === "turn.ended" || e.type === "error" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ")).join(" === "));
+      expect(completed.outcome.status).toBe("done");
+
+      const parent = read(started.sessionId);
+      const spawned = of(parent, "worker.spawned")[0]!;
+      const child = read(spawned.payload.childSessionId);
+      const workerRequests = fake.requests.filter((q) => q.path.endsWith("/chat/completions") && JSON.parse(q.body).model === "worker-model");
+      const firstRequest = JSON.parse(workerRequests[0]!.body) as { messages: { role: string; content: unknown }[] };
+      const resumedRequest = JSON.parse(workerRequests[1]!.body) as { messages: { role: string; content: unknown }[] };
+      const received = JSON.stringify(resumedRequest.messages);
+      const artifactResults = of(parent, "tool.result").filter((e) => e.payload.output.includes("Report A") || e.payload.output.includes("Report B"));
+      const decisionEvents = parent.filter((e) => e.type === "architecture.decided" || e.type === "memory.filed");
+      const siteCounts = { reportA: requests.filter((p) => p === "/a").length, reportB: requests.filter((p) => p === "/b").length };
+      const actionCalls = child.filter((e) => e.type === "tool.call.requested" && e.payload.tool === "write_file");
+      console.log("[P0 integrated baseline] site requests=" + JSON.stringify(siteCounts) + "; parent artifact-result events=" + artifactResults.length + "; decision persistence events=" + (decisionEvents.map((e) => e.type).join(",") || "none") + "; worker brief=" + JSON.stringify(spawned.payload.brief) + "; worker provider requests=" + workerRequests.length + "; interrupted retry identical=" + (workerRequests[0]!.body === workerRequests[1]!.body) + "; resumed request contains report A=" + received.includes("alpha protocol stores append-only evidence") + ", report B=" + received.includes("beta protocol stores compact snapshots") + "; worker events=" + child.map((e) => e.type).join(" → ") + "; action calls=" + actionCalls.length);
+
+      expect(siteCounts).toEqual({ reportA: 1, reportB: 1 });
+      expect(artifactResults).toHaveLength(2);
+      expect(spawned.payload.brief).toBe(brief);
+      expect(workerRequests).toHaveLength(3);
+      expect(workerRequests[0]!.body).toBe(workerRequests[1]!.body);
+      expect(JSON.stringify(firstRequest.messages)).toContain(brief);
+      expect(received).not.toContain("alpha protocol stores append-only evidence");
+      expect(received).not.toContain("beta protocol stores compact snapshots");
+      expect(of(child, "connection.waiting")).toHaveLength(1);
+      expect(of(child, "connection.resumed")[0]!.payload.how).toBe("path_open");
+      expect(of(child, "tool.result").filter((e) => e.payload.callId === "apply-bazarian")).toHaveLength(1);
+      expect(actionCalls).toHaveLength(1);
+      expect(parent.some((e) => e.type === "architecture.decided")).toBe(false);
+    } finally {
+      await fake.restore();
+      await new Promise<void>((resolve) => site.close(() => resolve()));
+    }
   }, 120_000);
 });
