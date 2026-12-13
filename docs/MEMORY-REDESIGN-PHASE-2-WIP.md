@@ -23,3 +23,11 @@ This checkpoint contains the Phase 2 continuity search indexes, retrieval servic
 5. Write the final Phase 2 handover with evidence and limits, verify both checkout statuses, then make one accepted local commit. Do not push, touch the original checkout or start Phase 3.
 
 Power/battery interruption may leave this checkpoint incomplete. Treat its test results as historical evidence only; rerun relevant gates after subsequent edits.
+
+## Follow-up checkpoint (2026-12-13)
+
+After the WIP commit, query-plan assertions confirmed SQLite selects the term-leading phrase primary index for candidate selection and the entity/revision/term passage index for lexical passage fallback. Exact results now carry passage ordinals and offsets from the keyed phrase postings, verified against decrypted source offsets; this removed the prior passage lookup cost. A subsequent million-fixture attempt measured setup 144548.17 ms and retrieval p95 6.82 ms, found the exact final passage, but failed the test because `passage_ordinal` was not aliased as `ordinal`. The alias is fixed in the active rerun; do not call the earlier result green.
+
+Effective-time changes now select a current revision without letting a future successor hide an older valid revision, reject as-of reads before first observation, permit explicit history, and avoid silent latest fallback when no revision is effective. Focused check after these changes: command `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts -t "retrieves exact and Persian|projection postings|effective and known time|the card's ceiling" --maxWorkers=1 --testTimeout=60000 --silent=false` — exit 0, 4 passed. `pnpm typecheck` was started before the latest work-source-context edits and returned without diagnostics, but its process exit code was not captured; rerun it.
+
+Automatic prompt context now includes bounded source excerpts for current effective revisions pinned to the next eligible work step, alongside structured work state. Small tiers receive a 180-character / one-source cap; other tiers receive an 800-character / up-to-three-source cap. This behavior has a focused assertion for work state and a pinned source; complete typecheck and final request regressions remain outstanding.

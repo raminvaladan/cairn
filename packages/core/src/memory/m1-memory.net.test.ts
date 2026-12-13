@@ -108,6 +108,7 @@ describe("M1: the memory service", () => {
       effectiveFrom: null, effectiveUntil: null, text: "A report", originalTimeWording: null, timezone: null });
     kit.memory.writeWork({ ...base, operationId: ulid(), kind: "pin", stepId, entityId, revision: 1 });
     expect(kit.memory.readWork(projectId, workId)?.steps[0]?.inputs).toEqual([{ entityId, revision: 1, stale: false }]);
+    expect(kit.memory.searchForSession(session.sessionId, "Research")).toMatchObject({ workState: { nextEligibleStep: stepId }, workSources: [{ entityId, revision: 1, text: "A report" }] });
     kit.memory.setSwitch(false, projectId);
     expect(kit.memory.readWork(projectId, workId)).toBeUndefined();
     kit.memory.setSwitch(true, projectId);
@@ -131,6 +132,11 @@ describe("M1: the memory service", () => {
     kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: source.id, revision: 1,
       kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: source.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
       text, originalTimeWording: null, timezone: null, topics: ["irrelevant-wrong-topic"], passages: [{ start: 0, end: text.length, text }] });
+    const phraseTerm = kit.memory.store().mac("phrase:database\u0000local");
+    const candidatePlan = kit.opened.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT t.entity_id,t.revision,t.passage_ordinal FROM continuity_phrase_terms t JOIN continuity_revisions r ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500", projectId, phraseTerm);
+    const passagePlan = kit.opened.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT p.ordinal,p.start_offset,p.end_offset,t.term FROM continuity_passage_terms t JOIN continuity_passages p ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal WHERE t.entity_id=? AND t.revision=? AND t.term IN (?) LIMIT 500", entityId, 1, kit.memory.store().mac("continuity:database"));
+    expect(candidatePlan.some((row) => /continuity_phrase_terms_1 \(term=\?\)/.test(row.detail))).toBe(true);
+    expect(passagePlan.some((row) => /continuity_passage_terms_lookup \(entity_id=\? AND revision=\? AND term=\?\)/.test(row.detail))).toBe(true);
     expect(kit.memory.searchContinuity({ projectId, query: "سريع پایگاه داده محلی", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact", label: "memory_data" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]?.matchOffset).toBe(text.indexOf("سریع"));
@@ -182,6 +188,31 @@ describe("M1: the memory service", () => {
     expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_revisions WHERE entity_id=?", entityId)?.["n"]).toBe(0);
     expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_passage_terms WHERE entity_id=?", entityId)?.["n"]).toBe(0);
     expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_phrase_terms WHERE entity_id=?", entityId)?.["n"]).toBe(0);
+  });
+
+  it("selects revisions by effective and known time, with explicit historical open and no pre-observation fallback", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Read an effective record.");
+    const projectId = envOf(session.sessionId);
+    const entityId = ulid();
+    const firstText = "Maple ledger is current today.";
+    const firstSource = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "revision-one", ok: true, output: firstText, durationMs: 1 } });
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: firstSource.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: firstSource.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text: firstText, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: firstText.length, text: firstText }] });
+    const secondText = "Maple ledger is current tomorrow.";
+    const secondSource = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "revision-two", ok: true, output: secondText, durationMs: 1 } });
+    const future = new Date(Date.parse(secondSource.ts) + 60 * 60 * 1000).toISOString();
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: secondSource.id, revision: 2,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: secondSource.ts, confirmedAt: null, effectiveFrom: future, effectiveUntil: null,
+      text: secondText, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: secondText.length, text: secondText }] });
+    expect(kit.memory.searchContinuity({ projectId, query: "maple ledger" }).hits[0]).toMatchObject({ entityId, revision: 1 });
+    expect(kit.memory.searchContinuity({ projectId, query: "maple ledger", asOf: future }).hits[0]).toMatchObject({ entityId, revision: 2 });
+    const beforeObservation = new Date(Date.parse(firstSource.ts) - 60_000).toISOString();
+    expect(kit.memory.searchContinuity({ projectId, query: "maple ledger", asOf: beforeObservation }).hits).toEqual([]);
+    expect(kit.memory.openContinuity({ projectId, entityId, asOf: beforeObservation })).toMatchObject({ unavailable: true });
+    expect(kit.memory.openContinuity({ projectId, entityId, revision: 1, history: true })).toMatchObject({ value: { revision: 1, text: firstText } });
   });
 
   it.skipIf(process.env["CAIRN_MEMORY_BENCH"] !== "1")("finds an exact ordered phrase after one million same-term, reverse-order passage decoys", async () => {

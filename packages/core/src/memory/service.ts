@@ -216,6 +216,7 @@ export class MemoryService {
     const expanded = [...new Set([...queryTerms, ...aliases.flatMap(terms)])].slice(0, 48);
     const ids = input.entityId ? [input.entityId] : [];
     const score = new Map<string, { matched: number; semantic: number }>();
+    const phrasePassages = new Map<string, Row[]>();
     if (ids.length === 0 && expanded.length) {
       const byMac = new Map(expanded.map((term) => [store.mac(`continuity:${term}`), term]));
       const phraseWords = orderedTerms(input.query);
@@ -227,9 +228,15 @@ export class MemoryService {
         : adjacent.map((mac) => ({ mac, n: Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM continuity_phrase_terms t JOIN continuity_revisions r
           ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE t.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, mac, projectId)?.n ?? 0) })).sort((a, b) => a.n - b.n).filter((item) => item.n > 0).slice(0, 8);
       for (const { mac } of rarePhrases) {
-        const rows = db.all<{ entity_id: string; revision: number }>(`SELECT t.entity_id,t.revision FROM continuity_phrase_terms t JOIN continuity_revisions r
-          ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500`, projectId, mac);
-        for (const row of rows) score.set(`${row.entity_id}:${row.revision}`, { matched: queryTerms.length, semantic: 0 });
+        const rows = db.all<Row>(`SELECT t.entity_id,t.revision,t.passage_ordinal AS ordinal,p.start_offset,p.end_offset FROM continuity_phrase_terms t JOIN continuity_revisions r
+          ON r.entity_id=t.entity_id AND r.revision=t.revision LEFT JOIN continuity_passages p
+          ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal
+          WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500`, projectId, mac);
+        for (const row of rows) {
+          const key = `${String(row["entity_id"])}:${Number(row["revision"])}`;
+          score.set(key, { matched: queryTerms.length, semantic: 0 });
+          if (Number(row["passage_ordinal"]) >= 0) phrasePassages.set(key, [...(phrasePassages.get(key) ?? []), row]);
+        }
       }
       const rareTerms = (score.size ? [] : expanded.map((term) => ({ term, mac: store.mac(`continuity:${term}`) })))
         .sort((a, b) => Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM (SELECT t.entity_id,t.revision,t.term FROM continuity_revision_terms t UNION ALL SELECT t.entity_id,t.revision,t.term FROM continuity_passage_terms t) x JOIN continuity_revisions r ON r.entity_id=x.entity_id AND r.revision=x.revision WHERE x.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, a.mac, projectId)?.n ?? 0) - Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM (SELECT t.entity_id,t.revision,t.term FROM continuity_revision_terms t UNION ALL SELECT t.entity_id,t.revision,t.term FROM continuity_passage_terms t) x JOIN continuity_revisions r ON r.entity_id=x.entity_id AND r.revision=x.revision WHERE x.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, b.mac, projectId)?.n ?? 0));
@@ -281,12 +288,12 @@ export class MemoryService {
       const at = sourceOffset(hit.source, input.query);
       const citationOffset = at >= 0 ? at : hit.value.passages?.[0]?.start ?? 0;
       const matchMacs = [...new Set([...queryTerms, ...aliases.flatMap(terms)].map((term) => store.mac(`continuity:${term}`)))];
-      const exactPhraseWords = orderedTerms(input.query);
-      const exactPhraseMacs = [...new Set(exactPhraseWords.slice(1).map((word, i) => store.mac(`phrase:${exactPhraseWords[i]}\u0000${word}`)))];
-      const exactPhraseRows = exactPhraseMacs.length ? db.all<Row>(`SELECT DISTINCT p.ordinal, p.start_offset, p.end_offset FROM continuity_phrase_terms t JOIN continuity_passages p
-        ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal
-        WHERE t.entity_id=? AND t.revision=? AND t.term IN (${exactPhraseMacs.map(() => "?").join(",")}) ORDER BY p.ordinal LIMIT 5`, hit.entityId, hit.revision, ...exactPhraseMacs) : [];
-      let passageRows: Row[] = exactPhraseRows;
+      const revisionKey = `${hit.entityId}:${hit.revision}`;
+      const phrasePassage = hit.exact ? phrasePassages.get(revisionKey)?.find((row) => Number(row["start_offset"]) <= citationOffset && Number(row["end_offset"]) > citationOffset) : undefined;
+      const exactPassageIndex = hit.exact ? hit.value.passages?.findIndex((passage) => passage.start <= citationOffset && passage.end > citationOffset) ?? -1 : -1;
+      let passageRows: Row[] = phrasePassage ? [phrasePassage] : exactPassageIndex >= 0
+        ? [{ ordinal: exactPassageIndex, start_offset: hit.value.passages![exactPassageIndex]!.start, end_offset: hit.value.passages![exactPassageIndex]!.end }]
+        : [];
       if (passageRows.length === 0 && matchMacs.length) {
         const bounded = db.all<Row>(`SELECT p.ordinal, p.start_offset, p.end_offset, t.term FROM continuity_passage_terms t JOIN continuity_passages p
           ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal
@@ -361,14 +368,24 @@ export class MemoryService {
     return undefined;
   }
 
-  searchForSession(sessionId: string, query: string, limit = 5, asOf?: string, history?: boolean) {
+  searchForSession(sessionId: string, query: string, limit = 5, asOf?: string, history?: boolean, workChars = 1000) {
     const projectId = this.#o.opened.repos.sessions.get(sessionId)?.environmentId ?? undefined;
     const retrieval = this.searchContinuity({ projectId, query, limit, includeSemantic: true, ...(asOf ? { asOf } : {}), ...(history ? { history } : {}) });
     const workRow = projectId && !this.off(projectId) ? this.#o.opened.db.get<Row>(`SELECT w.id FROM continuity_work w
       JOIN events e ON e.id=w.source_event_id WHERE w.project_id=? AND e.session_id=? AND w.status <> 'completed' ORDER BY w.recorded_at DESC LIMIT 1`, projectId, sessionId) : undefined;
-    const workState = workRow && projectId ? this.readWork(projectId, String(workRow["id"])) : undefined;
+    const rawState = workRow && projectId ? this.readWork(projectId, String(workRow["id"])) : undefined;
+    const now = Date.parse(asOf ?? this.#now());
+    const workState = rawState && projectId ? { ...rawState, steps: rawState.steps.map((step) => ({ ...step,
+      inputs: step.inputs.map((input) => ({ ...input, stale: this.#effectiveRevision(projectId, input.entityId, now) !== input.revision })) })) } : undefined;
     const nextEligibleStep = workState?.steps.find((step) => step.status === "open" && step.dependencies.every((id) => workState.steps.some((candidate) => candidate.id === id && candidate.status === "completed")))?.id ?? null;
-    return { ...retrieval, workState: workState ? { ...workState, nextEligibleStep } : undefined };
+    const activeStep = workState?.steps.find((step) => step.id === nextEligibleStep);
+    const workSources = activeStep && projectId ? activeStep.inputs.filter((input) => !input.stale).flatMap((input) => {
+      const revision = this.#effectiveRevision(projectId, input.entityId, now);
+      if (revision === undefined) return [];
+      const opened = this.openContinuity({ projectId, entityId: input.entityId, revision, history: true, maxChars: workChars });
+      return "value" in opened ? [{ entityId: input.entityId, revision, text: opened.value.text, offset: opened.startOffset, endOffset: opened.endOffset }] : [];
+    }).slice(0, workChars <= 200 ? 1 : 3) : [];
+    return { ...retrieval, workState: workState ? { ...workState, nextEligibleStep } : undefined, workSources };
   }
   openForSession(sessionId: string, entityId: string, revision?: number, start?: number, maxChars?: number, asOf?: string, history?: boolean) {
     const projectId = this.#o.opened.repos.sessions.get(sessionId)?.environmentId ?? undefined;
@@ -376,7 +393,10 @@ export class MemoryService {
   }
   workForSession(sessionId: string, workId: string) {
     const projectId = this.#o.opened.repos.sessions.get(sessionId)?.environmentId ?? undefined;
-    const state = projectId && !this.off(projectId) ? this.readWork(projectId, workId) : undefined;
+    const raw = projectId && !this.off(projectId) ? this.readWork(projectId, workId) : undefined;
+    const now = Date.parse(this.#now());
+    const state = raw && projectId ? { ...raw, steps: raw.steps.map((step) => ({ ...step,
+      inputs: step.inputs.map((input) => ({ ...input, stale: this.#effectiveRevision(projectId, input.entityId, now) !== input.revision })) })) } : undefined;
     if (!state) return { label: "memory_data" as const, unavailable: true as const };
     const nextEligibleStep = state.steps.find((step) => step.status === "open" && step.dependencies.every((id) => state.steps.some((candidate) => candidate.id === id && candidate.status === "completed")))?.id ?? null;
     return { ...state, nextEligibleStep };
