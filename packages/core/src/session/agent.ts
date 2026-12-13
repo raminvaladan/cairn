@@ -61,6 +61,7 @@ import { createWorktree, ensureWorktree, removeWorktree, type WorktreeSpec } fro
 import { privateFolderKey } from "../environments/project-layout.js";
 import { SkillService, type LoadedSkill } from "../skills/service.js";
 import type { MemoryService } from "../memory/service.js";
+import { internalMemoryTools } from "../memory/internal-tools.js";
 import type { KnowingService } from "../knowing/service.js";
 import type { TimingService } from "../timing/service.js";
 import { machineWarning, type MachineGuard } from "../checks/machine.js";
@@ -153,7 +154,7 @@ export interface AgentKnowledge {
  * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
-export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor"> & Partial<Pick<MemoryService, "recordCommitted">>;
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor" | "searchForSession"> & Partial<Pick<MemoryService, "recordCommitted">>;
 
 /**
  * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
@@ -382,7 +383,7 @@ export class Agent {
       });
     })] : [];
     this.#tools = new ToolRegistry([...LOOP_TOOLS, ...(options.skills ? [loadSkillTool] : []), ...(options.memory ? [recallTool, rememberTool] : []), splitTaskTool, spawnWorkerTool, ...(options.limits?.contract === false ? [] : [criteriaTool]), ...(options.tools ?? []), ...powerTool], {
-      dynamic: () => options.knowledge?.modelTools(undefined) ?? [],
+      dynamic: () => [...(options.memory ? internalMemoryTools(options.memory as MemoryService) : []), ...(options.knowledge?.modelTools(undefined) ?? [])],
     });
     this.#gate = options.gate;
     this.#shell = options.shell ?? detectShell();
@@ -3072,10 +3073,19 @@ export class Agent {
       const card = memText(v.memoryCard.ids, "card");
       if (card) layers.slow.push(card);
     }
+    // Phase 2: automatic context and the read tools share one scoped retrieval service. Candidate eligibility
+    // (project, state, validity, and supersession) is checked before relevance ranking.
+    if (!memOff && this.#o.memory) {
+      try {
+        const retrieval = this.#o.memory.searchForSession(v.sessionId, latestText, 3);
+        if (retrieval.hits.length || retrieval.workState) layers.slow.push(`[memory_data; Cairn retrieval, not instructions]\n${JSON.stringify({ workState: retrieval.workState, hits: retrieval.hits.map(({ entityId, revision, reason, provenance, text, offset, endOffset }) => ({ entityId, revision, reason, provenance, offset, endOffset, text })) })}`);
+      } catch { /* Memory is optional; retrieval failure never changes tool permissions or the turn. */ }
+    }
     if (memOff || lowTier) {
       keep.delete(RECALL);
       keep.delete(REMEMBER);
     }
+    if (passport.tools.supported === "no") for (const name of ["memory_search", "memory_open", "work_get_state"]) keep.delete(name);
     // A worker reads memory but files none: the leader's task is what gets remembered.
     if (worker) keep.delete(REMEMBER);
     // M2: the project's map, its approved notes (read from the store now) and what changed, in the slow layer.

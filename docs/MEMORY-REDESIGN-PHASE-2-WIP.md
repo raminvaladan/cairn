@@ -1,0 +1,25 @@
+# Cairn Memory Redesign Phase 2 — WIP checkpoint
+
+Branch: `codex/cairn-memory-v2`  
+Checkpoint base: `71130559ad5d1f22032a07a9e1c117169b911959`  
+Status: **work in progress; not accepted and not a Phase 2 handover**.
+
+This checkpoint contains the Phase 2 continuity search indexes, retrieval service, bounded open/search operations, session-scoped MCP adapter, provider bridge, request context integration, and focused regressions. It is local only. Do not push or begin Phase 3.
+
+## Verification recorded so far
+
+- `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts -t "the card's ceiling|retrieves exact and Persian" --maxWorkers=1 --testTimeout=60000 --silent=false` — exit 0; 2 passed. Confirms all three provider memory definitions remain visible to the eligible unknown-tier model and the turn reaches the fake provider; card ceilings remain satisfied.
+- `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts -t "retrieves exact and Persian|projection postings" --maxWorkers=1 --testTimeout=60000 --silent=false` — exit 0; 2 passed. Confirms normalized Persian retrieval, real MCP SDK list/call, bounded open, cross-project isolation, disabled/forgotten behavior, index/source cascade.
+- First million-passage attempt — exit 1 due the test's own 120 s timeout, not retrieval failure. It produced the correct last-ordinal hit and measured setup 172409.13 ms / retrieval p95 1469.66 ms before timeout.
+- Million-passage rerun after setting the test-specific timeout to 300 s — exit 0; 1 passed. Exact verified hit at passage ordinal 999999; setup 174629.03 ms; local retrieval p95 2582.19 ms; provider excluded. Retrieval p95 remains a concern and needs query plan inspection/optimization.
+- A small-tier card ceiling run briefly failed at 16 tokens over the existing budget; compact optional unknown-tier task-recall content and native tool schemas fixed it, without reducing the card. The final focused card run passed.
+
+## Outstanding before acceptance
+
+1. Run `EXPLAIN QUERY PLAN` for the phrase candidate SQL and passage lookup; make the term-leading path selective, then rerun the million-passage benchmark and record setup and retrieval separately.
+2. Finish and test effective revision/as-of semantics: no result before first observation; a future successor must not hide the current revision; explicit historical reads must work. Search and open should use the same effective-time rules and no silent latest-revision fallback.
+3. Add/confirm session and worker/resume request coverage for internal tools, disabled-memory behavior, Persian source offset checks, wrong-topic and semantic-only evaluation.
+4. Run focused checks, build, lint, typecheck, and full serial Vitest on the final snapshot, recording commands, exit codes and logs. Windows fake provider port 7313 requires one Vitest process at a time. Investigate and repeat any whole-suite failures; Phase 1 had two P14 host timing failures that passed isolated without code changes.
+5. Write the final Phase 2 handover with evidence and limits, verify both checkout statuses, then make one accepted local commit. Do not push, touch the original checkout or start Phase 3.
+
+Power/battery interruption may leave this checkpoint incomplete. Treat its test results as historical evidence only; rerun relevant gates after subsequent edits.

@@ -62,7 +62,7 @@ export function relevantToolNames(allNames: readonly string[], context: { tier: 
   if (context.tier === "frontier" || context.tier === "strong") return [...allNames].sort();
   // M2: find_definition for a lower tier too (the agent removes it when Cairn does not know the project here).
   // SP2: `criteria` for every tier: a change waits for it where checks define done, so a model without it could not work.
-  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition", "criteria", "request_folder_access"]);
+  const core = new Set(["read_file", "list_dir", "glob", "grep", "edit_file", "write_file", "run_command", "task_list", "ask_user", "read_output", "find_definition", "criteria", "request_folder_access", "memory_search", "memory_open", "work_get_state"]);
   const mentionsWeb = /\b(https?:\/\/|www\.|fetch|download|web ?page|url|website)\b/i.test(context.firstMessage);
   if (mentionsWeb) core.add("fetch_url");
   if (/\b(apps?|windows|desktop|close|focus|open|window)\b/i.test(context.firstMessage) || /برنامه|پنجره|ویندوز|ببند/u.test(context.firstMessage)) core.add("desktop_app");

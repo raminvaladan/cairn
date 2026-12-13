@@ -13,6 +13,9 @@ import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { cardCeiling, RECALL_LIMITS } from "./service.js";
+import { InternalMemoryMcpAdapter } from "./internal-tools.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { GENERAL_RULES, NEW_REQUESTS, STANDING_IN_REQUEST, TASK_CORRECTIONS, TASK_INSTRUCTIONS } from "../__test__/memory-samples.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -116,6 +119,114 @@ describe("M1: the memory service", () => {
     expect(kit.memory.readDecision(projectId, entityId)).toBeUndefined();
     expect(kit.opened.events.read(session.sessionId).some((event) => event.id === result.id)).toBe(true);
   });
+
+  it("retrieves exact and Persian-normalized sources, labels semantic-only matches, and serves scoped MCP list/call", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Open the memory source.");
+    const projectId = envOf(session.sessionId);
+    const source = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "memory-source", ok: true, output: "The source says: سریع پایگاه داده محلی و رمزگذاری‌شده است. Fast quick retrieval keeps original source offsets.", durationMs: 1 } });
+    const entityId = ulid();
+    const text = "The source says: سریع پایگاه داده محلی و رمزگذاری‌شده است. Fast quick retrieval keeps original source offsets.";
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: source.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: source.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text, originalTimeWording: null, timezone: null, topics: ["irrelevant-wrong-topic"], passages: [{ start: 0, end: text.length, text }] });
+    expect(kit.memory.searchContinuity({ projectId, query: "سريع پایگاه داده محلی", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact", label: "memory_data" });
+    expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact" });
+    expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]?.matchOffset).toBe(text.indexOf("سریع"));
+    expect(kit.memory.searchContinuity({ projectId, query: "rapid quickness", limit: 3, includeSemantic: true }).hits[0]).toMatchObject({ entityId, reason: "related" });
+    const mcp = new InternalMemoryMcpAdapter(kit.memory, session.sessionId);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await mcp.server.connect(serverTransport);
+    const client = new Client({ name: "cairn-memory-test", version: "1.0.0" });
+    await client.connect(clientTransport);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["memory.search", "memory.open", "work.get_state"]);
+    const searchReply = await client.callTool({ name: "memory.search", arguments: { query: "سریع پایگاه داده" } });
+    expect(searchReply.content[0]?.type === "text" ? searchReply.content[0].text : "").toContain(entityId);
+    const openReply = await client.callTool({ name: "memory.open", arguments: { entityId, maxChars: 20 } });
+    expect(openReply.content[0]?.type === "text" ? openReply.content[0].text : "").toContain('"hasMore":true');
+    await expect(client.callTool({ name: "memory.search", arguments: { query: "x", projectId: B } })).resolves.toMatchObject({ isError: true });
+    await client.close();
+    await mcp.server.close();
+    expect(kit.memory.searchContinuity({ projectId: envOf(await start(B, "Another project.").then((s) => s.sessionId)), query: "سریع پایگاه داده" }).hits).toEqual([]);
+    kit.memory.setSwitch(false, projectId);
+    expect(kit.memory.searchContinuity({ projectId, query: "سریع پایگاه داده" })).toMatchObject({ off: "project_off", hits: [] });
+    kit.memory.setSwitch(true, projectId);
+    expect(kit.memory.forget("project", projectId)).toBeGreaterThan(0);
+    expect(kit.memory.searchContinuity({ projectId, query: "سریع پایگاه داده" }).hits).toEqual([]);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_revision_terms WHERE entity_id = ?", entityId)?.["n"]).toBe(0);
+  });
+
+  it("keeps encrypted projection postings consistent and cascades them when the source session is deleted", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Index this source.");
+    const projectId = envOf(session.sessionId);
+    const text = "A source phrase: amber river flows through Tehran.";
+    const source = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "indexed-source", ok: true, output: text, durationMs: 1 } });
+    const entityId = ulid();
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: source.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: source.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: text.length, text }] });
+    const counts = kit.opened.db.get<{ revisions: number; passages: number; terms: number; phrases: number }>(`SELECT
+      (SELECT count(*) FROM continuity_revision_terms WHERE entity_id=?) AS revisions,
+      (SELECT count(*) FROM continuity_passages WHERE entity_id=?) AS passages,
+      (SELECT count(*) FROM continuity_passage_terms WHERE entity_id=?) AS terms,
+      (SELECT count(*) FROM continuity_phrase_terms WHERE entity_id=?) AS phrases`, entityId, entityId, entityId, entityId)!;
+    expect(Number(counts.revisions)).toBeGreaterThan(0);
+    expect(counts.passages).toBe(1);
+    expect(Number(counts.terms)).toBeGreaterThan(0);
+    expect(Number(counts.phrases)).toBeGreaterThan(0);
+    expect(kit.memory.searchContinuity({ projectId, query: "amber river flows" }).hits[0]).toMatchObject({ entityId, reason: "exact" });
+    kit.opened.repos.sessions.delete(session.sessionId);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_revisions WHERE entity_id=?", entityId)?.["n"]).toBe(0);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_passage_terms WHERE entity_id=?", entityId)?.["n"]).toBe(0);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_phrase_terms WHERE entity_id=?", entityId)?.["n"]).toBe(0);
+  });
+
+  it.skipIf(process.env["CAIRN_MEMORY_BENCH"] !== "1")("finds an exact ordered phrase after one million same-term, reverse-order passage decoys", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Index a report.");
+    const projectId = envOf(session.sessionId);
+    const setupStarted = performance.now();
+    const text = "Prior discussion uses unique common. The verified source sentence is common unique.";
+    const source = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "million-source", ok: true, output: text, durationMs: 1 } });
+    const entityId = ulid();
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: source.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: source.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: text.length, text }] });
+    const db = kit.opened.db;
+    const old = db.get("SELECT body FROM continuity_passages WHERE entity_id=? AND revision=1", entityId)!;
+    const passageBody = old["body"] as Uint8Array;
+    const common = kit.memory.store().mac("continuity:common");
+    const unique = kit.memory.store().mac("continuity:unique");
+    const reverse = kit.memory.store().mac("phrase:unique\u0000common");
+    const ordered = kit.memory.store().mac("phrase:common\u0000unique");
+    db.transaction(() => {
+      db.run("DELETE FROM continuity_passages WHERE entity_id=? AND revision=1", entityId);
+      db.run("DELETE FROM continuity_phrase_terms WHERE entity_id=? AND revision=1 AND passage_ordinal>=0", entityId);
+      const passage = db.prepare("INSERT INTO continuity_passages(entity_id,revision,ordinal,start_offset,end_offset,body) VALUES (?,1,?,?,?,?)");
+      const terms = db.prepare("INSERT INTO continuity_passage_terms(term,entity_id,revision,passage_ordinal) VALUES (?, ?, 1, ?)");
+      const phrases = db.prepare("INSERT INTO continuity_phrase_terms(term,entity_id,revision,passage_ordinal) VALUES (?, ?, 1, ?)");
+      const from = text.indexOf("unique common");
+      const until = from + "unique common".length;
+      for (let ordinal = 0; ordinal < 1_000_000; ordinal++) {
+        passage.run(entityId, ordinal, ordinal === 999_999 ? text.lastIndexOf("common unique") : from, ordinal === 999_999 ? text.length : until, passageBody);
+        terms.run(common, entityId, ordinal);
+        terms.run(unique, entityId, ordinal);
+        phrases.run(ordinal === 999_999 ? ordered : reverse, entityId, ordinal);
+      }
+    });
+    const setupMs = performance.now() - setupStarted;
+    const samples: number[] = [];
+    let last;
+    for (let i = 0; i < 20; i++) { last = kit.memory.searchContinuity({ projectId, query: "common unique", limit: 3 }); samples.push(last.localMs); }
+    const sorted = [...samples].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
+    console.info(`[memory-bench] passages=1000000 exact=${last?.hits[0]?.entityId === entityId} passageOrdinal=${last?.hits[0]?.passages[0]?.ordinal} setupMs=${setupMs.toFixed(2)} retrievalP95Ms=${p95.toFixed(2)} provider=not-in-path`);
+    expect(last?.hits[0]).toMatchObject({ entityId, reason: "exact", passages: [{ ordinal: 999999 }] });
+  }, 300_000);
 
   it("a correction worded as a general rule in session 1 is on the card of session 2 in another project (person layer); it is used, then weakened when corrected again", async () => {
     await setup();
@@ -463,6 +574,12 @@ describe("M1: the memory service", () => {
       const tools = JSON.stringify((JSON.parse(fake.requests.filter((r) => r.path.endsWith("/chat/completions"))[0]!.body) as { tools?: unknown }).tools ?? []);
       if (t.tier === "fast" || t.tier === "unknown") expect(tools).not.toContain('"recall"');
       else expect(tools).toContain('"recall"');
+      if (t.tier === "unknown") {
+        expect(tools).toContain('"memory_search"');
+        expect(tools).toContain('"memory_open"');
+        expect(tools).toContain('"work_get_state"');
+        expect(s.outcome.status).toBe("done");
+      }
       measured.push(`${t.tier}: card ${card.length} / ${ceiling} chars, ${of(read(s.sessionId), "memory.recalled").find((e) => e.payload.kind === "card")!.payload.items.length} on the card, ${task?.payload.items.length ?? 0} recalled (≤ ${lim.count})`);
       kit.close();
       kit = undefined as unknown as Kit;

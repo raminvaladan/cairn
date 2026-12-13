@@ -588,5 +588,38 @@ const memoryContinuity: Migration = {
   },
 };
 
+/** Rebuildable HMAC terms for encrypted continuity passages. No readable source text is stored in this index. */
+const continuitySearch: Migration = {
+  version: 12,
+  name: "encrypted continuity passage search index",
+  up(db) {
+    db.exec(`
+      CREATE TABLE continuity_passage_terms (
+        term INTEGER NOT NULL,
+        entity_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        passage_ordinal INTEGER NOT NULL,
+        PRIMARY KEY(term, entity_id, revision, passage_ordinal),
+        FOREIGN KEY(entity_id, revision, passage_ordinal) REFERENCES continuity_passages(entity_id, revision, ordinal) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_continuity_passage_terms_source ON continuity_passage_terms(entity_id, revision, passage_ordinal);
+      CREATE INDEX idx_continuity_passage_terms_lookup ON continuity_passage_terms(entity_id, revision, term, passage_ordinal);
+      CREATE TABLE continuity_revision_terms (
+        term INTEGER NOT NULL, entity_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        PRIMARY KEY(term, entity_id, revision),
+        FOREIGN KEY(entity_id, revision) REFERENCES continuity_revisions(entity_id, revision) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_continuity_revision_terms_source ON continuity_revision_terms(entity_id, revision);
+      CREATE TABLE continuity_phrase_terms (
+        term INTEGER NOT NULL, entity_id TEXT NOT NULL, revision INTEGER NOT NULL, passage_ordinal INTEGER NOT NULL,
+        PRIMARY KEY(term, entity_id, revision, passage_ordinal),
+        FOREIGN KEY(entity_id, revision) REFERENCES continuity_revisions(entity_id, revision) ON DELETE CASCADE
+      );
+      CREATE INDEX idx_continuity_phrase_terms_source ON continuity_phrase_terms(entity_id, revision, passage_ordinal);
+      CREATE INDEX idx_continuity_phrase_terms_lookup ON continuity_phrase_terms(entity_id, revision, term, passage_ordinal);
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1, sessionTitleOwnershipP4, memoryContinuity];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1, sessionTitleOwnershipP4, memoryContinuity, continuitySearch];

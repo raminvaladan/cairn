@@ -53,6 +53,18 @@ export function terms(text: string): string[] {
   return [...out];
 }
 
+/** Ordered meaningful tokens for blind adjacent-token indexing. Unlike {@link terms}, this preserves order and repeats. */
+export function orderedTerms(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of normalise(text).split(/[^\p{L}\p{N}_@.-]+/u)) {
+    const w = raw.replace(/^[.@-]+|[.@-]+$/g, "");
+    if (w.length < 2 || STOP.has(w)) continue;
+    out.push(stem(w));
+    if (out.length >= 4000) break;
+  }
+  return out;
+}
+
 /** Share of words two texts have in common (Jaccard over {@link terms}). */
 export function overlap(a: string, b: string): number {
   const x = new Set(terms(a));
