@@ -48,3 +48,13 @@ The first full `pnpm test` completed exit 1 after 12m06s: 1125 passed, 4 failed,
 After fixes, focused results: DB store/services/continuity/lint-boundary group 104/104; memory retrieval/card/Persian/MCP/source deletion/effective-time group 4/4; orchestration worker exposure 1/1; resumed request exposure 1/1. `pnpm typecheck`, `pnpm lint`, and `pnpm build` each exit 0 on the current code. The current build keeps the usual renderer chunk-size advisory.
 
 The provider-facing `memory_search` schema now accepts optional `asOf`; the small-tier ceiling test remains unchanged and passes. The provider schema keeps other controls compact. The new proposal/suggestion regression verifies restricted state does not enter results. No code change is made to the lint-boundary test's timeout.
+
+## Passing full-run evidence and idle-timer correction
+
+`pnpm exec vitest run --testTimeout=60000` — exit 0, 112 files passed, 4 skipped; 1129 tests passed, 16 skipped (1145 total), duration 760.46 s. Exact output and exit are `artifacts/phase2/test-final.log` and `artifacts/phase2/test-final.exit` (`0`). The CLI-wide timeout avoids changing the permanent test timeout; no Vitest process remains.
+
+A final review then found the idle search-index rebuild callback had been scheduled twice and `close()` cleared the same timer twice. It now schedules one timer, retries every 2.5 s while the runtime is busy, and has one cleanup path. Focused runtime regression `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts -t "schedules one background index rebuild" --maxWorkers=1 --testTimeout=15000 --silent=false` — exit 0, 1 passed. This fix is after the passing whole run; rerun typecheck, lint, build and the full CLI-wide-timeout suite on the exact final snapshot before acceptance.
+
+## Busy-at-first-timer regression detail
+
+The first attempt at the timer test used an empty database; the first request correctly marked that empty index ready, so no rebuild was expected. The final fixture seeds two project revisions and forgets the active project, leaving an older project revision for the background rebuild while the active project's request remains in `indexing`. With a 4 s fake provider response, the 2.5 s timer fires while busy, defers, then runs once after idle. The test passes: `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts -t "retries one background index rebuild" --maxWorkers=1 --testTimeout=20000 --silent=false` — exit 0, 1 passed. Rerun typecheck, lint, build and the full CLI-wide-timeout suite after this follow-up before acceptance.

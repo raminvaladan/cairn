@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:
 const temps: string[] = [];
 import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mode, ModelPassport, StoredEvent } from "@cairn/protocol";
 import { SettingsService, ulid } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
@@ -234,6 +234,36 @@ describe("M1: the memory service", () => {
       text: restrictedText, originalTimeWording: null, timezone: null });
     expect(kit.memory.searchContinuity({ projectId, query: "private orchid" }).hits).toEqual([]);
   });
+
+  it("retries one background index rebuild when startup first fires during a busy turn", async () => {
+    await setup();
+    load(say("Ready."));
+    const seedA = await start(A, "Seed project A.");
+    const projectA = envOf(seedA.sessionId);
+    const textA = "Project A source.";
+    const sourceA = kit.opened.events.append(seedA.sessionId, { type: "tool.result", payload: { callId: "seed-a", ok: true, output: textA, durationMs: 1 } });
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: seedA.sessionId, projectId: projectA, entityId: ulid(), sourceEventId: sourceA.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: sourceA.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text: textA, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: textA.length, text: textA }] });
+    load(say("Ready."));
+    const seedB = await start(folder(), "Seed project B.");
+    const projectB = envOf(seedB.sessionId);
+    const textB = "Project B source.";
+    const sourceB = kit.opened.events.append(seedB.sessionId, { type: "tool.result", payload: { callId: "seed-b", ok: true, output: textB, durationMs: 1 } });
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: seedB.sessionId, projectId: projectB, entityId: ulid(), sourceEventId: sourceB.id, revision: 1,
+      kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: sourceB.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text: textB, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: textB.length, text: textB }] });
+    kit.memory.forget("project", projectA);
+    const rebuild = vi.spyOn(kit.memory, "rebuildContinuityIndex").mockResolvedValue();
+    load({ ...say("Ready after the delay."), delivery: { headersDelayMs: 4000 } });
+    kit.memory.startIdle();
+    const run = start(A, "Wait for the delayed response.");
+    await new Promise((resolve) => setTimeout(resolve, 2700));
+    expect(rebuild).not.toHaveBeenCalled();
+    await expect(run).resolves.toMatchObject({ outcome: { status: "done" } });
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    expect(rebuild).toHaveBeenCalledTimes(1);
+  }, 15_000);
 
   it.skipIf(process.env["CAIRN_MEMORY_BENCH"] !== "1")("finds an exact ordered phrase after one million same-term, reverse-order passage decoys", async () => {
     await setup();

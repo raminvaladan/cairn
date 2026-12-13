@@ -822,13 +822,16 @@ export class MemoryService {
   /** Every ten minutes, when nothing runs and six hours have passed since the last pass, consolidate. Unref'd. */
   startIdle(everyMs = 600_000, gapMs = 6 * 3_600_000): void {
     if (this.#timer) return;
-    this.#searchIndexTimer = setTimeout(() => {
-      if (!this.#o.isBusy?.()) void this.rebuildContinuityIndex().catch((error: unknown) => this.#o.log.warn("memory search index rebuild failed", { error: error instanceof Error ? error.message : String(error) }));
-    }, 2500);
-    this.#searchIndexTimer.unref();
-    this.#searchIndexTimer = setTimeout(() => {
-      if (!this.#o.isBusy?.()) void this.rebuildContinuityIndex().catch((error: unknown) => this.#o.log.warn("memory search index rebuild failed", { error: error instanceof Error ? error.message : String(error) }));
-    }, 2500);
+    const rebuildIndexWhenIdle = (): void => {
+      if (this.#continuityIndexReady) return;
+      if (this.#o.isBusy?.()) {
+        this.#searchIndexTimer = setTimeout(rebuildIndexWhenIdle, 2500);
+        this.#searchIndexTimer.unref();
+        return;
+      }
+      void this.rebuildContinuityIndex().catch((error: unknown) => this.#o.log.warn("memory search index rebuild failed", { error: error instanceof Error ? error.message : String(error) }));
+    };
+    this.#searchIndexTimer = setTimeout(rebuildIndexWhenIdle, 2500);
     this.#searchIndexTimer.unref();
     this.#timer = setInterval(() => {
       try {
@@ -851,8 +854,6 @@ export class MemoryService {
   }
 
   close(): void {
-    if (this.#searchIndexTimer) clearTimeout(this.#searchIndexTimer);
-    this.#searchIndexTimer = undefined;
     if (this.#searchIndexTimer) clearTimeout(this.#searchIndexTimer);
     this.#searchIndexTimer = undefined;
     if (this.#timer) clearInterval(this.#timer);
