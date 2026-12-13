@@ -216,7 +216,6 @@ export class MemoryService {
     const expanded = [...new Set([...queryTerms, ...aliases.flatMap(terms)])].slice(0, 48);
     const ids = input.entityId ? [input.entityId] : [];
     const score = new Map<string, { matched: number; semantic: number }>();
-    const phrasePassages = new Map<string, Row[]>();
     if (ids.length === 0 && expanded.length) {
       const byMac = new Map(expanded.map((term) => [store.mac(`continuity:${term}`), term]));
       const phraseWords = orderedTerms(input.query);
@@ -228,15 +227,9 @@ export class MemoryService {
         : adjacent.map((mac) => ({ mac, n: Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM continuity_phrase_terms t JOIN continuity_revisions r
           ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE t.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, mac, projectId)?.n ?? 0) })).sort((a, b) => a.n - b.n).filter((item) => item.n > 0).slice(0, 8);
       for (const { mac } of rarePhrases) {
-        const rows = db.all<Row>(`SELECT t.entity_id,t.revision,t.passage_ordinal AS ordinal,p.start_offset,p.end_offset FROM continuity_phrase_terms t JOIN continuity_revisions r
-          ON r.entity_id=t.entity_id AND r.revision=t.revision LEFT JOIN continuity_passages p
-          ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal
-          WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500`, projectId, mac);
-        for (const row of rows) {
-          const key = `${String(row["entity_id"])}:${Number(row["revision"])}`;
-          score.set(key, { matched: queryTerms.length, semantic: 0 });
-          if (Number(row["passage_ordinal"]) >= 0) phrasePassages.set(key, [...(phrasePassages.get(key) ?? []), row]);
-        }
+        const rows = db.all<{ entity_id: string; revision: number }>(`SELECT t.entity_id,t.revision FROM continuity_phrase_terms t JOIN continuity_revisions r
+          ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500`, projectId, mac);
+        for (const row of rows) score.set(`${row.entity_id}:${row.revision}`, { matched: queryTerms.length, semantic: 0 });
       }
       const rareTerms = (score.size ? [] : expanded.map((term) => ({ term, mac: store.mac(`continuity:${term}`) })))
         .sort((a, b) => Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM (SELECT t.entity_id,t.revision,t.term FROM continuity_revision_terms t UNION ALL SELECT t.entity_id,t.revision,t.term FROM continuity_passage_terms t) x JOIN continuity_revisions r ON r.entity_id=x.entity_id AND r.revision=x.revision WHERE x.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, a.mac, projectId)?.n ?? 0) - Number(db.get<{ n: number }>(`SELECT count(*) AS n FROM (SELECT t.entity_id,t.revision,t.term FROM continuity_revision_terms t UNION ALL SELECT t.entity_id,t.revision,t.term FROM continuity_passage_terms t) x JOIN continuity_revisions r ON r.entity_id=x.entity_id AND r.revision=x.revision WHERE x.term=? AND r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed')`, b.mac, projectId)?.n ?? 0));
@@ -288,8 +281,15 @@ export class MemoryService {
       const at = sourceOffset(hit.source, input.query);
       const citationOffset = at >= 0 ? at : hit.value.passages?.[0]?.start ?? 0;
       const matchMacs = [...new Set([...queryTerms, ...aliases.flatMap(terms)].map((term) => store.mac(`continuity:${term}`)))];
-      const revisionKey = `${hit.entityId}:${hit.revision}`;
-      const phrasePassage = hit.exact ? phrasePassages.get(revisionKey)?.find((row) => Number(row["start_offset"]) <= citationOffset && Number(row["end_offset"]) > citationOffset) : undefined;
+      const phraseWords = orderedTerms(input.query);
+      const phraseMacs = [...new Set(phraseWords.slice(1).map((word, i) => store.mac(`phrase:${phraseWords[i]}\u0000${word}`)))];
+      let phrasePassage: Row | undefined;
+      if (hit.exact) for (const mac of phraseMacs) {
+        const row = db.get<Row>(`SELECT p.ordinal,p.start_offset,p.end_offset FROM continuity_phrase_terms t INDEXED BY idx_continuity_phrase_terms_lookup
+          JOIN continuity_passages p ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal
+          WHERE t.entity_id=? AND t.revision=? AND t.term=? AND p.start_offset<=? AND p.end_offset>? LIMIT 1`, hit.entityId, hit.revision, mac, citationOffset, citationOffset);
+        if (row && normalise(hit.source.slice(Number(row["start_offset"]), Number(row["end_offset"]))).includes(normalise(input.query))) { phrasePassage = row; break; }
+      }
       const exactPassageIndex = hit.exact ? hit.value.passages?.findIndex((passage) => passage.start <= citationOffset && passage.end > citationOffset) ?? -1 : -1;
       let passageRows: Row[] = phrasePassage ? [phrasePassage] : exactPassageIndex >= 0
         ? [{ ordinal: exactPassageIndex, start_offset: hit.value.passages![exactPassageIndex]!.start, end_offset: hit.value.passages![exactPassageIndex]!.end }]

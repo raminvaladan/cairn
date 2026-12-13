@@ -134,13 +134,23 @@ describe("M1: the memory service", () => {
       text, originalTimeWording: null, timezone: null, topics: ["irrelevant-wrong-topic"], passages: [{ start: 0, end: text.length, text }] });
     const phraseTerm = kit.memory.store().mac("phrase:database\u0000local");
     const candidatePlan = kit.opened.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT t.entity_id,t.revision,t.passage_ordinal FROM continuity_phrase_terms t JOIN continuity_revisions r ON r.entity_id=t.entity_id AND r.revision=t.revision WHERE r.project_id=? AND r.forgotten=0 AND r.state IN ('confirmed','observed') AND t.term=? LIMIT 500", projectId, phraseTerm);
-    const passagePlan = kit.opened.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT p.ordinal,p.start_offset,p.end_offset,t.term FROM continuity_passage_terms t JOIN continuity_passages p ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal WHERE t.entity_id=? AND t.revision=? AND t.term IN (?) LIMIT 500", entityId, 1, kit.memory.store().mac("continuity:database"));
+    const passagePlan = kit.opened.db.all<{ detail: string }>("EXPLAIN QUERY PLAN SELECT p.ordinal,p.start_offset,p.end_offset FROM continuity_phrase_terms t INDEXED BY idx_continuity_phrase_terms_lookup JOIN continuity_passages p ON p.entity_id=t.entity_id AND p.revision=t.revision AND p.ordinal=t.passage_ordinal WHERE t.entity_id=? AND t.revision=? AND t.term=? AND p.start_offset<=? AND p.end_offset>? LIMIT 1", entityId, 1, phraseTerm, 0, 0);
     expect(candidatePlan.some((row) => /continuity_phrase_terms_1 \(term=\?\)/.test(row.detail))).toBe(true);
-    expect(passagePlan.some((row) => /continuity_passage_terms_lookup \(entity_id=\? AND revision=\? AND term=\?\)/.test(row.detail))).toBe(true);
+    expect(passagePlan.some((row) => /continuity_phrase_terms_lookup \(entity_id=\? AND revision=\? AND term=\?\)/.test(row.detail))).toBe(true);
     expect(kit.memory.searchContinuity({ projectId, query: "سريع پایگاه داده محلی", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact", label: "memory_data" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]?.matchOffset).toBe(text.indexOf("سریع"));
     expect(kit.memory.searchContinuity({ projectId, query: "rapid quickness", limit: 3, includeSemantic: true }).hits[0]).toMatchObject({ entityId, reason: "related" });
+    const originalPassage = kit.opened.db.get<{ body: Uint8Array }>("SELECT body FROM continuity_passages WHERE entity_id=? AND revision=1", entityId)!;
+    const exactStart = text.indexOf("Fast quick");
+    const exactEnd = exactStart + "Fast quick".length;
+    kit.opened.db.transaction(() => {
+      kit.opened.db.run("DELETE FROM continuity_passages WHERE entity_id=? AND revision=1", entityId);
+      kit.opened.db.run("DELETE FROM continuity_phrase_terms WHERE entity_id=? AND revision=1 AND passage_ordinal>=0", entityId);
+      kit.opened.db.run("INSERT INTO continuity_passages(entity_id,revision,ordinal,start_offset,end_offset,body) VALUES (?,1,7,?,?,?)", entityId, exactStart, exactEnd, originalPassage.body);
+      kit.opened.db.run("INSERT INTO continuity_phrase_terms(term,entity_id,revision,passage_ordinal) VALUES (?, ?, 1, 7)", kit.memory.store().mac("phrase:fast\u0000quick"), entityId);
+    });
+    expect(kit.memory.searchContinuity({ projectId, query: "Fast quick" }).hits[0]?.passages).toEqual([{ ordinal: 7, startOffset: exactStart, endOffset: exactEnd }]);
     const mcp = new InternalMemoryMcpAdapter(kit.memory, session.sessionId);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await mcp.server.connect(serverTransport);
