@@ -1,8 +1,7 @@
 # Cairn Memory Redesign Phase 3 — Worker handoff and reliable resume
 
-Branch: `codex/cairn-memory-v2`  
-Implementation commit: `f58159b`  
-Delivery: local branch only; no push. Phase 4 was not started.
+- Local branch `codex/cairn-memory-v2`
+- Implementation commit `f58159b`
 
 ## What shipped
 
@@ -19,21 +18,21 @@ All commands ran from this dedicated checkout. Captured logs are in ignored `art
 
 | Check | Result |
 |---|---|
-| Full suite before final narrow matcher | `pnpm exec vitest run --maxWorkers=1`: exit 0; 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed. Duration 887.10 s. `full-vitest-final.log`, `full-vitest-final.exit.txt` (exit `0`). |
+| Independent full suite | `pnpm exec vitest run --maxWorkers=1` on the final implementation `f58159b`: 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed. Duration 851.08 s. `supervisor-full-exact.log`, `supervisor-full-exact.exit.txt` (exit `0`). |
 | Final matcher focused boundary | One Vitest invocation after the matcher and ordinary-phrase regression: 3 files passed; 6 passed, 37 skipped, 0 failed. Included short-brief Bazarian resume, same-DB/new-core uncertain send, app selector and ordinary continue path, card ceilings, and 60-turn budget proof. |
 | Typecheck after final matcher | `pnpm typecheck`, exit 0 (`typecheck-final.log`, `typecheck-final.exit.txt`). |
 | Lint after final matcher | `pnpm lint`, exit 0 (`lint-final.log`, `lint-final.exit.txt`). |
-| Build | `pnpm build`, exit 0 (`build.log`, `build.exit.txt`); existing renderer chunk-size advisory. This build preceded the final matcher-only change; the supervisor is independently building the committed revision. |
+| Independent focused check | 4 passed, 35 skipped on `f58159b`. The check covered source reuse and worker resume, the work selector, restart reconciliation, and card limits. `supervisor-focused.log`. |
+| Independent build | `pnpm build` completed on `f58159b`. The renderer reported its existing chunk-size advisory. `supervisor-build.log`. |
 
 The focused integration uses controlled local research sites and a provider outage. The uncertain external effect is separately tested by reopening the same database with a new Agent core while a harmless mock send is in flight: effect count remains one, the unknown state is surfaced, and decline prevents reissue. These are distinct outage and core-restart cases.
 
 ## Limits
 
 - Automatic source linking recognizes explicit report/site/document names present in the confirmed decision and uses bounded lexical support; it does not infer arbitrary unnamed research relationships.
-- Project-level candidate selection is capped at four choices. The card routes to the existing child session and work identity; it does not introduce a broader work-management UI.
-- The full suite snapshot is on the final implementation before the subsequent narrow intent matcher. The matcher regression and the affected focused checks, typecheck, and lint passed after that edit. Build for the final matcher revision is being independently verified by the supervisor.
+- Project-level candidate selection is capped at four choices. The card routes to the existing child session and work identity.
 - No Phase 4 profile, cross-project UI/warm-up, or UpFork work is included.
 
 ## Handover
 
-Implementation commit `f58159b` is the full-suite snapshot. The final matcher and ordinary-phrase regression were committed in the same Phase 3 implementation commit before the final focused check; confirm the local commit with `git show` when reviewing. The original checkout, `main`, and remotes were not modified. Keep future work within separately authorized phases.
+Implementation commit `f58159b` includes the final matcher and the ordinary-phrase regression. The original checkout, `main`, and remotes were not modified.

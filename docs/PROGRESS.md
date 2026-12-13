@@ -7020,10 +7020,9 @@ Implemented worker handoff and reliable resume in the dedicated `codex/cairn-mem
 
 ### Evidence and snapshot boundaries
 
-- Full suite before the final narrow matcher: `pnpm exec vitest run --maxWorkers=1`, exit 0; 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed; 887.10 seconds. Artifacts: `artifacts/phase3/full-vitest-final.log`, `artifacts/phase3/full-vitest-final.exit.txt`.
+- The supervisor independently ran the full suite against the final implementation `f58159b`: `pnpm exec vitest run --maxWorkers=1`, exit 0; 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed; 851.08 seconds. Evidence: `artifacts/phase3/supervisor-full-exact.log` and `artifacts/phase3/supervisor-full-exact.exit.txt`.
 - After the final matcher and ordinary-phrase regression: focused one-process Vitest run across `p14b-alive.net.test.ts`, `m1-memory.net.test.ts`, and `proofs.net.test.ts`: 3 files passed; 6 tests passed, 37 skipped, 0 failed. Included the short-brief/two-report/outage flow, same-database new-core in-flight mock-send recovery, app-owned multi-work selector (no provider call before selection, selected work ID routed), ordinary continue prompt, lower-tier card ceiling, and the 60-turn/3,000-token budget proof.
 - Final matcher-revision typecheck and lint passed: `artifacts/phase3/typecheck-final.log` / `typecheck-final.exit.txt`, `lint-final.log` / `lint-final.exit.txt` (exit 0).
-- Build passed before the final matcher-only edit: `artifacts/phase3/build.log` / `build.exit.txt` (exit 0; existing chunk-size advisory). Supervisor independently requested and is running a build against the final revision. No Vitest is being run concurrently with that independent verification.
-- The full-suite count above is the pre-matcher snapshot; focused tests, typecheck, and lint are the final-matcher snapshot. No full-suite rerun followed the matcher edit.
+- The supervisor independently verified the final implementation `f58159b` with four focused tests and `pnpm build`. Evidence: `artifacts/phase3/supervisor-focused.log` and `artifacts/phase3/supervisor-build.log`. The renderer reported its existing chunk-size advisory.
 
 See `docs/MEMORY-REDESIGN-PHASE-3.md` for design details and limits. Original checkout, main, and remotes remained untouched. Phase 4 was not started.
