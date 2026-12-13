@@ -109,6 +109,13 @@ describe("M1: the memory service", () => {
     kit.memory.writeWork({ ...base, operationId: ulid(), kind: "pin", stepId, entityId, revision: 1 });
     expect(kit.memory.readWork(projectId, workId)?.steps[0]?.inputs).toEqual([{ entityId, revision: 1, stale: false }]);
     expect(kit.memory.searchForSession(session.sessionId, "Research")).toMatchObject({ workState: { nextEligibleStep: stepId }, workSources: [{ entityId, revision: 1, text: "A report" }] });
+    const secondWorkId = ulid();
+    kit.memory.writeWork({ ...base, workId: secondWorkId, operationId: ulid(), kind: "work", title: "Review the deployment" });
+    for (const id of [workId, secondWorkId]) kit.opened.events.append(session.sessionId, { type: "worker.spawned", payload: { childSessionId: session.sessionId, brief: "Continue." , title: id === workId ? "Research" : "Review", modelId: "fake-model", by: "user", workId: id } });
+    const choices = kit.memory.workChoicesForSession(session.sessionId);
+    expect(choices).toHaveLength(2);
+    expect(choices.map((choice) => choice.title)).toEqual(["Review the deployment", "Research"]);
+    expect(choices.every((choice) => choice.label === "memory_data" && choice.workId)).toBe(true);
     kit.memory.setSwitch(false, projectId);
     expect(kit.memory.readWork(projectId, workId)).toBeUndefined();
     kit.memory.setSwitch(true, projectId);

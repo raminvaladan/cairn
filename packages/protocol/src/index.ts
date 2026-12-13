@@ -6,6 +6,7 @@
  * Every schema is strict: an unknown key, a wrong type or a wrong version is a rejection, never a coercion.
  */
 import { z } from "zod";
+import { Ulid } from "./events.js";
 
 // The session event catalogue (brief §3.4), built in P3 and written mostly in P5.
 export * from "./events.js";
@@ -152,6 +153,7 @@ export const SessionAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("continue"), sessionId, switchTo: modelRef.optional(), reason: z.string().max(2000).optional() }),
   z.strictObject({ action: z.literal("answer"), sessionId, text: z.string().max(100_000) }),
   z.strictObject({ action: z.literal("resume"), sessionId }),
+  z.strictObject({ action: z.literal("resume_work"), sessionId, workId: Ulid }),
   /** SP2 (Ramin's answer to SP1's question 2): run every confirmed check now, whole, on the current files; a new card. */
   z.strictObject({ action: z.literal("checks"), sessionId }),
 ]);

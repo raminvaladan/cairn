@@ -122,6 +122,25 @@ export class MemoryService {
     return encryptor ? new ContinuityStore(this.#o.opened.db, encryptor).readEffectiveDecision(projectId, entityId, this.#now()) : undefined;
   }
 
+  /** Version successful fetch_url evidence immediately so later handoffs can select it by the confirmed decision. */
+  recordResearchResult(event: StoredEvent): void {
+    if (event.type !== "tool.result" || !event.payload.ok) return;
+    const session = this.#o.opened.repos.sessions.get(event.sessionId);
+    const projectId = session?.environmentId;
+    if (!projectId || this.off(projectId) || !this.available) return;
+    const source = this.#o.opened.events.read(event.sessionId).findLast((row) => row.type === "tool.call.requested" && row.payload.callId === event.payload.callId);
+    if (source?.type !== "tool.call.requested" || source.payload.tool !== "fetch_url") return;
+    const text = event.payload.output.slice(0, 100_000);
+    if (!text.trim()) return;
+    try {
+      this.writeRevision({ operationId: event.id, sessionId: event.sessionId, projectId, entityId: event.id, sourceEventId: event.id, revision: 1,
+        kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: event.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+        text, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: text.length, text }], topics: ["research report"] });
+    } catch (error) {
+      this.#o.log.warn("research artifact was not filed", { eventId: event.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   writeWork(input: WorkCommand) {
     if (this.off(input.projectId)) throw new Error("Memory is unavailable for this project");
     return new ContinuityWorkStore(this.#o.opened.db, this.#o.encryptor()!).apply(input);
@@ -130,6 +149,88 @@ export class MemoryService {
   readWork(projectId: string, workId: string) {
     if (this.off(projectId)) return undefined;
     return new ContinuityWorkStore(this.#o.opened.db, this.#o.encryptor()!).state(projectId, workId);
+  }
+
+  /** Persist the normal orchestrator handoff from this project's actual successful research and current decision. */
+  prepareWorkerHandoff(input: { projectId: string; sessionId: string; title: string; brief: string }) {
+    if (this.off(input.projectId) || !this.available) return undefined;
+    const events = this.#o.opened.events.read(input.sessionId);
+    const latestUser = events.findLast((event) => event.type === "message.user");
+    if (!latestUser || events.length === 0) return undefined;
+    const decision = this.readDecision(input.projectId, input.projectId);
+    const selectionQuery = `${input.title}\n${input.brief}\n${decision?.value.text ?? ""}`.slice(0, 4_000);
+    const queryTerms = new Set(terms(selectionQuery));
+    // The decision may cite a report by a short name while the worker brief contains only the action.
+    // Search each explicit citation independently, then require lexical support from the decision/work query.
+    // This avoids making every fetch in a project an implicit handoff input.
+    const citations = [...new Set(decision?.value.text.match(/\b(?:Report|Site|Website|Document)\s+[A-Z0-9][\w.-]*/gi) ?? [])].slice(0, 8);
+    const candidateHits = new Map<string, ReturnType<MemoryService["searchContinuity"]>["hits"][number]>();
+    for (const query of [selectionQuery, ...citations]) {
+      for (const hit of this.searchContinuity({ projectId: input.projectId, query, limit: 20, includeSemantic: true }).hits) {
+        if (hit.kind === "artifact" && hit.reason !== "related") candidateHits.set(`${hit.entityId}:${hit.revision}`, hit);
+      }
+    }
+    const reportCandidates = [...candidateHits.values()]
+      .filter((hit) => [...new Set(terms(hit.text))].filter((term) => queryTerms.has(term)).length >= 2)
+      .sort((a, b) => [...new Set(terms(b.text))].filter((term) => queryTerms.has(term)).length - [...new Set(terms(a.text))].filter((term) => queryTerms.has(term)).length)
+      .slice(0, 3);
+    for (const row of this.#o.opened.db.all<Row>("SELECT id FROM continuity_work WHERE project_id = ? AND source_event_id = ? AND status <> 'completed'", input.projectId, latestUser.id)) {
+      const existing = this.readWork(input.projectId, String(row["id"]));
+      if (!existing || existing.work.kind !== "work" || !existing.work.title.startsWith(`${input.title}\n`)) continue;
+      const active = existing.steps.flatMap((step) => step.attempts.filter((attempt) => attempt.status === "running").map((attempt) => ({ step, attempt })))[0];
+      if (active) {
+        const handoff = this.workerHandoff(input.projectId, String(row["id"]));
+        if (handoff) return { ...handoff, attemptId: active.attempt.id, alreadyActive: true };
+      }
+    }
+    const workId = this.#o.ulid();
+    const stepId = this.#o.ulid();
+    const attemptId = this.#o.ulid();
+    const operation = () => this.#o.ulid();
+    this.writeWork({ operationId: operation(), sessionId: input.sessionId, projectId: input.projectId, sourceEventId: latestUser.id, kind: "work", workId, title: `${input.title}\n${input.brief.slice(0, 3000)}`.slice(0, 4000) });
+    this.writeWork({ operationId: operation(), sessionId: input.sessionId, projectId: input.projectId, sourceEventId: latestUser.id, kind: "step", workId, stepId, ordinal: 0, title: input.title.slice(0, 4000), dependencies: [] });
+    if (decision) this.writeWork({ operationId: operation(), sessionId: input.sessionId, projectId: input.projectId, sourceEventId: latestUser.id, kind: "pin", workId, stepId, entityId: decision.value.entityId, revision: decision.value.revision });
+    for (const report of reportCandidates) {
+      this.writeWork({ operationId: operation(), sessionId: input.sessionId, projectId: input.projectId, sourceEventId: report.provenance.sourceEventId, kind: "pin", workId, stepId, entityId: report.entityId, revision: report.revision });
+    }
+    this.writeWork({ operationId: operation(), sessionId: input.sessionId, projectId: input.projectId, sourceEventId: latestUser.id, kind: "attempt", workId, stepId, attemptId });
+    const handoff = this.workerHandoff(input.projectId, workId);
+    if (!handoff) return undefined;
+    return { ...handoff, attemptId, alreadyActive: false, criteria: input.brief.slice(0, 8_000), nextStep: { id: stepId, title: input.title.slice(0, 2_000) } };
+  }
+
+  /** A bounded, data-labelled worker handoff assembled from durable work state and pinned inputs. */
+  workerHandoff(projectId: string, workId: string) {
+    const state = this.readWork(projectId, workId);
+    if (!state) return undefined;
+    const next = state.steps.find((step) => step.status === "open" && step.dependencies.every((id) => state.steps.some((prior) => prior.id === id && prior.status === "completed")));
+    const decision = this.readDecision(projectId, projectId);
+    const decisionRevision = decision?.value.revision;
+    const reports = next?.inputs.flatMap((input) => {
+      const report = this.readContinuity({ projectId, entityId: input.entityId, revision: input.revision });
+      return report?.value.kind === "artifact" ? [{ entityId: input.entityId, revision: input.revision, kind: report.value.kind, sourceEventId: report.value.sourceEventId, text: report.value.text.slice(0, 4_000), label: "memory_data" as const }] : [];
+    }).slice(0, 3) ?? [];
+    const attempt = next?.attempts.findLast((item) => item.status === "interrupted" || item.status === "running");
+    const checkpoint = attempt?.checkpoints.at(-1);
+    return {
+      label: "memory_data" as const,
+      projectId,
+      workId,
+      work: state.work,
+      decision: decision ? { entityId: decision.value.entityId, revision: decisionRevision, sourceEventId: decision.value.sourceEventId, text: decision.value.text.slice(0, 2_000), label: "memory_data" as const } : null,
+      steps: state.steps.map((step) => ({ id: step.id, ordinal: step.ordinal, status: step.status, dependencies: step.dependencies, inputs: step.inputs })),
+      reports,
+      checkpoint: checkpoint ? { id: checkpoint.id, sourceEventId: checkpoint.sourceEventId, text: checkpoint.data.kind === "checkpoint" ? checkpoint.data.text.slice(0, 4_000) : "", label: "memory_data" as const } : null,
+      criteria: state.work.kind === "work" ? state.work.title.slice(0, 4_000) : "",
+      reviewRequired: !!next?.inputs.some((input) => input.stale),
+      nextStep: next ? { id: next.id, title: next.data.kind === "step" ? next.data.title.slice(0, 2_000) : "" } : null,
+    };
+  }
+
+  private readContinuity(input: { projectId: string; entityId: string; revision: number }) {
+    if (this.off(input.projectId)) return undefined;
+    const encryptor = this.#o.encryptor();
+    return encryptor ? new ContinuityStore(this.#o.opened.db, encryptor).readRevision(input.projectId, input.entityId, input.revision) : undefined;
   }
 
   rebuildContinuity(): number {
@@ -402,6 +503,28 @@ export class MemoryService {
     return { ...state, nextEligibleStep };
   }
 
+  workChoicesForSession(sessionId: string) {
+    const projectId = this.#o.opened.repos.sessions.get(sessionId)?.environmentId;
+    if (!projectId || this.off(projectId)) return [];
+    const children = new Map<string, string>();
+    for (const session of this.#o.opened.repos.sessions.list()) {
+      if (session.environmentId !== projectId) continue;
+      for (const event of this.#o.opened.events.read(session.id)) {
+        if (event.type === "worker.spawned" && event.payload.workId) children.set(event.payload.workId, event.payload.childSessionId);
+      }
+    }
+    return this.#o.opened.db.all<Row>("SELECT id FROM continuity_work WHERE project_id = ? AND status <> 'completed' ORDER BY rowid DESC LIMIT 8", projectId)
+      .flatMap((row) => {
+        const workId = String(row["id"]);
+        const childSessionId = children.get(workId);
+        const state = this.readWork(projectId, workId);
+        if (state?.work.kind !== "work" || !childSessionId) return [];
+        const title = state.work.title.split("\n", 1)[0]?.slice(0, 200) ?? "Work item";
+        const next = state.steps.find((step) => step.status === "open" && step.dependencies.every((id) => state.steps.some((candidate) => candidate.id === id && candidate.status === "completed")));
+        return [{ workId, childSessionId, title, status: state.status, nextStep: next?.data.kind === "step" ? next.data.title.slice(0, 200) : null, label: "memory_data" as const }];
+      }).slice(0, 4);
+  }
+
   expireRevision(projectId: string, entityId: string, revision: number, sourceEventId: string): void {
     if (this.off(projectId)) throw new Error("Memory is unavailable for this project");
     new ContinuityStore(this.#o.opened.db, this.#o.encryptor()!).expireRevision(projectId, entityId, revision, sourceEventId);
@@ -417,6 +540,59 @@ export class MemoryService {
     if (payload.length > 16000 || redactString(payload) !== payload) return;
     const encryptor = this.#o.encryptor();
     if (encryptor) new ClassificationQueue(this.#o.opened.db, encryptor).enqueue(event.id, projectId);
+  }
+
+  /** Persist successful worker results as checkpoints and reconcile the parent's verified report. */
+  recordWorkerEvent(parentSessionId: string | undefined, event: StoredEvent): void {
+    if (!parentSessionId || !["tool.result", "check.result", "worker.reported", "operation.reconciled"].includes(event.type)) return;
+    const leaderSessionId = event.type === "worker.reported" ? event.sessionId : parentSessionId;
+    const childSessionId = event.type === "worker.reported" ? event.payload.childSessionId : event.sessionId;
+    const parent = this.#o.opened.events.read(leaderSessionId);
+    const spawned = parent.findLast((row) => row.type === "worker.spawned" && row.payload.childSessionId === childSessionId);
+    const workId = spawned?.type === "worker.spawned" ? spawned.payload.workId : undefined;
+    const stepId = spawned?.type === "worker.spawned" ? spawned.payload.workStepId : undefined;
+    const projectId = spawned?.type === "worker.spawned" ? spawned.payload.environmentId : undefined;
+    if (!workId || !stepId || !projectId || this.off(projectId)) return;
+    const apply = (kind: "checkpoint" | "finishAttempt" | "complete", more: Record<string, unknown>) => new ContinuityWorkStore(this.#o.opened.db, this.#o.encryptor()!).apply({
+      operationId: this.#o.ulid(), sessionId: event.sessionId, projectId, sourceEventId: event.id, kind, workId, stepId, ...more,
+    } as WorkCommand);
+    const state = this.readWork(projectId, workId);
+    const activeAttemptId = state?.steps.find((step) => step.id === stepId)?.attempts.findLast((attempt) => attempt.status === "running")?.id;
+    if (!activeAttemptId) return;
+    if (event.type === "tool.result" && event.payload.ok) {
+      const text = event.payload.output.slice(0, 8_000);
+      if (text.trim()) apply("checkpoint", { attemptId: activeAttemptId, checkpointId: this.#o.ulid(), text });
+    } else if (event.type === "tool.result" && event.payload.code === "interrupted") {
+      apply("finishAttempt", { attemptId: activeAttemptId, result: "interrupted" });
+    } else if (event.type === "check.result" && event.payload.ok) {
+      apply("checkpoint", { attemptId: activeAttemptId, checkpointId: this.#o.ulid(), text: `Check ${event.payload.checkId} passed (exit ${event.payload.exitCode}).` });
+    } else if (event.type === "worker.reported") {
+      if (event.payload.verified) {
+        apply("finishAttempt", { attemptId: activeAttemptId, result: "completed" });
+        apply("complete", {});
+      } else apply("finishAttempt", { attemptId: activeAttemptId, result: "interrupted" });
+    } else if (event.type === "operation.reconciled" && event.payload.resolution !== "user_authorized_retry") {
+      apply("finishAttempt", { attemptId: activeAttemptId, result: "interrupted" });
+    }
+  }
+
+  workerHandoffForSession(sessionId: string) {
+    const created = this.#o.opened.events.read(sessionId, { limit: 1 })[0];
+    if (created?.type !== "session.created" || !created.payload.workId || !created.payload.workStepId) return undefined;
+    const projectId = created.payload.environmentId;
+    const events = this.#o.opened.events.read(sessionId);
+    const state = this.readWork(projectId, created.payload.workId);
+    const step = state?.steps.find((item) => item.id === created.payload.workStepId);
+    const event = events.findLast((row) => row.type === "session.resumed") ?? created;
+    if (step?.status === "open" && !step.attempts.some((attempt) => attempt.status === "running") && step.attempts.at(-1)?.status === "interrupted" && step.attempts.at(-1)?.sourceEventId !== event.id) {
+      this.writeWork({ operationId: this.#o.ulid(), sessionId, projectId, sourceEventId: event.id, kind: "attempt", workId: created.payload.workId, stepId: created.payload.workStepId, attemptId: this.#o.ulid() });
+    }
+    const handoff = this.workerHandoff(projectId, created.payload.workId);
+    if (!handoff) return undefined;
+    const calls = new Map(events.filter((row) => row.type === "tool.call.requested").map((row) => [row.payload.callId, row.payload.tool]));
+    const uncertainOutcomes = events.filter((row): row is Extract<StoredEvent, { type: "tool.result" }> => row.type === "tool.result" && row.payload.code === "interrupted")
+      .slice(-8).map((row) => ({ callId: row.payload.callId, tool: calls.get(row.payload.callId) ?? "unknown", sourceEventId: row.id, status: "unknown_outcome" as const, label: "memory_data" as const }));
+    return { ...handoff, uncertainOutcomes };
   }
 
   async classifyNext(classifier: Classifier = this.#o.classifier!): Promise<boolean> {

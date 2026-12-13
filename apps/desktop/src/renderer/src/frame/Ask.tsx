@@ -63,6 +63,17 @@ export function AskCard({ row, sessionId, stopped }: { row: AskRow; sessionId: s
     setBusy(true);
     setError("");
     try {
+      if (row.workChoices) {
+        const q = row.questions[0]!;
+        const pick = given[q.id];
+        const option = pick?.option;
+        const selected = option === undefined ? undefined : row.workChoices[option];
+        if (!selected) throw new Error("Choose one of the listed work items to continue.");
+        const answers = row.questions.map((question) => ({ questionId: question.id, option: question.id === q.id ? option! : 0 }));
+        await store.op({ op: "ask.answer", sessionId, askId: row.askId, answers, remember: false });
+        await store.run({ action: "resume_work", sessionId, workId: selected.workId });
+        return;
+      }
       const answers = row.questions.map((q) => {
         const p = given[q.id] ?? { text: "" };
         if (p.skipped && q.optional && !q.fixed && !row.replacement) return { questionId: q.id, skipped: true };

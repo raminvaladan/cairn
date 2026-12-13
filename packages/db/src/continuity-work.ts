@@ -59,7 +59,11 @@ export class ContinuityWorkStore {
               if (!attempt) throw new Error("Attempt is not running for this step");
               if (value.kind === "checkpoint") this.db.run("INSERT INTO continuity_checkpoints(id, attempt_id, source_event_id, recorded_at, body) VALUES (?, ?, ?, ?, ?)", value.checkpointId, value.attemptId, value.sourceEventId, written[0]!.ts, ciphertext);
               else {
-                if (value.result === "completed" && (source["type"] !== "tool.result" || (JSON.parse(String(source["payload"])) as { ok?: boolean }).ok !== true)) throw new Error("Completed attempt requires successful evidence");
+                if (value.result === "completed") {
+                  const payload = JSON.parse(String(source["payload"])) as { ok?: boolean; verified?: boolean };
+                  const valid = source["type"] === "worker.reported" ? payload.verified === true : source["type"] === "tool.result" && payload.ok === true;
+                  if (!valid) throw new Error("Completed attempt requires successful evidence");
+                }
                 this.db.run("UPDATE continuity_attempts SET status = ?, result_event_id = ? WHERE id = ? AND status = 'running'", value.result, value.sourceEventId, value.attemptId);
               }
             } else if (value.kind === "pin") {
@@ -67,8 +71,9 @@ export class ContinuityWorkStore {
               if (!revision) throw new Error("Input revision is outside the project or missing");
               this.db.run("INSERT INTO continuity_inputs(step_id, entity_id, revision) VALUES (?, ?, ?)", value.stepId, value.entityId, value.revision);
             } else {
-              const payload = JSON.parse(String(source["payload"])) as { ok?: boolean };
-              if (!["tool.result", "check.result"].includes(String(source["type"])) || payload.ok !== true) throw new Error("Completion needs successful recorded evidence");
+              const payload = JSON.parse(String(source["payload"])) as { ok?: boolean; verified?: boolean };
+              const valid = source["type"] === "worker.reported" ? payload.verified === true : ["tool.result", "check.result"].includes(String(source["type"])) && payload.ok === true;
+              if (!valid) throw new Error("Completion needs successful recorded evidence");
               const blocked = this.db.get<Row>(`SELECT 1 AS blocked FROM continuity_step_dependencies d JOIN continuity_steps s ON s.id = d.depends_on WHERE d.step_id = ? AND s.status <> 'completed' LIMIT 1`, value.stepId);
               if (blocked) throw new Error("Dependencies are not complete");
               if (this.db.run("UPDATE continuity_steps SET status = 'completed', evidence_event_id = ? WHERE id = ? AND status = 'open'", value.sourceEventId, value.stepId) !== 1) throw new Error("Step already advanced");
@@ -96,7 +101,7 @@ export class ContinuityWorkStore {
       inputs: this.db.all<Row>(`SELECT i.entity_id, i.revision, (SELECT max(r.revision) FROM continuity_revisions r WHERE r.entity_id = i.entity_id) AS latest
         FROM continuity_inputs i WHERE i.step_id = ? ORDER BY i.entity_id, i.revision`, String(step["id"])).map((r) => ({ entityId: String(r["entity_id"]), revision: Number(r["revision"]), stale: Number(r["latest"]) > Number(r["revision"]) })),
       attempts: this.db.all<Row>("SELECT * FROM continuity_attempts WHERE step_id = ? ORDER BY rowid", String(step["id"])).map((attempt) => ({
-        id: String(attempt["id"]), status: String(attempt["status"]), resultEventId: attempt["result_event_id"] as string | null,
+        id: String(attempt["id"]), status: String(attempt["status"]), sourceEventId: String(attempt["source_event_id"]), resultEventId: attempt["result_event_id"] as string | null,
         checkpoints: this.db.all<Row>("SELECT * FROM continuity_checkpoints WHERE attempt_id = ? ORDER BY rowid", String(attempt["id"])).map((checkpoint) => ({
           id: String(checkpoint["id"]), sourceEventId: String(checkpoint["source_event_id"]), recordedAt: String(checkpoint["recorded_at"]), data: decode(checkpoint["body"]),
         })),

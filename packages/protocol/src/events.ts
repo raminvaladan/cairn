@@ -183,6 +183,9 @@ export const EventPayloads = {
     autoModel: z.boolean().optional(),
     parentSessionId: Ulid.nullable().optional(),
     brief: z.string().max(100_000).optional(),
+    workId: Ulid.optional(),
+    workStepId: Ulid.optional(),
+    workAttemptId: Ulid.optional(),
     /**
      * P11: the worktrees this session works in. Each `path` is also in `folders` (in the place of its `source`), so the
      * guards are scoped to the worktree, never the person's own checkout. Names and paths only; never a variable.
@@ -319,6 +322,12 @@ export const EventPayloads = {
     callId: z.string().min(1).max(64),
     question: z.string().max(4000),
     options: z.array(z.string().max(400)).max(10),
+    reconcilesCallId: z.string().min(1).max(64).optional(),
+  }),
+  "operation.reconciled": z.strictObject({
+    uncertainCallId: z.string().min(1).max(64),
+    retryCallId: z.string().min(1).max(64),
+    resolution: z.enum(["user_verified_applied", "user_authorized_retry", "user_declined"]),
   }),
   "question.answered": z.strictObject({
     callId: z.string().min(1).max(64),
@@ -539,6 +548,8 @@ export const EventPayloads = {
     others: z.number().int().nonnegative(),
     defaultAt: IsoUtc.optional(),
     replacementModels: z.array(z.string().max(200).nullable()).min(2).max(4).optional(),
+    /** App-owned project follow-up selector; IDs remain data and are validated again when chosen. */
+    workChoices: z.array(z.strictObject({ workId: Ulid, childSessionId: Ulid, title: z.string().max(120), status: z.string().max(40) })).min(2).max(4).optional(),
   }),
   /**
    * Q1: the card was answered: by the person (one click on an option, or their own words), by its default after its
@@ -902,6 +913,9 @@ export const EventPayloads = {
     folders: z.array(z.string().max(4096)).max(64).optional(),
     environmentId: z.string().max(64).optional(),
     by: z.enum(["standing", "user"]).optional(),
+    workId: Ulid.optional(),
+    workStepId: Ulid.optional(),
+    workAttemptId: Ulid.optional(),
   }),
   /**
    * P14: how a worker ended, judged by the checks that ran and never by its report. `claimed` is what its own last words
