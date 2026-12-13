@@ -7013,3 +7013,17 @@ UpFork preflight: initial MCP package query found no package-specific lessons; i
 ### Handover
 
 Phase 2 retrieval, bounded context, real internal MCP, provider mapping, access checks and regression gates are implemented and locally committed. The measured direct work context service is under the provisional 100 ms target; review the excluded prompt serialization boundary and synthetic benchmark limits before making an end-to-end performance claim. Do not start Phase 3 until the supervisor authorizes it.
+
+## Memory and work continuity redesign — Phase 3 (2026-12-13)
+
+Implemented worker handoff and reliable resume in the dedicated `codex/cairn-memory-v2` worktree; local implementation commit `f58159b`, no push. Stable work/step/attempt IDs join normal orchestration events to encrypted project work records and the existing worker card. The worker receives bounded, structurally labelled decision, explicitly pinned research, checkpoint, criteria and next-step data from durable IDs on first request and resume. Successful research is versioned immediately, report pins are selected from explicit decision references, and unrelated fetched reports stay out. Restart reconciliation surfaces unknown consequential outcomes and enforces a person’s resolution before a matching operation can be reissued. A genuinely generic project-level resume with multiple open items presents an app-owned question card before any provider request; selection is revalidated and routes by work ID to the existing child session. The intent matcher is narrow; ordinary “continue explaining the pricing formula” follows the normal model path.
+
+### Evidence and snapshot boundaries
+
+- Full suite before the final narrow matcher: `pnpm exec vitest run --maxWorkers=1`, exit 0; 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed; 887.10 seconds. Artifacts: `artifacts/phase3/full-vitest-final.log`, `artifacts/phase3/full-vitest-final.exit.txt`.
+- After the final matcher and ordinary-phrase regression: focused one-process Vitest run across `p14b-alive.net.test.ts`, `m1-memory.net.test.ts`, and `proofs.net.test.ts`: 3 files passed; 6 tests passed, 37 skipped, 0 failed. Included the short-brief/two-report/outage flow, same-database new-core in-flight mock-send recovery, app-owned multi-work selector (no provider call before selection, selected work ID routed), ordinary continue prompt, lower-tier card ceiling, and the 60-turn/3,000-token budget proof.
+- Final matcher-revision typecheck and lint passed: `artifacts/phase3/typecheck-final.log` / `typecheck-final.exit.txt`, `lint-final.log` / `lint-final.exit.txt` (exit 0).
+- Build passed before the final matcher-only edit: `artifacts/phase3/build.log` / `build.exit.txt` (exit 0; existing chunk-size advisory). Supervisor independently requested and is running a build against the final revision. No Vitest is being run concurrently with that independent verification.
+- The full-suite count above is the pre-matcher snapshot; focused tests, typecheck, and lint are the final-matcher snapshot. No full-suite rerun followed the matcher edit.
+
+See `docs/MEMORY-REDESIGN-PHASE-3.md` for design details and limits. Original checkout, main, and remotes remained untouched. Phase 4 was not started.
