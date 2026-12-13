@@ -171,6 +171,7 @@ describe("continuity revisions", () => {
     const b = f.events.append(f.session.id, { type: "architecture.decided", payload: { outcome: "decided", chosen: "Postgres" } });
     f.store.recordRevision({ ...old, operationId: ulid(), revision: 2, sourceEventId: b.id, confirmedAt: b.ts, text: "Postgres", effectiveFrom: "2026-01-01T00:00:00Z", effectiveUntil: "2026-02-01T00:00:00Z" });
     expect(f.store.readEffectiveDecision(f.project.id, old.entityId, "2025-01-01T00:00:00Z")?.value.text).toBe("SQLite");
+    expect(f.store.readEffectiveDecision(f.project.id, old.entityId, "2025-01-01T00:00:00Z", "2025-01-01T00:00:00Z")).toBeUndefined();
     expect(f.store.readEffectiveDecision(f.project.id, old.entityId, "2026-01-15T00:00:00Z")?.value.text).toBe("Postgres");
     expect(f.store.readEffectiveDecision(f.project.id, old.entityId, "2026-02-01T00:00:00Z")?.value.text).toBe("SQLite");
     const expiry = new EventStore(f.db, { now: () => "2026-01-20T00:00:00Z" }).append(f.session.id, { type: "message.user", payload: { text: "The temporary period ended.", attachments: [], lang: "en" } });

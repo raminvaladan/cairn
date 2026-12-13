@@ -35,3 +35,16 @@ Automatic prompt context now includes bounded source excerpts for current effect
 ## Indexed ordinal fixture update
 
 The small normalized-source/MCP regression now rewrites one passage to ordinal 7 and its exact phrase posting, then asserts returned ordinal 7 and exact original UTF-16 source offsets. The focused retrieval/projection/effective-time group passed 3/3 after this fixture. Exact open passage resolution now uses the entity/revision/phrase index and verifies the candidate range against decrypted original source. The previous map-based million attempts returned fallback ordinal 0, despite finding the right phrase; that implementation has been replaced and is not accepted evidence.
+
+## Whole-run failure and repair checkpoint
+
+The first full `pnpm test` completed exit 1 after 12m06s: 1125 passed, 4 failed, 16 skipped. Saved output is `artifacts/phase2/test.log`; `artifacts/phase2/test.exit` is `1`. Failures and repairs:
+
+- `tests/lint-boundaries.test.ts`: one protocol import case exceeded the default 20 s timeout during the whole run (21.5 s). The exact filtered group passed five isolated consecutive runs (3 passed each, 2.59–5.70 s). The test source keeps its original timeout. The final whole run will use a CLI-wide 60 s timeout only.
+- `packages/db/src/store.test.ts`: the populated version-10 migration assertion still expected schema version 11; updated to 12 for the new index migration.
+- `packages/db/src/services.test.ts`: the exact guarded-domain inventory did not account for the three new integer-HMAC term tables; added those tables to its documented encrypted/index exceptions.
+- `packages/db/src/continuity.test.ts`: adding a recorded-at cutoff directly to Phase 1 `readEffectiveDecision` changed established effective-interval behavior. Reverted that default behavior and added optional `knownBy`; Phase 2 as-of reads pass their historical instant as the cutoff. The existing Phase 1 interval test remains unchanged and an as-of known-time assertion was added.
+
+After fixes, focused results: DB store/services/continuity/lint-boundary group 104/104; memory retrieval/card/Persian/MCP/source deletion/effective-time group 4/4; orchestration worker exposure 1/1; resumed request exposure 1/1. `pnpm typecheck`, `pnpm lint`, and `pnpm build` each exit 0 on the current code. The current build keeps the usual renderer chunk-size advisory.
+
+The provider-facing `memory_search` schema now accepts optional `asOf`; the small-tier ceiling test remains unchanged and passes. The provider schema keeps other controls compact. The new proposal/suggestion regression verifies restricted state does not enter results. No code change is made to the lint-boundary test's timeout.

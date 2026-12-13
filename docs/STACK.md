@@ -320,3 +320,11 @@ API; its documentation was read on 2026-11-17 and the code that depends on it sa
 | `numes.ai/docs/features/reasoning` | reading one representation, the merge rule of streamed details, sending state back, the output limit covering reasoning |
 | `numes.ai/docs/api-reference/errors` | the envelope (`error.code` the status, `metadata.error_type`), 402, 408, 429, 503 and which to retry |
 | `numes.ai/docs/features/tool-calling`, `routing/provider-routing`, `routing/fallbacks`, `privacy/provider-data-policies`, `account/usage-accounting` | parallel calls by index, `stop` with calls, routing and what the upstream sees |
+
+## M1 Phase 2 (2026-12-13): in-process MCP
+
+| Package | Version | Where | Licence | Engine | Why |
+|---|---|---|---|---|---|
+| `@modelcontextprotocol/server` | **2.4.0** | `@cairn/core` runtime dependency | Apache-2.0 | Node `>=20` | Real in-process `McpServer` over `InMemoryTransport`; no listening process. `npm view @modelcontextprotocol/server@2.4.0 version license description` returned 2.4.0 / Apache-2.0 / the TypeScript server package on 2026-12-13. Installed manifest lists `@modelcontextprotocol/core` and `zod`; no peer dependencies. |
+
+The provider-facing registry uses transport-safe native names (`memory_search`, `memory_open`, `work_get_state`); these map to the logical MCP names (`memory.search`, `memory.open`, `work.get_state`). Both share the same scoped operation handler and service. The SDK's `Client` and `InMemoryTransport` prove `tools/list` and `tools/call` in the focused Core test. No external MCP listener or policy dependency is added.

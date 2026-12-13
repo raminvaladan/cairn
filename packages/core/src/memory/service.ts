@@ -43,7 +43,7 @@ export type MemoryOff = "off" | "project_off" | "unavailable";
  */
 export const CARD_CEILING: Record<MemoryTier, number> = { frontier: 2_000, strong: 1_600, fast: 600, unknown: 400 };
 /** What a task's start recall brings, by tier: how many memories, each at most how many characters. */
-export const RECALL_LIMITS: Record<MemoryTier, { count: number; chars: number }> = { frontier: { count: 5, chars: 300 }, strong: { count: 5, chars: 300 }, fast: { count: 2, chars: 140 }, unknown: { count: 1, chars: 40 } };
+export const RECALL_LIMITS: Record<MemoryTier, { count: number; chars: number }> = { frontier: { count: 5, chars: 300 }, strong: { count: 5, chars: 300 }, fast: { count: 2, chars: 140 }, unknown: { count: 1, chars: 12 } };
 const lowTier = (t: MemoryTier) => t === "fast" || t === "unknown";
 
 /** ST1 (U1d): the server's sizes (`cairn.memory_card_chars`, checked) in place of the bundled ones when given. */
@@ -351,7 +351,7 @@ export class MemoryService {
     const rows = db.all<Row>(`SELECT revision, kind FROM continuity_revisions WHERE project_id=? AND entity_id=? AND forgotten=0
       AND state IN ('confirmed','observed') ORDER BY revision DESC`, projectId, entityId);
     if (rows[0]?.["kind"] === "decision") {
-      return new ContinuityStore(db, this.#o.encryptor()!).readEffectiveDecision(projectId, entityId, at)?.value.revision;
+      return new ContinuityStore(db, this.#o.encryptor()!).readEffectiveDecision(projectId, entityId, at, at)?.value.revision;
     }
     for (const row of rows) {
       const meta = db.get<Row>("SELECT effective_from, effective_until, observed_at, recorded_at FROM continuity_revisions WHERE project_id=? AND entity_id=? AND revision=?", projectId, entityId, Number(row["revision"]));

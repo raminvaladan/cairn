@@ -122,12 +122,13 @@ export class ContinuityStore {
   }
 
   /** Latest confirmed revision whose effective interval includes the requested instant. */
-  readEffectiveDecision(projectId: string, entityId: string, at: string) {
+  readEffectiveDecision(projectId: string, entityId: string, at: string, knownBy?: string) {
     Ulid.parse(projectId); Ulid.parse(entityId);
     const instant = z.iso.datetime({ offset: true }).parse(at);
     const time = Date.parse(instant);
+    const knownTime = knownBy === undefined ? undefined : Date.parse(z.iso.datetime({ offset: true }).parse(knownBy));
     for (const row of this.db.all<Row>("SELECT revision, recorded_at FROM continuity_revisions WHERE project_id = ? AND entity_id = ? AND kind = 'decision' AND state = 'confirmed' ORDER BY revision DESC", projectId, entityId)) {
-      if (Date.parse(String(row["recorded_at"])) > time) continue;
+      if (knownTime !== undefined && Date.parse(String(row["recorded_at"])) > knownTime) continue;
       const record = this.readRevision(projectId, entityId, Number(row["revision"]));
       const expirations = this.db.all<Row>("SELECT e.ts FROM continuity_expirations x JOIN events e ON e.id = x.event_id WHERE x.entity_id = ? AND x.revision = ?", entityId, Number(row["revision"]));
       if (record && !expirations.some((event) => Date.parse(String(event["ts"])) <= time) && (!record.value.effectiveFrom || Date.parse(record.value.effectiveFrom) <= time) && (!record.value.effectiveUntil || Date.parse(record.value.effectiveUntil) > time)) return record;

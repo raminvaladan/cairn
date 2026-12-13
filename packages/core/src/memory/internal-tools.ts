@@ -3,12 +3,12 @@ import { z } from "zod";
 import { defineTool, type Tool } from "@cairn/tools";
 import type { MemoryService } from "./service.js";
 
-const searchInput = z.strictObject({ query: z.string().trim().min(1).max(1000) });
-const mcpSearchInput = searchInput.extend({ limit: z.number().int().min(1).max(10).optional(), asOf: z.iso.datetime({ offset: true }).optional(), history: z.boolean().optional() });
+const searchInput = z.strictObject({ query: z.string().trim().min(1).max(1000), asOf: z.iso.datetime({ offset: true }).optional() });
+const mcpSearchInput = searchInput.extend({ limit: z.number().int().min(1).max(10).optional(), history: z.boolean().optional() });
 const openInput = z.strictObject({ entityId: z.string().min(26).max(26), revision: z.number().int().positive().optional(), start: z.number().int().nonnegative().optional() });
 const mcpOpenInput = openInput.extend({ maxChars: z.number().int().min(1).max(6000).optional(), asOf: z.iso.datetime({ offset: true }).optional(), history: z.boolean().optional() });
 const workInput = z.strictObject({ workId: z.string().min(26).max(26) });
-const searchWireSchema = { type: "object", properties: { query: { type: "string" } }, required: ["query"] };
+const searchWireSchema = { type: "object", properties: { query: { type: "string" }, asOf: { type: "string" } }, required: ["query"] };
 const openWireSchema = { type: "object", properties: { entityId: { type: "string" }, revision: { type: "integer" }, start: { type: "integer" } }, required: ["entityId"] };
 const workWireSchema = { type: "object", properties: { workId: { type: "string" } }, required: ["workId"] };
 
@@ -29,9 +29,9 @@ function runScoped(memory: MemoryService, sessionId: string, logicalName: string
 /** The model provider accepts only the transport-safe names; these are bridged to the logical MCP tool names. */
 export function internalMemoryTools(memory: MemoryService): Tool<unknown>[] {
   return [
-    defineTool({ name: "memory_search", description: "Search memory.", input: searchInput, inputSchema: searchWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "memory.search", input)) }; } }),
-    defineTool({ name: "memory_open", description: "Open a bounded memory range.", input: openInput, inputSchema: openWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "memory.open", input)) }; } }),
-    defineTool({ name: "work_get_state", description: "Read work state.", input: workInput, inputSchema: workWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "work.get_state", input)) }; } }),
+    defineTool({ name: "memory_search", description: "Search.", input: searchInput, inputSchema: searchWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "memory.search", input)) }; } }),
+    defineTool({ name: "memory_open", description: "Open memory.", input: openInput, inputSchema: openWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "memory.open", input)) }; } }),
+    defineTool({ name: "work_get_state", description: "Read work.", input: workInput, inputSchema: workWireSchema, kind: "read", origin: "memory", async run(input, ctx) { return { kind: "result", ok: true, output: JSON.stringify(runScoped(memory, ctx.sessionId, "work.get_state", input)) }; } }),
   ];
 }
 

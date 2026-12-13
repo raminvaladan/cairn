@@ -55,7 +55,7 @@ describe("migrations", () => {
     const events = new EventStore(db);
     const original = events.append(session, { type: "message.user", payload: { text: "Maybe use SQLite", attachments: [], lang: "en" } });
     migrate(db);
-    expect(db.userVersion).toBe(11);
+    expect(db.userVersion).toBe(12);
     expect(events.read(session)).toEqual([original]);
     expect(db.get<Row>("SELECT count(*) AS n FROM continuity_revisions")?.["n"]).toBe(0);
     expect(db.get<Row>("SELECT count(*) AS n FROM continuity_work")?.["n"]).toBe(0);

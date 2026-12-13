@@ -140,14 +140,15 @@ describe("M1: the memory service", () => {
     expect(kit.memory.searchContinuity({ projectId, query: "سريع پایگاه داده محلی", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact", label: "memory_data" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]).toMatchObject({ entityId, reason: "exact" });
     expect(kit.memory.searchContinuity({ projectId, query: "سَریع پايگاه داده", limit: 3 }).hits[0]?.matchOffset).toBe(text.indexOf("سریع"));
+    expect(kit.memory.searchContinuity({ projectId, query: "رمزگذاری شده", limit: 3 }).hits[0]?.matchOffset).toBe(text.indexOf("رمزگذاری"));
     expect(kit.memory.searchContinuity({ projectId, query: "rapid quickness", limit: 3, includeSemantic: true }).hits[0]).toMatchObject({ entityId, reason: "related" });
-    const originalPassage = kit.opened.db.get<{ body: Uint8Array }>("SELECT body FROM continuity_passages WHERE entity_id=? AND revision=1", entityId)!;
+    const originalPassage = kit.opened.db.get("SELECT body FROM continuity_passages WHERE entity_id=? AND revision=1", entityId)!["body"] as Uint8Array;
     const exactStart = text.indexOf("Fast quick");
     const exactEnd = exactStart + "Fast quick".length;
     kit.opened.db.transaction(() => {
       kit.opened.db.run("DELETE FROM continuity_passages WHERE entity_id=? AND revision=1", entityId);
       kit.opened.db.run("DELETE FROM continuity_phrase_terms WHERE entity_id=? AND revision=1 AND passage_ordinal>=0", entityId);
-      kit.opened.db.run("INSERT INTO continuity_passages(entity_id,revision,ordinal,start_offset,end_offset,body) VALUES (?,1,7,?,?,?)", entityId, exactStart, exactEnd, originalPassage.body);
+      kit.opened.db.run("INSERT INTO continuity_passages(entity_id,revision,ordinal,start_offset,end_offset,body) VALUES (?,1,7,?,?,?)", entityId, exactStart, exactEnd, originalPassage);
       kit.opened.db.run("INSERT INTO continuity_phrase_terms(term,entity_id,revision,passage_ordinal) VALUES (?, ?, 1, 7)", kit.memory.store().mac("phrase:fast\u0000quick"), entityId);
     });
     expect(kit.memory.searchContinuity({ projectId, query: "Fast quick" }).hits[0]?.passages).toEqual([{ ordinal: 7, startOffset: exactStart, endOffset: exactEnd }]);
@@ -159,6 +160,8 @@ describe("M1: the memory service", () => {
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["memory.search", "memory.open", "work.get_state"]);
     const searchReply = await client.callTool({ name: "memory.search", arguments: { query: "سریع پایگاه داده" } });
     expect(searchReply.content[0]?.type === "text" ? searchReply.content[0].text : "").toContain(entityId);
+    const historyReply = await client.callTool({ name: "memory.search", arguments: { query: "سریع پایگاه داده", asOf: new Date(Date.parse(source.ts) - 60_000).toISOString() } });
+    expect(JSON.parse(historyReply.content[0]?.type === "text" ? historyReply.content[0].text : "{}").hits).toEqual([]);
     const openReply = await client.callTool({ name: "memory.open", arguments: { entityId, maxChars: 20 } });
     expect(openReply.content[0]?.type === "text" ? openReply.content[0].text : "").toContain('"hasMore":true');
     await expect(client.callTool({ name: "memory.search", arguments: { query: "x", projectId: B } })).resolves.toMatchObject({ isError: true });
@@ -218,11 +221,18 @@ describe("M1: the memory service", () => {
       kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: secondSource.ts, confirmedAt: null, effectiveFrom: future, effectiveUntil: null,
       text: secondText, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: secondText.length, text: secondText }] });
     expect(kit.memory.searchContinuity({ projectId, query: "maple ledger" }).hits[0]).toMatchObject({ entityId, revision: 1 });
+    expect(kit.memory.searchContinuity({ projectId, query: "maple ledger", limit: 10 }).hits.filter((hit) => hit.entityId === entityId).map((hit) => hit.revision)).toEqual([1]);
     expect(kit.memory.searchContinuity({ projectId, query: "maple ledger", asOf: future }).hits[0]).toMatchObject({ entityId, revision: 2 });
     const beforeObservation = new Date(Date.parse(firstSource.ts) - 60_000).toISOString();
     expect(kit.memory.searchContinuity({ projectId, query: "maple ledger", asOf: beforeObservation }).hits).toEqual([]);
     expect(kit.memory.openContinuity({ projectId, entityId, asOf: beforeObservation })).toMatchObject({ unavailable: true });
     expect(kit.memory.openContinuity({ projectId, entityId, revision: 1, history: true })).toMatchObject({ value: { revision: 1, text: firstText } });
+    const restrictedText = "Private orchid source is a model suggestion.";
+    const restrictedSource = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "restricted-source", ok: true, output: restrictedText, durationMs: 1 } });
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId: ulid(), sourceEventId: restrictedSource.id, revision: 1,
+      kind: "proposal", sourceKind: "model_proposed", state: "suggestion", observedAt: restrictedSource.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+      text: restrictedText, originalTimeWording: null, timezone: null });
+    expect(kit.memory.searchContinuity({ projectId, query: "private orchid" }).hits).toEqual([]);
   });
 
   it.skipIf(process.env["CAIRN_MEMORY_BENCH"] !== "1")("finds an exact ordered phrase after one million same-term, reverse-order passage decoys", async () => {
@@ -617,6 +627,7 @@ describe("M1: the memory service", () => {
       else expect(tools).toContain('"recall"');
       if (t.tier === "unknown") {
         expect(tools).toContain('"memory_search"');
+        expect(tools).toContain('"asOf"');
         expect(tools).toContain('"memory_open"');
         expect(tools).toContain('"work_get_state"');
         expect(s.outcome.status).toBe("done");

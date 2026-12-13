@@ -69,8 +69,8 @@ const doPart = (k: PartKey, bug = false): Turn => ({ reply: { kind: "tool_calls"
   { name: "write_file", arguments: JSON.stringify({ path: PARTS[k].testFile, content: PARTS[k].test }), id: `t_${k}_${Math.random().toString(36).slice(2, 8)}` },
 ] } });
 
-async function setup(o: { setting?: "ask" | "auto" | "never"; workerPrice?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok: number }; architecture?: boolean } = {}): Promise<void> {
-  kit = await makeKit(fake, { realTools: true, shell: detectShell(), models: MODELS.map((m) => m.id), ...(o.architecture ? { architecture: true } : {}) });
+async function setup(o: { setting?: "ask" | "auto" | "never"; workerPrice?: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok: number }; architecture?: boolean; memory?: boolean } = {}): Promise<void> {
+  kit = await makeKit(fake, { realTools: true, shell: detectShell(), models: MODELS.map((m) => m.id), ...(o.architecture ? { architecture: true } : {}), ...(o.memory ? { memory: true } : {}) });
   const settings = new SettingsService(kit.opened.db);
   settings.set("learning.mode", false);
   if (o.setting) settings.set(ORCHESTRA_KEY, o.setting);
@@ -104,7 +104,7 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
   });
 
   it("offers three ways with forecasts, starts two workers in fresh child sessions, judges each by its checks, and ends with a true card", async () => {
-    await setup();
+    await setup({ memory: true });
     load(
       split("price", "tax", "label"),
       spawn("price"),
@@ -150,6 +150,8 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
     const workerAsks = bodies(fake).filter((b) => b.model === "worker-model");
     expect(workerAsks.length).toBe(4);
     expect(JSON.stringify(workerAsks[0]!.messages)).toContain("You are a worker on one part");
+    const firstWorkerRequest = JSON.parse(fake.requests.filter((request) => request.path.endsWith("/chat/completions") && JSON.parse(request.body).model === "worker-model")[0]!.body) as { tools?: { function: { name: string } }[] };
+    expect(firstWorkerRequest.tools?.map((tool) => tool.function.name)).toEqual(expect.arrayContaining(["memory_search", "memory_open", "work_get_state"]));
     expect(JSON.stringify(workerAsks[0]!.messages)).not.toContain("Add three shop helpers");
     // Each worker was judged by the checks that ran, in its own session.
     const reports = of(log, "worker.reported").map((e) => e.payload);
