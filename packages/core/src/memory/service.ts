@@ -18,8 +18,8 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { Encryptor, OpenedDatabase, SecretStore } from "@cairn/db";
-import { SettingsService } from "@cairn/db";
+import type { Classifier, ContinuityRevisionInput, Encryptor, OpenedDatabase, SecretStore, WorkCommand } from "@cairn/db";
+import { ClassificationQueue, ContinuityStore, ContinuityWorkStore, rebuildContinuity, SettingsService } from "@cairn/db";
 import { redactString } from "@cairn/logging";
 import type { Logger } from "@cairn/logging";
 import type { MemoryFilter, MemoryLayer, MemoryOverview, MemoryType, MemoryView, ModelPassport, NewEvent, StoredEvent } from "@cairn/protocol";
@@ -69,6 +69,7 @@ export interface MemoryServiceOptions {
   ulid: () => string;
   /** Whether a task is running anywhere: the consolidation never runs then. */
   isBusy?: () => boolean;
+  classifier?: Classifier;
 }
 
 const TYPE_WORD: Record<MemoryType, string> = { correction: "correction", preference: "preference", decision: "decision", forbidden: "not to do", command: "command", location: "where", lesson: "lesson", task: "past task", note: "note", note_decision: "project note: decision", note_forbidden: "project note: never", note_reason: "project note: why", answer: "your answer to a question" };
@@ -87,10 +88,71 @@ export class MemoryService {
   #store: MemoryStore | undefined;
   readonly #now: () => string;
   #timer: NodeJS.Timeout | undefined;
+  #classificationTimer: NodeJS.Timeout | undefined;
+  #classifying = false;
 
   constructor(o: MemoryServiceOptions) {
     this.#o = o;
     this.#now = o.now ?? (() => new Date().toISOString());
+  }
+
+  /** Called within the event transaction, after the person confirms an architecture choice. */
+  projectConfirmed(event: StoredEvent): void {
+    if (event.type !== "architecture.decided" || event.payload.outcome !== "decided") return;
+    const projectId = this.#o.opened.repos.sessions.get(event.sessionId)?.environmentId;
+    if (!projectId || this.off(projectId)) return;
+    const encryptor = this.#o.encryptor();
+    if (encryptor) new ContinuityStore(this.#o.opened.db, encryptor).projectArchitecture(event, projectId);
+  }
+
+  readDecision(projectId: string, entityId: string) {
+    if (this.off(projectId)) return undefined;
+    const encryptor = this.#o.encryptor();
+    return encryptor ? new ContinuityStore(this.#o.opened.db, encryptor).readEffectiveDecision(projectId, entityId, this.#now()) : undefined;
+  }
+
+  writeWork(input: WorkCommand) {
+    if (this.off(input.projectId)) throw new Error("Memory is unavailable for this project");
+    return new ContinuityWorkStore(this.#o.opened.db, this.#o.encryptor()!).apply(input);
+  }
+
+  readWork(projectId: string, workId: string) {
+    if (this.off(projectId)) return undefined;
+    return new ContinuityWorkStore(this.#o.opened.db, this.#o.encryptor()!).state(projectId, workId);
+  }
+
+  rebuildContinuity(): number {
+    if (!this.available) throw new Error("Memory secure storage is unavailable");
+    return rebuildContinuity(this.#o.opened.db, this.#o.encryptor()!);
+  }
+
+  writeRevision(input: ContinuityRevisionInput) {
+    if (this.off(input.projectId)) throw new Error("Memory is unavailable for this project");
+    return new ContinuityStore(this.#o.opened.db, this.#o.encryptor()!).recordRevision(input);
+  }
+
+  expireRevision(projectId: string, entityId: string, revision: number, sourceEventId: string): void {
+    if (this.off(projectId)) throw new Error("Memory is unavailable for this project");
+    new ContinuityStore(this.#o.opened.db, this.#o.encryptor()!).expireRevision(projectId, entityId, revision, sourceEventId);
+  }
+
+  /** Called in the source event transaction; queues only bounded, secret-free source data. */
+  recordCommitted(event: StoredEvent): void {
+    this.projectConfirmed(event);
+    if (event.type !== "message.user" && event.type !== "tool.result" && event.type !== "architecture.decided") return;
+    const projectId = this.#o.opened.repos.sessions.get(event.sessionId)?.environmentId;
+    if (!projectId || this.off(projectId)) return;
+    const payload = JSON.stringify({ type: event.type, payload: event.payload });
+    if (payload.length > 16000 || redactString(payload) !== payload) return;
+    const encryptor = this.#o.encryptor();
+    if (encryptor) new ClassificationQueue(this.#o.opened.db, encryptor).enqueue(event.id, projectId);
+  }
+
+  async classifyNext(classifier: Classifier = this.#o.classifier!): Promise<boolean> {
+    if (!classifier || !this.available || !this.enabled() || this.#classifying) return false;
+    this.#classifying = true;
+    try { return await new ClassificationQueue(this.#o.opened.db, this.#o.encryptor()!).runNext(classifier, (projectId) => !this.off(projectId)); }
+    finally { this.#classifying = false; }
   }
 
   #settings(): SettingsService {
@@ -500,11 +562,20 @@ export class MemoryService {
       }
     }, everyMs);
     this.#timer.unref();
+    if (this.#o.classifier) {
+      this.#classificationTimer = setInterval(() => {
+        if (this.#o.isBusy?.()) return;
+        void this.classifyNext().catch((error: unknown) => this.#o.log.warn("memory classification failed", { error: error instanceof Error ? error.message : String(error) }));
+      }, 15000);
+      this.#classificationTimer.unref();
+    }
   }
 
   close(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
+    if (this.#classificationTimer) clearInterval(this.#classificationTimer);
+    this.#classificationTimer = undefined;
   }
 
   // ─── The page ────────────────────────────────────────────────────────────────────────────────────────────
@@ -593,8 +664,29 @@ export class MemoryService {
     if (scope === "project") {
       if (!projectId) throw new Error("Which project? Nothing was forgotten.");
       // Exactly this project's rows: what Cairn remembers about the person stays, even when it came from this project.
-      return store.delete(store.ids(projectId), { twins: false });
+      const deleted = store.delete(store.ids(projectId), { twins: false });
+      return deleted + this.#forgetContinuity(projectId);
     }
-    return store.delete(store.ids(null));
+    const deleted = store.delete(store.ids(null));
+    return deleted + this.#forgetContinuity();
+  }
+
+  #forgetContinuity(projectId?: string): number {
+    const db = this.#o.opened.db;
+    return db.transaction(() => {
+      const where = projectId ? " WHERE project_id = ?" : "";
+      const params = projectId ? [projectId] : [];
+      // Keep the opaque revision identity when a work step pinned it, while erasing its readable content.
+      const predicate = projectId ? "project_id = ? AND " : "";
+      db.run(`INSERT OR IGNORE INTO continuity_forgotten(entity_id, revision, project_id) SELECT entity_id, revision, project_id FROM continuity_revisions${where}`, ...params);
+      db.run(`DELETE FROM continuity_passages WHERE (entity_id, revision) IN (SELECT entity_id, revision FROM continuity_revisions${where})`, ...params);
+      const encryptor = this.#o.encryptor();
+      if (!encryptor) throw new Error("Memory secure storage is unavailable");
+      const redacted = db.run(`UPDATE continuity_revisions SET forgotten = 1, body = ? WHERE ${predicate}forgotten = 0`, encryptor.encrypt(Buffer.from("", "utf8")), ...params);
+      db.run(`DELETE FROM continuity_topics${where}`, ...params);
+      const events = projectId ? " WHERE source_event_id IN (SELECT e.id FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.environment_id = ?)" : "";
+      db.run(`DELETE FROM continuity_classification_jobs${events}`, ...params);
+      return redacted;
+    });
   }
 }

@@ -2,6 +2,27 @@
 
 Build log, one section per phase, newest last. Each ends with a Handover for the next phase.
 
+## Memory and work continuity redesign — Phase 1 (2026-12-13)
+
+Added migration 11 and encrypted, source-linked decision/artifact/proposal revisions; explicit work, ordered steps, dependencies, pinned inputs, attempts/checkpoints and evidence-gated completion; replay/rebuild and retry-safe bounded classifier queue. The existing architecture confirmation path commits the decision projection with its source event. Project memory controls gate writes and classifier materialization. Forgetting knowledge erases readable content while preserving active workflow pins/state and event history. No conversation splitting is inferred. Details and focused evidence: `docs/MEMORY-REDESIGN-PHASE-1.md`.
+
+| Check | Result |
+|---|---|
+| DB store/migration suite | 21 passed |
+| DB continuity/store/services | 49 passed |
+| DB continuity incl. replay and attempts/checkpoints | 11 passed |
+| Architecture confirmation then classifier | 1 passed |
+| Memory service classifier access revocation and work entry points | 2 passed |
+| `pnpm build` | Passed |
+| `pnpm lint` | Passed, exit 0 |
+| `pnpm typecheck` | Passed, exit 0 |
+| Full serial Vitest | 116 files: 111 passed, 1 failed, 4 skipped; 1,124 passed, 2 failed, 15 skipped. Two P14 orchestra tests hit 60 s; cleanup hooks reported EBUSY on their temp folders. |
+| Isolated P14 retry | Both exact failing tests passed with current assertions: 2 passed, 17 skipped, 14.77 s |
+
+Known limits: work creation stays caller-driven; CLI has an explicit classifier entry point but no automatic timer. Retrieval indexes, MCP, worker resume integration and opening context remain later phases. No dependency or lesson added. No product decision blocks this additive phase.
+
+Handover: full-suite failure remains unresolved under the repo's BUILD-RULES (which requires repeating a failing whole run and investigating each `[diagnose]` record). No commit made. Phase 2 remains out of scope; do not treat proposed classifications as confirmed facts.
+
 ## P0 — Plan (2026-11-12)
 
 ### What was written

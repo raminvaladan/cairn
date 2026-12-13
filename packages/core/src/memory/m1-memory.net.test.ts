@@ -8,7 +8,7 @@ import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mode, ModelPassport, StoredEvent } from "@cairn/protocol";
-import { SettingsService } from "@cairn/db";
+import { SettingsService, ulid } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
@@ -67,6 +67,56 @@ const all = () => kit.memory.list({ includeArchived: true, limit: 500 }).memorie
 const envOf = (sessionId: string) => of(read(sessionId), "session.created")[0]!.payload.environmentId;
 
 describe("M1: the memory service", () => {
+  it("discards a classifier result if the project is disabled or forgotten while it runs", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Consider a storage option.");
+    const projectId = envOf(session.sessionId);
+    let resolve!: (value: unknown) => void;
+    const first = kit.memory.classifyNext(() => new Promise((done) => { resolve = done; }));
+    kit.memory.setSwitch(false, projectId);
+    resolve([{ text: "candidate", state: "suggestion" }]);
+    await expect(first).rejects.toThrow(/unavailable/);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_revisions WHERE kind = 'proposal'")?.["n"]).toBe(0);
+    kit.memory.setSwitch(true, projectId);
+    kit.opened.db.run("UPDATE continuity_classification_jobs SET started_at = ?", "2000-01-01T00:00:00Z");
+    const second = kit.memory.classifyNext(() => new Promise((done) => { resolve = done; }));
+    kit.memory.forget("project", projectId);
+    resolve([{ text: "candidate", state: "suggestion" }]);
+    await expect(second).rejects.toThrow(/lease/);
+    expect(kit.opened.db.get("SELECT count(*) AS n FROM continuity_revisions WHERE kind = 'proposal'")?.["n"]).toBe(0);
+  });
+
+  it("supports explicit work and report records through the memory service and forgets them by project", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Research the site.");
+    const projectId = envOf(session.sessionId);
+    const source = of(read(session.sessionId), "message.user")[0]!;
+    const workId = ulid();
+    const stepId = ulid();
+    const base = { sessionId: session.sessionId, projectId, sourceEventId: source.id, workId };
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "work", title: "Research" });
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "step", stepId, ordinal: 0, title: "Read report", dependencies: [] });
+    const result = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "report", ok: true, output: "A report", durationMs: 1 } });
+    const entityId = ulid();
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId, sourceEventId: result.id,
+      revision: 1, kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: null, confirmedAt: null,
+      effectiveFrom: null, effectiveUntil: null, text: "A report", originalTimeWording: null, timezone: null });
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "pin", stepId, entityId, revision: 1 });
+    expect(kit.memory.readWork(projectId, workId)?.steps[0]?.inputs).toEqual([{ entityId, revision: 1, stale: false }]);
+    kit.memory.setSwitch(false, projectId);
+    expect(kit.memory.readWork(projectId, workId)).toBeUndefined();
+    kit.memory.setSwitch(true, projectId);
+    expect(kit.memory.forget("project", projectId)).toBeGreaterThanOrEqual(1);
+    expect(kit.memory.readWork(projectId, workId)?.steps[0]?.inputs).toEqual([{ entityId, revision: 1, stale: false }]);
+    expect(kit.memory.readDecision(projectId, entityId)).toBeUndefined();
+    expect(kit.memory.rebuildContinuity()).toBeGreaterThan(0);
+    expect(kit.memory.readWork(projectId, workId)?.steps[0]?.inputs).toEqual([{ entityId, revision: 1, stale: false }]);
+    expect(kit.memory.readDecision(projectId, entityId)).toBeUndefined();
+    expect(kit.opened.events.read(session.sessionId).some((event) => event.id === result.id)).toBe(true);
+  });
+
   it("a correction worded as a general rule in session 1 is on the card of session 2 in another project (person layer); it is used, then weakened when corrected again", async () => {
     await setup();
     load(calls({ name: "write_file", args: { path: "hello.js", content: "function hi() {\n    return 1;\n}\n" } }), say("Done."), say("Understood."));

@@ -153,7 +153,7 @@ export interface AgentKnowledge {
  * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
-export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor">;
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor"> & Partial<Pick<MemoryService, "recordCommitted">>;
 
 /**
  * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
@@ -2583,7 +2583,9 @@ export class Agent {
   /** Appends events (after any written by someone else, such as usage), applies them to the view, then tells listeners. */
   #write(run: Pick<Run, "sessionId" | "view" | "opts">, events: NewEvent[]): StoredEvent[] {
     this.#sync(run);
-    const stored = events.length > 0 ? this.#o.opened.events.appendMany(run.sessionId, events) : [];
+    const stored = events.length > 0 ? this.#o.opened.events.appendMany(run.sessionId, events, (written) => {
+      for (const event of written) this.#o.memory?.recordCommitted?.(event);
+    }) : [];
     for (const e of stored) {
       run.view.apply(e);
       this.#emit(run, e);

@@ -167,6 +167,13 @@ export const AskQuestion = z.strictObject({
 export type AskQuestion = z.infer<typeof AskQuestion>;
 
 export const EventPayloads = {
+  /** Encrypted application-owned continuity operation; the contents are data, never instructions. */
+  "continuity.recorded": z.strictObject({
+    operationId: Ulid,
+    ciphertext: z.string().min(1).max(1500000),
+    algorithm: z.string().max(64),
+    projectionVersion: z.literal(1),
+  }),
   "session.created": z.strictObject({
     environmentId: Ulid,
     folders: z.array(z.string().max(4096)).max(64),

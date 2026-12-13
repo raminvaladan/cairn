@@ -115,7 +115,7 @@ describe("P13 the architecture gate", () => {
   }
 
   it("the whole method: one option alone is turned away; three options, the challenge and the confirmation write docs/DECISIONS.md; then writes work", async () => {
-    await gateKit();
+    await gateKit({ memory: true });
     load(
       write("app.py", "print('hello')\n"), say("The architecture decision comes first."),
       proposal(["Only Option"]), // one answer alone: turned away
@@ -146,6 +146,13 @@ describe("P13 the architecture gate", () => {
     expect(challengeAsk).toContain("Where does this break at ten times the users?");
     expect(() => kit.architecture.confirm(sid, "Something else")).toThrow(/is not one of the options/);
     kit.architecture.confirm(sid, "Postgres + Django");
+    const projectId = kit.opened.repos.sessions.get(sid)!.environmentId!;
+    expect(kit.memory.readDecision(projectId, projectId)).toMatchObject({ label: "memory_data", value: { state: "confirmed", text: "Postgres + Django" } });
+    expect(await kit.memory.classifyNext(async (source) => {
+      expect(source.label).toBe("memory_data");
+      return [{ text: "Consider a task queue", state: "suggestion", topics: ["architecture", "operations"] }];
+    })).toBe(true);
+    expect(kit.opened.db.get("SELECT state FROM continuity_revisions WHERE kind = 'proposal'")?.["state"]).toBe("suggestion");
     const doc = readFileSync(join(work, "docs", "DECISIONS.md"), "utf8");
     expect(doc).toContain("## Architecture: Postgres + Django");
     expect(doc).toContain("Is this your own product or a client's order? **My own product**");

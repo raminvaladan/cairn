@@ -500,5 +500,93 @@ const sessionTitleOwnershipP4: Migration = {
   },
 };
 
+/** Memory redesign: no legacy rows are inferred or rewritten. Text-bearing bodies are encrypted by the service. */
+const memoryContinuity: Migration = {
+  version: 11,
+  name: "memory continuity projections",
+  up(db) {
+    db.exec(`
+      CREATE TABLE continuity_commands (
+        operation_id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE REFERENCES events(id) ON DELETE CASCADE
+      );
+      CREATE TABLE continuity_work (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        source_event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK(status IN ('open','blocked','waiting','completed')),
+        body BLOB NOT NULL, recorded_at TEXT NOT NULL
+      );
+      CREATE TABLE continuity_steps (
+        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES continuity_work(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('open','blocked','waiting','completed')),
+        source_event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        evidence_event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+        body BLOB NOT NULL, UNIQUE(work_id, ordinal)
+      );
+      CREATE TABLE continuity_step_dependencies (
+        step_id TEXT NOT NULL REFERENCES continuity_steps(id) ON DELETE CASCADE,
+        depends_on TEXT NOT NULL REFERENCES continuity_steps(id) ON DELETE CASCADE,
+        PRIMARY KEY(step_id, depends_on), CHECK(step_id <> depends_on)
+      );
+      CREATE TABLE continuity_attempts (
+        id TEXT PRIMARY KEY, step_id TEXT NOT NULL REFERENCES continuity_steps(id) ON DELETE CASCADE,
+        source_event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK(status IN ('running','completed','interrupted')), result_event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
+        body BLOB NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_continuity_active_attempt ON continuity_attempts(step_id) WHERE status = 'running';
+      CREATE TABLE continuity_checkpoints (
+        id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES continuity_attempts(id) ON DELETE CASCADE,
+        source_event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, recorded_at TEXT NOT NULL, body BLOB NOT NULL
+      );
+      CREATE TABLE continuity_revisions (
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0),
+        kind TEXT NOT NULL CHECK(kind IN ('decision','artifact','proposal')),
+        project_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        work_id TEXT REFERENCES continuity_work(id) ON DELETE CASCADE,
+        step_id TEXT REFERENCES continuity_steps(id) ON DELETE CASCADE,
+        source_event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        source_kind TEXT NOT NULL CHECK(source_kind IN ('user_confirmed','tool_observed','model_proposed','imported','unknown')),
+        state TEXT NOT NULL CHECK(state IN ('confirmed','suggestion','question','observed')),
+        observed_at TEXT, recorded_at TEXT NOT NULL, confirmed_at TEXT, effective_from TEXT, effective_until TEXT,
+        used_at TEXT, forgotten INTEGER NOT NULL DEFAULT 0 CHECK(forgotten IN (0,1)), body BLOB NOT NULL, PRIMARY KEY(entity_id, revision), UNIQUE(source_event_id, entity_id, revision)
+      );
+      CREATE INDEX idx_continuity_revisions_scope ON continuity_revisions(project_id, kind, entity_id, revision);
+      CREATE TABLE continuity_forgotten (
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        PRIMARY KEY(entity_id, revision)
+      );
+      CREATE TABLE continuity_expirations (
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL, project_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+        event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, PRIMARY KEY(entity_id, revision, event_id)
+      );
+      CREATE TABLE continuity_inputs (
+        step_id TEXT NOT NULL REFERENCES continuity_steps(id) ON DELETE CASCADE,
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        PRIMARY KEY(step_id, entity_id, revision),
+        FOREIGN KEY(entity_id, revision) REFERENCES continuity_revisions(entity_id, revision) ON DELETE CASCADE
+      );
+      CREATE TABLE continuity_passages (
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+        start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, body BLOB NOT NULL,
+        PRIMARY KEY(entity_id, revision, ordinal),
+        FOREIGN KEY(entity_id, revision) REFERENCES continuity_revisions(entity_id, revision) ON DELETE CASCADE,
+        CHECK(start_offset >= 0 AND end_offset >= start_offset)
+      );
+      CREATE TABLE continuity_topics (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE, body BLOB NOT NULL);
+      CREATE TABLE continuity_topic_links (
+        topic_id TEXT NOT NULL REFERENCES continuity_topics(id) ON DELETE CASCADE,
+        entity_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        PRIMARY KEY(topic_id, entity_id, revision),
+        FOREIGN KEY(entity_id, revision) REFERENCES continuity_revisions(entity_id, revision) ON DELETE CASCADE
+      );
+      CREATE TABLE continuity_classification_jobs (
+        source_event_id TEXT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK(status IN ('pending','running','completed','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0, lease_until TEXT, lease_token TEXT, started_at TEXT, result BLOB, recorded_at TEXT NOT NULL
+      );
+    `);
+  },
+};
+
 /** Every migration, in order. The highest `version` is the current schema. */
-export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1, sessionTitleOwnershipP4];
+export const MIGRATIONS: readonly Migration[] = [initial, lookupIndexes, appendOnlyEvents, providerAccountsP4, environmentsP11, memoryM1, knowingM2, commandTimesSP1, sessionsST1, sessionTitleOwnershipP4, memoryContinuity];
