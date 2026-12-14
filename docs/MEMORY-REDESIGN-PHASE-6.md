@@ -1,6 +1,6 @@
 # Memory redesign Phase 6 — partial release evidence
 
-This is a local, scripted evidence increment, **not release acceptance**. The independent full serial suite belongs to the supervisor and has not been run here. No real-model request, publication, deployment or installer replacement was made. All fixtures use temporary databases and synthetic project content.
+The scripted checks and independent local suite passed. Live-model release acceptance remains open. All fixtures use temporary databases and synthetic project content.
 
 ## Evidence collected
 
@@ -27,7 +27,8 @@ The focused joined, replay and continuity run passed 5 tests (55 skipped); the f
 | Duplicate actions | In both joined variants, `/a` and `/b` each received one request across two interruptions and a model change. The unchanged worker wrote once; the changed-decision worker attempted one write and the gateway denied it before execution. This does not establish safety for all external failure modes. |
 | Joined worker requests | Fast worker: 30,803–33,580 UTF-8 bytes; estimated 7,377–8,070 tokens. Strong recovery worker: 30,788–31,408 bytes; estimated 7,372–7,528 tokens. These are full provider request bodies from the earlier pre-gate run, including tools and conversation, not memory alone; estimates are not tokenizer counts. Eight requests across two warm-process scenarios. |
 | Joined timing | Agent request assembly observer: 13.57–36.74 ms across eight requests, including context construction, compaction planning and request build before the observer; excludes provider/network and later wire serialization. The loopback fake server measured 0.39–0.54 ms from receiving to first response event for four completed recovery requests; the two interrupted requests in each scenario had no first event. This server-side measure excludes client/network round trip and is not real-provider latency. |
-| Earlier Phase 2 baseline | One million synthetic passages, index setup 150,082.17 ms, warm exact retrieval p95 2.49 ms; direct work-context service p95 7.865 ms across 100 warm calls after 10 warm-ups. See Phase 2 handover for exclusions and hardware limits. These are earlier snapshots, not newly measured Phase 6 results. |
+| Independent million-passage benchmark | On `8e1220a`, the ordered exact phrase was correctly located at passage ordinal 999,999 after one million synthetic passages with reverse-order decoys. Setup took 118,686.54 ms and local retrieval p95 was 2.35 ms. The test excludes provider time. Evidence is in `artifacts/phase6/supervisor-million.log` and `supervisor-million.exit.txt`. |
+| Earlier Phase 2 baseline | Direct work-context service p95 7.865 ms across 100 warm calls after 10 warm-ups. The Phase 2 handover records its hardware and measurement boundaries. |
 
 Cold performance, full end-to-end assembly including provider wire serialization, client-side provider round-trip latency, and real-model accuracy have **not** been measured. The four-query fixture is too small to infer production recall. The separate local and loopback-server timing observations above do not establish a p95 or production-provider budget.
 
@@ -39,6 +40,7 @@ Memory can be disabled globally or per project. Project metadata sharing and ind
 
 ## Commands and remaining acceptance
 
+- The supervisor ran `pnpm exec vitest run --maxWorkers=1` on final implementation commit `8e1220a`. It exited 0 with 1,150 tests passed and 16 skipped across 112 passed files and four skipped files, in 955.10 seconds. Evidence is in `artifacts/phase6/supervisor-full.log` and `supervisor-full.exit.txt`.
 - `pnpm exec vitest run packages/db/src/continuity.test.ts packages/db/src/store.test.ts packages/core/src/memory/m1-memory.net.test.ts packages/core/src/session/p14b-alive.net.test.ts packages/core/src/upfork/p9-upfork.net.test.ts --maxWorkers=1 --reporter=dot`: 101 passed, 1 skipped; `artifacts/phase6/focused.log`, exit 0. This preceded the final role-fixture edits.
 - `pnpm exec vitest run packages/core/src/memory/m1-memory.net.test.ts packages/core/src/session/p14b-alive.net.test.ts -t "attaches bounded current-project activity|captures two local research|measures labeled synthetic retrieval" --maxWorkers=1 --silent=false`: 3 passed, 44 skipped after those edits; `artifacts/phase6/roles-final.log`, exit 0.
 - Follow-up focused command in `artifacts/phase6/milestone-focused.command.txt`: 5 passed, 43 skipped, exit 0 (`milestone-focused.log`). It covers both joined variants, same-data opening and gateway denial, 104-passage retrieval, and tier card ceilings.
@@ -46,6 +48,6 @@ Memory can be disabled globally or per project. Project metadata sharing and ind
 - Follow-up typecheck and lint are under `artifacts/phase6/followup-{typecheck,lint}.*`; the build is under `milestone-build.*` and passed before the final test-only provenance refinement. The supervisor owns the independent full suite.
 - Initial retrieval fixture failures and corrections are retained in `artifacts/phase6/retrieval*.log`. The first test expected a related label for a query with a literal word match; the second asserted the open label at the wrong JSON level. The final fixture uses a related-only query and asserts the actual outer data label.
 
-The live harness requires `NUMES_API_KEY`; it and `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `CAIRN_LIVE_MODELS` were absent from this process environment. The existing live harness uses its own explicit environment key and free-model checks; no secure-store credential was extracted or used. Availability of an account in the installed desktop was not established. A bounded small/strong live synthetic fixture remains necessary, with actual model IDs, provider timing, and the app gateway evidence. Also outstanding: broader labeled retrieval ground truth, cold and full end-to-end assembly/provider measurements, real-model verification, and independent final full-suite review. These gaps prevent claiming Phase 6 release acceptance.
+The live harness requires `NUMES_API_KEY`. `NUMES_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `CAIRN_LIVE_MODELS` were absent from the test process environment. The available evidence covers scripted models. Release verification still requires a bounded fixture on a small and a strong real model, including provider timings and gateway evidence. Broader retrieval ground truth, cold runs, and full end-to-end assembly and provider measurements also remain open.
 
 UpFork preflight returned L-0MA0, L-E0WW, L-DKAB, L-5JTE, L-6THQ, L-ZBW4, L-8ANG, L-4QBD, L-HGSV and L-Z8SQ. No new package or applicable new lesson was used; the exact retrieval-label failure search returned no full match. No lesson was published.
