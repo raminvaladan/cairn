@@ -293,7 +293,7 @@ export interface AgentOptions {
   /** Q1: the clock a card's default time is set by (tests stand in for it). Absent: the system clock. */
   now?: () => number;
   /** Told the estimated size of every request before it is sent (the context meter, P7; the budget proof, P5). */
-  onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number }) => void;
+  onRequest?: (info: { sessionId: string; estimatedTokens: number; budget: number; messages: number; assemblyMs: number }) => void;
 }
 
 export interface RunOptions {
@@ -3228,6 +3228,7 @@ export class Agent {
   }
 
   async #modelStep(run: Run, model: ReturnType<ProviderService["modelById"]>): Promise<RunOutcome | undefined> {
+    const assemblyStarted = this.#o.onRequest ? performance.now() : 0;
     const v = run.view;
     const turnId = v.openTurn?.turnId ?? null;
     const { limits, build, selected } = this.#request(v, model.passport, model.modelKey, run.opening);
@@ -3250,7 +3251,7 @@ export class Agent {
     run.opening = undefined;
     if (model.passport.chatImageOutput && !v.autoModel) request.requestImageOutput = true;
     void _key;
-    this.#o.onRequest?.({ sessionId: run.sessionId, estimatedTokens: estimateRequest(request), budget: limits.budget, messages: request.messages.length });
+    this.#o.onRequest?.({ sessionId: run.sessionId, estimatedTokens: estimateRequest(request), budget: limits.budget, messages: request.messages.length, assemblyMs: performance.now() - assemblyStarted });
 
     let messageId = this.#ulid();
     let text = "";

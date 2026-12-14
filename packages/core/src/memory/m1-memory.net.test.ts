@@ -417,6 +417,14 @@ describe("M1: the memory service", () => {
         text: item.text, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: item.text.length, text: item.text }] });
       return entityId;
     });
+    // Topically similar decoys contain the same individual words in a different order; none is the labeled source.
+    for (let index = 0; index < 100; index++) {
+      const text = `SYNTHETIC distractor ${index}: lantern amber, orchard blue, and reports discuss unrelated snapshots.`;
+      const source = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: `synthetic-decoy-${index}`, ok: true, output: text, durationMs: 1 } });
+      kit.memory.writeRevision({ operationId: ulid(), sessionId: session.sessionId, projectId, entityId: ulid(), sourceEventId: source.id, revision: 1,
+        kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: source.ts, confirmedAt: null, effectiveFrom: null, effectiveUntil: null,
+        text, originalTimeWording: null, timezone: null, passages: [{ start: 0, end: text.length, text }] });
+    }
     const indexMs = performance.now() - indexStart;
     let recalled = 0;
     let exactSource = 0;
@@ -431,7 +439,7 @@ describe("M1: the memory service", () => {
     const searchMs = performance.now() - searchStart;
     const opened = kit.memory.openContinuity({ projectId, entityId: ids[3]! });
     expect(opened).toMatchObject({ label: "memory_data", value: { text: examples[3]!.text } });
-    console.log(`[phase6 synthetic retrieval] corpus=${examples.length} passages; labeled queries=${examples.length}; recall=${recalled}/${examples.length}; top-source-and-reason=${exactSource}/${examples.length}; indexing=${indexMs.toFixed(2)} ms; searches=${searchMs.toFixed(2)} ms; provider excluded`);
+    console.log(`[phase6 synthetic retrieval] corpus=${examples.length + 100} passages; labeled queries=${examples.length}; recall=${recalled}/${examples.length}; top-source-and-reason=${exactSource}/${examples.length}; indexing=${indexMs.toFixed(2)} ms; searches=${searchMs.toFixed(2)} ms; provider excluded`);
     expect(recalled).toBe(examples.length);
     expect(exactSource).toBe(examples.length);
   });
