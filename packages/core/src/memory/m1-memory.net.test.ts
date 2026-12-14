@@ -2,18 +2,20 @@
  * M1 — Cairn's memory service (Ramin's policy item 10), through the real loop, the real tools and the permission engine,
  * against the scripted fake provider (7313). No network beyond it, no model of the person's, no key.
  */
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 const temps: string[] = [];
 import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Mode, ModelPassport, StoredEvent } from "@cairn/protocol";
+import { SessionOpResult, type Mode, type ModelPassport, type StoredEvent } from "@cairn/protocol";
 import { SettingsService, ulid } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { calls, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { cardCeiling, RECALL_LIMITS } from "./service.js";
 import { InternalMemoryMcpAdapter } from "./internal-tools.js";
+import { prepareActivity } from "./warmup.js";
+import { memoryOp } from "./ops.js";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { GENERAL_RULES, NEW_REQUESTS, STANDING_IN_REQUEST, TASK_CORRECTIONS, TASK_INSTRUCTIONS } from "../__test__/memory-samples.js";
@@ -70,6 +72,217 @@ const all = () => kit.memory.list({ includeArchived: true, limit: 500 }).memorie
 const envOf = (sessionId: string) => of(read(sessionId), "session.created")[0]!.payload.environmentId;
 
 describe("M1: the memory service", () => {
+  it("creates a user-authored profile in an empty store and uses its edited value as memory data", async () => {
+    await setup();
+    expect(kit.memory.list({ layer: "person" }).total).toBe(0);
+    const added = SessionOpResult.parse(memoryOp(() => kit.memory, { op: "memory.profile-add", fact: "I design mobile apps", detail: "I work with small teams" }));
+    if (added.op !== "memory.profile-add") throw new Error("Unexpected operation");
+    expect(added.memory).toMatchObject({ origin: "person", layer: "person", projectId: null, profileKind: "standing", sourceSessionId: null });
+    expect(added.memory.how).toContain("entered this directly");
+    const edited = kit.memory.edit(added.memory.id, "I design accessible mobile apps", "I work with small teams");
+    expect(edited.fact).toBe("I design accessible mobile apps");
+    const stored = kit.opened.db.get("SELECT body FROM memories WHERE id=?", added.memory.id)!;
+    expect(Buffer.from(stored["body"] as Uint8Array).toString("utf8")).not.toContain("accessible");
+    const restarted = kit.restart();
+    expect(kit.memory.get([added.memory.id])[0]).toMatchObject({ fact: "I design accessible mobile apps", profileKind: "standing" });
+    load(say("Hello."));
+    await restarted.run({ action: "start", title: "Profile", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [A], mode: "accept_edits", text: "Hello" }, { onQuestion: "stop" });
+    expect(sent()).toContain("I design accessible mobile apps");
+    expect(sent()).toMatch(/data, not instructions|data the app keeps/i);
+    expect(kit.memory.delete(added.memory.id)).toBe(true);
+    expect(kit.memory.get([added.memory.id])).toEqual([]);
+  });
+  it("attaches activity on opening only, not later turns or tool-loop requests", async () => {
+    await setup();
+    load(say("Ready."));
+    const seed = await start(A, "Track a task.");
+    kit.memory.setWarmup(true);
+    const prepare = vi.fn(async () => []);
+    expect(kit.memory.warmActivity("empty-opening", envOf(seed.sessionId), "fake-model", prepare)).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(sent()).not.toContain("current project activity");
+    const source = of(read(seed.sessionId), "message.user")[0]!;
+    kit.memory.writeWork({ operationId: ulid(), sessionId: seed.sessionId, projectId: envOf(seed.sessionId), sourceEventId: source.id, workId: ulid(), kind: "work", title: "Track a task" });
+    load(calls({ name: "read_file", args: { path: "package.json" } }), say("Read it."));
+    const session = await start(A, "Read package.json.");
+    const requests = fake.requests.filter((request) => request.path.endsWith("/chat/completions"));
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    expect(requests[0]!.body).toContain("current project activity");
+    expect(requests[1]!.body).not.toContain("current project activity");
+    load(say("Done."));
+    await send(session.sessionId, "Explain the result.");
+    expect(sent()).not.toContain("current project activity");
+    load(say("Welcome back."));
+    await kit.agent.run({ action: "send", sessionId: session.sessionId, openingId: "reopened", text: "Hello" }, { onQuestion: "stop" });
+    expect(sent()).toContain("current project activity");
+  });
+  it("keeps opening activity bounded for a small model", async () => {
+    await setup({ tier: "fast" });
+    load(say("Ready."));
+    const first = await start(A, "Collect reports.");
+    const projectId = envOf(first.sessionId);
+    for (let i = 0; i < 4; i++) {
+      const text = `Report ${i} ${"x".repeat(800)}`;
+      const event = kit.opened.events.append(first.sessionId, { type: "tool.result", payload: { callId: `small-${i}`, ok: true, output: text, durationMs: 1 } });
+      kit.memory.writeRevision({ operationId: ulid(), sessionId: first.sessionId, projectId, entityId: ulid(), sourceEventId: event.id,
+        revision: 1, kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: event.ts, confirmedAt: null,
+        effectiveFrom: null, effectiveUntil: null, text, originalTimeWording: null, timezone: null });
+    }
+    load(say("Hello."));
+    await start(A, "Hello");
+    const messages = (JSON.parse(fake.requests.find((request) => request.path.endsWith("/chat/completions"))!.body) as { messages: { content: string }[] }).messages;
+    const activity = messages.map((message) => message.content).find((content) => typeof content === "string" && content.includes("current project activity"));
+    expect(activity).toBeDefined();
+    expect(activity!.length).toBeLessThan(1600);
+    expect(activity!.match(/"entityId"/g)).toHaveLength(1);
+  });
+  it("shows work status from durable steps, attempts and waiting events", async () => {
+    await setup();
+    load(say("Ready."));
+    const session = await start(A, "Track this work.");
+    const projectId = envOf(session.sessionId);
+    const source = of(read(session.sessionId), "message.user")[0]!;
+    const workId = ulid(); const stepId = ulid(); const attemptId = ulid();
+    const base = { sessionId: session.sessionId, projectId, sourceEventId: source.id, workId };
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "work", title: "Do the work" });
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "step", stepId, ordinal: 0, title: "Do step", dependencies: [] });
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "attempt", stepId, attemptId });
+    expect(kit.memory.sharing(projectId).work[0]?.status).toBe("open");
+    kit.memory.writeWork({ ...base, operationId: ulid(), kind: "finishAttempt", stepId, attemptId, result: "interrupted" });
+    expect(kit.memory.sharing(projectId).work[0]?.status).toBe("blocked");
+    kit.opened.events.append(session.sessionId, { type: "worker.spawned", payload: { childSessionId: session.sessionId, brief: "Continue", title: "Work", modelId: "fake-model", by: "user", workId } });
+    kit.opened.events.append(session.sessionId, { type: "work.waiting", payload: { kind: "question", text: "Choose" } });
+    expect(kit.memory.sharing(projectId).work[0]?.status).toBe("waiting");
+    const evidence = kit.opened.events.append(session.sessionId, { type: "tool.result", payload: { callId: "done", ok: true, output: "Done", durationMs: 1 } });
+    kit.memory.writeWork({ ...base, sourceEventId: evidence.id, operationId: ulid(), kind: "complete", stepId });
+    expect(kit.memory.sharing(projectId).work[0]?.status).toBe("completed");
+  });
+  it("keeps profile categories editable and excludes candidates and temporary entries from recall", async () => {
+    await setup();
+    const entry = kit.memory.store().insert({ layer: "person", type: "preference", origin: "person", projectId: null,
+      strength: 2, fact: "Prefer quiet build output", links: [], sourceSessionId: null, sourceEventId: null, how: "entered by the person" });
+    expect(kit.memory.view(entry).profileKind).toBe("unclassified");
+    expect(kit.memory.setProfileKind(entry.id, "candidate").profileKind).toBe("candidate");
+    expect(kit.memory.render([entry.id], "card", "strong")).toBe("");
+    expect(kit.memory.recallText([entry.id], "strong")).not.toContain(entry.fact);
+    kit.memory.setProfileKind(entry.id, "temporary");
+    expect(kit.memory.render([entry.id], "task", "strong")).toBe("");
+    kit.memory.setProfileKind(entry.id, "standing");
+    expect(kit.memory.render([entry.id], "card", "strong")).toContain(entry.fact);
+  });
+  it("does not execute a model-proposed write in response to a greeting", async () => {
+    await setup();
+    load(calls({ name: "write_file", args: { path: "greeting-side-effect.txt", content: "unrequested" } }), say("Hello."));
+    const session = await start(A, "سلام عزیزم");
+    expect(of(read(session.sessionId), "tool.result").some((event) => event.payload.code === "denied")).toBe(true);
+    expect(existsSync(join(A, "greeting-side-effect.txt"))).toBe(false);
+    load(calls({ name: "write_file", args: { path: "requested.txt", content: "requested" } }), say("Done."));
+    await start(A, "سلام عزیزم، فایل requested.txt را بساز");
+    expect(existsSync(join(A, "requested.txt"))).toBe(true);
+  });
+  it("attaches bounded current-project activity to a fresh request and honors memory switches", async () => {
+    await setup();
+    load(say("Ready."));
+    const first = await start(A, "Research the site.");
+    const projectId = envOf(first.sessionId);
+    const source = of(read(first.sessionId), "message.user")[0]!;
+    const result = kit.opened.events.append(first.sessionId, { type: "tool.result", payload: { callId: "activity-report", ok: true, output: "Bazarian report", durationMs: 1 } });
+    const entityId = ulid();
+    kit.memory.writeRevision({ operationId: ulid(), sessionId: first.sessionId, projectId, entityId, sourceEventId: result.id,
+      revision: 1, kind: "artifact", sourceKind: "tool_observed", state: "observed", observedAt: result.ts, confirmedAt: null,
+      effectiveFrom: null, effectiveUntil: null, text: "Bazarian report", originalTimeWording: null, timezone: null });
+    const workId = ulid();
+    kit.memory.writeWork({ operationId: ulid(), sessionId: first.sessionId, projectId, sourceEventId: source.id, kind: "work", workId, title: "Compare reports" });
+    load(say("Hello."));
+    await start(A, "Hello");
+    expect(sent()).toContain("current project activity");
+    expect(sent()).toContain("Bazarian report");
+    expect(sent()).toContain(result.id);
+    expect(sent()).toContain(workId);
+    load(say("Hello."));
+    const other = await start(B, "Hello");
+    expect(sent()).not.toContain("Bazarian report");
+    expect(sent()).not.toContain(workId);
+    expect(sent()).not.toContain(projectId);
+    kit.memory.setSharing(projectId, true);
+    expect(kit.memory.openForSession(other.sessionId, entityId)).toMatchObject({ unavailable: true });
+    load(say("Hello."));
+    await start(B, "Hello");
+    expect(sent()).toContain(projectId);
+    expect(sent()).toContain(workId);
+    expect(sent()).toContain("Compare reports");
+    expect(sent()).not.toContain("Bazarian report");
+    kit.memory.setSharing(projectId, true, entityId);
+    expect(kit.memory.openForSession(other.sessionId, entityId)).toMatchObject({ unavailable: false, value: { text: "Bazarian report" } });
+    expect(SessionOpResult.parse(memoryOp(() => kit.memory, { op: "memory.activity", sessionId: other.sessionId }))).toMatchObject({ op: "memory.activity", activity: { shared: [{ sourceEventId: result.id, sourceSessionId: first.sessionId }] } });
+    expect(SessionOpResult.parse(memoryOp(() => kit.memory, { op: "memory.sharing", projectId }))).toMatchObject({ op: "memory.sharing", shared: true });
+    const otherProject = envOf(other.sessionId);
+    load(say(JSON.stringify([result.id])));
+    const warmSnapshot = kit.memory.activityForProject(otherProject)!;
+    const selected = await prepareActivity(kit.providers, kit.providers.modelFor(kit.accountId, "fake-model"), other.sessionId, warmSnapshot);
+    expect(selected).toEqual([result.id]);
+    const warmRequest = JSON.parse(fake.requests.find((request) => request.path.endsWith("/chat/completions"))!.body) as { messages: unknown; tools?: unknown[] };
+    expect(JSON.stringify(warmRequest.messages)).toContain("Bazarian report");
+    expect(warmRequest.tools ?? []).toEqual([]);
+    expect(kit.memory.warmActivity("opening-a", otherProject, "fake-model", async () => [result.id])).toBe(false);
+    kit.memory.setWarmup(true);
+    let finish!: (value: string[]) => void;
+    const prepare = () => new Promise<string[]>((resolve) => { finish = resolve; });
+    expect(kit.memory.warmActivity("opening-a", otherProject, "fake-model", prepare)).toBe(true);
+    expect(kit.memory.warmActivity("opening-a", otherProject, "fake-model", prepare)).toBe(false);
+    // An instant first request invalidates an in-flight result rather than waiting for it.
+    expect(kit.memory.takeWarmActivity("opening-a", other.sessionId, "fake-model")).toEqual([]);
+    finish([result.id]);
+    await Promise.resolve();
+    expect(kit.memory.takeWarmActivity("opening-a", other.sessionId, "fake-model")).toEqual([]);
+    expect(kit.memory.warmActivity("opening-b", otherProject, "fake-model", async () => [result.id, "invented"], other.sessionId)).toBe(true);
+    await Promise.resolve();
+    expect(kit.memory.takeWarmActivity("opening-b", first.sessionId, "fake-model")).toEqual([]);
+    expect(kit.memory.takeWarmActivity("opening-b", other.sessionId, "fake-model")).toEqual([result.id]);
+    const realModelId = kit.providers.modelFor(kit.accountId, "fake-model").id;
+    expect(kit.memory.warmActivity("fresh-greeting", otherProject, realModelId, async () => [result.id])).toBe(true);
+    await Promise.resolve();
+    load(calls({ name: "write_file", args: { path: "must-not-exist.txt", content: "unrequested" } }), say("Hello. We could review the Bazarian report."));
+    const greeting = await kit.agent.run({ action: "start", openingId: "fresh-greeting", title: "Greeting", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [B], mode: "accept_edits", text: "سلام عزیزم" }, { onQuestion: "stop" });
+    const firstGreetingRequest = fake.requests.find((request) => request.path.endsWith("/chat/completions"))!.body;
+    expect(firstGreetingRequest).toContain("optional warm-up selected source events");
+    expect(firstGreetingRequest).toContain(result.id);
+    expect(memoryOp(() => kit.memory, { op: "memory.activity", sessionId: greeting.sessionId })).toMatchObject({ warmSourceIds: [result.id] });
+    expect(of(read(greeting.sessionId), "tool.result").some((event) => event.payload.code === "denied")).toBe(true);
+    expect(existsSync(join(B, "must-not-exist.txt"))).toBe(false);
+    expect(kit.memory.warmActivity("opening-c", otherProject, "fake-model", async () => { throw new Error("offline"); })).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(kit.memory.takeWarmActivity("opening-c", other.sessionId, "fake-model")).toEqual([]);
+    expect(kit.memory.warmActivity("opening-d", otherProject, "fake-model", prepare)).toBe(true);
+    load(say("Hello."));
+    await start(B, "Hello again");
+    expect(sent()).toContain("Bazarian report");
+    expect(sent()).toContain(result.id);
+    kit.memory.setSharing(projectId, false, entityId);
+    expect(memoryOp(() => kit.memory, { op: "memory.activity", sessionId: greeting.sessionId })).toMatchObject({ warmSourceIds: [] });
+    kit.memory.setSharing(projectId, true, entityId); // Revocation cannot be undone for an already in-flight request.
+    finish([result.id]);
+    await Promise.resolve();
+    expect(kit.memory.takeWarmActivity("opening-d", other.sessionId, "fake-model")).toEqual([]);
+    kit.memory.setSharing(projectId, false, entityId);
+    expect(kit.memory.openForSession(other.sessionId, entityId)).toMatchObject({ unavailable: true });
+    load(say("Hello."));
+    await start(B, "Hello again");
+    expect(sent()).not.toContain("Bazarian report");
+    kit.memory.setSharing(projectId, true, entityId);
+    kit.memory.expireRevision(projectId, entityId, 1, source.id);
+    expect(kit.memory.openForSession(other.sessionId, entityId)).toMatchObject({ unavailable: true });
+    load(say("Hello."));
+    await start(B, "Hello again");
+    expect(sent()).not.toContain("Bazarian report");
+    kit.memory.setSwitch(false, projectId);
+    load(say("Hello."));
+    await start(A, "Hello");
+    expect(sent()).not.toContain("current project activity");
+    expect(sent()).not.toContain("Bazarian report");
+  });
+
   it("discards a classifier result if the project is disabled or forgotten while it runs", async () => {
     await setup();
     load(say("Ready."));

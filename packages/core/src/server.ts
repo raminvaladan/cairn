@@ -33,6 +33,7 @@ import { bundledSkillsDir, SkillService } from "./skills/service.js";
 import { ArchitectureService } from "./architecture/service.js";
 import { skillOp } from "./skills/ops.js";
 import { MemoryService } from "./memory/service.js";
+import { prepareActivity } from "./memory/warmup.js";
 import { memoryOp } from "./memory/ops.js";
 import { TimingService } from "./timing/service.js";
 import { machineGuardFor } from "./checks/machine.js";
@@ -463,6 +464,23 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
           // Plain words go back when an op cannot be done (no such session, busy, nothing to rewind): they are shown.
           let result: SessionOpResult | undefined;
           try {
+            if (msg.op.op === "session.memory-warm") {
+              const op = msg.op;
+              const opened = database(msg.dir);
+              const session = op.sessionId ? opened.repos.sessions.get(op.sessionId) : undefined;
+              const projectId = session?.environmentId ?? op.projectId ?? (op.folder ? agent(msg.dir).environmentForFolder(op.folder, false)?.id : undefined);
+              let started = false;
+              if (projectId && (!op.sessionId || session)) {
+                const provider = providers(msg.dir);
+                const model = provider.modelFor(op.model.accountId, op.model.modelKey);
+                const switched = session ? opened.events.read(session.id).findLast((event) => event.type === "model.switched") : undefined;
+                const currentModel = switched?.type === "model.switched" ? switched.payload.to : session?.modelId;
+                if (!session || currentModel === model.id) {
+                  started = memory(msg.dir).warmActivity(op.openingId, projectId, model.id, (activity) => prepareActivity(provider, model, session?.id, activity), session?.id);
+                }
+              }
+              result = { op: "session.memory-warm", started };
+            }
             if (msg.op.op === "prompt.refine") {
               const provider = providers(msg.dir);
               const selected = provider.modelFor(msg.op.model.accountId, msg.op.model.modelKey);

@@ -7026,3 +7026,7 @@ Implemented worker handoff and reliable resume in the dedicated `codex/cairn-mem
 - The supervisor independently verified the final implementation `f58159b` with four focused tests and `pnpm build`. Evidence: `artifacts/phase3/supervisor-focused.log` and `artifacts/phase3/supervisor-build.log`. The renderer reported its existing chunk-size advisory.
 
 See `docs/MEMORY-REDESIGN-PHASE-3.md` for design details and limits. Original checkout, main, and remotes remained untouched. Phase 4 was not started.
+
+## Memory redesign Phase 4 — local handoff (2026-12-14)
+
+Implemented the editable user profile, project/work visibility and individually shared references, opening activity and opt-in tool-free warm-up. Details, decisions, reviewer steps, limits and exact evidence paths are in `docs/MEMORY-REDESIGN-PHASE-4.md`. Typecheck, lint, build, eight focused tests, three Phase 3 compatibility tests and the unpacked desktop check passed. The pre-fix full serial run had 1,138 passes, 16 skips and one card-ceiling failure; the narrow fix passed its focused regression. The supervisor will run the final full serial suite independently on the local commit; full-suite acceptance remains open. No push or Phase 5 work.

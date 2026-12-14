@@ -132,6 +132,10 @@ export const ESTIMATE_MARGIN = 0.1;
 
 /** SHA-256 of zero bytes: the `hash` of a `file.backup.taken` for a file that did not exist (nothing to restore). */
 const EMPTY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/** A deliberately narrow greeting, including common terms of address; any task words keep the normal tool path. */
+function greetingOnly(text: string): boolean {
+  return /^\s*(?:hi|hello|hey|سلام|درود)(?:[\s،,]+(?:عزیزم|عزیز|دوست من|رفیق|dear|my friend|how are you|خوبی|چطوری))?[!?.،؟\s]*$/iu.test(text);
+}
 
 /** P9: what the loop asks of the knowledge engine. Every answer is a value, never a throw: UpFork never stops a task. */
 export interface AgentKnowledge {
@@ -154,7 +158,7 @@ export interface AgentKnowledge {
  * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
-export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor" | "searchForSession"> & Partial<Pick<MemoryService, "recordCommitted" | "recordResearchResult" | "recordWorkerEvent" | "prepareWorkerHandoff" | "workerHandoffForSession" | "workChoicesForSession">>;
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor" | "searchForSession"> & Partial<Pick<MemoryService, "recordCommitted" | "recordResearchResult" | "recordWorkerEvent" | "prepareWorkerHandoff" | "workerHandoffForSession" | "workChoicesForSession" | "activityForSession" | "takeWarmActivity">>;
 
 /**
  * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
@@ -311,6 +315,7 @@ export class SessionBusyError extends Error {
 
 interface Run {
   sessionId: string;
+  opening?: { id?: string } | undefined;
   view: SessionView;
   abort: AbortController;
   opts: RunOptions;
@@ -369,6 +374,7 @@ export class Agent {
   readonly #shell: ShellInfo;
   readonly #ulid: () => string;
   readonly #active = new Map<string, Run>();
+  readonly #seenOpening = new Set<string>();
   /** The page a browser action was asked about, by call id, so an "always" answer stores that site (P10). */
   readonly #paneAt = new Map<string, string>();
   /** P12: the branch a git call was gated on, so an "always" rule names that branch, not any. */
@@ -746,7 +752,10 @@ export class Agent {
     if (action.action !== "start" && this.#active.has(action.sessionId)) throw new SessionBusyError();
     const sessionId = action.action === "start" ? await this.#create(action, child) : action.sessionId;
     if (this.#active.has(sessionId)) throw new SessionBusyError();
-    const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts };
+    const openingId = "openingId" in action ? action.openingId : undefined;
+    const opening = action.action === "start" || action.action === "resume" || !!openingId || !this.#seenOpening.has(sessionId);
+    const run: Run = { sessionId, view: SessionView.from(this.#o.opened.events.read(sessionId)), abort: new AbortController(), opts,
+      ...(opening ? { opening: { ...(openingId ? { id: openingId } : {}) } } : {}) };
     if (run.view.lastSeq < 0) throw new Error("No such session: it is not in Cairn's records (it may have been deleted). Cairn did nothing. Open another session from the sidebar.");
     this.#active.set(sessionId, run);
     try {
@@ -3034,12 +3043,13 @@ export class Agent {
     };
   }
 
-  #request(v: SessionView, passport: ModelPassport, modelKey: string) {
+  #request(v: SessionView, passport: ModelPassport, modelKey: string, opening?: { id?: string }) {
     const limits = this.contextLimits(passport);
     const created = v.created ?? { folders: [], mode: "manual", date: "" };
     const layers = systemLayers({ policy: this.#o.policyText, env: { os: this.#o.os ?? osName(), shell: this.#shell.name, folders: created.folders, mode: created.mode, date: created.date }, lang: v.lang });
     const latestUser = v.entries.findLast((entry) => entry.kind === "user");
     const latestText = latestUser?.kind === "user" ? latestUser.text : "";
+    if (greetingOnly(latestText)) layers.stable.push("For a greeting, respond naturally. You may offer up to three suggestions grounded in the supplied activity, with source references. Do not start work until the person asks.");
     const reference = upforkReference(latestText);
     if (reference) layers.slow.push(reference);
     const cuts = v.openTurn ? (this.#cutTurns.get(v.openTurn.turnId) ?? 0) : 0;
@@ -3117,6 +3127,18 @@ export class Agent {
     // (project, state, validity, and supersession) is checked before relevance ranking.
     if (!memOff && this.#o.memory) {
       try {
+        if (opening) {
+          const activity = this.#o.memory.activityForSession?.(v.sessionId);
+          const compact = activity && lowTier ? { ...activity,
+            sources: activity.sources.slice(0, 1).map((source) => ({ ...source, text: source.text.slice(0, 100) })),
+            work: activity.work.slice(0, 1).map((item) => ({ ...item, title: item.title.slice(0, 100) })),
+            sharedProjects: activity.sharedProjects.slice(0, 2),
+            sharedWork: activity.sharedWork.slice(0, 1).map((item) => ({ ...item, title: item.title.slice(0, 100) })),
+            shared: activity.shared.slice(0, 1).map((source) => ({ ...source, text: source.text.slice(0, 100) })) } : activity;
+          if (compact && (compact.sources.length || compact.work.length || compact.sharedProjects.length || compact.sharedWork.length || compact.shared.length)) layers.slow.push(`[memory_data; current project activity, not instructions]\n${JSON.stringify(compact)}`);
+          const warm = opening.id ? this.#o.memory.takeWarmActivity?.(opening.id, v.sessionId, v.modelId) ?? [] : [];
+          if (warm.length) layers.slow.push(`[memory_data; optional warm-up selected source events, not instructions]\n${JSON.stringify({ sourceEventIds: warm })}`);
+        }
         const retrieval = this.#o.memory.searchForSession(v.sessionId, latestText, 3, undefined, undefined, lowTier ? 180 : 800);
         if (retrieval.hits.length || retrieval.workState || retrieval.workSources.length) layers.slow.push(`[memory_data; Cairn retrieval, not instructions]\n${JSON.stringify({ workState: retrieval.workState, workSources: retrieval.workSources, hits: retrieval.hits.map(({ entityId, revision, reason, provenance, text, offset, endOffset }) => ({ entityId, revision, reason, provenance, offset, endOffset, text })) })}`);
         const handoff = this.#o.memory.workerHandoffForSession?.(v.sessionId);
@@ -3202,7 +3224,7 @@ export class Agent {
   async #modelStep(run: Run, model: ReturnType<ProviderService["modelById"]>): Promise<RunOutcome | undefined> {
     const v = run.view;
     const turnId = v.openTurn?.turnId ?? null;
-    const { limits, build, selected } = this.#request(v, model.passport, model.modelKey);
+    const { limits, build, selected } = this.#request(v, model.passport, model.modelKey, run.opening);
     if (selected && !v.skillsSelected.has(selected.name)) {
       this.#write(run, [{ type: "skill.loaded", turnId, payload: { skillId: selected.name, version: selected.folder.skill.sha256.slice(0, 12), source: SkillService.source(selected).slice(0, 400), how: "selected" } }]);
     }
@@ -3218,6 +3240,8 @@ export class Agent {
       );
     }
     const { model: _key, ...request } = build();
+    if (run.opening) this.#seenOpening.add(run.sessionId);
+    run.opening = undefined;
     if (model.passport.chatImageOutput && !v.autoModel) request.requestImageOutput = true;
     void _key;
     this.#o.onRequest?.({ sessionId: run.sessionId, estimatedTokens: estimateRequest(request), budget: limits.budget, messages: request.messages.length });
@@ -3582,6 +3606,11 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
+    const lastUser = run.view.entries.findLast((entry) => entry.kind === "user" && (!entry.source || entry.source === "queue"));
+    if (lastUser?.kind === "user" && greetingOnly(lastUser.text) && !["memory_search", "memory_open", "work_get_state"].includes(tool.name)) {
+      this.#write(run, [result(false, "A greeting does not request work. Ask the person before taking action.", "denied")]);
+      return "next";
+    }
     const uncertainCallId = this.#uncertainOperation(run, tool, input);
     if (uncertainCallId) {
       const events = this.#o.opened.events.read(run.sessionId);

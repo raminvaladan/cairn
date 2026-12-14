@@ -110,6 +110,15 @@ export class ContinuityWorkStore {
     return { label: "memory_data" as const, work: decode(work["body"]), status: String(work["status"]), steps };
   }
 
+  /** Read just the work record, without loading its potentially large graph. */
+  summary(projectId: string, workId: string) {
+    Ulid.parse(projectId); Ulid.parse(workId);
+    const row = this.db.get<Row>("SELECT body, status FROM continuity_work WHERE id=? AND project_id=?", workId, projectId);
+    if (!row) return undefined;
+    const data = command.parse(JSON.parse(Buffer.from(this.encryptor.decrypt(row["body"] as Uint8Array)).toString("utf8")));
+    return data.kind === "work" ? { title: data.title, status: String(row["status"]) } : undefined;
+  }
+
   #existing(id: string): StoredEvent | undefined {
     const row = this.db.get<Row>("SELECT e.* FROM continuity_commands c JOIN events e ON e.id = c.event_id WHERE c.operation_id = ?", id);
     return row ? rowToEvent(row) : undefined;

@@ -12,6 +12,9 @@ import { z } from "zod";
 const text = (max: number) => z.string().max(max);
 const iso = z.string().max(40);
 const id = z.string().min(1).max(64);
+const ActivitySource = z.strictObject({ projectId: id, projectName: text(200).optional(), entityId: id, revision: z.number().int().positive(), kind: z.string(), sourceKind: z.string(), sourceEventId: id, sourceSessionId: id, eventTime: iso.nullable(), recordedAt: iso, text: text(400) });
+const ActivityWork = z.strictObject({ projectId: id, projectName: text(200).optional(), workId: id, status: z.string(), title: text(300), sourceEventId: id, sourceSessionId: id, eventTime: iso });
+const Activity = z.strictObject({ label: z.literal("memory_data"), projectId: id, sources: z.array(ActivitySource).max(4), shared: z.array(ActivitySource).max(4), work: z.array(ActivityWork).max(4), sharedWork: z.array(ActivityWork).max(4), sharedProjects: z.array(z.strictObject({ projectId: id, projectName: text(200) })).max(8) });
 
 export const MemoryLayer = z.enum(["person", "project", "history"]);
 export type MemoryLayer = z.infer<typeof MemoryLayer>;
@@ -73,6 +76,7 @@ export const MemoryView = z.strictObject({
   edited: z.boolean(),
   /** M2: a lasting note the model proposed, waiting for the person to approve or drop it (not used until then). */
   proposed: z.boolean().optional(),
+  profileKind: z.enum(["standing", "candidate", "temporary", "unclassified"]).optional(),
 });
 export type MemoryView = z.infer<typeof MemoryView>;
 
@@ -126,6 +130,12 @@ export const MemoryOps = [
   /** "Forget everything about this project" and "Forget everything": the window asks first, with the consequence. */
   z.strictObject({ op: z.literal("memory.forget"), scope: z.enum(["project", "all"]), projectId: id.optional() }),
   z.strictObject({ op: z.literal("memory.switch"), enabled: z.boolean(), projectId: id.optional() }),
+  z.strictObject({ op: z.literal("memory.sharing"), projectId: id }),
+  z.strictObject({ op: z.literal("memory.share"), projectId: id, entityId: id.optional(), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("memory.warm-setting"), enabled: z.boolean().optional() }),
+  z.strictObject({ op: z.literal("memory.profile-kind"), id, kind: z.enum(["standing", "candidate", "temporary", "unclassified"]) }),
+  z.strictObject({ op: z.literal("memory.profile-add"), fact: z.string().trim().min(1).max(400), detail: z.string().trim().max(2000).optional() }),
+  z.strictObject({ op: z.literal("memory.activity"), sessionId: id }),
 ] as const;
 
 export const MemoryOpResults = [
@@ -136,4 +146,10 @@ export const MemoryOpResults = [
   z.strictObject({ op: z.literal("memory.delete"), deleted: z.boolean() }),
   z.strictObject({ op: z.literal("memory.forget"), deleted: z.number().int().nonnegative() }),
   z.strictObject({ op: z.literal("memory.switch"), overview: MemoryOverview }),
+  z.strictObject({ op: z.literal("memory.sharing"), shared: z.boolean(), references: z.array(z.strictObject({ entityId: id, revision: z.number().int().positive(), kind: z.string(), sourceKind: z.string(), recordedAt: iso, text: text(400), sourceEventId: id, sourceSessionId: id, eventTime: iso.nullable(), shared: z.boolean() })).max(100), work: z.array(z.strictObject({ workId: id, title: text(300), status: z.string(), sourceEventId: id, sourceSessionId: id, eventTime: iso })).max(100) }),
+  z.strictObject({ op: z.literal("memory.share"), saved: z.boolean() }),
+  z.strictObject({ op: z.literal("memory.warm-setting"), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal("memory.profile-kind"), memory: MemoryView }),
+  z.strictObject({ op: z.literal("memory.profile-add"), memory: MemoryView }),
+  z.strictObject({ op: z.literal("memory.activity"), activity: Activity.nullable(), warmSourceIds: z.array(id).max(3) }),
 ] as const;

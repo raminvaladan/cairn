@@ -11,6 +11,16 @@ export function memoryOp(memory: () => MemoryService, op: SessionOp): SessionOpR
     case "memory.switch":
       m.setSwitch(op.enabled, op.projectId);
       return { op: "memory.switch", overview: m.overview() };
+    case "memory.sharing":
+      return { op: "memory.sharing", ...m.sharing(op.projectId) };
+    case "memory.share":
+      m.setSharing(op.projectId, op.enabled, op.entityId);
+      return { op: "memory.share", saved: true };
+    case "memory.warm-setting":
+      if (op.enabled !== undefined) m.setWarmup(op.enabled);
+      return { op: "memory.warm-setting", enabled: m.warmupEnabled() };
+    case "memory.activity":
+      return { op: "memory.activity", activity: m.activityForSession(op.sessionId) ?? null, warmSourceIds: m.warmSourcesForSession(op.sessionId) };
     default:
       break;
   }
@@ -24,6 +34,10 @@ export function memoryOp(memory: () => MemoryService, op: SessionOp): SessionOpR
       return { op: "memory.get", memories: m.get(op.ids) };
     case "memory.edit":
       return { op: "memory.edit", memory: m.edit(op.id, op.fact, op.detail) };
+    case "memory.profile-kind":
+      return { op: "memory.profile-kind", memory: m.setProfileKind(op.id, op.kind) };
+    case "memory.profile-add":
+      return { op: "memory.profile-add", memory: m.addProfile(op.fact, op.detail) };
     case "memory.delete":
       return { op: "memory.delete", deleted: m.delete(op.id) };
     case "memory.forget":
