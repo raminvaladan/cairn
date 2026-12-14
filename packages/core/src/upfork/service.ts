@@ -60,7 +60,7 @@ export interface UpForkServiceOptions {
 
 /** Lesson ops that write to a session's log go through the agent (the one writer of the log). */
 export interface KnowledgeRecorder {
-  rate(sessionId: string, input: { lessonNumber: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
+  rate(sessionId: string, input: { lessonNumber: string; applicationTurnId?: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
   draftSent(
     sessionId: string,
     input: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string; publish?: boolean; state?: string; number?: string; notPublished?: string },
@@ -242,7 +242,7 @@ export class UpForkService {
           sent = r.ok;
           words = r.words;
         }
-        const { events } = rec.rate(op.sessionId, { lessonNumber: op.lessonNumber, helped: op.helped, sent, words });
+        const { events } = rec.rate(op.sessionId, { lessonNumber: op.lessonNumber, ...(op.applicationTurnId ? { applicationTurnId: op.applicationTurnId } : {}), helped: op.helped, sent, words });
         return { op: "lesson.rate", events: events as never, words };
       }
       case "lesson.draft.send": {
@@ -280,10 +280,6 @@ export class UpForkService {
       case "upfork.lessons.remove": {
         const r = await this.lessons.remove(op.id);
         return { op: "upfork.lessons.remove", lessons: r.lessons, words: r.words };
-      }
-      case "upfork.lessons.publish": {
-        const r = await this.lessons.publish(op.id);
-        return { op: "upfork.lessons.publish", lessons: r.lessons, words: r.words, ...(r.refused ? { refused: r.refused } : {}) };
       }
       case "upfork.sharing": {
         const r = await this.lessons.setSharing(op.enabled);

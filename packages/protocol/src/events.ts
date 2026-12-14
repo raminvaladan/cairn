@@ -698,6 +698,8 @@ export const EventPayloads = {
   /** "Helped" / "Did not help" (P9). `sent`: the person also chose to send it to UpFork, and what came of it. */
   "lesson.rated": z.strictObject({
     lessonNumber: z.string().max(32),
+    /** The exact turn that received this lesson; ties the later user rating to that turn's proof card. */
+    applicationTurnId: Ulid.optional(),
     helped: z.boolean(),
     sent: z.boolean().optional(),
     words: z.string().max(800).optional(),
@@ -714,7 +716,7 @@ export const EventPayloads = {
     state: z.enum(["off", "project_off", "signed_out", "unavailable", "spent", "unreachable"]).optional(),
     words: z.string().max(800).optional(),
     count: z.number().int().nonnegative(),
-    /** For `error`: the text searched (as UpFork reads a paste, 200 characters) and the call that failed. */
+    /** For `error`: the local error text (never necessarily sent) and the call that failed. */
     query: z.string().max(400).optional(),
     callId: z.string().max(64).optional(),
     /** The command or check that failed, so its later pass can be recognised as the fix. */

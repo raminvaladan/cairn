@@ -1038,6 +1038,7 @@ export class MemoryService {
    * the `memory.filed` payload, or undefined when there was nothing to do.
    */
   file(o: { sessionId: string; projectId: string | undefined; events: readonly StoredEvent[] }): Extract<NewEvent, { type: "memory.filed" }>["payload"] | undefined {
+    if (!o.projectId || this.off(o.projectId) || !this.available) return undefined;
     const filedSeqs = o.events.filter((e) => e.type === "memory.filed").map((e) => e.seq);
     const afterSeq = filedSeqs.at(-1) ?? -1;
     const prevAfter = filedSeqs.at(-2) ?? -1;
@@ -1143,6 +1144,12 @@ export class MemoryService {
     const layer: MemoryLayer = c.layer === "person" && c.origin !== "person" ? "project" : c.layer;
     if (layer !== "person" && !projectId) return "skipped";
     const place = layer === "person" ? null : projectId!;
+    // Stable source identity makes replay and a repeated filing pass idempotent, including verified lesson episodes.
+    const sourced = c.type === "lesson" && this.#o.opened.db.get<{ id: string }>("SELECT id FROM memories WHERE source_event_id = ? AND project_id IS ? AND layer = ? AND type = 'lesson'", c.sourceEventId, place, layer);
+    if (sourced) {
+      const existing = store.get(sourced.id);
+      if (existing) return { ...existing, replaced: false };
+    }
     if (store.tombstoned(store.contentMac(c.fact), c.sourceEventId, startedAt)) return "skipped";
     // M2: a proposed lasting note replaces nothing and is filed once (the same words already there: confirmed).
     if (c.proposed) {

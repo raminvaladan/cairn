@@ -240,6 +240,7 @@ export interface KnowledgeRow extends RowBase {
   kind: "knowledge";
   variant: "lesson" | "state" | "products" | "draft";
   lesson?: EventPayload<"lesson.applied"> & { rated?: { helped: boolean; sent: boolean; words?: string | undefined } };
+  lessonTurnId?: string | null;
   state?: EventPayload<"knowledge.checked">;
   products?: EventPayload<"knowledge.products">["products"];
   draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string; state?: string; number?: string; publish?: boolean };
@@ -756,7 +757,7 @@ export class Timeline {
         return true;
       case "lesson.applied":
         this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];
-        this.#push({ kind: "knowledge", variant: "lesson", id: `l:${e.payload.lessonNumber}`, seq: e.seq, lastSeq: e.seq, at, lesson: e.payload });
+        this.#push({ kind: "knowledge", variant: "lesson", id: `l:${e.payload.lessonNumber}`, seq: e.seq, lastSeq: e.seq, at, lesson: e.payload, lessonTurnId: e.turnId });
         return true;
       case "lesson.rated": {
         const row = this.#get<KnowledgeRow>(`l:${e.payload.lessonNumber}`);

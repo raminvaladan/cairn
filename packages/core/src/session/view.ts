@@ -409,7 +409,7 @@ A criterion with no check yet stays unproved: name the test that proves it with 
         if (e.payload.trigger === "preflight" && e.turnId) this.knowledgeTurns.add(e.turnId);
         if (e.payload.trigger === "error" && e.payload.query) {
           this.errorsSearched.add(errorKey(e.payload.query));
-          if (e.payload.outcome === "none") {
+          if (e.payload.outcome === "none" || (e.payload.outcome === "skipped" && (e.payload.state === "unavailable" || e.payload.state === "unreachable"))) {
             const command = e.payload.command ?? (e.payload.callId ? commandOf(this.calls.get(e.payload.callId)?.input) : undefined);
             this.unsolved.push({ query: e.payload.query, callId: e.payload.callId, seq: e.seq, ...(command ? { command } : {}) });
           }

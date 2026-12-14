@@ -7,6 +7,7 @@ import { errorKey, lessonNote } from "../session/view.js";
 import { compareVersions } from "./config.js";
 import { firstSentence, parseLessons } from "./knowledge.js";
 import { modelName, readable } from "./mcp.js";
+import { knownErrorSignature, safePackageVersions, safeTaskSignals, safeVersionSummary } from "./outbound.js";
 import { upforkUrl } from "./service.js";
 
 describe("the error text search_lessons is given", () => {
@@ -107,5 +108,12 @@ describe("small rules", () => {
     expect(modelName("x", "a".repeat(100)).length).toBe(64);
     expect(readable("search_lessons")).toBe("Search lessons");
     expect(firstSentence("Build a table. Then test it.")).toBe("Build a table.");
+  });
+  it("uses only app-owned diagnostic signals and public vetted packages", () => {
+    expect(safeTaskSignals("Fix AcmePayroll private @acme/internal-ledger build timeout customer-42")).toEqual(["build", "timeout"]);
+    expect(safePackageVersions({ dependencies: { "@acme/internal-ledger": "1.4.0", "react": "^19.0.0", "private-payroll": "2.0.0", "vite": "7.0.0-customername", "zod": "4.0.0+privateBuild" } })).toEqual([{ name: "react", version: "19.0.0" }]);
+    expect(knownErrorSignature("TS2307: Cannot find module C:\\Users\\Ramin\\AcmePayroll\\secret.ts")).toBe("typescript module resolution error");
+    expect(knownErrorSignature("AcmePayroll customer 81273 crashed at https://private.example")).toBeUndefined();
+    expect(safeVersionSummary("react@19.0.0, @acme/private-sdk@1.2.3, vite@7.0.0-customername, zod@4.0.0+privateBuild")).toBe("react@19.0.0");
   });
 });

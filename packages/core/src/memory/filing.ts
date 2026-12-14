@@ -202,8 +202,8 @@ export function fileWindow(input: FilingInput): FilingResult {
   };
   const calls = new Map<string, { tool: string; input: unknown }>();
   for (const e of events) if (e.type === "tool.call.requested") calls.set(e.payload.callId, { tool: e.payload.tool, input: e.payload.input });
-  const lessons = new Map<string, { title: string; rule: string }>();
-  for (const e of events) if (e.type === "lesson.applied") lessons.set(e.payload.lessonNumber, { title: e.payload.title ?? "", rule: e.payload.rule ?? "" });
+  const lessons = new Map<string, { title: string; rule: string; page?: string; trust?: string }>();
+  for (const e of events) if (e.type === "lesson.applied") lessons.set(e.payload.lessonNumber, { title: e.payload.title ?? "", rule: e.payload.rule ?? "", ...(e.payload.page ? { page: e.payload.page } : {}), ...(e.payload.trust ? { trust: e.payload.trust } : {}) });
   const personText: string[] = [];
   for (const e of events) if (e.type === "message.user" && (e.payload.source === undefined || e.payload.source === "queue")) personText.push(e.payload.text);
 
@@ -281,9 +281,21 @@ export function fileWindow(input: FilingInput): FilingResult {
         break;
       case "lesson.rated": {
         const l = lessons.get(e.payload.lessonNumber);
-        if (!l) break;
-        const fact = e.payload.helped ? `UpFork lesson ${e.payload.lessonNumber} helped here: ${cut(l.rule || l.title, 200)}` : `UpFork lesson ${e.payload.lessonNumber} did not help here: ${cut(l.title, 160)}`;
-        candidates.push({ layer: "project", type: "lesson", origin: "mcp", fact, links: [], how: e.payload.helped ? "a lesson you rated “Helped”" : "a lesson you rated “Did not help”", sourceEventId: e.id, strength: e.payload.helped ? 2 : 1 });
+        if (!l || !e.payload.helped) break;
+        const applicationTurnId = e.payload.applicationTurnId ?? e.turnId;
+        if (!applicationTurnId) break;
+        const applied = events.find((x) => x.type === "lesson.applied" && x.payload.lessonNumber === e.payload.lessonNumber && x.turnId === applicationTurnId && x.seq < e.seq);
+        const proof = [...events].reverse().find((x) => x.type === "proof.card" && x.turnId === applicationTurnId && x.seq < e.seq);
+        const validated = proof?.type === "proof.card" && proof.payload.verdict === "done"
+          ? proof.payload.checks.find((check) => typeof check.result === "object" && check.result.ok && check.result.failed === 0 && check.exitCode === 0)
+          : undefined;
+        // A recollection/rating cannot claim success by itself: admit only when Cairn's durable proof card records a green check.
+        if (!applied || !proof || !validated || typeof validated.result !== "object") break;
+        const taskEvent = events.find((x) => x.type === "message.user" && x.turnId === applicationTurnId && (x.payload.source === undefined || x.payload.source === "queue"));
+        const task = taskEvent?.type === "message.user" ? taskEvent.payload.text : turns.get(applicationTurnId)?.text ?? "task context unavailable";
+        const fact = `Validated UpFork lesson ${e.payload.lessonNumber}: ${cut(l.rule || l.title, 200)}`;
+        const detail = `Context: ${cut(firstSentence(task, 240), 240)}. Action/outcome: lesson was applied and the user rated it helpful; Cairn recorded a completed check. Validation: ${cut(validated.command ?? validated.kind, 180)}, exit ${validated.exitCode}, ${validated.result.passed} passed, ${validated.result.failed} failed. Source: lesson ${e.payload.lessonNumber} (${cut(l.title, 120)}), ${cut(l.page ?? "UpFork lesson record", 180)}, trust ${l.trust ?? "published"}. Evidence event IDs: applied ${applied.id}, proof ${proof.id}, rating ${e.id}.`;
+        candidates.push({ layer: "project", type: "lesson", origin: "mcp", fact, detail, links: [], how: "a sourced UpFork lesson retained after a green recorded check", sourceEventId: applied.id, strength: 2 });
         break;
       }
       case "tool.result": {

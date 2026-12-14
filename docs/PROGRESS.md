@@ -7030,3 +7030,7 @@ See `docs/MEMORY-REDESIGN-PHASE-3.md` for design details and limits. Original ch
 ## Memory redesign Phase 4 — local handoff (2026-12-14)
 
 Implemented the editable user profile, project/work visibility and individually shared references, opening activity and opt-in tool-free warm-up. Typecheck, lint and build passed. The independent full serial rerun on `2fd6d1a` passed with 1,139 tests passed, 16 skipped and zero failures. The independent unpacked Windows test passed with a clean isolation report. See `docs/MEMORY-REDESIGN-PHASE-4.md` for exact evidence, earlier test failures, decisions and limits. No push or Phase 5 work.
+
+## Memory redesign Phase 5 — validated learning and selective UpFork (2026-12-14)
+
+Implemented allowlisted automatic and model-directed UpFork requests, encrypted proof-backed lesson episodes with source and validation evidence, immediate desktop rating filing, and offline recall/open/resume coverage. Cairn’s Sent Lessons page retains asked-first drop/take-off and opens UpFork’s account for saved-draft publication because UpFork permits remote edits while Cairn’s list returns metadata only. The direct lesson-send dialog still offers editable exact-text preview before publication. Focused Vitest and installed-app checks pass; typecheck, lint and build evidence is in [the Phase 5 handover](MEMORY-REDESIGN-PHASE-5.md). Committed locally only; no push; Phase 6 not started.

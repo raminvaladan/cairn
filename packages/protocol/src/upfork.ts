@@ -215,7 +215,7 @@ export const UpForkOps = [
   /** A search the person makes by hand: works with the master switch off (it is their action). */
   z.strictObject({ op: z.literal("knowledge.search"), query: z.string().trim().min(2).max(2000) }),
   /** "Helped" / "Did not help": recorded here; sent to UpFork only when `send` is the person's choice. */
-  z.strictObject({ op: z.literal("lesson.rate"), sessionId, lessonNumber: z.string().regex(/^[LT]-[A-Z0-9]{4}$/), helped: z.boolean(), send: z.boolean(), note: z.string().max(1000).optional() }),
+  z.strictObject({ op: z.literal("lesson.rate"), sessionId, lessonNumber: z.string().regex(/^[LT]-[A-Z0-9]{4}$/), applicationTurnId: z.string().max(64).optional(), helped: z.boolean(), send: z.boolean(), note: z.string().max(1000).optional() }),
   /**
    * The person's click in the draft dialog (Ramin's decision of 2026-11-14): "Send and publish" (`publish: true`) or
    * "Draft only" (`publish: false`). Only this op ever sends a lesson, and only the window's two buttons send it.
@@ -225,8 +225,6 @@ export const UpForkOps = [
   /** The sent-lessons page (policy item 14): the list, and a drop / take-off the person confirmed. */
   z.strictObject({ op: z.literal("upfork.lessons") }),
   z.strictObject({ op: z.literal("upfork.lessons.remove"), id: z.string().min(1).max(64) }),
-  /** ST1 (U1d): the author's own Publish of a lesson that waits as a draft; only on their click. */
-  z.strictObject({ op: z.literal("upfork.lessons.publish"), id: z.string().min(1).max(64) }),
   /** The sharing deal, the person's choice (the first-sign-in question or the switch). */
   z.strictObject({ op: z.literal("upfork.sharing"), enabled: z.boolean() }),
   /** "No lessons from this project": it never drafts or sends one. */
@@ -274,8 +272,6 @@ export const UpForkOpResults = [
   }),
   z.strictObject({ op: z.literal("upfork.lessons"), lessons: z.array(SentLesson).max(200), words: text(800) }),
   z.strictObject({ op: z.literal("upfork.lessons.remove"), lessons: z.array(SentLesson).max(200), words: text(800) }),
-  /** `refused`: UpFork's word when it did not publish (`publishing_off`, `conflict`, …); absent on success. */
-  z.strictObject({ op: z.literal("upfork.lessons.publish"), lessons: z.array(SentLesson).max(200), words: text(800), refused: text(40).optional() }),
   z.strictObject({ op: z.literal("upfork.sharing"), knowledge: KnowledgeView, words: text(800) }),
   z.strictObject({ op: z.literal("knowledge.lessons.project"), environmentId: z.string().max(64), enabled: z.boolean() }),
   z.strictObject({ op: z.literal("knowledge.lessons.open"), decided: z.boolean(), parentInGit: z.boolean().optional() }),

@@ -37,6 +37,7 @@ import { workingOf } from "@cairn/protocol";
 import { applyTaskList, checkAsk, type AskInput } from "@cairn/tools";
 import { DEFAULT_ASK_MINUTES, LOOK_TOOLS, answerNote, answerText, answersWords, assumptionNote, buildQuestions, goOn, lookFirst, messageRow, messagesNote, moveTo } from "./ask.js";
 import type { KnowledgeAnswer } from "../upfork/knowledge.js";
+import { safePackageVersions } from "../upfork/outbound.js";
 import { localContext, scrubFields } from "../upfork/scrub.js";
 import type { LessonHit, OpenDecision, ProductHit } from "@cairn/protocol";
 import { unifiedDiff } from "./diff.js";
@@ -2976,7 +2977,12 @@ export class Agent {
   /** The person's rating or a draft's fate (P9 ops), written to the log by its one writer. Only these events. */
   recordKnowledge(sessionId: string, events: NewEvent[]): StoredEvent[] {
     if (events.some((e) => e.type !== "lesson.rated" && e.type !== "lesson.sent")) throw new Error("Only a lesson's rating or a draft's fate can be recorded here.");
-    return this.#write(this.#target(sessionId), events.map((e) => ({ ...e, turnId: null })));
+    const run = this.#target(sessionId);
+    const written = this.#write(run, events.map((e) => ({ ...e, turnId: e.type === "lesson.rated" ? e.payload.applicationTurnId ?? null : null })));
+    if (!events.some((e) => e.type === "lesson.rated") || !run.view.created?.environmentId) return written;
+    const payload = this.#o.memory?.file({ sessionId, projectId: run.view.created.environmentId, events: this.#o.opened.events.read(sessionId) });
+    if (!payload) return written;
+    return [...written, ...this.#write(run, [{ type: "memory.filed", turnId: null, payload }])];
   }
 
   /** What a rating or a draft sent to UpFork names: the packages in use (from the project) and the session's model. */
@@ -3859,7 +3865,7 @@ export class Agent {
     const trim = this.contextLimits(this.#o.providers.modelById(run.view.modelId).passport).trimChars;
     if (output.length > trim) events.push({ type: "context.trimmed", turnId, stepId, payload: { itemId: `r:${call.callId}`, callId: call.callId, shownChars: trim, totalChars: outputRef ? (outcome.fullOutput?.length ?? output.length) : output.length } });
     this.#write(run, events);
-    // P9: a command that failed (it ran and exited non-zero) → search_lessons with its exact error text; one that
+    // P9: a command that failed (it ran and exited non-zero) → search_lessons via a fixed safe signature; one that
     // passed may be the fix of an error no lesson covered → a draft for the person.
     if (tool.kind === "command" && !outcome.refusedGuard && outcome.exitCode !== undefined) {
       const command = typeof (input as { command?: unknown }).command === "string" ? (input as { command: string }).command : undefined;
@@ -4436,8 +4442,8 @@ function lessonPayload(l: LessonHit, trigger: "preflight" | "error"): EventPaylo
 }
 
 /**
- * The exact error text of a failed command's or check's output (what search_lessons is given): the first line that names
- * an error and the one after it, else the last line that says anything. Colours and the trailing noise are taken out.
+ * Local error text used for source evidence and lesson drafting. The automatic UpFork path maps it to a fixed signature
+ * and never sends this free text; colours and trailing noise are removed here.
  */
 export function errorText(output: string): string {
   const lines = stripAnsi(output)
@@ -4469,8 +4475,7 @@ function projectVersions(folder: string | undefined): string {
   if (!folder) return "unknown";
   try {
     const pkg = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> };
-    const all = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
-    const list = Object.entries(all).filter(([, v]) => typeof v === "string").slice(0, 20).map(([k, v]) => `${k}@${String(v).replace(/^[\^~]/, "")}`);
+    const list = safePackageVersions({ dependencies: pkg.dependencies as Record<string, string>, devDependencies: pkg.devDependencies as Record<string, string> }).map(({ name, version }) => `${name}@${version}`);
     return list.length > 0 ? list.join(", ").slice(0, 500) : "unknown";
   } catch {
     return "unknown";

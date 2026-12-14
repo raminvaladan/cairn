@@ -659,7 +659,7 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       return { op: op.op, decided: true };
     }
     const result = await u.op(op, () => ({
-      rate: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.rated", payload: { lessonNumber: r.lessonNumber, helped: r.helped, sent: r.sent, words: r.words.slice(0, 800) } }]) }),
+      rate: (sessionId, r) => ({ events: agent(dir).recordKnowledge(sessionId, [{ type: "lesson.rated", payload: { lessonNumber: r.lessonNumber, ...(r.applicationTurnId ? { applicationTurnId: r.applicationTurnId } : {}), helped: r.helped, sent: r.sent, words: r.words.slice(0, 800) } }]) }),
       draftSent: (sessionId, r) => ({
         events: agent(dir).recordKnowledge(sessionId, [
           {

@@ -477,26 +477,6 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
       setBusy(false);
     }
   };
-  // ST1 (U1d): the author's own Publish of a waiting lesson, asked first; UpFork's own words when it refuses.
-  const [publishing, setPublishing] = useState<SentLesson | undefined>(undefined);
-  const [refusals, setRefusals] = useState<Record<string, string>>({});
-  const publish = async (l: SentLesson) => {
-    setBusy(true);
-    try {
-      const r = await store.op({ op: "upfork.lessons.publish", id: l.id });
-      setList({ lessons: r.lessons, words: r.words });
-      if (r.refused) setRefusals((x) => ({ ...x, [l.id]: r.words }));
-      else {
-        setRefusals((x) => Object.fromEntries(Object.entries(x).filter(([id]) => id !== l.id)));
-        toast(r.words, { tone: "success" });
-      }
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), { tone: "danger" });
-    } finally {
-      setBusy(false);
-      setPublishing(undefined);
-    }
-  };
   return (
     <WorkspacePage testId="sent-lessons-page">
       <div>
@@ -506,7 +486,7 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
         </Button>
       </div>
       <WorkspaceHeader title="Sent lessons" icon={<BookOpen />}>
-        The lessons you sent to UpFork from Cairn, newest first. A draft stays yours alone; a published one is on UpFork in your name. You can drop a draft or take a published lesson off the site.
+        The lessons you sent to UpFork from Cairn, newest first. UpFork can edit drafts in your account, while Cairn's list shows titles only. Review and publish a draft in your UpFork account; Cairn can drop a draft or take a published lesson off the site.
       </WorkspaceHeader>
       <section className="workspace-panel" data-testid="sent-lessons">
         {!list ? (
@@ -541,11 +521,6 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
                     <p className="mt-0.5 text-[12px] text-muted-foreground">
                       {[l.topic, l.model, l.appVersion ? `Cairn ${l.appVersion}` : "", l.createdAt ? new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : ""].filter(Boolean).join(" · ")}
                     </p>
-                    {refusals[l.id] && l.state === "waiting" && (
-                      <p className="mt-1 text-[12.5px] text-pretty text-warning" data-testid="sent-lesson-refused">
-                        {refusals[l.id]}
-                      </p>
-                    )}
                   </div>
                   {page && (
                     <Button size="sm" variant="ghost" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(page))} data-testid="sent-lesson-open">
@@ -554,14 +529,10 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
                     </Button>
                   )}
                   {l.state === "waiting" && (
-                    <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">
-                      Drop
-                    </Button>
-                  )}
-                  {l.state === "waiting" && (
-                    <Button size="sm" variant="primary" disabled={busy} onClick={(e) => (e.stopPropagation(), setPublishing(l))} data-testid="sent-lesson-publish">
-                      Publish
-                    </Button>
+                    <>
+                      <Button size="sm" variant="primary" onClick={(e) => (e.stopPropagation(), void window.cairn?.sessions.openExternal(`${base}/account/lessons`))} data-testid="sent-lesson-review-publish">Review and publish on UpFork</Button>
+                      <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-drop">Drop</Button>
+                    </>
                   )}
                   {live(l) && (
                     <Button size="sm" onClick={(e) => (e.stopPropagation(), setAsking(l))} data-testid="sent-lesson-takeoff">
@@ -575,30 +546,12 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
         )}
       </section>
       <Dialog
-        open={publishing !== undefined}
-        onClose={() => setPublishing(undefined)}
-        title="Publish this lesson?"
-        description="It goes on UpFork in your name, after UpFork's own checks, for others to find. You can take it off the site later; its number stays yours."
-        width="sm"
-        testId="sent-lesson-publish-confirm"
-        actions={
-          <>
-            <Button onClick={() => setPublishing(undefined)}>Cancel</Button>
-            <Button variant="primary" data-primary disabled={busy} onClick={() => publishing && void publish(publishing)} data-testid="sent-lesson-publish-yes">
-              Publish
-            </Button>
-          </>
-        }
-      />
-      <Dialog
         open={asking !== undefined}
         onClose={() => setAsking(undefined)}
         title={asking?.state === "published" ? `Take ${asking.number ?? "this lesson"} off the site?` : "Drop this draft?"}
-        description={
-          asking?.state === "published"
-            ? "Its page on UpFork will answer “not found” and searches stop showing it. Its number stays yours; you cannot put it back from Cairn."
-            : "It is removed from your UpFork account. Nothing was published, so nobody else saw it."
-        }
+        description={asking?.state === "published"
+          ? "Its page on UpFork will answer “not found” and searches stop showing it. Its number stays yours; you cannot put it back from Cairn."
+          : "It is removed from your UpFork account. Nothing was published, so nobody else saw it."}
         width="sm"
         testId="sent-lesson-confirm"
         actions={
@@ -610,11 +563,7 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
           </>
         }
       >
-        {asking && (
-          <p className="text-[12.5px] break-words" dir="auto">
-            {asking.title}
-          </p>
-        )}
+        {asking && <p className="text-[12.5px] break-words" dir="auto">{asking.title}</p>}
       </Dialog>
     </WorkspacePage>
   );
