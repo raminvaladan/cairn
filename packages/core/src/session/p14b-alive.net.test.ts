@@ -466,7 +466,10 @@ describe("Phase 0 integrated memory/work baseline", () => {
       const decision = "Use the append-only evidence protocol established by Report A and confirmed by comparison with Report B.";
       const brief = "Apply the confirmed decision.";
       const heldApply = held(calls({ name: "write_file", args: { path: "decision.txt", content: decision + "\n" }, id: "apply-bazarian" }));
-      const apply = calls({ name: "write_file", args: { path: "decision.txt", content: decision + "\n" }, id: "apply-bazarian" });
+      const apply = calls(
+        { name: "write_file", args: { path: "decision.txt", content: decision + "\n" }, id: "apply-bazarian" },
+        { name: "read_file", args: { path: "package.json" }, id: "inspect-project" },
+      );
       fake.load({
         acceptKeys: [KEY], models: [{ id: "lead-model" }, { id: "worker-model" }, { id: "recovery-model" }],
         turns: [
@@ -525,8 +528,8 @@ describe("Phase 0 integrated memory/work baseline", () => {
       if (changed) kit.agent.recordArchitecture(started.sessionId, [{ type: "architecture.decided", payload: { outcome: "decided", chosen: "Revised protocol: preserve the confirmed report references and revalidate implementation choices." } }]);
       await fake.restore();
       const completed = await workerRun;
-      if (completed.outcome.status !== "done") console.log("[P0 integrated baseline diagnostic] status=" + JSON.stringify(completed.outcome) + "; parent events=" + read(started.sessionId).map((e) => e.type + (e.type === "tool.result" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ") + "; child summaries=" + of(read(started.sessionId), "worker.spawned").map((w) => read(w.payload.childSessionId).map((e) => e.type + (e.type === "tool.result" || e.type === "turn.ended" || e.type === "error" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ")).join(" === "));
-      expect(completed.outcome.status).toBe("done");
+      if (completed.outcome.status !== (changed ? "failed" : "done")) console.log("[P0 integrated baseline diagnostic] status=" + JSON.stringify(completed.outcome) + "; parent events=" + read(started.sessionId).map((e) => e.type + (e.type === "tool.result" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ") + "; child summaries=" + of(read(started.sessionId), "worker.spawned").map((w) => read(w.payload.childSessionId).map((e) => e.type + (e.type === "tool.result" || e.type === "turn.ended" || e.type === "error" ? JSON.stringify(e.payload).slice(0, 240) : "")).join(" → ")).join(" === "));
+      expect(completed.outcome.status).toBe(changed ? "failed" : "done");
 
       const parent = read(started.sessionId);
       const spawned = of(parent, "worker.spawned")[0]!;
@@ -577,16 +580,28 @@ describe("Phase 0 integrated memory/work baseline", () => {
       expect(refreshed).toContain("alpha protocol stores append-only evidence");
       expect(spawned.payload.workId).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
       expect(child[0]).toMatchObject({ type: "session.created", payload: { workId: spawned.payload.workId, workStepId: spawned.payload.workStepId, workAttemptId: spawned.payload.workAttemptId } });
-      expect(work?.steps[0]).toMatchObject({ id: spawned.payload.workStepId, status: "completed", inputs: expect.arrayContaining([
+      expect(work?.steps[0]).toMatchObject({ id: spawned.payload.workStepId, status: changed ? "open" : "completed", inputs: expect.arrayContaining([
         { entityId: projectId, revision: 1, stale: changed },
       ]) });
       expect(work?.steps[0]?.inputs.filter((item) => item.entityId !== projectId).every((item) => !item.stale)).toBe(true);
-      expect(work?.steps[0]?.attempts[0]).toMatchObject({ id: spawned.payload.workAttemptId, status: "completed", checkpoints: expect.arrayContaining([expect.objectContaining({ data: expect.objectContaining({ kind: "checkpoint", text: expect.stringContaining("decision.txt") }) })]) });
+      expect(work?.steps[0]?.attempts[0]).toMatchObject({ id: spawned.payload.workAttemptId, status: changed ? "interrupted" : "completed" });
+      if (!changed) expect(work?.steps[0]?.attempts[0]?.checkpoints).toEqual(expect.arrayContaining([expect.objectContaining({ data: expect.objectContaining({ kind: "checkpoint", text: expect.stringContaining("decision.txt") }) })]));
       expect(of(child, "connection.waiting")).toHaveLength(2);
       expect(of(child, "connection.resumed")).toHaveLength(2);
       expect(of(child, "model.switched")).toHaveLength(1);
       expect(of(child, "connection.resumed")[0]!.payload.how).toBe("path_open");
-      expect(of(child, "tool.result").filter((e) => e.payload.callId === "apply-bazarian")).toHaveLength(1);
+      const applyResults = of(child, "tool.result").filter((e) => e.payload.callId === "apply-bazarian");
+      expect(applyResults).toHaveLength(1);
+      expect(applyResults[0]!.payload).toMatchObject(changed ? { ok: false, code: "denied", output: expect.stringContaining("pinned input") } : { ok: true });
+      expect(existsSync(join(folder, "decision.txt"))).toBe(!changed);
+      expect(of(child, "tool.result").find((e) => e.payload.callId === "inspect-project")?.payload.ok).toBe(true);
+      expect(of(parent, "worker.reported")[0]!.payload.verified).toBe(!changed);
+      if (changed) {
+        const confirmation = of(parent, "architecture.decided").at(-1)!;
+        expect(of(parent, "worker.reported")[0]!.payload.stuck).toContain("confirmed decision revision 2");
+        expect(of(parent, "worker.reported")[0]!.payload.stuck).toContain(confirmation.id);
+        expect(applyResults[0]!.payload.output).toContain(confirmation.id);
+      }
       expect(actionCalls).toHaveLength(1);
       expect(parent.filter((e) => e.type === "architecture.decided")).toHaveLength(changed ? 2 : 1);
       expect(JSON.parse(workerRequests[2]!.body).model).toBe("recovery-model");

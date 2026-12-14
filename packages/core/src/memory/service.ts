@@ -650,13 +650,26 @@ export class MemoryService {
     } else if (event.type === "check.result" && event.payload.ok) {
       apply("checkpoint", { attemptId: activeAttemptId, checkpointId: this.#o.ulid(), text: `Check ${event.payload.checkId} passed (exit ${event.payload.exitCode}).` });
     } else if (event.type === "worker.reported") {
-      if (event.payload.verified) {
+      if (event.payload.verified && !state?.steps.find((step) => step.id === stepId)?.inputs.some((input) => input.stale)) {
         apply("finishAttempt", { attemptId: activeAttemptId, result: "completed" });
         apply("complete", {});
       } else apply("finishAttempt", { attemptId: activeAttemptId, result: "interrupted" });
     } else if (event.type === "operation.reconciled" && event.payload.resolution !== "user_authorized_retry") {
       apply("finishAttempt", { attemptId: activeAttemptId, result: "interrupted" });
     }
+  }
+
+  /** Check only the step bound to this worker; never repin or infer revalidation from a model reply. */
+  workerStepReviewForSession(sessionId: string) {
+    const created = this.#o.opened.events.read(sessionId, { limit: 1 })[0];
+    if (created?.type !== "session.created" || !created.payload.workId || !created.payload.workStepId) return undefined;
+    const { environmentId: projectId, workId, workStepId } = created.payload;
+    const step = this.readWork(projectId, workId)?.steps.find((item) => item.id === workStepId);
+    if (!step) return { workId, stepId: workStepId, reason: "The saved worker step is unavailable; review its inputs before continuing." };
+    if (!step.inputs.some((input) => input.stale)) return undefined;
+    const decision = this.readDecision(projectId, projectId);
+    const source = decision ? ` Current confirmed decision revision ${decision.value.revision}, source event ${decision.value.sourceEventId}.` : "";
+    return { workId, stepId: workStepId, reason: `A pinned input for this worker step changed. Review the saved work and its confirmed inputs before continuing.${source}` };
   }
 
   workerHandoffForSession(sessionId: string) {

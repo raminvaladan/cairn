@@ -52,6 +52,11 @@ export class ContinuityWorkStore {
           } else {
             const step = this.db.get<Row>("SELECT status FROM continuity_steps WHERE id = ? AND work_id = ?", value.stepId, value.workId);
             if (!step || step["status"] !== "open") throw new Error("Step is not open");
+            if (value.kind === "complete" || (value.kind === "finishAttempt" && value.result === "completed")) {
+              const stale = this.db.get<Row>(`SELECT 1 AS stale FROM continuity_inputs i WHERE i.step_id = ?
+                AND EXISTS (SELECT 1 FROM continuity_revisions r WHERE r.entity_id = i.entity_id AND r.revision > i.revision) LIMIT 1`, value.stepId);
+              if (stale) throw new Error("Step has stale inputs requiring review");
+            }
             if (value.kind === "attempt") {
               this.db.run("INSERT INTO continuity_attempts(id, step_id, source_event_id, status, body) VALUES (?, ?, ?, 'running', ?)", value.attemptId, value.stepId, value.sourceEventId, ciphertext);
             } else if (value.kind === "checkpoint" || value.kind === "finishAttempt") {

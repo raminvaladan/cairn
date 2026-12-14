@@ -90,6 +90,46 @@ describe("background classification", () => {
 });
 
 describe("durable work", () => {
+  it("refuses successful evidence for a stale dependent step but completes unaffected work", () => {
+    const f = fixture();
+    const start = f.events.append(f.session.id, { type: "message.user", payload: { text: "Start synthetic work", attachments: [], lang: "en" } });
+    const confirmation = f.events.append(f.session.id, { type: "architecture.decided", payload: { outcome: "decided", chosen: "Synthetic option A" } });
+    const decision = { ...record(f, confirmation), text: "Synthetic option A" };
+    f.store.recordRevision(decision);
+    const unaffected = { ...record(f, confirmation), text: "Synthetic option A" };
+    f.store.recordRevision(unaffected);
+    const store = new ContinuityWorkStore(f.db, f.encryption);
+    const evidence = f.events.append(f.session.id, { type: "tool.result", payload: { callId: "synthetic-success", ok: true, output: "Synthetic result", durationMs: 1 } });
+    const setup = (title: string) => {
+      const workId = ulid();
+      const stepId = ulid();
+      const attemptId = ulid();
+      const base = { sessionId: f.session.id, projectId: f.project.id, sourceEventId: start.id, workId };
+      store.apply({ ...base, operationId: ulid(), kind: "work", title });
+      store.apply({ ...base, operationId: ulid(), kind: "step", stepId, ordinal: 0, title, dependencies: [] });
+      store.apply({ ...base, operationId: ulid(), kind: "attempt", stepId, attemptId });
+      return { base, stepId, attemptId };
+    };
+    const dependent = setup("Dependent");
+    const independent = setup("Independent");
+    store.apply({ ...dependent.base, operationId: ulid(), kind: "pin", stepId: dependent.stepId, entityId: decision.entityId, revision: 1 });
+    store.apply({ ...independent.base, operationId: ulid(), kind: "pin", stepId: independent.stepId, entityId: unaffected.entityId, revision: 1 });
+    const revised = f.events.append(f.session.id, { type: "architecture.decided", payload: { outcome: "decided", chosen: "Synthetic option B" } });
+    f.store.recordRevision({ ...decision, operationId: ulid(), revision: 2, sourceEventId: revised.id, confirmedAt: revised.ts, text: "Synthetic option B" });
+    const before = f.events.count(f.session.id);
+    expect(() => store.apply({ ...dependent.base, sourceEventId: evidence.id, operationId: ulid(), kind: "finishAttempt", stepId: dependent.stepId, attemptId: dependent.attemptId, result: "completed" })).toThrow(/stale inputs/);
+    expect(() => store.apply({ ...dependent.base, sourceEventId: evidence.id, operationId: ulid(), kind: "complete", stepId: dependent.stepId })).toThrow(/stale inputs/);
+    expect(f.events.count(f.session.id)).toBe(before);
+    expect(store.state(f.project.id, dependent.base.workId)?.steps[0]).toMatchObject({ status: "open", attempts: [{ status: "running" }] });
+    store.apply({ ...dependent.base, sourceEventId: evidence.id, operationId: ulid(), kind: "finishAttempt", stepId: dependent.stepId, attemptId: dependent.attemptId, result: "interrupted" });
+    store.apply({ ...independent.base, sourceEventId: evidence.id, operationId: ulid(), kind: "finishAttempt", stepId: independent.stepId, attemptId: independent.attemptId, result: "completed" });
+    store.apply({ ...independent.base, sourceEventId: evidence.id, operationId: ulid(), kind: "complete", stepId: independent.stepId });
+    expect(store.state(f.project.id, independent.base.workId)?.steps[0]?.status).toBe("completed");
+    const dependentState = store.state(f.project.id, dependent.base.workId);
+    rebuildContinuity(f.db, f.encryption);
+    expect(store.state(f.project.id, dependent.base.workId)).toEqual(dependentState);
+    expect(store.state(f.project.id, independent.base.workId)?.steps[0]?.status).toBe("completed");
+  });
   it("reopens completed and open steps with pinned revisions and stale dependencies", () => {
     const f = fixture();
     const start = f.events.append(f.session.id, { type: "message.user", payload: { text: "Start this work", attachments: [], lang: "en" } });

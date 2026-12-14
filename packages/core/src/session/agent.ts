@@ -159,7 +159,7 @@ export interface AgentKnowledge {
  * `recall` tool, the words read from the store at request time, the guard on a command a memory contains, and the
  * filing step at the end of each task. Data only: nothing here reaches a permission, a mode or a lock.
  */
-export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor" | "searchForSession"> & Partial<Pick<MemoryService, "recordCommitted" | "recordResearchResult" | "recordWorkerEvent" | "prepareWorkerHandoff" | "workerHandoffForSession" | "workChoicesForSession" | "activityForSession" | "takeWarmActivity">>;
+export type AgentMemory = Pick<MemoryService, "off" | "card" | "recall" | "render" | "recallText" | "commandIn" | "file" | "fileAnswers" | "answerFor" | "searchForSession"> & Partial<Pick<MemoryService, "recordCommitted" | "recordResearchResult" | "recordWorkerEvent" | "prepareWorkerHandoff" | "workerHandoffForSession" | "workerStepReviewForSession" | "workChoicesForSession" | "activityForSession" | "takeWarmActivity">>;
 
 /**
  * M2: what the loop asks of Cairn's knowledge of the project (policy item 24): the map and "what changed" at a task's
@@ -1640,6 +1640,8 @@ export class Agent {
   async #afterStop(run: Run): Promise<Next> {
     const v = run.view;
     const turnId = v.openTurn?.turnId ?? null;
+    const review = this.#o.memory?.workerStepReviewForSession?.(run.sessionId);
+    if (review) return this.#close(run, "checks_failed", review.reason);
     if (v.task?.dirty) {
       // Checks confirmed after this task began still define done for it: they were set before this round ran.
       if (!v.task.done) this.#write(run, this.#doneEvents(v, v.created?.environmentId, turnId));
@@ -2293,11 +2295,12 @@ export class Agent {
     let events = this.#o.opened.events.read(childId);
     if (events.length === 0) return undefined;
     const cv = SessionView.from(events);
+    let review = this.#o.memory?.workerStepReviewForSession?.(childId);
     const claimed = claimsSuccess(cv.lastText);
     const changed = events.some((e) => e.type === "file.changed" && e.turnId !== null);
     const lastCard = (list: readonly StoredEvent[]) => list.findLast((e): e is Extract<StoredEvent, { type: "proof.card" }> => e.type === "proof.card")?.payload;
     let card = lastCard(events);
-    if ((!card || card.verdict === "not_verified") && !cv.openTurn && !cv.task?.card) {
+    if (!review && (!card || card.verdict === "not_verified") && !cv.openTurn && !cv.task?.card) {
       // No verdict from the worker (it changed nothing, or stopped before its checks): Cairn runs them itself.
       const childRun: Run = { sessionId: childId, view: cv, abort: run.abort, opts: { onQuestion: "stop", ...(run.opts.onEvent ? { onEvent: run.opts.onEvent } : {}) } };
       if (!cv.task?.done) this.#write(childRun, this.#doneEvents(cv, place.environmentId, null));
@@ -2309,14 +2312,15 @@ export class Agent {
       events = this.#o.opened.events.read(childId);
       card = lastCard(events);
     }
-    const verdict = card?.verdict ?? "not_verified";
+    review = this.#o.memory?.workerStepReviewForSession?.(childId);
+    const verdict = review ? "not_verified" : card?.verdict ?? "not_verified";
     const verified = verdict === "done";
-    const checks = card ? checksLine(card) : `No check defines done for ${place.folders[0]}: confirm the project's checks so a worker's work can be verified.`;
+    const checks = review ? "The saved worker inputs require review before its work can be verified." : card ? checksLine(card) : `No check defines done for ${place.folders[0]}: confirm the project's checks so a worker's work can be verified.`;
     const waiting = cv.openTurn !== undefined || outcome.status === "needs_user";
     // Where it is stuck, said to the leader (the worker's own session words it for the person there).
-    const stuck = waiting
+    const stuck = review?.reason ?? (waiting
       ? "The worker is waiting for you: open its session to answer its question."
-      : (card?.stuck ?? (verified ? undefined : outcome.reason === "checks_failed" ? "It stopped without changing anything after its checks failed." : outcome.detail));
+      : (card?.stuck ?? (verified ? undefined : outcome.reason === "checks_failed" ? "It stopped without changing anything after its checks failed." : outcome.detail)));
     const report: EventPayload<"worker.reported"> = {
       childSessionId: childId,
       claimed,
@@ -3613,6 +3617,12 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
+    const consequential = writesSomething(tool, input) || tool.kind === "browser" || tool.kind === "mcp" || tool.name === SPAWN_WORKER;
+    const review = consequential ? this.#o.memory?.workerStepReviewForSession?.(run.sessionId) : undefined;
+    if (review) {
+      this.#write(run, [result(false, `${review.reason} Cairn did not run ${tool.name}.`, "denied")]);
+      return "next";
+    }
     const lastUser = run.view.entries.findLast((entry) => entry.kind === "user" && (!entry.source || entry.source === "queue"));
     if (lastUser?.kind === "user" && greetingOnly(lastUser.text) && !["memory_search", "memory_open", "work_get_state"].includes(tool.name)) {
       this.#write(run, [result(false, "A greeting does not request work. Ask the person before taking action.", "denied")]);
@@ -3786,6 +3796,12 @@ export class Agent {
     if (heavy === "cancelled") {
       this.#write(run, [result(false, "Stopped while it waited for another session's heavy job; it did not run.", "cancelled", 0)]);
       return this.#close(run, "cancelled", "Cancelled by the person.");
+    }
+    const finalReview = consequential ? this.#o.memory?.workerStepReviewForSession?.(run.sessionId) : undefined;
+    if (finalReview) {
+      heavy?.();
+      this.#write(run, [result(false, `${finalReview.reason} Cairn did not run ${tool.name}.`, "denied")]);
+      return "next";
     }
     this.#write(run, [{ type: "tool.started", turnId, stepId, payload: { callId: call.callId, ...(expected ? { expectedMs: expected.ms, expectedRuns: expected.runs } : {}) } }]);
     const started = performance.now();
@@ -4120,6 +4136,8 @@ Go on with the work. A criterion with no check yet stays unproved: write the tes
 
   /** Ends the open turn, giving every unfinished call a result so the conversation stays valid. */
   #close(run: Run, reason: "stop" | "cancelled" | "step_ceiling" | "loop_detected" | "error" | "context_full" | "checks_failed" | "incomplete_plan", detail?: string, failure?: ProviderFailure): RunOutcome {
+    const review = reason === "stop" ? this.#o.memory?.workerStepReviewForSession?.(run.sessionId) : undefined;
+    if (review) { reason = "checks_failed"; detail = review.reason; }
     if (reason !== "stop") this.cancelDesktopShutdown(run.sessionId);
     const v = run.view;
     const turn = v.openTurn;
