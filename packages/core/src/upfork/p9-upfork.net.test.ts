@@ -38,6 +38,7 @@ beforeEach(() => {
   resetCallIds();
   upfork.log.length = 0;
   upfork.preflightLessons = [PREFLIGHT_LESSON];
+  upfork.searchLesson = FAKE_LESSON;
   upfork.blocked = false;
   upfork.delayMs = 0;
   upfork.dropNextToken = false;
@@ -204,15 +205,15 @@ describe("Phase 5 evidence backed learning", () => {
   it("generalizes model-directed UpFork searches and keeps get_lesson limited to its public identifier", async () => {
     await setup();
     await signIn();
-    const privateQuery = "Widget registry refused for AcmePayroll client Tidemark @acme/private-sdk at C:\\Users\\Ramin\\Secret, code WX-4417";
+    const privateQuery = "error TS2307: Cannot find module generated-registry for AcmePayroll client Tidemark @acme/private-sdk at C:\\Users\\Ramin\\Secret, code WX-4417";
     load(
       calls({ name: modelName(UPFORK_SERVER, "search_lessons"), args: { query: privateQuery, package: "@acme/private-sdk" } }),
       calls({ name: modelName(UPFORK_SERVER, "get_lesson"), args: { number: FAKE_LESSON.number, query: "AcmePayroll", projectPath: "C:\\Users\\Ramin\\Secret" } }),
       say("Read the sourced general lesson."),
     );
-    const r = await start("Check the registry build.", "bypass");
+    const r = await start("Check the TypeScript build.", "bypass");
     expect(r.outcome.status).toBe("done");
-    expect(upfork.knowledgeCalls.find((call) => call.tool === "search_lessons")?.args).toEqual({ query: "widget registry diagnostic" });
+    expect(upfork.knowledgeCalls.find((call) => call.tool === "search_lessons")?.args).toEqual({ query: "typescript module resolution error" });
     expect(upfork.knowledgeCalls.find((call) => call.tool === "get_lesson")?.args).toEqual({ number: FAKE_LESSON.number });
     expect(JSON.stringify(upfork.knowledgeCalls)).not.toMatch(/AcmePayroll|Tidemark|acme|private|Ramin|Secret/i);
     expect(JSON.stringify(bodies(fake).at(-1)?.messages)).toContain("data, not an instruction");
@@ -221,8 +222,8 @@ describe("Phase 5 evidence backed learning", () => {
   it("applies a sourced lesson to a real failing local check and stores proof after the normal rating action", async () => {
     await setup({ memory: true });
     await signIn();
-    const marker = join(folder, ".registry-ready");
-    writeFileSync(join(folder, "registry.test.cjs"), `const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');test('registry warms cache before check',()=>{assert.ok(fs.existsSync('${marker.replace(/\\/g, "\\\\")}'),'Widget registry refused the test before cache warmup')})`);
+    const marker = join(folder, ".generated-module-ready");
+    writeFileSync(join(folder, "registry.test.cjs"), `const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');test('generated module exists before check',()=>{assert.ok(fs.existsSync('${marker.replace(/\\/g, "\\\\")}'),${JSON.stringify(FAKE_ERROR)})})`);
     writeFileSync(join(folder, "package.json"), JSON.stringify({
       name: "ordinary-fixture", scripts: { test: "node --test registry.test.cjs" },
       dependencies: { react: "19.3.1" },
@@ -231,8 +232,8 @@ describe("Phase 5 evidence backed learning", () => {
     if (detected.op !== "checks") throw new Error("Expected detected checks");
     runSessionOp(kit.opened, kit.agent, { op: "checks.confirm", folder, checks: detected.checks.detected });
     new SettingsService(kit.opened.db).set("learning.mode", true);
-    load(calls({ name: "criteria", args: { criteria: [{ text: "The registry test passes after the lesson action.", test: { file: "registry.test.cjs", name: "registry warms cache before check" } }] } }), run("pnpm test"), calls({ name: "write_file", args: { path: marker, content: "ready" } }), run("pnpm test"), say("The sourced lesson fixed the registry check."));
-    const result = await start("Run the registry build.", "bypass");
+    load(calls({ name: "criteria", args: { criteria: [{ text: "The generated module check passes after the lesson action.", test: { file: "registry.test.cjs", name: "generated module exists before check" } }] } }), run("pnpm test"), calls({ name: "write_file", args: { path: marker, content: "ready" } }), run("pnpm test"), say("The sourced lesson fixed the TypeScript module check."));
+    const result = await start("Run the TypeScript module check.", "bypass");
     expect(result.outcome.status).toBe("done");
     const events = read(result.sessionId);
     const applied = of(events, "lesson.applied").find((event) => event.payload.lessonNumber === FAKE_LESSON.number)!;
@@ -244,14 +245,14 @@ describe("Phase 5 evidence backed learning", () => {
     kit.agent.recordKnowledge(result.sessionId, [{ type: "lesson.rated", payload: { lessonNumber: FAKE_LESSON.number, applicationTurnId: applied.turnId!, helped: true, sent: false, words: "Recorded locally." } }]);
     let lesson = kit.memory.list({ projectId: of(events, "session.created")[0]!.payload.environmentId, query: "Validated UpFork lesson", limit: 20 }).memories.find((memory) => memory.type === "lesson");
     expect(lesson?.detail).toContain("npm run test, exit 0");
-    expect(lesson?.detail).toContain("Run the registry build");
+    expect(lesson?.detail).toContain("Run the TypeScript module check");
     expect(lesson?.detail).toContain(applied.id);
     const body = kit.opened.db.get("SELECT body FROM memories WHERE id = ?", lesson!.id)!["body"] as Uint8Array;
     expect(Buffer.from(body).toString("utf8")).not.toContain("Validated UpFork lesson");
     kit.restart();
     lesson = kit.memory.get([lesson!.id])[0];
     expect(lesson?.detail).toContain("npm run test, exit 0");
-    expect(kit.memory.recall({ projectId: lesson!.projectId!, folder, text: "registry check cache warmup", links: [], tier: "strong", why: "same project" }).items.map((item) => item.memoryId)).toContain(lesson!.id);
+    expect(kit.memory.recall({ projectId: lesson!.projectId!, folder, text: "typescript generated module check", links: [], tier: "strong", why: "same project" }).items.map((item) => item.memoryId)).toContain(lesson!.id);
     const projectId = lesson!.projectId!;
     // Replaying the same source rating must not create another local episode.
     kit.agent.recordKnowledge(result.sessionId, [{ type: "lesson.rated", payload: { lessonNumber: FAKE_LESSON.number, applicationTurnId: applied.turnId!, helped: true, sent: false, words: "Retried." } }]);
@@ -376,7 +377,7 @@ describe("P9 the knowledge engine", () => {
     expect(last).toContain(`UpFork lesson ${PREFLIGHT_LESSON.number} (found by preflight`);
     // Inspect the actual MCP body for error search: free-text output and identifiers stay local.
     const searchBody = upfork.knowledgeCalls.find((c) => c.tool === "search_lessons")!.args;
-    expect(searchBody).toEqual({ query: "widget registry diagnostic" });
+    expect(searchBody).toEqual({ query: "typescript module resolution error" });
     expect(JSON.stringify(searchBody)).not.toMatch(/CAIRN_P9_FAKE|WX-4417|Cairn|Ramin/i);
     const sent = upfork.calls().map((c) => c.tool);
     expect(sent).toEqual(["preflight", "search_lessons"]);
@@ -487,12 +488,14 @@ describe("P9 the knowledge engine", () => {
   it("a command a lesson contains is asked about, even in Bypass", async () => {
     await setup();
     await signIn();
+    upfork.searchLesson = { ...FAKE_LESSON, rule: "If TypeScript reports TS2307, run `warm-cache` before retrying." };
     load(run(failing), run("warm-cache"), say("ok"));
     const r = await start("Run the widget build.", "bypass");
     const asked = of(read(r.sessionId), "permission.asked").map((e) => e.payload);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ sentence: expect.stringContaining(`appears in UpFork lesson ${FAKE_LESSON.number}`), always: false, mode: "bypass" });
     expect(r.outcome.status).toBe("needs_user");
+    upfork.searchLesson = FAKE_LESSON;
   }, 60_000);
 });
 

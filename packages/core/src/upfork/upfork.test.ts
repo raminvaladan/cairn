@@ -113,6 +113,7 @@ describe("small rules", () => {
     expect(safeTaskSignals("Fix AcmePayroll private @acme/internal-ledger build timeout customer-42")).toEqual(["build", "timeout"]);
     expect(safePackageVersions({ dependencies: { "@acme/internal-ledger": "1.4.0", "react": "^19.0.0", "private-payroll": "2.0.0", "vite": "7.0.0-customername", "zod": "4.0.0+privateBuild" } })).toEqual([{ name: "react", version: "19.0.0" }]);
     expect(knownErrorSignature("TS2307: Cannot find module C:\\Users\\Ramin\\AcmePayroll\\secret.ts")).toBe("typescript module resolution error");
+    expect(knownErrorSignature("the widget registry refused frobnicate for customer AcmePayroll")).toBeUndefined();
     expect(knownErrorSignature("AcmePayroll customer 81273 crashed at https://private.example")).toBeUndefined();
     expect(safeVersionSummary("react@19.0.0, @acme/private-sdk@1.2.3, vite@7.0.0-customername, zod@4.0.0+privateBuild")).toBe("react@19.0.0");
   });

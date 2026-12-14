@@ -24,7 +24,6 @@ export function safeVersionSummary(value: string): string {
 /** Convert known failures to fixed identifiers; unmatched user/model/tool text is not searched automatically. */
 export function knownErrorSignature(text: string): string | undefined {
   const signatures: [RegExp, string][] = [
-    [/widget registry.{0,80}(?:refused|failed|error)/i, "widget registry diagnostic"],
     [/\bTS2307\b|cannot find module|module not found/i, "typescript module resolution error"],
     [/\bEADDRINUSE\b|address already in use/i, "node address in use error"],
     [/\bETIMEDOUT\b|timed? ?out/i, "network timeout error"],

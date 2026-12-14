@@ -94,6 +94,25 @@ describe("M1 filing signals", () => {
     expect(fileWindow({ events, afterSeq: -1 }).candidates.filter((candidate) => candidate.type === "lesson")).toEqual([]);
   });
 
+  it("keeps provenance from the exact applied lesson turn when the same lesson number appears again", () => {
+    seq = 0;
+    const events = [
+      ev("message.user", { text: "Fix the generated module check.", attachments: [], lang: "en" }, "T1"),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Create the missing module", rule: "Generate src/generated.ts before checking.", page: "https://upfork.dev/lessons/L-AB12", trust: "confirmed" }, "T1"),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: true, passed: 1, failed: 0, skipped: 0 }, command: "pnpm test", exitCode: 0 }], build: { ok: true }, verdict: "done" }, "T1"),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "preflight", stepId: null, title: "Different later title", rule: "Use a different approach.", page: "https://upfork.dev/lessons/other", trust: "doubtful" }, "T2"),
+      ev("lesson.rated", { lessonNumber: "L-AB12", applicationTurnId: "T1", helped: true }, "T1"),
+    ];
+    const lesson = fileWindow({ events, afterSeq: -1 }).candidates.find((candidate) => candidate.type === "lesson");
+    expect(lesson?.fact).toContain("Generate src/generated.ts before checking.");
+    expect(lesson?.fact).not.toContain("Use a different approach");
+    expect(lesson?.detail).toContain("Create the missing module");
+    expect(lesson?.detail).toContain("https://upfork.dev/lessons/L-AB12, trust confirmed");
+    expect(lesson?.detail).not.toContain("Different later title");
+    expect(lesson?.detail).not.toContain("trust doubtful");
+    expect(lesson?.sourceEventId).toBe(events[1]!.id);
+  });
+
   it("normalises words the same way for filing and search", () => {
     expect(terms("Migrations ran")).toEqual(expect.arrayContaining(["migration"]));
     expect(terms("كتاب")).toEqual(terms("کتاب"));
