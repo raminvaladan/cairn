@@ -20,11 +20,13 @@ import { SettingsService, type OpenedDatabase, type SecretStore } from "@cairn/d
 import type { Logger } from "@cairn/logging";
 
 export const TOKEN_SECRET = "github:token";
+const SESSION_SECRET = "github:refreshable-session";
+const EARLY_REFRESH_MS = 60_000;
 export const ACCOUNT_KEY = "github.account";
 /** The REST API version this code was written against (GitHub docs, read 2026-11-13). */
 export const API_VERSION = "2026-03-10";
-/** Scopes asked for: `repo`, needed to open pull requests and read check runs on private repositories. */
-export const SCOPES = "repo";
+/** Repository access plus opt-in to a renewable device sign-in. */
+export const SCOPES = "repo offline_access";
 /** The public client id of Cairn Code's GitHub OAuth app (D-P19-08). Public by design: the device flow has no secret. */
 export const BUNDLED_GITHUB_CLIENT_ID = "Ov23lirbvD2rE9OUA2BX";
 
@@ -67,6 +69,12 @@ interface Flow {
   expiresAt: number;
 }
 
+interface GitHubSession {
+  access: string;
+  refresh: string;
+  expiresAt: number;
+}
+
 export interface GitHubServiceOptions {
   opened: OpenedDatabase;
   secrets: () => SecretStore;
@@ -80,6 +88,8 @@ export class GitHubService {
   readonly #o: GitHubServiceOptions;
   readonly #flows = new Map<string, Flow>();
   readonly #fetch: typeof fetch;
+  #refreshing: Promise<string | undefined> | undefined;
+  #signInGeneration = 0;
 
   constructor(options: GitHubServiceOptions) {
     this.#o = options;
@@ -99,20 +109,60 @@ export class GitHubService {
   }
 
   #hasToken(): boolean {
-    try {
-      return this.#o.secrets().has(TOKEN_SECRET);
-    } catch {
-      return false;
-    }
+    return this.token() !== undefined;
   }
 
   /** The token, for the Authorization header and the push environment only. Never returned past the core. */
   token(): string | undefined {
     try {
-      return this.#o.secrets().get(TOKEN_SECRET);
+      return this.#session()?.access ?? this.#o.secrets().get(TOKEN_SECRET);
     } catch {
       return undefined;
     }
+  }
+
+  #session(): GitHubSession | undefined {
+    try {
+      const saved = this.#o.secrets().get(SESSION_SECRET);
+      if (!saved) return undefined;
+      const session = JSON.parse(saved) as Partial<GitHubSession>;
+      if (typeof session.access === "string" && typeof session.refresh === "string" && typeof session.expiresAt === "number") {
+        return { access: session.access, refresh: session.refresh, expiresAt: session.expiresAt };
+      }
+    } catch {
+      // Secure storage can be locked before the desktop has supplied its key.
+    }
+    return undefined;
+  }
+
+  async tokenForRequest(): Promise<string | undefined> {
+    const session = this.#session();
+    if (!session) return this.token();
+    if (session.expiresAt - Date.now() > EARLY_REFRESH_MS) return session.access;
+    const generation = this.#signInGeneration;
+    const fresh = await this.#renew(session.access);
+    return generation === this.#signInGeneration ? fresh ?? this.token() : undefined;
+  }
+
+  #renew(rejected: string): Promise<string | undefined> {
+    const session = this.#session();
+    const clientId = this.config.clientId;
+    if (!session || !clientId) return Promise.resolve(undefined);
+    if (session.access !== rejected) return Promise.resolve(session.access);
+    const generation = this.#signInGeneration;
+    this.#refreshing ??= (async () => {
+      const reply = await this.#post(`${this.config.webUrl}/login/oauth/access_token`, {
+        client_id: clientId, grant_type: "refresh_token", refresh_token: session.refresh,
+      });
+      if (generation !== this.#signInGeneration) return undefined;
+      const access = str(reply, "access_token");
+      const refresh = str(reply, "refresh_token");
+      if (!access || !refresh) return undefined;
+      const expiresAt = Date.now() + num(reply, "expires_in", 28_800) * 1000;
+      this.#o.secrets().set(SESSION_SECRET, JSON.stringify({ access, refresh, expiresAt }));
+      return access;
+    })().finally(() => { this.#refreshing = undefined; });
+    return this.#refreshing;
   }
 
   async startSignIn(): Promise<DeviceFlowStart> {
@@ -159,7 +209,17 @@ export class GitHubService {
     if (!token) return { state: "failed", interval: flow.interval, message: "GitHub answered without a token." };
     this.#flows.delete(flowId);
     // Secure storage first; then the login, which is not a secret.
-    this.#o.secrets().set(TOKEN_SECRET, token);
+    this.#signInGeneration++;
+    const refresh = str(res, "refresh_token");
+    const secrets = this.#o.secrets();
+    if (refresh) {
+      const expiresAt = Date.now() + num(res, "expires_in", 28_800) * 1000;
+      secrets.set(SESSION_SECRET, JSON.stringify({ access: token, refresh, expiresAt }));
+      secrets.delete(TOKEN_SECRET);
+    } else {
+      secrets.set(TOKEN_SECRET, token);
+      secrets.delete(SESSION_SECRET);
+    }
     let login: string | null;
     try {
       const user = await this.api("GET", "/user");
@@ -173,8 +233,10 @@ export class GitHubService {
   }
 
   signOut(): GitHubAccount {
+    this.#signInGeneration++;
     try {
       this.#o.secrets().delete(TOKEN_SECRET);
+      this.#o.secrets().delete(SESSION_SECRET);
     } catch {
       // Locked storage holds nothing readable; the setting below is cleared either way.
     }
@@ -186,24 +248,33 @@ export class GitHubService {
 
   /** A call to the REST API with the token. Plain words on failure; the token never appears in them. */
   async api(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const token = this.token();
+    const generation = this.#signInGeneration;
+    const token = await this.tokenForRequest();
     if (!token) throw new GitHubError("Sign in to GitHub first (Settings, GitHub).", 401);
-    let res: Response;
-    try {
-      res = await this.#fetch(`${this.config.apiUrl}${path}`, {
-        method,
-        headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION, Authorization: `Bearer ${token}`, "User-Agent": "Cairn-Code", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: signal ?? AbortSignal.timeout(30_000),
-      });
-    } catch {
-      throw new GitHubError(`GitHub (${new URL(this.config.apiUrl).host}) could not be reached. Check the connection and try again.`);
+    const send = async (access: string): Promise<Response> => {
+      try {
+        return await this.#fetch(`${this.config.apiUrl}${path}`, {
+          method,
+          headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION, Authorization: `Bearer ${access}`, "User-Agent": "Cairn-Code", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          signal: signal ?? AbortSignal.timeout(30_000),
+        });
+      } catch {
+        throw new GitHubError(`GitHub (${new URL(this.config.apiUrl).host}) could not be reached. Check the connection and try again.`);
+      }
+    };
+    let res = await send(token);
+    if (res.status === 401 && generation === this.#signInGeneration && this.#session() && !signal?.aborted) {
+      await res.body?.cancel().catch(() => undefined);
+      const fresh = await this.#renew(token);
+      if (!fresh || generation !== this.#signInGeneration) throw new GitHubError("GitHub did not renew this sign-in. Start GitHub sign-in again in Settings.", 401);
+      res = await send(fresh);
     }
     const text = await res.text();
     const json = parseJson(text);
     if (!res.ok) {
       const message = typeof (json as { message?: unknown }).message === "string" ? ((json as { message: string }).message).slice(0, 300) : res.statusText;
-      if (res.status === 401) throw new GitHubError("GitHub no longer accepts the saved sign-in. Sign out and sign in again.", 401);
+      if (res.status === 401) throw new GitHubError("GitHub no longer accepts the saved sign-in. Start GitHub sign-in again in Settings.", 401);
       if (res.status === 404) throw new GitHubError("GitHub could not find that repository or pull request with this sign-in (it may be private to another account).", 404);
       const errors = Array.isArray((json as { errors?: unknown }).errors) ? ((json as { errors: { message?: string }[] }).errors.map((e) => e.message).filter(Boolean).join("; ")).slice(0, 300) : "";
       throw new GitHubError(`GitHub refused it (${res.status}): ${message}${errors ? ` (${errors})` : ""}`, res.status);

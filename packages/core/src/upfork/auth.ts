@@ -84,7 +84,7 @@ export interface UpForkAuthOptions {
   log: Logger;
   appVersion: string;
   /** Told when the sign-in changes (signed in, refreshed, ended, signed out). */
-  onChanged?: () => void;
+  onChanged?: (change: "account" | "renewed") => void;
   /** "This version is too old" words from the remote configuration, or undefined. */
   updateWords?: () => string | undefined;
   /** Forces the `cairn://` return (tests; a machine where loopback is not wanted). */
@@ -410,7 +410,11 @@ export class UpForkAuth {
   }
 
   /** After a 401 `invalid_token`: refresh once (U1's rule), then the caller repeats the request. */
-  async afterUnauthorized(): Promise<string | undefined> {
+  #previousAccess: string | undefined;
+
+  async afterUnauthorized(rejected?: string): Promise<string | undefined> {
+    const current = this.#tokens()?.access;
+    if (current && rejected && current !== rejected) return this.#previousAccess === rejected ? current : undefined;
     return this.refresh();
   }
 
@@ -434,12 +438,14 @@ export class UpForkAuth {
         firstByteMs: 60_000,
       });
       const json = (await res.json()) as Record<string, unknown> | null;
+      if (this.#tokens()?.refresh !== t.refresh) return undefined;
       if (res.status === 200 && json && typeof json["access_token"] === "string" && typeof json["refresh_token"] === "string") {
         const now = this.#now();
         this.#saveTokens({ access: json["access_token"], refresh: json["refresh_token"], accessExpiresAt: now + num(json["expires_in"], 3600) * 1000, refreshExpiresAt: now + num(json["refresh_token_expires_in"], 180 * 86_400) * 1000, scope: typeof json["scope"] === "string" ? json["scope"] : t.scope });
+        this.#previousAccess = t.access;
         this.#refreshFailures = 0;
         this.#store({ ...this.#stored(), refresh: { ok: true, at, words: "Renewed in the background." } });
-        this.#changed();
+        this.#changed("renewed");
         this.#schedule();
         return json["access_token"];
       }
@@ -531,8 +537,9 @@ export class UpForkAuth {
     }
   }
 
-  #changed(): void {
-    this.#o.onChanged?.();
+  #changed(change: "account" | "renewed" = "account"): void {
+    if (change === "account") this.#previousAccess = undefined;
+    this.#o.onChanged?.(change);
   }
 }
 

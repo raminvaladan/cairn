@@ -11,6 +11,7 @@
  *  4. D (P13's flaky send): a message typed before the folder dialog answers is kept, and the send button works.
  * Screenshots of every new surface in both themes under artifacts/p14/.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,6 +144,37 @@ function project(): string {
   writeFileSync(join(dir, "test", "base.test.js"), 'const test = require("node:test");\ntest("the project runs", () => {});\n');
   return dir;
 }
+
+test("P14: a saved orchestra choice remains actionable after the core restarts", async () => {
+  const shop = project();
+  current = await launch();
+  const { app, page } = current;
+  await addAccount(page);
+  await newSessionIn(app, page, shop);
+  const checks = page.getByTestId("checks-card");
+  await expect(checks).toContainText("npm run test");
+  await checks.getByTestId("checks-confirm").click();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId(`model-option-${LEAD}`).click();
+  await page.getByTestId("mode-picker").click();
+  await page.getByTestId("mode-option-accept_edits").click();
+  load([calls({ name: "split_task", args: { parts: (["price", "tax"] as Part[]).map((part) => ({ title: PARTS[part].title, brief: brief(part) })), reason: "Independent parts." } })]);
+  await send(page, "Delegate adding the shop price and tax helpers to workers.");
+  const choose = page.getByTestId("orchestra-choose-orchestra");
+  await expect(choose).toBeEnabled({ timeout: 60_000 });
+  const before = await page.evaluate(() => window.cairn.ping());
+  if (!before.ok) throw new Error("The core was not ready before the simulated restart.");
+  execFileSync("taskkill", ["/PID", String(before.core.pid), "/F"], { stdio: "ignore" });
+  await expect.poll(async () => {
+    const ping = await page.evaluate(() => window.cairn.ping());
+    return ping.ok && ping.core.pid !== before.core.pid;
+  }, { timeout: 30_000 }).toBe(true);
+  await expect(choose).toBeEnabled();
+  load([spawn("price"), doPart("price"), say("Price helper complete."), say("The worker added the helper.")]);
+  await choose.click();
+  await expect(page.getByTestId("orchestra-offer")).toHaveAttribute("data-chosen", "orchestra");
+  await expect(page.getByTestId("worker-step")).toHaveAttribute("data-child", /^[0-9A-HJKMNP-TV-Z]{26}$/, { timeout: 60_000 });
+});
 
 test("P14: the three-way offer, the standing permission and its revoke, workers judged by their checks (one lying), parent and children, the forecast against the real cost", async () => {
   test.setTimeout(900_000);

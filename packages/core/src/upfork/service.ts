@@ -94,7 +94,10 @@ export class UpForkService {
       appVersion: o.appVersion,
       updateWords: () => this.config.updateWords(),
       ...(o.redirect ? { redirect: o.redirect } : {}),
-      onChanged: () => {
+      onChanged: (change) => {
+        o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
+        // The MCP transport reads the current token on every request. Rotation can occur inside an active call.
+        if (change === "renewed") return;
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
         void this.hub.forget(UPFORK_SERVER).then(() => {
@@ -103,7 +106,6 @@ export class UpForkService {
         });
         if (o.background && this.auth.signedIn) this.config.start();
         else this.config.stop();
-        o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
       },
     });
     this.hub = new McpHub({
@@ -112,7 +114,7 @@ export class UpForkService {
       log: o.log,
       upforkUrl: `${this.baseUrl}/mcp`,
       upforkToken: () => this.auth.accessToken(),
-      upforkUnauthorized: () => this.auth.afterUnauthorized(),
+      upforkUnauthorized: (rejected) => this.auth.afterUnauthorized(rejected),
       upforkSignedIn: () => this.auth.signedIn,
       locks: () => this.config.state.locks,
       metered: () => this.config.state.body.knowledgeTools,

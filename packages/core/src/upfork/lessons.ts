@@ -74,8 +74,8 @@ export class LessonIntake {
 
   /** One request to Cairn's API with the member's token; one refresh and one repeat after a 401 (U1's rule). */
   async #api(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown, headers: Record<string, string> = {}): Promise<UpForkResponse | undefined> {
+    let token = await this.#o.auth.accessToken();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const token = attempt === 0 ? await this.#o.auth.accessToken() : await this.#o.auth.afterUnauthorized();
       if (!token) return undefined;
       this.#o.onRequest?.(method, path, body);
       const res = await this.#o.http.request(`${this.#o.baseUrl}${API}${path}`, {
@@ -85,6 +85,7 @@ export class LessonIntake {
       });
       if (res.status !== 401) return res;
       await res.text();
+      if (attempt === 0) token = await this.#o.auth.afterUnauthorized(token);
     }
     return undefined;
   }

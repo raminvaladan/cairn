@@ -74,7 +74,7 @@ export interface McpHubOptions {
   /** The access token for UpFork's server (refreshed by the sign-in), or undefined when signed out. */
   upforkToken: () => Promise<string | undefined>;
   /** After a 401 from UpFork: refresh once, then the request is repeated. */
-  upforkUnauthorized: () => Promise<string | undefined>;
+  upforkUnauthorized: (rejected?: string) => Promise<string | undefined>;
   locks: () => Locks;
   /** Whether the person is signed in to UpFork (its tools reach the model, and the app calls it, only then). */
   upforkSignedIn: () => boolean;
@@ -410,9 +410,10 @@ export class McpHub {
       if (token) headers.set("authorization", `Bearer ${token}`);
       return this.#o.http.fetch(input, { ...init, headers });
     };
-    let res = await send(await this.#o.upforkToken());
+    const token = await this.#o.upforkToken();
+    let res = await send(token);
     if (res.status === 401) {
-      const fresh = await this.#o.upforkUnauthorized();
+      const fresh = await this.#o.upforkUnauthorized(token);
       if (fresh) {
         await res.body?.cancel().catch(() => undefined);
         res = await send(fresh);

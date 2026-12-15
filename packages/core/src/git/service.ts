@@ -93,6 +93,7 @@ export class GitService {
       case "git.commit":
       case "git.branch":
       case "git.push": {
+        if (g.op === "git.push") await this.#o.github.tokenForRequest();
         const repo = this.repoFor(g.target);
         const r =
           g.op === "git.stage" ? await repo.stage(g.paths) : g.op === "git.unstage" ? await repo.unstage(g.paths) : g.op === "git.commit" ? await repo.commit(g.message) : g.op === "git.branch" ? await repo.branch(g.action, g.name) : await repo.push();
@@ -235,6 +236,7 @@ export class GitService {
   async #tool(sessionId: string, name: string, i: Record<string, unknown>, signal: AbortSignal): Promise<{ ok: boolean; output: string }> {
     if (REPO_READERS.has(name)) return this.#readRepo(name, i, signal);
     const target = { sessionId };
+    if (name === "git_push") await this.#o.github.tokenForRequest();
     const repo = this.repoFor(target);
     const cap = (s: string): string => (s.length > TOOL_CHARS ? `${s.slice(0, TOOL_CHARS)}\n[… cut at ${TOOL_CHARS} characters …]` : s);
     switch (name) {
@@ -317,7 +319,7 @@ export class GitService {
     if (!isAbsolute(parent)) throw new Error("Choose where to put the clone in the folder dialog.");
     const web = new URL(this.#o.github.config.webUrl);
     const url = `${web.origin}${web.pathname.replace(/\/+$/, "")}/${fullName}.git`;
-    const path = await cloneInto({ url, parent, name: fullName.split("/")[1]!, env: pushEnvFor(this.#o.github.token(), web, url) });
+    const path = await cloneInto({ url, parent, name: fullName.split("/")[1]!, env: pushEnvFor(await this.#o.github.tokenForRequest(), web, url) });
     this.#o.log.info("github clone", { host: web.host });
     return path;
   }

@@ -150,6 +150,18 @@ describe("P9 sign-in", () => {
     expect(kit.upfork!.auth.account().state).toBe("signed_in");
   }, 40_000);
 
+  it("renews an expired UpFork token without closing the active MCP call", async () => {
+    await setup();
+    await signIn();
+    const up = kit.upfork!;
+    await up.hub.tools(UPFORK_SERVER);
+    upfork.expireAccess();
+    const reply = await up.hub.call(UPFORK_SERVER, "search_lessons", { query: "typescript" });
+    expect(reply.ok).toBe(true);
+    expect(up.auth.signedIn).toBe(true);
+    expect(up.hub.accessSummary().find((server) => server.id === UPFORK_SERVER)?.state).toBe("connected");
+  });
+
   it("blocked after sign-in: a failed renewal keeps the person signed in, the session works with their own key; only invalid_grant ends it", async () => {
     await setup();
     await signIn();

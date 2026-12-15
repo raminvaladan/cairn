@@ -20,11 +20,12 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Mode, StoredEvent } from "@cairn/protocol";
 import { exportSessionChatJsonl, exportSessionEventsJsonl } from "@cairn/db";
+import { createLogger } from "@cairn/logging";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
 import { GitHubStandin } from "../../../../tests/e2e/github-standin.js";
 import { calls, makeKit, resetCallIds, say, type Kit } from "../__test__/kit.js";
-import { TOKEN_SECRET } from "./github.js";
+import { GitHubService, TOKEN_SECRET } from "./github.js";
 import { pushEnvFor } from "./service.js";
 import { githubRepoOf, parseStatus, stripCredentials } from "./repo.js";
 
@@ -88,6 +89,43 @@ async function signIn(): Promise<void> {
   const second = await kit.git.op({ op: "github.signin.poll", flowId: started.flow.flowId });
   expect(second?.op === "github.signin.poll" && second.poll.account).toMatchObject({ signedIn: true, login: "upfork-tester", configured: true });
 }
+
+it("reuses an encrypted GitHub session after recreating the service and renews concurrent 401s once", async () => {
+  let renewals = 0;
+  const config = { webUrl: standin.webUrl, apiUrl: standin.apiUrl, clientId: CLIENT_ID };
+  const service = () => new GitHubService({
+    config, opened: kit.opened, secrets: () => kit.secrets, log: createLogger({ name: "test", src: "core" }),
+    fetch: async (target, init) => {
+      const url = new URL(String(target));
+      if (url.pathname === "/login/device/code") {
+        expect(new URLSearchParams(String(init?.body)).get("scope")).toBe("repo offline_access");
+        return Response.json({ device_code: "device", user_code: "PAIR", verification_uri: config.webUrl, interval: 1 });
+      }
+      if (url.pathname === "/login/oauth/access_token") {
+        const form = new URLSearchParams(String(init?.body));
+        if (form.get("grant_type") === "refresh_token") {
+          expect(form.get("refresh_token")).toBe("fixture-refresh");
+          renewals++;
+          return Response.json({ access_token: "fixture-new", refresh_token: "fixture-next", expires_in: 3600 });
+        }
+        return Response.json({ access_token: "fixture-old", refresh_token: "fixture-refresh", expires_in: 3600 });
+      }
+      if (url.pathname === "/api/user") return Response.json({ login: "tester" });
+      if (new Headers(init?.headers).get("authorization") === "Bearer fixture-new") return Response.json({ ok: true });
+      return Response.json({ message: "Bad credentials" }, { status: 401 });
+    },
+  });
+  const original = service();
+  const flow = await original.startSignIn();
+  expect((await original.pollSignIn(flow.flowId)).state).toBe("done");
+  const restarted = service();
+  expect(restarted.account()).toMatchObject({ signedIn: true, login: "tester" });
+  expect(await Promise.all([restarted.api("GET", "/probe"), restarted.api("GET", "/probe")])).toEqual([{ ok: true }, { ok: true }]);
+  expect(renewals).toBe(1);
+  expect(service().token()).toBe("fixture-new");
+  expect(restarted.signOut().signedIn).toBe(false);
+  expect(service().token()).toBeUndefined();
+});
 
 function start(text: string, mode: Mode, onEvent?: (e: StoredEvent) => void) {
   return kit.agent.run({ action: "start", title: text, model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [work], mode, text }, { onQuestion: "stop", ...(onEvent ? { onEvent } : {}) });
