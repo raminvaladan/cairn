@@ -12,6 +12,7 @@ import type { Route, SystemProxyResolver } from "@cairn/providers";
 import type { Tool } from "@cairn/tools";
 import { UpForkAuth, UPFORK_ACCOUNT_ID } from "./auth.js";
 import { RemoteConfig } from "./config.js";
+import { UpForkModels } from "./models.js";
 import { UpForkHttp } from "./http.js";
 import { KnowledgeEngine } from "./knowledge.js";
 import { LessonIntake } from "./lessons.js";
@@ -74,6 +75,7 @@ export class UpForkService {
   readonly http: UpForkHttp;
   readonly config: RemoteConfig;
   readonly auth: UpForkAuth;
+  readonly models: UpForkModels;
   readonly hub: McpHub;
   readonly knowledge: KnowledgeEngine;
   readonly lessons: LessonIntake;
@@ -95,6 +97,7 @@ export class UpForkService {
       updateWords: () => this.config.updateWords(),
       ...(o.redirect ? { redirect: o.redirect } : {}),
       onChanged: () => {
+        this.models.reset();
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
         void this.hub.forget(UPFORK_SERVER).then(() => {
@@ -106,6 +109,7 @@ export class UpForkService {
         o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
       },
     });
+    this.models = new UpForkModels({ auth: this.auth, http: this.http, baseUrl: this.baseUrl, unsupported: () => !!this.config.updateWords() });
     this.hub = new McpHub({
       opened: o.opened,
       http: this.http,
@@ -193,6 +197,7 @@ export class UpForkService {
   }
 
   close(): void {
+    this.models.reset();
     this.config.stop();
     this.auth.stop();
     void this.hub.close();
@@ -201,6 +206,8 @@ export class UpForkService {
   /** The window's ops, or undefined for every other op. */
   async op(op: SessionOp, recorder: () => KnowledgeRecorder): Promise<SessionOpResult | undefined> {
     switch (op.op) {
+      case "upfork.models":
+        return { op: "upfork.models", view: await this.models.read(op.refresh) };
       case "upfork.profile":
         return { op: "upfork.profile", account: this.auth.account() };
       case "upfork.account":

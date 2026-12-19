@@ -103,5 +103,9 @@ test("the picker says, under a router's free model, that a third party serves it
   const box = await page.getByTestId("model-note-examplelab/example-coder:free").boundingBox();
   const width = await page.evaluate(() => document.documentElement.clientWidth);
   expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+  await page.getByRole("button", { name: "Free", exact: true }).click();
+  await expect(free).toBeVisible();
+  await expect(page.getByTestId("model-option-examplelab/example-coder")).toHaveCount(0);
+  await page.getByRole("button", { name: "All models" }).click();
   await shoot(app, page, "01-picker-router-free-model");
 });

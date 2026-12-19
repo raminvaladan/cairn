@@ -1,7 +1,6 @@
 /**
- * The models the picker offers (brief §6.4) and Auto's choice among them. Only the Mine group exists in this release:
- * models of the person's own keys, ticked for the picker. Cairn (subscription) and Community (donated) are groups the
- * picker shows empty until their phases (P16).
+ * Executable models of the person's own keys, ticked for the picker, and Auto's choice among them.
+ * Subscription catalog previews enter the picker independently and cannot become an Auto choice.
  *
  * Auto picks by a fixed, stated rule (D-P7-06): the strongest tier the person has enabled, and among those the
  * cheapest by output price (unknown prices last). It is the conservative reading of "by task and budget" until Ramin
@@ -12,6 +11,7 @@ import type { AccountView, ModelView } from "@cairn/protocol";
 export interface PickModel extends ModelView {
   accountId: string;
   accountLabel: string;
+  accountProvider?: string;
   /** `${accountId}/${modelKey}`: the picker's and favourites' id. */
   ref: string;
   /** The account's base address (B1: to tell a router's free offer from a model on the person's own machine). */
@@ -36,7 +36,7 @@ export function mineModels(accounts: readonly AccountView[]): PickModel[] {
   const out: PickModel[] = [];
   for (const a of accounts) {
     if (!a.hasKey) continue;
-    for (const m of a.models) if (m.enabled) out.push({ ...m, accountId: a.id, accountLabel: a.label, ref: `${a.id}/${m.modelKey}`, accountBaseUrl: a.baseUrl });
+    for (const m of a.models) if (m.enabled) out.push({ ...m, accountId: a.id, accountLabel: a.label, accountProvider: a.provider, ref: `${a.id}/${m.modelKey}`, accountBaseUrl: a.baseUrl });
   }
   return out;
 }
@@ -62,7 +62,7 @@ export function autoChoice(models: readonly PickModel[]): { model: PickModel; re
 /** "$3 / $15" per million tokens, or "Price unknown". */
 export function priceWords(m: Pick<ModelView, "prices">): string {
   if (!m.prices) return "Price unknown";
-  const f = (n: number) => (n === 0 ? "$0" : n < 1 ? `$${n.toFixed(2)}` : `$${Number.isInteger(n) ? n : n.toFixed(2)}`);
+  const f = (n: number) => n > 0 && n < 0.000001 ? "<$0.000001" : `$${n.toLocaleString("en-US", { maximumFractionDigits: 6 })}`;
   return `${f(m.prices.inputPerMTok)} / ${f(m.prices.outputPerMTok)}`;
 }
 

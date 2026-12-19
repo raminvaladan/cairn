@@ -169,6 +169,7 @@ export class ProviderService {
 
   /** The stored key and base address of an account, for one request. */
   private endpoint(accountId: string): { account: ProviderAccount; endpoint: Endpoint } {
+    if (accountId === "upfork") throw new Error("UpFork subscription model execution is not available yet.");
     const account = this.repos.providers.getAccount(accountId);
     if (!account) throw new Error("No such provider account: it is not in Cairn's records (it may have been removed). Cairn did nothing. Add the key again, or pick another model.");
     const apiKey = account.secretRef ? this.o.secrets().get(secretName(account)) : undefined;
@@ -265,6 +266,7 @@ export class ProviderService {
   }
 
   private model(accountId: string, modelKey: string): Model & { passport: ModelPassport } {
+    if (accountId === "upfork") throw new Error("UpFork subscription model execution is not available yet.");
     const row = this.repos.providers.models(accountId).find((m) => m.modelKey === modelKey);
     if (!row) throw new Error("No such model on this account: the provider no longer lists it, or it was never added. Cairn did nothing. Pick another model.");
     return { ...row, passport: applyProvisionalTier(ModelPassportSchema.parse(row.passport)) };

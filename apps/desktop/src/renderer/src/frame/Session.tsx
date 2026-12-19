@@ -200,6 +200,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
     return () => { followupRequest.current++; };
   }, [sessionId, modelMessageId, completed, listed, outcome?.status, store]);
   const models = useMemo(() => mineModels(store.accounts), [store.accounts]);
+  const loadHostedModels = useCallback(async (refresh: boolean) => (await store.op({ op: "upfork.models", refresh })).view, [store]);
   const modelName = useCallback((id: string) => models.find((m) => m.id === id)?.displayName ?? "a model no longer configured", [models]);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   // What the person just did is followed: sending or answering takes the transcript to its end, where it then stays.
@@ -622,6 +623,8 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           onPickFolder={target.kind === "draft" ? onPickFolder : undefined}
           environmentPicker={environmentPicker}
           models={models}
+          loadHostedModels={loadHostedModels}
+          hostedAccountKey={`${store.upforkAccount?.state ?? "unknown"}/${store.upforkAccount?.signedInAt ?? ""}/${store.upforkAccount?.email ?? ""}`}
           accountsLoaded={store.accountsLoaded}
           favourites={store.favourites}
           onFavourites={(ids) => void store.setFavourites(ids)}

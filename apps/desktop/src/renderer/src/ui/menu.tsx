@@ -224,6 +224,8 @@ export interface PickerOption {
   favourable?: boolean | undefined;
   /** A test id on the row. */
   testId?: string | undefined;
+  disabled?: boolean | undefined;
+  filterIds?: string[] | undefined;
 }
 
 /**
@@ -246,6 +248,10 @@ export function Picker({
   testId,
   emptyGroups,
   favourites,
+  filters,
+  maxHeight = 440,
+  spacious = false,
+  onOpenChange,
 }: {
   label: string;
   options: PickerOption[];
@@ -260,13 +266,18 @@ export function Picker({
   triggerClassName?: string;
   testId?: string;
   /** Groups shown with a line saying why they are empty (brief §6.4: Cairn and Community before their phases). */
-  emptyGroups?: { group: string; text: string }[];
+  emptyGroups?: { group: string; text: string; testId?: string }[];
   /** Favourites: a star on each row, Ctrl+D on the active one; favourites are listed first. */
   favourites?: { has: (id: string) => boolean; toggle: (id: string) => void };
+  filters?: { id: string; label: string }[];
+  maxHeight?: number;
+  spacious?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [filter, setFilter] = useState("all");
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -274,29 +285,32 @@ export function Picker({
   const id = useId();
 
   const q = query.trim().toLowerCase();
-  const matching = q === "" ? options : options.filter((o) => `${o.label} ${o.hint ?? ""} ${o.keywords ?? ""} ${o.group ?? ""}`.toLowerCase().includes(q));
+  const matching = options.filter((o) => (filter === "all" || o.filterIds?.includes(filter)) && (q === "" || `${o.label} ${o.hint ?? ""} ${o.keywords ?? ""} ${o.group ?? ""}`.toLowerCase().includes(q)));
   // Favourites first, in a group of their own (Auto, which has no group, stays on top).
   const shown = favourites
     ? [
         ...matching.filter((o) => !o.group),
-        ...matching.filter((o) => o.group && favourites.has(o.id)).map((o) => ({ ...o, group: "Favourites" })),
+        ...matching.filter((o) => o.group && favourites.has(o.id)).map((o) => ({ ...o, group: spacious ? `Favourites · ${o.group}` : "Favourites" })),
         ...matching.filter((o) => o.group && !favourites.has(o.id)),
       ]
     : matching;
 
   const close = (refocus = true) => {
     setOpen(false);
+    onOpenChange?.(false);
     if (refocus) button.current?.focus();
   };
   useLayer(open, [button, panel], (reason) => close(reason === "escape"), { floating: true });
 
   const show = () => {
     setQuery("");
+    setFilter("all");
     setActive(Math.max(0, options.findIndex((o) => o.id === value)));
     setOpen(true);
+    onOpenChange?.(true);
   };
   const choose = (option: PickerOption | undefined) => {
-    if (!option) return;
+    if (!option || option.disabled) return;
     onChange(option.id);
     close();
   };
@@ -312,9 +326,9 @@ export function Picker({
     else if (event.key === "End" && event.ctrlKey) moveTo(Math.max(0, n - 1));
     else if (event.key === "Enter") choose(shown[active]);
     else if (favourites && event.key.toLowerCase() === "d" && event.ctrlKey && shown[active] && shown[active].favourable !== false) favourites.toggle(shown[active].id);
-    else if (event.key === "Tab") close(false);
+    else if (event.key === "Tab" && !filters) close(false);
     else return;
-    event.preventDefault();
+    if (event.key !== "Tab" || !filters) event.preventDefault();
   };
 
   let lastGroup: string | undefined;
@@ -345,7 +359,7 @@ export function Picker({
           minWidth={width}
           align={align}
           prefer={prefer}
-          maxHeight={440}
+          maxHeight={maxHeight}
           state={presence.state}
           onAnimationEnd={presence.onAnimationEnd}
           role="dialog"
@@ -370,8 +384,11 @@ export function Picker({
               className="h-10 w-full bg-transparent pr-3 pl-8 text-[13px] text-foreground outline-none placeholder:text-subtle-foreground"
             />
           </div>
+          {filters && <div className="flex shrink-0 flex-wrap gap-1 border-b p-2" role="group" aria-label="Filter models">
+            {filters.map((f) => <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => { setFilter(f.id); setActive(0); }} className={cx("rounded-md border px-3 py-1.5 text-xs font-medium hover:bg-accent", filter === f.id && "border-info/40 bg-info-soft text-info")}>{f.label}</button>)}
+          </div>}
           <div ref={list} id={`${id}-list`} role="listbox" aria-label={label} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
-            {shown.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">Nothing matches “{query}”.</p>}
+            {shown.length === 0 && <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">{query ? `Nothing matches “${query}”.` : "No models match this filter."}</p>}
             {shown.map((option, i) => {
               const heading = option.group && option.group !== lastGroup ? option.group : undefined;
               lastGroup = option.group;
@@ -389,16 +406,17 @@ export function Picker({
                     data-testid={option.testId}
                     role="option"
                     aria-selected={selected}
+                    aria-disabled={option.disabled || undefined}
                     onPointerMove={() => setActive(i)}
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={() => choose(option)}
-                    className={cx("rounded-lg px-2.5 py-2 transition-colors duration-100", i === active && "bg-accent")}
+                    className={cx("rounded-lg px-2.5 py-2 transition-colors duration-100", spacious && "border border-transparent px-3 py-3", i === active && "bg-accent", option.disabled && "cursor-default")}
                   >
                     <div className="flex items-center gap-2.5">
-                      {option.icon && <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{option.icon}</span>}
+                      {option.icon && <span className={cx("flex size-4 shrink-0 items-center justify-center text-muted-foreground", spacious && "size-9 rounded-lg border bg-background")}>{option.icon}</span>}
                       <span className="min-w-0 flex-1">
-                        <span className={cx("block truncate text-[13px]", selected && "font-medium")}>{option.label}</span>
-                        {option.hint && <span className="block truncate text-xs text-muted-foreground">{option.hint}</span>}
+                        <span className={cx("block truncate text-[13px]", spacious && "text-sm font-medium", selected && "font-medium")}>{option.label}</span>
+                        {option.hint && <span className={cx("block truncate text-xs text-muted-foreground", spacious && "whitespace-normal break-words leading-relaxed")}>{option.hint}</span>}
                       </span>
                       {option.trailing}
                       {favourites && option.favourable !== false && (
@@ -424,9 +442,9 @@ export function Picker({
                 </div>
               );
             })}
-            {q === "" &&
+            {q === "" && filter === "all" &&
               emptyGroups?.map((g) => (
-                <div key={g.group} role="presentation" data-testid={`picker-group-${g.group.toLowerCase()}`}>
+                <div key={g.group} role="presentation" data-testid={g.testId ?? `picker-group-${g.group.toLowerCase()}`}>
                   <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">{g.group}</div>
                   <p className="px-2.5 pb-2 text-[12px] text-subtle-foreground">{g.text}</p>
                 </div>

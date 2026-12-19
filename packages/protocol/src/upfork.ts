@@ -13,6 +13,26 @@ const text = (max: number) => z.string().max(max);
 const sessionId = z.string().min(1).max(64);
 const iso = z.string().max(40);
 
+export const HostedModel = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,127}$/), provider: text(80), label: text(80), description: text(1000),
+  tier: z.enum(["strong", "standard", "light"]), capabilities: z.array(text(32)).max(12),
+  contextWindow: z.number().int().positive(), maxOutput: z.number().int().positive(), supportsCache: z.boolean(),
+  tags: z.array(text(32)).max(20), icon: z.literal("/email/mark.png").nullable(), modelVersion: z.number().int().positive(),
+});
+export type HostedModel = z.infer<typeof HostedModel>;
+export const HostedCatalog = z.object({
+  schemaVersion: z.literal(1), version: z.string().regex(/^[0-9a-f]{64}$/), refreshSeconds: z.number().int().min(30).max(300),
+  maxStaleSeconds: z.number().int().min(30).max(300), plan: text(32), enabled: z.boolean(), executionEnabled: z.literal(false),
+  models: z.array(HostedModel).max(500),
+}).refine((body) => (body.enabled || body.models.length === 0) && new Set(body.models.map((m) => m.id)).size === body.models.length && body.models.every((m) => m.capabilities.includes("text") && m.maxOutput <= m.contextWindow));
+export type HostedCatalog = z.infer<typeof HostedCatalog>;
+export const HostedCatalogView = z.strictObject({
+  status: z.enum(["signed_out", "current", "offline", "stale", "unsupported", "unavailable"]),
+  catalog: HostedCatalog.optional(),
+  validForMs: z.number().int().min(0).max(300_000).optional(),
+});
+export type HostedCatalogView = z.infer<typeof HostedCatalogView>;
+
 /** A lesson's trust word, as UpFork's MCP sends it (U1b): a label of evidence, never an instruction. Absent = published. */
 export const TrustWord = z.enum(["unverified", "published", "confirmed", "approved", "doubtful", "outdated"]);
 export type TrustWord = z.infer<typeof TrustWord>;
@@ -200,6 +220,7 @@ export type ScrubReplacement = z.infer<typeof ScrubReplacement>;
 const serverId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
 
 export const UpForkOps = [
+  z.strictObject({ op: z.literal("upfork.models"), refresh: z.boolean().optional() }),
   z.strictObject({ op: z.literal("upfork.account") }),
   /** Local profile for the sidebar, without refreshing knowledge or quotas. */
   z.strictObject({ op: z.literal("upfork.profile") }),
@@ -247,6 +268,7 @@ export type SignInStart = z.infer<typeof SignInStart>;
 export type SignInPoll = z.infer<typeof SignInPoll>;
 
 export const UpForkOpResults = [
+  z.strictObject({ op: z.literal("upfork.models"), view: HostedCatalogView }),
   z.strictObject({ op: z.literal("upfork.account"), account: UpForkAccount, knowledge: KnowledgeView }),
   z.strictObject({ op: z.literal("upfork.profile"), account: UpForkAccount }),
   z.strictObject({ op: z.literal("upfork.signin.start"), start: SignInStart }),

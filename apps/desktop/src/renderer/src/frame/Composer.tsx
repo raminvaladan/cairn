@@ -6,7 +6,7 @@
 import { ArrowUp, Bot, Check, ChevronDown, ChevronUp, FolderGit2, FolderOpen, GraduationCap, ListPlus, Paperclip, Square, Target, X } from "lucide-react";
 import { DraftAttachment } from "./Attachments";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { CheckKind, CheckSpec, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
+import type { CheckKind, CheckSpec, HostedCatalogView, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
 import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
@@ -17,7 +17,7 @@ import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { cx } from "../ui/presence";
 import type { ContextSnapshot } from "../live/store";
-import { modelOptions } from "./ModelOptions";
+import { hostedCatalogStatus, modelOptions } from "./ModelOptions";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
 import { KeepAwakeToggle } from "./KeepAwake";
@@ -43,6 +43,8 @@ export interface ComposerProps {
   /** P11: for a new session, the searchable environment picker (brief §6.5), in the place of the folder button. */
   environmentPicker?: ReactNode;
   models: PickModel[];
+  loadHostedModels?: (refresh: boolean) => Promise<HostedCatalogView>;
+  hostedAccountKey?: string;
   accountsLoaded?: boolean;
   favourites: string[];
   onFavourites: (ids: string[]) => void;
@@ -173,7 +175,29 @@ export function Composer(p: ComposerProps) {
   const sessionModel = p.timeline ? p.models.find((m) => m.id === p.timeline!.modelId) : undefined;
   const takesMidWork = sessionModel ? modelTakesMidWork(sessionModel) : false;
   const area = useRef<HTMLTextAreaElement>(null);
-  const options = useMemo(() => modelOptions(p.models), [p.models]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [hosted, setHosted] = useState<HostedCatalogView>();
+  const [hostedOwner, setHostedOwner] = useState<string>();
+  const visibleHosted = hostedOwner === p.hostedAccountKey && pickerOpen ? hosted : undefined;
+  const options = useMemo(() => modelOptions(p.models, visibleHosted), [p.models, visibleHosted]);
+  useEffect(() => {
+    if (!pickerOpen || !p.loadHostedModels) return;
+    let active = true;
+    const read = (refresh: boolean) => void p.loadHostedModels!(refresh).then((view) => {
+      if (active) { setHosted(view); setHostedOwner(p.hostedAccountKey); }
+    }).catch(() => {
+      if (active) { setHosted({ status: "unavailable" }); setHostedOwner(p.hostedAccountKey); }
+    });
+    read(true);
+    const timer = setInterval(() => read(false), 20_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [pickerOpen, p.loadHostedModels, p.hostedAccountKey]);
+  useEffect(() => {
+    if (!hosted?.catalog) return;
+    const expiry = setTimeout(() => setHosted(view => view === hosted ? { status: "stale" } : view), hosted.validForMs ?? 0);
+    return () => clearTimeout(expiry);
+  }, [hosted]);
+  const hostedStatus = hostedCatalogStatus(visibleHosted);
   const favs = useMemo(() => new Set(p.favourites), [p.favourites]);
   const favourites = useMemo(
     () => ({
@@ -415,14 +439,18 @@ export function Composer(p: ComposerProps) {
               onChange={p.onModel}
               searchPlaceholder="Search models"
               options={options}
-              width={380}
+              width={650}
+              maxHeight={650}
+              spacious
+              filters={[{ id: "all", label: "All models" }, { id: "free", label: "Free" }, { id: "subscription", label: "UpFork subscription" }, { id: "own", label: "Your API keys" }]}
+              onOpenChange={(open) => { setPickerOpen(open); if (!open) setHosted(undefined); }}
               favourites={favourites}
               emptyGroups={[
-                ...(noModel ? [{ group: "Mine", text: "No models of your own yet: a provider key with models ticked appears here." }] : []),
-                { group: "Cairn", text: "Cairn's own models arrive with the subscription." },
+                ...(noModel ? [{ group: "Your API keys", text: "Add a provider key and enable models to use them here." }] : []),
+                ...(!visibleHosted?.catalog?.models.length ? [{ group: "UpFork subscription", testId: "picker-group-cairn", text: hostedStatus }] : []),
                 { group: "Community", text: "Donated models arrive with the community pool." },
               ]}
-              footer="Prices per million tokens, input / output. Ctrl+D adds the highlighted model to favourites."
+              footer={<div className="space-y-1"><p role="status">{hostedStatus}</p><p>API prices in USD per million tokens (input / output). Free shows known zero-token prices. Ctrl+D adds a favourite.</p></div>}
               trigger={<TriggerLabel icon={p.modelValue === AUTO ? <Bot aria-hidden className="size-3.5" /> : undefined}>{modelLabel}</TriggerLabel>}
               triggerClassName={cx(PICKER_TRIGGER, "shrink-0 max-w-[13rem]")}
             />
