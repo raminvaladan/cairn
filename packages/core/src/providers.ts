@@ -369,7 +369,7 @@ export class ProviderService {
     if (sessionId) {
       this.o.opened.events.append(sessionId, {
         type: "usage.recorded",
-        payload: { requestId: row.requestId, modelId: row.modelId, tokensIn: row.tokensIn, tokensOut: row.tokensOut, tokensCached: row.tokensCached, cost: row.cost, currency: row.currency, estimated: row.estimated },
+        payload: { requestId: row.requestId, modelId: row.modelId, tokensIn: row.tokensIn, tokensOut: row.tokensOut, tokensCached: row.tokensCached, cost: row.cost, currency: row.currency, estimated: row.estimated, cacheWriteTokens: usage.cacheWriteTokens, ...(usage.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}), ...(usage.reportedCost !== undefined ? { reportedCost: usage.reportedCost } : {}) },
       });
     }
   }

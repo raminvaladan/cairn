@@ -218,6 +218,7 @@ export const DEFAULT_LIMITS: AgentLimits = {
 };
 
 export interface AgentOptions {
+  bench?: (event: StoredEvent) => void;
   desktopPower?: DesktopPower;
   opened: OpenedDatabase;
   providers: ProviderService;
@@ -2587,6 +2588,9 @@ export class Agent {
     for (const e of stored) {
       run.view.apply(e);
       this.#emit(run, e);
+      if (e.type === "turn.started" || e.type === "turn.ended") {
+        try { this.#o.bench?.(e); } catch { /* Optional telemetry cannot disrupt a session. */ }
+      }
       if (e.type === "file.changed" && this.#o.knowing) {
         const folder = run.view.created?.folders[0];
         const rel = folder ? relTo(folder, e.payload.path) : undefined;

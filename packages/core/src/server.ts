@@ -1,3 +1,4 @@
+import { benchTask } from "./upfork/bench.js";
 /**
  * The core's message handler, independent of how messages arrive (Electron utility-process port or Node IPC).
  * Every message from main is parsed here, where it enters the core; an invalid one is rejected and logged.
@@ -244,7 +245,38 @@ export function createCoreServer(opts: CoreServerOptions): CoreServer {
       const background = new BackgroundProcesses();
       backgrounds.set(dir, background);
       const tools = opts.tools ?? createDefaultTools({ background });
+      const consented = new Map<string, { owner: string; turnId: string }>();
       a = new Agent({
+        bench: event => {
+          if (!event.turnId || process.env["CAIRN_BENCH_TELEMETRY"] !== "1") {
+            consented.delete(event.sessionId);
+            return;
+          }
+          const service = upfork(dir);
+          const account = service.auth.account();
+          const identity = account.state === "signed_in" ? account.signedInAt : undefined;
+          if (event.type === "turn.started") {
+            const previous = consented.get(event.sessionId);
+            if (!identity) { consented.delete(event.sessionId); return; }
+            if (!["check_failed", "resume", "checks_now"].includes(event.payload.trigger) || !previous || previous.owner !== identity)
+              consented.set(event.sessionId, { owner: identity, turnId: event.turnId });
+            return;
+          }
+          const consent = consented.get(event.sessionId);
+          if (!identity || consent?.owner !== identity) { consented.delete(event.sessionId); return; }
+          try {
+            const task = benchTask(database(dir).events.read(event.sessionId), event, id => {
+              try { return providers(dir).modelById(id).modelKey; } catch { return "other"; }
+            }, consent.turnId);
+            if (!task) return;
+            void (async () => {
+              const token = await service.auth.accessToken();
+              if (!token || process.env["CAIRN_BENCH_TELEMETRY"] !== "1" || service.auth.account().signedInAt !== consent.owner) return;
+              const response = await service.http.request(`${service.baseUrl}/api/cairn/v1/bench`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(task), signal: AbortSignal.timeout(8000), firstByteMs: 8000 });
+              await response.text();
+            })().catch(() => undefined);
+          } catch { /* Telemetry is optional and cannot interrupt a turn. */ }
+        },
         ...(desktopPower ? { desktopPower } : {}),
         opened: database(dir),
         providers: providers(dir),
