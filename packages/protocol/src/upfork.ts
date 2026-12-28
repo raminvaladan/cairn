@@ -219,7 +219,21 @@ export const ScrubReplacement = z.strictObject({
 export type ScrubReplacement = z.infer<typeof ScrubReplacement>;
 const serverId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
 
+const VoiceQuote = z.strictObject({
+  feature: z.enum(["hear", "speak"]), version: z.number().int().positive(),
+  maximum: z.number().nonnegative(), currency: text(16), perSecond: z.number().nonnegative(),
+  remaining: z.number().nonnegative(), available: z.boolean(),
+  modelId: text(100), voices: z.array(text(40)), languages: z.array(text(40)),
+});
+export const VoiceQuotes = z.array(VoiceQuote).max(2);
+export const VoiceOutput = z.union([
+  z.strictObject({ text: text(8000) }),
+  z.strictObject({ wav: z.string().max(699052).regex(/^[A-Za-z0-9+/]+={0,2}$/) }),
+]);
 export const UpForkOps = [
+  z.strictObject({ op: z.literal("upfork.voice.options") }),
+  z.strictObject({ op: z.literal("upfork.voice"), quote: VoiceQuote,
+    wav: z.string().max(699052).optional(), text: text(200).optional() }),
   z.strictObject({ op: z.literal("upfork.models"), refresh: z.boolean().optional() }),
   z.strictObject({ op: z.literal("upfork.account") }),
   /** Local profile for the sidebar, without refreshing knowledge or quotas. */
@@ -268,6 +282,8 @@ export type SignInStart = z.infer<typeof SignInStart>;
 export type SignInPoll = z.infer<typeof SignInPoll>;
 
 export const UpForkOpResults = [
+  z.strictObject({ op: z.literal("upfork.voice.options"), quotes: VoiceQuotes }),
+  z.strictObject({ op: z.literal("upfork.voice"), output: VoiceOutput }),
   z.strictObject({ op: z.literal("upfork.models"), view: HostedCatalogView }),
   z.strictObject({ op: z.literal("upfork.account"), account: UpForkAccount, knowledge: KnowledgeView }),
   z.strictObject({ op: z.literal("upfork.profile"), account: UpForkAccount }),

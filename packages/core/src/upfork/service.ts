@@ -5,6 +5,7 @@
  * Where UpFork is: `https://upfork.dev`, unless the app was started with `CAIRN_UPFORK_URL` (a local API or the fake in
  * tests). An override must be https, or http to this machine only, so a token never crosses a network in clear.
  */
+import { VoiceQuotes, VoiceOutput } from "@cairn/protocol";
 import type { LessonDraftFields, NetworkSettings, SessionOp, SessionOpResult } from "@cairn/protocol";
 import type { OpenedDatabase, SecretStore } from "@cairn/db";
 import type { Logger } from "@cairn/logging";
@@ -206,6 +207,40 @@ export class UpForkService {
   /** The window's ops, or undefined for every other op. */
   async op(op: SessionOp, recorder: () => KnowledgeRecorder): Promise<SessionOpResult | undefined> {
     switch (op.op) {
+      case "upfork.voice.options":
+      case "upfork.voice": {
+        const token = await this.auth.accessToken();
+        if (!token) throw new Error("Sign in to use voice.");
+        const payload = op.op === "upfork.voice" ? {
+          id: crypto.randomUUID(), feature: op.quote.feature, version: op.quote.version,
+          currency: op.quote.currency, maximum: op.quote.maximum, text: op.text, wav: op.wav,
+        } : undefined;
+        let raw: string;
+        let status: number;
+        try {
+          const response = await this.http.request(`${this.baseUrl}/api/cairn/v1/voice`, {
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            ...(payload ? { method: "POST", body: JSON.stringify(payload) } : {}),
+            signal: AbortSignal.timeout(20000), firstByteMs: 20000,
+          });
+          raw = await response.text();
+          status = response.status;
+        } catch {
+          throw new Error("Voice unavailable.");
+        }
+        if (status === 403 || status === 429 || status === 402)
+          throw new Error("Check your voice plan or remaining budget.");
+        if (status !== 200 || raw.length > 710000) throw new Error("Voice unavailable.");
+        // The server logs operation failures. Never propagate response bodies or parser excerpts.
+        try {
+          const result: unknown = JSON.parse(raw);
+          return op.op === "upfork.voice.options"
+            ? { op: op.op, quotes: VoiceQuotes.parse(result) }
+            : { op: op.op, output: VoiceOutput.parse(result) };
+        } catch {
+          throw new Error("Invalid voice response.");
+        }
+      }
       case "upfork.models":
         return { op: "upfork.models", view: await this.models.read(op.refresh) };
       case "upfork.profile":

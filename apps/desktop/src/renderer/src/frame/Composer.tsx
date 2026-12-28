@@ -16,7 +16,8 @@ import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { cx } from "../ui/presence";
-import type { ContextSnapshot } from "../live/store";
+import { Voice } from "./Voice";
+import type { ContextSnapshot, LiveStore } from "../live/store";
 import { hostedCatalogStatus, modelOptions } from "./ModelOptions";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
@@ -44,6 +45,7 @@ export interface ComposerProps {
   environmentPicker?: ReactNode;
   models: PickModel[];
   loadHostedModels?: (refresh: boolean) => Promise<HostedCatalogView>;
+  voiceOp?: LiveStore["op"];
   hostedAccountKey?: string;
   accountsLoaded?: boolean;
   favourites: string[];
@@ -137,6 +139,7 @@ function DoneMenu({ done }: { done: NonNullable<ComposerProps["done"]> }) {
 }
 
 export function Composer(p: ComposerProps) {
+  const lastReply = p.timeline?.rows.findLast(row => row.kind === "assistant" && !row.streaming && !row.learning);
   const [text, setTextState] = useState(() => (draftText.get(p.sessionId) ?? ""));
   const [files, setFilesState] = useState(() => p.timeline ? [] : draftFiles);
   const [sending, setSending] = useState(false);
@@ -419,6 +422,13 @@ export function Composer(p: ComposerProps) {
           <IconButton size="sm" label="Attach PDFs, images or text files (you can also paste or drop them)" disabled={p.running || sending} onClick={() => filePicker.current?.click()}>
             <Paperclip aria-hidden className="size-4" />
           </IconButton>
+          {p.voiceOp && <Voice key={`${p.sessionId}/${p.hostedAccountKey}`} op={p.voiceOp}
+            disabled={sending || p.running || !!proposal}
+            reply={lastReply?.kind === "assistant" ? lastReply.text : undefined}
+            insert={value => {
+              setText(text ? `${text}\n${value}` : value);
+              area.current?.focus();
+            }} />}
           <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
             {p.environmentPicker ? (
               p.environmentPicker

@@ -408,8 +408,14 @@ function unlockSecureStorage(core: CoreSupervisor): void {
 
 function hardenSession(): void {
   const ses = session.defaultSession;
-  // Every permission (camera, microphone, notifications, geolocation, clipboard read, HID, serial, …) is refused.
-  ses.setPermissionRequestHandler((_wc, permission, callback) => {
+  // Only the focused Cairn top frame may request audio capture.
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission === "media" && wc === mainWindow?.webContents && wc.isFocused() &&
+        details.isMainFrame && isTrustedSender(details.requestingUrl, DEV_SERVER) &&
+        "mediaTypes" in details && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio") {
+      callback(true);
+      return;
+    }
     log.warn("denied permission request", { permission });
     callback(false);
   });

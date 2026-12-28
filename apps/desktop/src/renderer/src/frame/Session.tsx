@@ -624,6 +624,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           environmentPicker={environmentPicker}
           models={models}
           loadHostedModels={loadHostedModels}
+          voiceOp={store.op.bind(store)}
           hostedAccountKey={`${store.upforkAccount?.state ?? "unknown"}/${store.upforkAccount?.signedInAt ?? ""}/${store.upforkAccount?.email ?? ""}`}
           accountsLoaded={store.accountsLoaded}
           favourites={store.favourites}
