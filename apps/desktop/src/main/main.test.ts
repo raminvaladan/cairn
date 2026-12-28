@@ -3,9 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger, type Logger } from "@cairn/logging";
 import { PROTOCOL_VERSION, type MainToCore } from "@cairn/protocol";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { allowsMicrophone, createProviderHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { legacyDataDir, resolveDataDir, type DataDirFs } from "./data-dir.js";
 import { TITLE_BAR_BACKGROUND, dimmed, scrimProgress, titleBarOverlay } from "./theme.js";
+
+it("grants audio alone to the focused Cairn top frame", () => {
+  const request: Electron.MediaAccessPermissionRequest = { requestingUrl: "app://cairn/index.html", isMainFrame: true, mediaTypes: ["audio"] };
+  expect(allowsMicrophone(true, "media", request)).toBe(true);
+  expect(allowsMicrophone(false, "media", request)).toBe(false);
+  expect(allowsMicrophone(true, "media", { ...request, isMainFrame: false })).toBe(false);
+  expect(allowsMicrophone(true, "media", { ...request, requestingUrl: "app://other/" })).toBe(false);
+  expect(allowsMicrophone(true, "media", { ...request, mediaTypes: ["audio", "video"] })).toBe(false);
+  expect(allowsMicrophone(true, "display-capture", request)).toBe(false);
+});
 
 function memoryLogger(): Logger & { lines: Record<string, unknown>[] } {
   const lines: Record<string, unknown>[] = [];

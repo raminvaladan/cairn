@@ -13,7 +13,7 @@ import { NetworkWatch } from "./network-watch.js";
 import { KeepAwake } from "./keep-awake.js";
 import { createLogger } from "@cairn/logging";
 import { CoreSupervisor, type CoreChild } from "./core-supervisor.js";
-import { StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
+import { allowsMicrophone, StreamBatcher, createProviderHandlers, createSessionHandlers, handlePreloadRejection, handleRendererPing, isDevServer, isTrustedSender } from "./ipc.js";
 import { isGitHubPage } from "./github-link.js";
 import { SCHEME, callbackFromArgv, isUpForkPage, upforkOrigin } from "./upfork-link.js";
 import { openUpForkSignIn } from "./signin-browser.js";
@@ -410,9 +410,7 @@ function hardenSession(): void {
   const ses = session.defaultSession;
   // Only the focused Cairn top frame may request audio capture.
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
-    if (permission === "media" && wc === mainWindow?.webContents && wc.isFocused() &&
-        details.isMainFrame && isTrustedSender(details.requestingUrl, DEV_SERVER) &&
-        "mediaTypes" in details && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio") {
+    if (allowsMicrophone(wc === mainWindow?.webContents && wc.isFocused(), permission, details, DEV_SERVER)) {
       callback(true);
       return;
     }

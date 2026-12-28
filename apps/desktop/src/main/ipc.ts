@@ -46,6 +46,15 @@ import {
 
 import type { Logger } from "@cairn/logging";
 
+export function allowsMicrophone(
+  focusedMainWindow: boolean, permission: string, details: Electron.PermissionRequest | Electron.MediaAccessPermissionRequest, devServer?: string,
+): boolean {
+  return focusedMainWindow && permission === "media" && details.isMainFrame &&
+    isTrustedSender(details.requestingUrl, devServer) &&
+    "mediaTypes" in details && Array.isArray(details.mediaTypes) &&
+    details.mediaTypes.length === 1 && details.mediaTypes[0] === "audio";
+}
+
 /** Only our own page may call main. `app://cairn/` in a packaged build, the dev server in development. */
 export function isTrustedSender(frameUrl: string | undefined, devServerUrl: string | undefined): boolean {
   if (!frameUrl) return false;

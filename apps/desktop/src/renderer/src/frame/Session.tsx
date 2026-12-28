@@ -624,6 +624,10 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           environmentPicker={environmentPicker}
           models={models}
           loadHostedModels={loadHostedModels}
+          voiceAgents={summary && store.sessions.filter(item =>
+            item.id === summary.id || item.id === summary.parentSessionId || item.parentSessionId === summary.id)}
+          onVoiceAgent={onStarted}
+          voiceOffline={!store.ready || !!store.error || !!timeline?.gap || !!timeline?.connection || (!!sessionId && (!timeline || !summary))}
           voiceOp={store.op.bind(store)}
           hostedAccountKey={`${store.upforkAccount?.state ?? "unknown"}/${store.upforkAccount?.signedInAt ?? ""}/${store.upforkAccount?.email ?? ""}`}
           accountsLoaded={store.accountsLoaded}

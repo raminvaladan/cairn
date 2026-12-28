@@ -336,6 +336,7 @@ export class Timeline {
   tasks: TaskView[] = [];
   usage: Usage = { cost: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, requests: 0, estimated: false, unpriced: 0 };
   openTurn: { turnId: string; startedAt: number; steps: number; cost: number; tokensOut: number } | undefined;
+  lastTurnEndId: string | undefined;
   lastTurnEnd: { reason: string; detail?: string } | undefined;
   desktopPower: EventPayload<"desktop.power"> | undefined;
   retrying = false;
@@ -456,6 +457,7 @@ export class Timeline {
         this.openTurn = { turnId: e.turnId ?? e.id, startedAt: at, steps: 0, cost: 0, tokensOut: 0 };
         // A new task (the person's message, a queued one) starts with no contract of its own.
         if (e.payload.trigger !== "check_failed" && e.payload.trigger !== "resume" && e.payload.trigger !== "checks_now") this.contract = undefined;
+        this.lastTurnEndId = undefined;
         this.lastTurnEnd = undefined;
         this.pendingComments = 0;
         return true;
@@ -472,6 +474,7 @@ export class Timeline {
         this.connection = undefined;
         this.checking = undefined;
         this.#learningNext = false;
+        this.lastTurnEndId = e.id;
         this.lastTurnEnd = { reason: e.payload.reason, ...(e.payload.detail ? { detail: e.payload.detail } : {}) };
         this.#endStreaming(at);
         // A turn that simply finished needs no row; any other ending says why, in the engine's own words.

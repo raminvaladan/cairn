@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Mic, Square, Volume2, X } from "lucide-react";
+import { Announcements, acceptsTranscript, voiceControl, type Notice } from "./voiceSession";
 import type { LiveStore } from "../live/store";
 import { Button, IconButton } from "../ui/controls";
 
@@ -7,6 +8,11 @@ type Quote = Awaited<ReturnType<typeof options>>[number];
 type Props = {
   op: LiveStore["op"];
   disabled: boolean;
+  canDictate: boolean;
+  sessionId: string | undefined;
+  agents: { id: string; title: string }[] | undefined;
+  onAgent: ((id: string) => void) | undefined;
+  current: Notice;
   reply: string | undefined;
   insert: (value: string) => void;
 };
@@ -44,23 +50,33 @@ function release(stream: MediaStream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function Voice({ op, disabled, reply, insert }: Props) {
+export function Voice({ op, disabled, canDictate, sessionId, agents, onAgent, current, reply, insert }: Props) {
   const [open, setOpen] = useState(false);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [status, setStatus] = useState("");
-  const [preview, setPreview] = useState<string>();
+  const [preview, setPreview] = useState<{ text: string; sessionId: string | undefined }>();
+  const [subscription, setSubscription] = useState<{ events: Announcements; cap: Quote }>();
+  const [quiet, setQuiet] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [coreReady, setCoreReady] = useState(true);
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const generation = useRef(0);
   const cleanup = useRef<() => void>(() => {});
   const finish = useRef<(() => void) | undefined>(undefined);
-
+  const active = useRef(false);
+  const recording = useRef(false);
 
   function stop() {
     generation.current++;
     cleanup.current();
     cleanup.current = () => {};
     finish.current = undefined;
+    active.current = false;
+    recording.current = false;
+    setListening(false);
     setBusy(false);
     setSeconds(0);
     setStatus("");
@@ -68,13 +84,16 @@ export function Voice({ op, disabled, reply, insert }: Props) {
 
   function close() {
     stop();
+    setSubscription(undefined);
+    setHandsFree(false);
+    setQuiet(false);
     setOpen(false);
     setPreview(undefined);
     setQuotes([]);
   }
 
-  useEffect(() => {
-    const interrupt = () => stop();
+  useLayoutEffect(() => {
+    const interrupt = () => close();
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
@@ -94,12 +113,41 @@ export function Voice({ op, disabled, reply, insert }: Props) {
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    const bridge = window.cairn;
+    if (!bridge) return;
+    const core = bridge.onCoreStatus(status => {
+      setCoreReady(status.state === "ready");
+      if (status.state !== "ready") close();
+    });
+    const connection = bridge.connection.onStatus(status => {
+      const lost = status.asleep || status.internet === "down";
+      if (lost) close();
+      setOffline(lost);
+    });
+    return () => { core(); connection(); };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (disabled || offline || !coreReady) close();
+    else if (!canDictate) {
+      if (recording.current) stop();
+      setPreview(undefined);
+    }
+  }, [disabled, offline, coreReady, canDictate]);
+
   useEffect(() => {
-    if (disabled) close();
-  }, [disabled]);
+    if (!subscription || !sessionId || !open || !coreReady) return;
+    // Wait for the current announcement to finish, then consider only the latest state.
+    if (busy && active.current && !recording.current && !quiet) return;
+    const text = subscription.events.next(sessionId, current,
+      !quiet && !active.current && !disabled && !offline && document.hasFocus() && !document.hidden);
+    if (text) void speak(subscription.cap, text, true);
+  }, [subscription, sessionId, current, quiet, disabled, offline, open, busy, coreReady]);
 
   async function show() {
     if (open) return close();
+    if (!document.hasFocus() || document.hidden || !coreReady) return;
     setOpen(true);
     setStatus("Checking voice access…");
     const id = ++generation.current;
@@ -127,6 +175,7 @@ export function Voice({ op, disabled, reply, insert }: Props) {
   function failed(id: number, error: unknown) {
     if (id !== generation.current) return;
     stop();
+    setSubscription(undefined);
     refresh();
     const name = error instanceof Error ? error.name : "";
     setStatus(name === "NotAllowedError" ? "Microphone blocked. Check system permissions or type below."
@@ -135,9 +184,13 @@ export function Voice({ op, disabled, reply, insert }: Props) {
   }
 
   async function record(quote: Quote) {
+    if (!document.hasFocus() || document.hidden || !canDictate) return;
     stop();
     const id = generation.current;
     setBusy(true);
+    active.current = true;
+    recording.current = true;
+    setListening(true);
     setStatus("Waiting for microphone…");
     finish.current = stop;
     try {
@@ -168,13 +221,25 @@ export function Voice({ op, disabled, reply, insert }: Props) {
         }
         const request = generation.current;
         setBusy(true);
+        active.current = true;
+        recording.current = true;
         setStatus(`Transcribing ${(count / rate).toFixed(1)} s…`);
         void op({ op: "upfork.voice", quote, wav: wav(samples.subarray(0, count)) }).then(({ output }) => {
           if (request !== generation.current) return;
           stop();
           refresh();
           if ("text" in output && output.text.trim()) {
-            setPreview(output.text);
+            const control = handsFree && voiceControl(output.text);
+            if (control === "quiet" || control === "stop") {
+              setQuiet(true);
+              if (control === "stop") {
+                setSubscription(undefined);
+                setHandsFree(false);
+              }
+              setStatus(output.text);
+              return;
+            }
+            setPreview({ text: output.text, sessionId });
             setStatus(`Review transcript · ${(count / rate).toFixed(1)} s recorded`);
           } else setStatus("No speech detected. You can type below.");
         }).catch(error => failed(request, error));
@@ -193,22 +258,33 @@ export function Voice({ op, disabled, reply, insert }: Props) {
       };
       source.connect(node);
       node.connect(context.destination);
-      setStatus("Listening · Release to transcribe");
+      setStatus(handsFree ? "Listening · Finish to transcribe" : "Listening · Release to transcribe");
       await context.resume();
     } catch (error) {
       failed(id, error);
     }
   }
 
-  async function speak(quote: Quote) {
-    if (!reply) return;
+  async function speak(quote: Quote, message: string, automatic = false) {
+    if (!message || quiet || !document.hasFocus() || document.hidden) return;
     stop();
     const id = generation.current;
     setBusy(true);
+    active.current = true;
     setStatus("Preparing audio…");
     try {
-      const { output } = await op({ op: "upfork.voice", quote, text: reply.slice(0, 200).replace(/[\uD800-\uDBFF]$/, "") });
+      if (automatic) {
+        const fresh = await options(op);
+        if (generation.current !== id) return;
+        setQuotes(fresh);
+        const next = fresh.find(q => q.feature === "speak");
+        if (!next?.available || next.currency !== quote.currency || next.maximum > quote.maximum)
+          throw new Error("Voice quote changed");
+        quote = next;
+      }
+      const { output } = await op({ op: "upfork.voice", quote, text: message.slice(0, 200).replace(/[\uD800-\uDBFF]$/, "") });
       if (id !== generation.current) return;
+      if (document.hidden || !document.hasFocus()) return close();
       if (!("wav" in output)) throw new Error();
       const bytes = Uint8Array.from(atob(output.wav), char => char.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
@@ -221,7 +297,7 @@ export function Voice({ op, disabled, reply, insert }: Props) {
       };
       audio.onended = () => { if (id === generation.current) { stop(); refresh(); } };
       audio.onerror = () => failed(id, new Error());
-      setStatus("Reading aloud");
+      setStatus(automatic ? message : "Reading aloud");
       await audio.play();
     } catch (error) {
       failed(id, error);
@@ -232,7 +308,7 @@ export function Voice({ op, disabled, reply, insert }: Props) {
   const read = quotes.find(q => q.feature === "speak");
   const cost = (quote: Quote) => `≤ ${quote.maximum} ${quote.currency}`;
   return <div className="relative">
-    <IconButton size="sm" label="Voice" aria-expanded={open} disabled={disabled} onClick={() => void show()}>
+    <IconButton size="sm" label="Voice" aria-expanded={open} disabled={disabled || offline || !coreReady} onClick={() => void show()}>
       <Mic className="size-4" aria-hidden />
     </IconButton>
     {open && <div role="group" aria-label="Voice" className="absolute bottom-full -left-9 z-30 mb-2 w-[min(360px,75vw)] rounded-xl border bg-card p-3 shadow-lg">
@@ -245,11 +321,48 @@ export function Voice({ op, disabled, reply, insert }: Props) {
         {q.feature === "hear" ? "Dictation" : "Read aloud"} · {q.remaining} s left under account limits
         {!q.available && " · Budget exhausted"}
       </p>)}
+      {sessionId && agents && <label className="flex items-center gap-2 text-xs">
+        Agent
+        <select className="min-w-0 flex-1 rounded border bg-background p-1" value={sessionId}
+          disabled={agents.length < 2 || !onAgent}
+          onChange={event => {
+            const id = event.target.value;
+            if (id !== sessionId && agents.some(agent => agent.id === id)) {
+              close();
+              onAgent?.(id);
+            }
+          }}>
+          {agents.map(agent => <option key={agent.id} value={agent.id}>
+            {agent.title} · {agent.id.slice(-6)}
+          </option>)}
+        </select>
+      </label>}
+      <div className="my-2 space-y-1 text-xs">
+        {sessionId && read && <label className="block">
+          <input type="checkbox" checked={!!subscription} disabled={!subscription && (!read.available || busy)}
+            onChange={event => {
+              if (event.target.checked) setSubscription({ events: new Announcements(sessionId, current), cap: read });
+              else { if (!recording.current) stop(); setSubscription(undefined); }
+            }} /> Speak status, completion, errors and questions · {cost(subscription?.cap ?? read)} each
+        </label>}
+        <label className="block"><input type="checkbox" checked={quiet} onChange={event => {
+          if (event.target.checked && !recording.current) stop();
+          setQuiet(event.target.checked);
+        }} /> Quiet mode</label>
+        {hear && <label className="block"><input type="checkbox" checked={handsFree} disabled={recording.current}
+          onChange={event => setHandsFree(event.target.checked)} /> Hands-free · one recording up to 15 s</label>}
+        {handsFree && <p>Say “voice quiet” or “stop voice” during recording. Review other speech before sending.</p>}
+      </div>
       <div className="flex flex-wrap gap-2">
-        {hear && preview === undefined && <button type="button" className="flex touch-none select-none items-center gap-1 rounded-lg border px-2 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
+        {hear && canDictate && preview === undefined && handsFree && <Button size="sm"
+          disabled={!hear.available || (recording.current && !listening)}
+          onClick={() => listening ? finish.current?.() : void record(hear)}>
+          {listening ? "Finish" : `Listen · ${cost(hear)}`}
+        </Button>}
+        {hear && canDictate && preview === undefined && !handsFree && <button type="button" className="flex touch-none select-none items-center gap-1 rounded-lg border px-2 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
           disabled={!hear.available}
           onPointerDown={event => {
-            if (event.button !== 0 || busy) return;
+            if (event.button !== 0 || recording.current) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             void record(hear);
           }}
@@ -259,7 +372,7 @@ export function Voice({ op, disabled, reply, insert }: Props) {
           onKeyDown={event => {
             if (event.key !== " " && event.key !== "Enter") return;
             event.preventDefault();
-            if (!event.repeat && !busy) void record(hear);
+            if (!event.repeat && !recording.current) void record(hear);
           }}
           onKeyUp={event => {
             if (event.key === " " || event.key === "Enter") {
@@ -269,17 +382,23 @@ export function Voice({ op, disabled, reply, insert }: Props) {
           }}>
           <Mic className="size-4" /> Hold · 15 s · {cost(hear)}
         </button>}
-        {read && reply?.trim() && <Button size="sm" disabled={busy || !read.available} onClick={() => void speak(read)}>
+        {read && reply?.trim() && <Button size="sm" disabled={busy || quiet || !read.available} onClick={() => void speak(read, reply)}>
           <Volume2 className="size-4" /> {reply.length > 200 ? "First 200 chars" : "Read reply"} · {cost(read)}
         </Button>}
-        {busy && <Button size="sm" onClick={() => { stop(); refresh(); }}><Square className="size-3" /> Stop</Button>}
+        {busy && <Button size="sm" onClick={() => { stop(); setSubscription(undefined); refresh(); }}><Square className="size-3" /> Stop</Button>}
       </div>
       <p role="status" className="mt-2 text-xs text-muted-foreground">{status} {seconds > 0 && `${seconds} s`}</p>
       {preview !== undefined && <div className="mt-2 space-y-2">
-        <textarea aria-label="Edit transcript" dir="auto" className="w-full rounded-lg border bg-background p-2 text-sm" value={preview}
-          onKeyDown={event => event.stopPropagation()} onChange={event => setPreview(event.target.value)} />
-        <Button size="sm" disabled={!preview.trim() || busy} onClick={() => { insert(preview); close(); }}>Add to draft</Button>
-        <Button size="sm" variant="ghost" onClick={close}>Discard</Button>
+        <textarea aria-label="Edit transcript" dir="auto" className="w-full rounded-lg border bg-background p-2 text-sm" value={preview.text}
+          onKeyDown={event => event.stopPropagation()} onChange={event => setPreview({ ...preview, text: event.target.value })} />
+        <p className="text-xs">Review and send from the composer. Approve tools separately on screen.</p>
+        <Button size="sm" disabled={!preview.text.trim() || recording.current} onClick={() => {
+          if (!acceptsTranscript(preview.sessionId, sessionId, canDictate && !disabled && !offline)) return;
+          insert(preview.text);
+          setPreview(undefined);
+          stop();
+        }}>Add to draft</Button>
+        <Button size="sm" variant="ghost" onClick={() => setPreview(undefined)}>Discard</Button>
       </div>}
     </div>}
   </div>;

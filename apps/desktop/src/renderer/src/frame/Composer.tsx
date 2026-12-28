@@ -16,6 +16,7 @@ import { Button, ContextMeter, IconButton, Segmented } from "../ui/controls";
 import { Dialog } from "../ui/dialog";
 import { Menu, PICKER_TRIGGER, Picker, TriggerLabel } from "../ui/menu";
 import { cx } from "../ui/presence";
+import { notice } from "./voiceSession";
 import { Voice } from "./Voice";
 import type { ContextSnapshot, LiveStore } from "../live/store";
 import { hostedCatalogStatus, modelOptions } from "./ModelOptions";
@@ -45,6 +46,9 @@ export interface ComposerProps {
   environmentPicker?: ReactNode;
   models: PickModel[];
   loadHostedModels?: (refresh: boolean) => Promise<HostedCatalogView>;
+  voiceAgents?: { id: string; title: string }[] | undefined;
+  onVoiceAgent?: (id: string) => void;
+  voiceOffline?: boolean;
   voiceOp?: LiveStore["op"];
   hostedAccountKey?: string;
   accountsLoaded?: boolean;
@@ -423,7 +427,10 @@ export function Composer(p: ComposerProps) {
             <Paperclip aria-hidden className="size-4" />
           </IconButton>
           {p.voiceOp && <Voice key={`${p.sessionId}/${p.hostedAccountKey}`} op={p.voiceOp}
-            disabled={sending || p.running || !!proposal}
+            sessionId={p.sessionId} agents={p.voiceAgents} onAgent={p.onVoiceAgent}
+            current={p.timeline && notice(p.timeline, p.running)}
+            disabled={!!p.voiceOffline || sending || refining || proposal !== undefined}
+            canDictate={!p.running && !p.timeline?.waiting && !p.timeline?.stoppedFor && !p.timeline?.rows.some(row => row.kind === "ask" && !row.answered)}
             reply={lastReply?.kind === "assistant" ? lastReply.text : undefined}
             insert={value => {
               setText(text ? `${text}\n${value}` : value);
