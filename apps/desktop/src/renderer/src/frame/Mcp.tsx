@@ -12,6 +12,7 @@
 import { ArrowLeft, Ban, BookOpen, Check, ChevronDown, Copy, ExternalLink, Hand, Lock, LogIn, LogOut, MoreHorizontal, Plug, Plus, RefreshCw, Search, Share2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KnowledgeView, LessonHit, McpLevel, McpServerView, McpToolView, SentLesson, UpForkAccount } from "@cairn/protocol";
+import { Voice } from "./Voice";
 import { useLive } from "../live/store";
 import { WorkspaceHeader, WorkspacePage, WorkspaceMessage } from "../ui/workspace-page";
 import { Badge, Button } from "../ui/controls";
@@ -623,10 +624,13 @@ function SentLessonsPage({ host, onBack }: { host: string | undefined; onBack: (
 function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const store = useLive();
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<LessonHit>();
   const [result, setResult] = useState<{ words: string; lessons: LessonHit[] } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const run = async () => {
-    if (query.trim().length < 2) return;
+    if (busy || query.trim().length < 2) return;
+    setSelected(undefined);
+    setResult(undefined);
     setBusy(true);
     try {
       const r = await store.op({ op: "knowledge.search", query: query.trim() });
@@ -654,10 +658,17 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
         </>
       }
     >
-      <input className={FIELD} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void run()} placeholder="An error's text, or a package and what you are doing" aria-label="Search lessons" data-testid="lesson-search-input" autoFocus />
+      <div className="flex items-center gap-2">
+        <input className={FIELD} value={query} disabled={busy} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void run()} placeholder="An error's text, or a package and what you are doing" aria-label="Search lessons" data-testid="lesson-search-input" autoFocus />
+        {open && <Voice key={selected?.number ?? "search"} op={store.op} disabled={busy} canDictate
+          sessionId={undefined} agents={undefined} onAgent={undefined} current={undefined}
+          reply={selected?.rule} insert={setQuery} lessonSearch />}
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Review the dictated query before searching. Select a verified rule to read it aloud.</p>
       {result && (
         <div className="mt-3" data-testid="lesson-search-result">
           <p className="text-[12px] text-muted-foreground">{result.words}</p>
+          {!result.lessons.length && <p>No matching lessons found.</p>}
           <ul className="mt-1.5 flex flex-col divide-y rounded-lg border">
             {result.lessons.map((l) => (
               <li key={l.number} className="px-3 py-2">
@@ -667,6 +678,9 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
                   <Badge tone={TRUST[l.trust].tone}>{TRUST[l.trust].label}</Badge>
                 </p>
                 <p className="mt-0.5 text-[12.5px] text-muted-foreground">{l.rule}</p>
+                {l.number.startsWith("L-") && (l.trust === "confirmed" || l.trust === "approved") &&
+                  <Button size="sm" disabled={!l.rule.trim() || l.rule.length > 200} onClick={() => setSelected(l)}
+                    aria-pressed={selected === l}>Select {l.number} for voice</Button>}
               </li>
             ))}
           </ul>

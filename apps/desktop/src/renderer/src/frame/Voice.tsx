@@ -6,6 +6,7 @@ import { Button, IconButton } from "../ui/controls";
 
 type Quote = Awaited<ReturnType<typeof options>>[number];
 type Props = {
+  lessonSearch?: boolean;
   op: LiveStore["op"];
   disabled: boolean;
   canDictate: boolean;
@@ -50,7 +51,7 @@ function release(stream: MediaStream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-export function Voice({ op, disabled, canDictate, sessionId, agents, onAgent, current, reply, insert }: Props) {
+export function Voice({ op, disabled, canDictate, sessionId, agents, onAgent, current, reply, insert, lessonSearch }: Props) {
   const [open, setOpen] = useState(false);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [status, setStatus] = useState("");
@@ -311,7 +312,7 @@ export function Voice({ op, disabled, canDictate, sessionId, agents, onAgent, cu
     <IconButton size="sm" label="Voice" aria-expanded={open} disabled={disabled || offline || !coreReady} onClick={() => void show()}>
       <Mic className="size-4" aria-hidden />
     </IconButton>
-    {open && <div role="group" aria-label="Voice" className="absolute bottom-full -left-9 z-30 mb-2 w-[min(360px,75vw)] rounded-xl border bg-card p-3 shadow-lg">
+    {open && <div role="group" aria-label="Voice" className={lessonSearch ? "absolute top-full right-0 z-30 mt-2 w-[min(360px,75vw)] rounded-xl border bg-card p-3 shadow-lg" : "absolute bottom-full -left-9 z-30 mb-2 w-[min(360px,75vw)] rounded-xl border bg-card p-3 shadow-lg"}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">Voice · UpFork sandbox</span>
         <IconButton size="sm" label="Close voice" onClick={close}><X className="size-4" /></IconButton>
