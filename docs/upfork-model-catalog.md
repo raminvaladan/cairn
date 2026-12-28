@@ -19,3 +19,18 @@ The account snapshot is memory-only. Sign-out, account changes, expiry and authe
 The OpenAI Blossom is bundled from the [official brand kit](https://openai.com/brand/). Other recognized marks use the existing local asset set. Unknown brands use a neutral icon. No icon URL is accepted from remote data.
 
 For a local upgrade check, use the existing update manifest and installer checks in `docs/WINDOWS-DISTRIBUTION.md`. Run `pnpm typecheck`, `pnpm package:test`, then `pnpm test:e2e tests/e2e/a13-model-catalog.spec.ts`. The test package enables the inspector and must stay local. The test uses synthetic accounts and a disposable installation.
+
+### A10.4 upgrade and quota boundaries
+
+On Windows, set `CAIRN_PREVIOUS_BUILD` and `CAIRN_NEXT_BUILD` to the unpacked inspector builds of the previous and current revisions. Set `CAIRN_E2E_EXE` to a fresh path under the temporary directory such as `$env:TEMP\cairn-upgrade-$([guid]::NewGuid().ToString("N"))\Cairn.exe`. Stage the first build before Playwright checks the executable.
+
+```powershell
+$target = Split-Path $env:CAIRN_E2E_EXE
+Copy-Item -LiteralPath $env:CAIRN_PREVIOUS_BUILD -Destination $target -Recurse -ErrorAction Stop
+New-Item -ItemType File -Path (Join-Path $target '.upgrade-fixture')
+pnpm test:e2e tests/e2e/a104-upgrade.spec.ts
+```
+
+The test stages the replacement and replaces the files at one disposable path between launches. It keeps the same temporary profile and verifies the saved provider and favourite. This exercises profile compatibility without running an installer against the Windows uninstall registry.
+
+Studio and Cairn share the account and provider safety limits. The server takes the applicable safety caps from both policies and meters them against one provider bucket. User and user-model windows, included allowances and overage consent remain specific to each purpose. Before combining customer quotas, the product owner must specify which plans and services share each window, which cap wins when plans differ, how existing usage and reset anchors carry over, and how included units and overage are charged to each product. Until then the picker reports separate balances.
