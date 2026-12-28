@@ -29,7 +29,14 @@ export class UpForkModels {
     if (this.o.unsupported()) return { status: "unsupported" };
     if (this.#cached) {
       const validForMs = Math.floor(this.#cached.maxStaleSeconds * 1000 - (this.#now() - this.#confirmedAt));
-      if (validForMs > 0) return { status: this.#status, catalog: this.#cached, validForMs };
+      const expires = this.#cached.account?.cairn.endsAt;
+      if (validForMs > 0 && (!expires || Date.parse(expires) > Date.now())) {
+        const catalog = this.#status === "current" ? this.#cached : {
+          ...this.#cached, account: undefined,
+          models: this.#cached.models.map(m => ({ ...m, rate: undefined, allowance: undefined })),
+        };
+        return { status: this.#status, catalog, validForMs: expires ? Math.min(validForMs, Date.parse(expires) - Date.now()) : validForMs };
+      }
     }
     return { status: this.#cached ? "stale" : this.#status };
   }
@@ -55,7 +62,7 @@ export class UpForkModels {
       if (!active()) return;
       if (!token) { this.#status = "offline"; return; }
       const etag = this.#cached ? `"${this.#cached.version}"` : undefined;
-      const res = await this.o.http.request(`${this.o.baseUrl}/api/cairn/v1/models?schemaVersion=1`, { headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(etag ? { "if-none-match": etag } : {}) }, signal: AbortSignal.timeout(8000), firstByteMs: 8000 });
+      const res = await this.o.http.request(`${this.o.baseUrl}/api/cairn/v1/models?schemaVersion=1`, { headers: { authorization: `Bearer ${token}`, accept: "application/json", "x-cairn-details": "1", ...(etag ? { "if-none-match": etag } : {}) }, signal: AbortSignal.timeout(8000), firstByteMs: 8000 });
       const raw = await res.text();
       if (!active()) return;
       if (res.status === 401) {

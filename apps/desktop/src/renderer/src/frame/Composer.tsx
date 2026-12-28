@@ -19,7 +19,7 @@ import { cx } from "../ui/presence";
 import { notice } from "./voiceSession";
 import { Voice } from "./Voice";
 import type { ContextSnapshot, LiveStore } from "../live/store";
-import { hostedCatalogStatus, modelOptions } from "./ModelOptions";
+import { AccountSummary, hostedCatalogStatus, modelOptions } from "./ModelOptions";
 import { COLUMN } from "./TimelineRows";
 import { OrchestraMenu } from "./Orchestra";
 import { KeepAwakeToggle } from "./KeepAwake";
@@ -53,6 +53,7 @@ export interface ComposerProps {
   hostedAccountKey?: string;
   accountsLoaded?: boolean;
   favourites: string[];
+  onReasoning: (modelId: string, choice: "default" | "low" | "medium" | "high") => void;
   onFavourites: (ids: string[]) => void;
   /** The picker's value: a model ref or "auto". */
   modelValue: string;
@@ -465,12 +466,22 @@ export function Composer(p: ComposerProps) {
               emptyGroups={[
                 ...(noModel ? [{ group: "Your API keys", text: "Add a provider key and enable models to use them here." }] : []),
                 ...(!visibleHosted?.catalog?.models.length ? [{ group: "UpFork subscription", testId: "picker-group-cairn", text: hostedStatus }] : []),
-                { group: "Community", text: "Donated models arrive with the community pool." },
               ]}
-              footer={<div className="space-y-1"><p role="status">{hostedStatus}</p><p>API prices in USD per million tokens (input / output). Free shows known zero-token prices. Ctrl+D adds a favourite.</p></div>}
+              footer={<div className="space-y-1"><AccountSummary view={visibleHosted} /><p role="status">{hostedStatus}</p><p>Key rates in USD per million tokens · Input / output · Ctrl+D to favourite</p></div>}
               trigger={<TriggerLabel icon={p.modelValue === AUTO ? <Bot aria-hidden className="size-3.5" /> : undefined}>{modelLabel}</TriggerLabel>}
               triggerClassName={cx(PICKER_TRIGGER, "shrink-0 max-w-[13rem]")}
             />
+            {p.effectiveModel?.thinking && p.effectiveModel.thinking !== "none" &&
+              (p.effectiveModel.thinking !== "budget" || p.effectiveModel.maxOutputTokens > 1024) &&
+              <select aria-label="Reasoning effort" className="max-w-28 rounded bg-transparent px-1 text-xs"
+                value={p.effectiveModel.reasoningChoice ?? "default"} disabled={p.running || sending}
+                onChange={event => {
+                  const value = event.target.value;
+                  if (value === "default" || value === "low" || value === "medium" || value === "high") p.onReasoning(p.effectiveModel!.id, value);
+                }}>
+                <option value="default">Reasoning · Auto</option>
+                <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+              </select>}
             {autoChip && (
               <span title={autoChip.reason} data-testid="auto-chip" className="inline-flex h-6 max-w-[9rem] min-w-[3.5rem] shrink items-center gap-1 rounded-full border border-info/25 bg-info-soft px-2 text-[11.5px] font-medium text-info">
                 <span className="min-w-0 truncate">{autoChip.name}</span>

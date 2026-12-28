@@ -28,6 +28,20 @@ function fixture() {
 }
 
 describe("UpFork subscription catalog", () => {
+  it("removes account details offline and expires a paid plan before the cache deadline", async () => {
+    const f = fixture();
+    const account = { cairn: { name: "Plus", kind: "managed", endsAt: new Date(Date.now() + 120000).toISOString(), usage: [], caps: [] }, studio: null };
+    f.respond(200, { ...first, account });
+    expect((await f.service.read()).catalog?.account?.cairn.name).toBe("Plus");
+    f.offline(true);
+    expect((await f.service.read(true)).catalog?.account).toBeUndefined();
+    f.offline(false);
+    f.respond(200, { ...first, account: { ...account, cairn: { ...account.cairn, endsAt: "2020-01-01T00:00:00Z" } } });
+    expect(await f.service.read(true)).toEqual({ status: "stale" });
+    f.service.reset();
+    expect(f.service.view()).toEqual({ status: "unavailable" });
+  });
+
   it("revalidates with authenticated ETags, reconciles removal, and refuses older protocol/execution flags", async () => {
     const f = fixture();
     expect(await f.service.read()).toEqual({ status: "current", catalog: first, validForMs: 300_000 });

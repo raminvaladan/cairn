@@ -195,6 +195,13 @@ export function Voice({ op, disabled, canDictate, sessionId, agents, onAgent, cu
     setStatus("Waiting for microphone…");
     finish.current = stop;
     try {
+      const fresh = await options(op);
+      if (id !== generation.current) return;
+      setQuotes(fresh);
+      const next = fresh.find(q => q.feature === "hear");
+      if (!next?.available || next.currency !== quote.currency || next.maximum > quote.maximum || next.version !== quote.version)
+        throw new Error("Voice quote changed");
+      quote = next;
       if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("", "NotFoundError");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       if (id !== generation.current) return release(stream);

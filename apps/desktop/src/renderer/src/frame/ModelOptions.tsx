@@ -1,5 +1,5 @@
 import { Bot, Cpu, Eye, Globe, Wrench } from "lucide-react";
-import type { HostedCatalogView } from "@cairn/protocol";
+import type { HostedCatalogView, HostedModel } from "@cairn/protocol";
 import { UpForkMark } from "../brand/UpForkMark";
 import { ProviderMark } from "../brand/ProviderMark";
 import { AUTO, ROUTED_FREE_NOTE, TIER_NAMES, contextWords, isRoutedFree, priceWords, type PickModel } from "../lib/models";
@@ -18,20 +18,62 @@ export function hostedCatalogStatus(view: HostedCatalogView | undefined): string
     case "current":
       if (!view.catalog?.enabled) return "Subscription model access is off for this plan.";
       if (!view.catalog.models.length) return "There are no eligible subscription models for this plan.";
-      return "Subscription catalog previews. Hosted execution will be available in a later release.";
+      return "UpFork models are available to preview. Choose an API key to start a session.";
   }
 }
 
+const providerHosts = new Map([
+  ["openai", "api.openai.com"], ["anthropic", "api.anthropic.com"], ["google", "generativelanguage.googleapis.com"],
+  ["deepseek", "api.deepseek.com"], ["mistral", "api.mistral.ai"], ["mistral ai", "api.mistral.ai"],
+]);
+
+function hostedIcon(model: HostedModel) {
+  const host = providerHosts.get(model.provider.toLowerCase());
+  if (host) return <ProviderMark baseUrl={`https://${host}`} />;
+  return model.icon ? <UpForkMark className="size-5" /> : <Cpu aria-hidden className="size-5" />;
+}
+
+function resetTime(value: string) {
+  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export function AccountSummary({ view }: { view: HostedCatalogView | undefined }) {
+  const account = view?.catalog?.account;
+  if (!account) return view?.catalog ? <p>Plan · {view.catalog.plan}</p> : null;
+  return <div className="max-h-32 space-y-2 overflow-auto text-xs" data-testid="account-usage">
+    {(["cairn", "studio"] as const).map(key => {
+      const plan = account[key];
+      if (!plan) return null;
+      return <section key={key} className="space-y-1">
+        <p className="font-medium text-foreground">{key === "cairn" ? "Cairn" : "Studio"} · {plan.name} · {plan.kind}
+          {plan.endsAt && ` · Ends ${resetTime(plan.endsAt)}`}</p>
+        {plan.usage.length === 0 && <p>Usage unavailable</p>}
+        {plan.usage.map(item => <div key={item.window} className="flex flex-wrap justify-between gap-x-3 tabular-nums">
+          <span>{item.window} · {item.usedUnits ?? "—"} / {item.limitUnits} units used</span>
+          <span>{item.resetAt ? `Resets ${resetTime(item.resetAt)}` : "Starts on first use"}</span>
+        </div>)}
+      </section>;
+    })}
+  </div>;
+}
+
 export function modelOptions(models: readonly PickModel[], hosted?: HostedCatalogView): PickerOption[] {
+  const plan = hosted?.catalog?.account?.cairn;
+  const free = plan?.kind === "free";
   return [
     { id: AUTO, label: "Auto", icon: <Bot aria-hidden className="size-4" />, hint: "Picks among your models by a stated rule", favourable: false, testId: "model-option-auto" },
     ...(hosted?.catalog?.models ?? []).map((m): PickerOption => ({
-      id: `upfork/${m.id}`, label: m.label, group: "UpFork subscription", disabled: true, filterIds: ["subscription"],
-      icon: m.icon === "/email/mark.png" ? <UpForkMark className="size-5" /> : <Cpu aria-hidden className="size-5" />,
+      id: `upfork/${m.id}`, label: m.label, group: free ? "UpFork free pool" : "UpFork subscription", disabled: true, filterIds: free ? ["free"] : ["subscription"],
+      icon: hostedIcon(m),
       testId: `hosted-model-${m.id}`,
       hint: `${m.provider} · ${m.tier[0]!.toUpperCase()}${m.tier.slice(1)} · ${contextWords(m.contextWindow)} context · ${contextWords(m.maxOutput)} output`,
       keywords: `${m.id} ${m.capabilities.join(" ")} ${m.tags.join(" ")} ${m.description}`,
       below: <div className="mt-2 space-y-1.5 pl-12 text-xs text-muted-foreground">
+        {m.rate && <div className="grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums">
+          {m.rate.components.map(c => <span key={c.kind}>{c.kind} · {m.rate?.currency} {c.amount} / {c.unit}</span>)}
+        </div>}
+        {m.allowance && <p>{m.allowance.remaining} / {m.allowance.limit} units left · Resets {resetTime(m.allowance.resetAt)}</p>}
+        {plan?.caps.filter(c => c.modelId === m.id).map(c => <p key={c.window}>{c.window} limit · {c.units} units</p>)}
         {m.description && <p className="break-words">{m.description}</p>}
         <p className="flex flex-wrap gap-1.5">
           {m.capabilities.map((c) => <span key={c} className="rounded border px-1.5 py-0.5">{c}</span>)}
@@ -52,9 +94,11 @@ export function modelOptions(models: readonly PickModel[], hosted?: HostedCatalo
         hint: [m.accountLabel, ...(m.accountProvider && m.accountProvider !== "custom" && m.accountProvider.toLowerCase() !== m.accountLabel.toLowerCase() ? [m.accountProvider] : []), m.slow ? `${TIER_NAMES[m.tier]} · Slow` : TIER_NAMES[m.tier], `${contextWords(m.contextWindow)} context${m.contextWindowSource === "default" ? " (estimated)" : ""}`, m.prices ? `${priceWords(m)} per 1M tokens${m.example ? " (catalog)" : ""}` : "Price unknown"].join(" · "),
         keywords: `${m.modelKey} ${marks.join(" ")} ${m.tier}`,
         // B1: a router's free offer says, under its name, who may see the prompts (one plain line, no choice taken).
-        ...(isRoutedFree(m)
-          ? { below: <p className="mt-1 text-xs leading-snug text-muted-foreground" data-testid={`model-note-${m.modelKey}`}>{ROUTED_FREE_NOTE}</p> }
-          : {}),
+        below: <div className="mt-1 pl-12 text-xs text-muted-foreground">
+          <p>{contextWords(m.maxOutputTokens)} output{m.thinking && m.thinking !== "none" ? ` · Reasoning ${m.reasoningChoice ?? "default"}` : ""}
+            {m.prices && ` · Cache read $${m.prices.cachedInputPerMTok}${m.prices.cacheWritePerMTok !== undefined ? ` · Write $${m.prices.cacheWritePerMTok}` : ""}`}</p>
+          {isRoutedFree(m) && <p className="leading-snug" data-testid={`model-note-${m.modelKey}`}>{ROUTED_FREE_NOTE}</p>}
+        </div>,
         trailing: (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
             {marks.map((mark) => {

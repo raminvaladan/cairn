@@ -632,6 +632,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           hostedAccountKey={`${store.upforkAccount?.state ?? "unknown"}/${store.upforkAccount?.signedInAt ?? ""}/${store.upforkAccount?.email ?? ""}`}
           accountsLoaded={store.accountsLoaded}
           favourites={store.favourites}
+          onReasoning={(modelId, choice) => void store.op({ op: "model.reasoning", modelId, choice }).then(() => store.refreshAccounts())}
           onFavourites={(ids) => void store.setFavourites(ids)}
           modelValue={modelValue}
           onModel={(v) => void onModel(v)}

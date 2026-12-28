@@ -13,16 +13,32 @@ const text = (max: number) => z.string().max(max);
 const sessionId = z.string().min(1).max(64);
 const iso = z.string().max(40);
 
+const amount = z.number().nonnegative();
+const timestamp = z.iso.datetime({ offset: true });
+const product = z.object({
+  name: text(160), kind: z.enum(["free", "managed", "legacy"]), endsAt: timestamp.nullable(),
+  usage: z.array(z.object({
+    window: z.enum(["5h", "week", "month"]), usedUnits: amount.nullable(), limitUnits: amount,
+    remainingUnits: amount, resetAt: timestamp.nullable(),
+  })).max(3),
+  caps: z.array(z.object({ window: text(16), modelId: text(128).nullable(), units: amount })).max(2000),
+});
+
 export const HostedModel = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,127}$/), provider: text(80), label: text(80), description: text(1000),
   tier: z.enum(["strong", "standard", "light"]), capabilities: z.array(text(32)).max(12),
   contextWindow: z.number().int().positive(), maxOutput: z.number().int().positive(), supportsCache: z.boolean(),
+  rate: z.object({ currency: z.enum(["USD", "EUR", "GBP"]), components: z.array(z.object({
+    kind: text(32), unit: text(32), amount,
+  })).max(32) }).nullish(),
+  allowance: z.object({ limit: amount, remaining: amount, resetAt: timestamp }).nullish(),
   tags: z.array(text(32)).max(20), icon: z.literal("/email/mark.png").nullable(), modelVersion: z.number().int().positive(),
 });
 export type HostedModel = z.infer<typeof HostedModel>;
 export const HostedCatalog = z.object({
   schemaVersion: z.literal(1), version: z.string().regex(/^[0-9a-f]{64}$/), refreshSeconds: z.number().int().min(30).max(300),
   maxStaleSeconds: z.number().int().min(30).max(300), plan: text(32), enabled: z.boolean(), executionEnabled: z.literal(false),
+  account: z.object({ cairn: product, studio: product.nullable() }).optional(),
   models: z.array(HostedModel).max(500),
 }).refine((body) => (body.enabled || body.models.length === 0) && new Set(body.models.map((m) => m.id)).size === body.models.length && body.models.every((m) => m.capabilities.includes("text") && m.maxOutput <= m.contextWindow));
 export type HostedCatalog = z.infer<typeof HostedCatalog>;

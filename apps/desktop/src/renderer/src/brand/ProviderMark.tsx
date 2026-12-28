@@ -1,3 +1,4 @@
+import blossom from "./openai.svg";
 import { Cpu } from "lucide-react";
 
 // Brand paths are from the existing UpFork Simple Icons (CC0) asset set.
@@ -12,7 +13,10 @@ export function ProviderMark({ baseUrl }: { baseUrl?: string | undefined }) {
   let path: string | undefined;
   try {
     const url = new URL(baseUrl ?? "");
-    if (url.protocol === "https:" && !url.port && !url.username && !url.password && Object.hasOwn(paths, url.hostname)) path = paths[url.hostname];
+    if (url.protocol === "https:" && !url.port && !url.username && !url.password) {
+      if (url.hostname === "api.openai.com") return <img alt="" className="size-7 dark:invert" src={blossom} />;
+      if (Object.hasOwn(paths, url.hostname)) path = paths[url.hostname];
+    }
   } catch { /* An unknown endpoint has the neutral mark. */ }
   return path ? <svg viewBox="0 0 24 24" aria-hidden className="size-5" fill="currentColor"><path d={path} /></svg> : <Cpu aria-hidden className="size-5" />;
 }

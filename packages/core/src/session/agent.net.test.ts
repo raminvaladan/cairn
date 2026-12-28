@@ -12,6 +12,7 @@ import { PERSIAN_PARAGRAPH } from "../prompt/system.js";
 import { POLICY_DRAFT } from "../prompt/policy.draft.js";
 import { buildMessages, currentState } from "../context/manager.js";
 import { estimateRequest } from "../context/tokens.js";
+import { runSessionOp } from "./ops.js";
 import { SessionView } from "./view.js";
 import { createCoreServer } from "../server.js";
 import { allValid, ask, assertValidConversation, bodies, calls, makeKit, resetCallIds, say, types, type Kit } from "../__test__/kit.js";
@@ -87,6 +88,19 @@ describe("the loop", () => {
     });
     expect(estimate(png)).toBeGreaterThan(0);
     expect(estimate("A".repeat(2 * 1024 * 1024))).toBe(estimate(png));
+  });
+
+  it("sends the selected effort for the chosen model and restores its default", async () => {
+    const k = await kit({ passport: { thinking: "effort" } });
+    const model = k.providers.list()[0]!.models[0]!;
+    fake.load({ turns: [say("First."), say("Second.")] });
+    runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: model.id, choice: "high" });
+    expect(k.providers.list()[0]!.models[0]!.reasoningChoice).toBe("high");
+    await start(k, "Try this");
+    expect(bodies(fake)[0]).toMatchObject({ reasoning_effort: "high" });
+    runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: model.id, choice: "default" });
+    await start(k, "Try again");
+    expect(bodies(fake).at(-1)).not.toHaveProperty("reasoning_effort");
   });
 
   it("abandons a reasoning-only attempt before a restarted stream writes new reasoning", async () => {

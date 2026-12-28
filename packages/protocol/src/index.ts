@@ -121,6 +121,7 @@ export const CoreThemeSet = z.strictObject({
 // ─── Sessions (P5): the agent loop, driven by the CLI now and by the window in P7 ─────────────────────────────────
 
 const sessionId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+export const ReasoningChoice = z.enum(["default", "low", "medium", "high"]);
 const modelRef = z.strictObject({ accountId, modelKey: z.string().min(1).max(200) });
 const messageAttachments = z.array(z.strictObject({
   name: z.string().min(1).max(256),
@@ -373,6 +374,7 @@ export const SessionOp = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("archive"), sessionId, archived: z.boolean() }),
   z.strictObject({ op: z.literal("delete"), sessionId }),
   /** ST1 (item 30): the settings file (no secret), and reading one back (each value checked; what was refused, and why). */
+  z.strictObject({ op: z.literal("model.reasoning"), modelId: z.string().min(1).max(200), choice: ReasoningChoice }),
   z.strictObject({ op: z.literal("settings.export") }),
   z.strictObject({ op: z.literal("settings.import"), file: z.unknown() }),
   z.strictObject({ op: z.literal("prefs") }),
@@ -480,6 +482,7 @@ export const SessionOpResult = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("session.suggest-title"), applied: z.boolean() }),
   z.strictObject({ op: z.literal("archive"), archived: z.boolean() }),
   z.strictObject({ op: z.literal("delete") }),
+  z.strictObject({ op: z.literal("model.reasoning") }),
   z.strictObject({ op: z.literal("settings.export"), file: SettingsFile }),
   z.strictObject({ op: z.literal("settings.import"), applied: z.array(z.string().max(200)).max(1000), refused: z.array(z.strictObject({ key: z.string().max(200), why: z.string().max(500) })).max(1000) }),
   z.strictObject({ op: z.literal("prefs.set") }),
@@ -662,6 +665,8 @@ export const ModelView = z.strictObject({
   working: ModelPassport.shape.working,
   contextWindow: z.number().int().positive(),
   contextWindowSource: ContextWindowSource.optional(),
+  thinking: z.enum(["none", "adaptive", "budget", "effort"]).optional(),
+  reasoningChoice: ReasoningChoice.optional(),
   prices: ModelPrices.nullable(),
   inCatalog: z.boolean(),
   example: z.boolean(),

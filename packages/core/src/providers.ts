@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import type { Logger } from "@cairn/logging";
 import {
+  ReasoningChoice,
   ModelPassport as ModelPassportSchema,
   NetworkSettings,
   type AccountView,
@@ -137,7 +138,7 @@ export class ProviderService {
       label: account.label,
       baseUrl: account.baseUrl ?? "",
       hasKey,
-      models: this.repos.providers.models(account.id).map(modelView),
+      models: this.repos.providers.models(account.id).map(m => modelView(m, new SettingsService(this.o.opened.db))),
     };
   }
 
@@ -330,11 +331,17 @@ export class ProviderService {
     const model = this.model(opts.accountId, opts.modelKey);
     const settings = this.network();
     const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
+    const choice = ReasoningChoice.catch("default").parse(new SettingsService(this.o.opened.db).get(`reasoning.${model.id}`));
+    const reasoning = choice === "default" || !opts.sessionId || model.passport.thinking === "none"
+      ? undefined
+      : model.passport.thinking === "budget"
+        ? { budgetTokens: Math.min(opts.request.maxOutputTokens - 1, { low: 1024, medium: 4096, high: 8192 }[choice]) }
+        : { effort: choice };
     const events = runChat({
       adapter: adapterFor(account.format === "anthropic" ? "anthropic" : "openai"),
       endpoint,
       passport: model.passport,
-      request: { ...opts.request, model: opts.modelKey },
+      request: { ...(reasoning && (!("budgetTokens" in reasoning) || reasoning.budgetTokens >= 1024) ? { reasoning } : {}), ...opts.request, model: opts.modelKey },
       route,
       timeouts: settings.timeouts,
       retry: { maxAttempts: settings.maxAttempts, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 },
@@ -375,7 +382,7 @@ export class ProviderService {
   }
 }
 
-function modelView(m: Model): ModelView {
+function modelView(m: Model, settings: SettingsService): ModelView {
   const p = ModelPassportSchema.safeParse(m.passport);
   const passport = p.success ? applyProvisionalTier(p.data) : undefined;
   return {
@@ -391,6 +398,8 @@ function modelView(m: Model): ModelView {
     ...(p.success && p.data.working ? { working: p.data.working } : {}),
     contextWindow: p.success ? p.data.contextWindow : 1,
     ...(passport?.contextWindowSource ? { contextWindowSource: passport.contextWindowSource } : {}),
+    thinking: passport?.thinking ?? "none",
+    reasoningChoice: ReasoningChoice.catch("default").parse(settings.get(`reasoning.${m.id}`)),
     prices: p.success ? p.data.prices : null,
     inCatalog: p.success ? p.data.source === "catalog" : false,
     example: p.success ? p.data.example === true : false,

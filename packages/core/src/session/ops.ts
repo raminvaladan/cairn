@@ -7,7 +7,7 @@
  */
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
-import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
+import { ModelPassport, ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, DEFAULT_NO_PROGRESS_ROUNDS, KEEP_AWAKE_KEY, LEARNING_KEY, NO_PROGRESS_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { DEFAULT_ASK_MINUTES } from "./ask.js";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY } from "./model-policy.js";
@@ -180,6 +180,14 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
     case "delete":
       deleteSession(opened, agent, op.sessionId);
       return { op: "delete" };
+    case "model.reasoning": {
+      const row = opened.repos.providers.accounts().flatMap(a => opened.repos.providers.models(a.id)).find(m => m.id === op.modelId);
+      const passport = ModelPassport.safeParse(row?.passport);
+      if (!row?.enabled || !passport.success || passport.data.thinking === "none" ||
+        (passport.data.thinking === "budget" && passport.data.maxOutputTokens <= 1024)) throw new Error("Reasoning controls are unavailable for this model.");
+      settings.set(`reasoning.${row.id}`, op.choice);
+      return { op: op.op };
+    }
     case "settings.export":
       return { op: "settings.export", file: exportSettings(opened) };
     case "settings.import":

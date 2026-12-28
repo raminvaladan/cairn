@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import type { CairnApp } from "./app.js";
-import type { HostedModel } from "@cairn/protocol";
+import type { HostedCatalog, HostedModel } from "@cairn/protocol";
 
 /** Record the browser handoff in the installed app without opening a real browser. */
 export async function catchUpForkBrowser(app: CairnApp): Promise<void> {
@@ -111,6 +111,9 @@ const METERED = new Set(["preflight", "search_lessons", "get_lesson"]);
 
 export class UpForkFake {
   hostedModels: HostedModel[] | undefined;
+  memberEmail = "member@example.test";
+  voiceOptions: unknown[] = [];
+  hostedAccount: HostedCatalog["account"];
   hostedCatalogSchema = 1;
   preflightLessons = [PREFLIGHT_LESSON];
   readonly log: FakeRequest[] = [];
@@ -303,14 +306,15 @@ export class UpForkFake {
     }
     if (url.pathname.startsWith("/api/cairn/v1/")) {
       if (!signedIn) return json(401, { error: "invalid_token", error_description: "Sign in again." }, { "www-authenticate": 'Bearer realm="cairn", error="invalid_token"' });
+      if (url.pathname === "/api/cairn/v1/voice" && req.method === "GET") return json(200, this.voiceOptions);
       if (url.pathname === "/api/cairn/v1/models" && this.hostedModels !== undefined) {
-        const content = { schemaVersion: this.hostedCatalogSchema, refreshSeconds: 60, maxStaleSeconds: 300, plan: "test", enabled: true, executionEnabled: false, models: this.hostedModels };
+        const content = { schemaVersion: this.hostedCatalogSchema, refreshSeconds: 60, maxStaleSeconds: 300, plan: "test", enabled: true, executionEnabled: false, models: this.hostedModels, account: this.hostedAccount };
         const version = createHash("sha256").update(JSON.stringify(content)).digest("hex");
         const etag = `"${version}"`;
         if (req.headers["if-none-match"] === etag) { res.writeHead(304, { etag }).end(); return; }
         return json(200, { ...content, version }, { etag });
       }
-      if (url.pathname === "/api/cairn/v1/me") return json(200, { id: "00000000-0000-4000-8000-000000000009", email: "member@example.test", displayName: "Test Member", avatarData: this.avatarData, session: { id: "fake-session", deviceName: "TEST-PC", current: true } });
+      if (url.pathname === "/api/cairn/v1/me") return json(200, { id: "00000000-0000-4000-8000-000000000009", email: this.memberEmail, displayName: "Test Member", avatarData: this.avatarData, session: { id: "fake-session", deviceName: "TEST-PC", current: true } });
       if (url.pathname === "/api/cairn/v1/quota") return json(200, { quotas: [this.#quota()], sharing: this.#sharing() });
       if (url.pathname === "/api/cairn/v1/sharing" && req.method === "GET") return json(200, this.#sharing());
       if (url.pathname === "/api/cairn/v1/sharing" && req.method === "PUT") {
