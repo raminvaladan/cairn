@@ -200,6 +200,7 @@ export class SessionView {
   orchestra: OrchestraState | undefined;
   /** P14: the leader's session when this session is a worker. */
   parentSessionId: string | undefined;
+  supervisedBy: EventPayload<"session.created">["supervisedBy"];
   doneByUser: { kind: string; command: string }[] | undefined;
   readonly queue: QueuedMessage[] = [];
   /** Q1 (item 32): the question cards of this session (open and answered), the gates' refusals, and the assumptions. */
@@ -307,6 +308,7 @@ export class SessionView {
         this.autoModel = e.payload.autoModel ?? false;
         this.mode = e.payload.mode;
         this.parentSessionId = e.payload.parentSessionId ?? undefined;
+        this.supervisedBy = e.payload.supervisedBy;
         return;
       case "mode.changed":
         this.mode = e.payload.to;

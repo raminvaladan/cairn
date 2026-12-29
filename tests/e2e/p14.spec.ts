@@ -145,6 +145,43 @@ function project(): string {
   return dir;
 }
 
+test("A Persian session test opens an independent visible session and reports its reply", async () => {
+  const shop = project();
+  current = await launch();
+  const { app, page } = current;
+  await addAccount(page);
+  await newSessionIn(app, page, shop);
+  await page.getByTestId("checks-card").getByTestId("checks-confirm").click();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId(`model-option-${LEAD}`).click();
+  // Title generation and idle classification can also use the fake. Check the target's own log below.
+  load(Array.from({ length: 6 }, () => say("پیام دریافت شد")));
+  const start = performance.now();
+  await send(page, "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده");
+  await expect.poll(async () => {
+    const result = await page.evaluate(() => window.cairn.sessions.op({ op: "list" }));
+    if (!result.ok || result.result.op !== "list") return 0;
+    return result.result.sessions.filter((s) => !s.parentSessionId).length;
+  }, { timeout: 60_000 }).toBe(2);
+  console.log("Visible session (ms)", performance.now() - start);
+  await expect(page.getByText("پیام دریافت شد").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-testid=session-row]:not([data-worker])")).toHaveCount(2);
+  const supervisor = await page.getByTestId("session").getAttribute("data-session");
+  const child = await page.evaluate(async (supervisorId) => {
+    const list = await window.cairn.sessions.op({ op: "list" });
+    if (!list.ok || list.result.op !== "list") return "list failed";
+    const target = list.result.sessions.find((s) => s.id !== supervisorId);
+    if (!target) return "missing session";
+    const history = await window.cairn.sessions.op({ op: "read", sessionId: target.id });
+    if (!history.ok || history.result.op !== "read") return "read failed";
+    const recorded = history.result.events.some((e) => e.type === "session.created" && JSON.stringify(e.payload).includes(supervisorId!));
+    const responded = history.result.events.some((e) => e.type === "message.model.completed" && JSON.stringify(e.payload).includes("پیام دریافت شد"));
+    return { recorded, responded, types: history.result.events.map((e) => e.type) };
+  }, supervisor);
+  expect(child).toMatchObject({ recorded: true, responded: true });
+  console.log("Reply (ms)", performance.now() - start);
+});
+
 test("P14: a saved orchestra choice remains actionable after the core restarts", async () => {
   const shop = project();
   current = await launch();

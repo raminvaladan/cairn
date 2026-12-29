@@ -136,6 +136,9 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
       if (!dropped && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
     } else if (entry.kind === "assistant") {
       add("assistant", assistantParts(entry, dropped));
+    } else if (entry.callId.startsWith("session-test-") && entry.tool === "start_session") {
+      // The person's test request dispatched directly, without an assistant tool call to pair with this result.
+      add("user", [{ type: "text", text: renderResult(entry, view, state, originOf) }]);
     } else {
       add("user", [{ type: "tool_result", toolCallId: entry.callId, content: renderResult(entry, view, state, originOf), isError: !entry.ok }]);
     }

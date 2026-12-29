@@ -182,6 +182,7 @@ export const EventPayloads = {
     modelId: z.string().max(200),
     autoModel: z.boolean().optional(),
     parentSessionId: Ulid.nullable().optional(),
+    supervisedBy: z.strictObject({ sessionId: Ulid, turnId: Ulid, callId: z.string().max(64) }).optional(),
     brief: z.string().max(100_000).optional(),
     workId: Ulid.optional(),
     workStepId: Ulid.optional(),

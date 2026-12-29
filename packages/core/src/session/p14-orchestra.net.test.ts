@@ -24,7 +24,7 @@ import { SettingsService } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider, testPassport } from "@cairn/providers/fake";
 import { allValid, bodies, calls, contract, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
-import { runSessionOp } from "./ops.js";
+import { listSessions, runSessionOp } from "./ops.js";
 import { ORCHESTRA_KEY, claimsSuccess, forecastOffer, secondModel, workerModel, type Priced } from "./orchestra.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -89,12 +89,109 @@ function answer(sessionId: string, text: string, events: StoredEvent[]) {
 const read = (id: string) => kit.opened.events.read(id);
 const lastCard = (events: readonly StoredEvent[]) => of(events, "proof.card").at(-1)?.payload;
 
+describe("Independent session supervision", () => {
+  const ping = "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده";
+
+  it("dispatches a Persian test directly, with a visible session and a real reply", async () => {
+    await setup();
+    load(say("پیام رسید"), say("پاسخ دریافت شد"));
+    const events: StoredEvent[] = [];
+    const started = performance.now();
+    let dispatched = 0;
+    const result = await kit.agent.run({
+      action: "start", title: "Supervisor", model: { accountId: kit.accountId, modelKey: "worker-model" },
+      folders: [project], text: ping, mode: "manual",
+    }, { onQuestion: "stop", onEvent: (event) => {
+      events.push(event);
+      if (event.type === "session.created" && event.payload.supervisedBy) dispatched = performance.now() - started;
+    } });
+    const elapsed = performance.now() - started;
+    console.log("Session dispatch and response times (ms)", dispatched, elapsed);
+    expect(dispatched).toBeGreaterThan(0);
+    expect(dispatched).toBeLessThan(elapsed);
+    const sessions = listSessions(kit.opened, kit.agent);
+    expect(sessions).toHaveLength(2);
+    const opened = sessions.find((s) => s.id !== result.sessionId)!;
+    expect(opened.parentSessionId).toBeUndefined();
+    expect(opened.mode).toBe("manual");
+    expect(bodies(fake).map((body) => body.model)).toEqual(["worker-model", "worker-model"]);
+    expect(JSON.stringify(bodies(fake)[1])).toContain("پیام رسید");
+    expect(of(events, "worker.spawned")).toHaveLength(0);
+    expect(of(events, "tool.started")).toHaveLength(1);
+    expect(kit.agent.view(opened.id).supervisedBy?.sessionId).toBe(result.sessionId);
+  });
+
+  it("routes an exact model to a second registered project, deduplicates and follows up", async () => {
+    await setup();
+    const second = kit.opened.repos.environments.create({ name: "Second" });
+    kit.opened.repos.environments.addFolder({ environmentId: second.id, path: join(project, "src") });
+    const input = { title: "Review", project: "Second", model: "lead-model", message: "Review the design." };
+    load(calls({ name: "start_session", args: input }, { name: "start_session", args: input }), say("Reviewed."), say("Done."));
+    const events: StoredEvent[] = [];
+    const result = await start("Open a new session in Second with lead-model to review the design.", "manual", events);
+    const sessions = listSessions(kit.opened, kit.agent);
+    expect(sessions).toHaveLength(2);
+    const target = sessions.find((s) => s.environmentId === second.id)!;
+    expect(bodies(fake)[1]?.model).toBe("lead-model");
+    expect(of(events, "tool.started")).toHaveLength(1);
+    load(calls({ name: "send_session_message", args: { sessionId: target.id, message: "What changed?" } }), say("Nothing changed."), say("No changes."));
+    const follow = await kit.agent.run({ action: "send", sessionId: result.sessionId, text: "Send a follow-up to session " + target.id + " asking what changed." }, { onQuestion: "stop" });
+    expect(follow.outcome.status, follow.outcome.detail).toBe("done");
+    expect(of(read(result.sessionId), "tool.result").at(-1)?.payload.ok).toBe(true);
+    expect(kit.agent.view(target.id).lastText).toBe("Nothing changed.");
+    load(calls({ name: "session_progress", args: { sessionId: target.id } }), say("It ended."));
+    await kit.restart().run({ action: "send", sessionId: result.sessionId, text: "Check session " + target.id }, { onQuestion: "stop" });
+    expect(JSON.stringify(bodies(fake).at(-1))).toContain("Nothing changed.");
+  });
+
+  it("cancels the supervised turn and prevents another dispatch", async () => {
+    await setup();
+    load(say("Should not be sent."));
+    const events: StoredEvent[] = [];
+    const result = await kit.agent.run({
+      action: "start", title: "Supervisor", model: { accountId: kit.accountId, modelKey: "lead-model" },
+      folders: [project], text: ping, mode: "manual",
+    }, { onQuestion: "stop", onEvent: (event) => {
+      events.push(event);
+      if (event.type === "session.created" && event.payload.supervisedBy) kit.agent.cancel(event.payload.supervisedBy.sessionId);
+    } });
+    expect(result.outcome.status).toBe("cancelled");
+    expect(of(events, "turn.ended").map((e) => e.payload.reason)).toEqual(["cancelled", "cancelled"]);
+    expect(bodies(fake)).toHaveLength(0);
+  });
+
+  it("keeps a supervised session from delegating again even if the model invents a call", async () => {
+    await setup();
+    load(calls({ name: "start_session", args: { title: "Extra", message: "Extra task." } }), say("Reply."), say("Done."));
+    const events: StoredEvent[] = [];
+    await start(ping, "manual", events);
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(2);
+    expect(of(events, "tool.result").some((e) => e.payload.code === "denied")).toBe(true);
+  });
+
+  it("rejects a disabled model, an unregistered project and a denied scope", async () => {
+    await setup();
+    kit.opened.repos.providers.setEnabledModels(kit.accountId, ["lead-model"]);
+    const events: StoredEvent[] = [];
+    load(calls({ name: "start_session", args: { title: "Review", model: "worker-model", message: "Review." } }), say("Unavailable."));
+    const result = await start("Open a new session with worker-model to review.", "manual", events);
+    expect(of(events, "tool.result")[0]!.payload.output).toContain("unavailable");
+    load(calls({ name: "start_session", args: { title: "Review", project: "Missing", message: "Review." } }), say("Missing."));
+    await kit.agent.run({ action: "send", sessionId: result.sessionId, text: "Open a new session in Missing." }, { onQuestion: "stop" });
+    const env = kit.agent.view(result.sessionId).created!.environmentId;
+    kit.opened.repos.permissionRules.create({ environmentId: env, tool: "start_session", decision: "deny", pattern: "*" });
+    await kit.agent.run({ action: "send", sessionId: result.sessionId, text: ping }, { onQuestion: "stop" });
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+    expect(of(read(result.sessionId), "tool.result").map((e) => e.payload.ok)).toEqual([false, false, false]);
+  });
+});
+
 describe("P14 a leader and two workers finish a three-part task (proof 1)", () => {
   it("offers a single worker for an explicit session test and returns its reply", async () => {
     await setup();
     load(split("price"), spawn("price"), say("Pong from the child."), say("The worker replied."));
     const events: StoredEvent[] = [];
-    const result = await start("Open a new session, send a test message and report the reply.", "manual", events);
+    const result = await start("Open a new child session, send a test message and report the reply.", "manual", events);
     expect(result.outcome.status).toBe("needs_user");
     expect(of(events, "worker.spawned")).toHaveLength(0);
     const request = JSON.parse(fake.requests.find((entry) => entry.path.endsWith("/chat/completions"))!.body);
@@ -109,7 +206,7 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
     await setup({ setting: "never" });
     load(say("No worker."));
     const events: StoredEvent[] = [];
-    const result = await start("یک سشن جدید باز کن و یک پیام تست بفرست", "manual", events);
+    const result = await start("یک کارگر جدید شروع کن و یک پیام تست بفرست", "manual", events);
     expect(result.outcome.detail).toContain("turned off");
     expect(bodies(fake)).toHaveLength(0);
     expect(of(events, "worker.spawned")).toHaveLength(0);
