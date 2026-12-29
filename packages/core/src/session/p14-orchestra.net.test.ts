@@ -90,6 +90,31 @@ const read = (id: string) => kit.opened.events.read(id);
 const lastCard = (events: readonly StoredEvent[]) => of(events, "proof.card").at(-1)?.payload;
 
 describe("P14 a leader and two workers finish a three-part task (proof 1)", () => {
+  it("offers a single worker for an explicit session test and returns its reply", async () => {
+    await setup();
+    load(split("price"), spawn("price"), say("Pong from the child."), say("The worker replied."));
+    const events: StoredEvent[] = [];
+    const result = await start("Open a new session, send a test message and report the reply.", "manual", events);
+    expect(result.outcome.status).toBe("needs_user");
+    expect(of(events, "worker.spawned")).toHaveLength(0);
+    const request = JSON.parse(fake.requests.find((entry) => entry.path.endsWith("/chat/completions"))!.body);
+    expect(JSON.stringify(request.messages)).toContain("fresh child session");
+    expect(request.tools.map((tool: { function: { name: string } }) => tool.function.name)).not.toContain("run_command");
+    await answer(result.sessionId, "orchestra", events);
+    expect(of(events, "worker.spawned")).toHaveLength(1);
+    expect(JSON.stringify(of(events, "tool.result"))).toContain("Pong from the child.");
+  });
+
+  it("stops an unavailable explicit delegation before asking a model to probe the machine", async () => {
+    await setup({ setting: "never" });
+    load(say("No worker."));
+    const events: StoredEvent[] = [];
+    const result = await start("یک سشن جدید باز کن و یک پیام تست بفرست", "manual", events);
+    expect(result.outcome.detail).toContain("turned off");
+    expect(bodies(fake)).toHaveLength(0);
+    expect(of(events, "worker.spawned")).toHaveLength(0);
+  });
+
   it("reports available desktop orchestration in a capability question without starting any worker", async () => {
     await setup();
     load(say("This session can split work when you ask."));

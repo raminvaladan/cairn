@@ -2077,7 +2077,7 @@ export class Agent {
     if (!canLead(passport)) return "The active model's tier cannot lead an orchestra. Cairn requires a strong or frontier model.";
     if (passport.tools.supported === "no") return "The active model does not support tool calls.";
     if (!passport.prices) return "The active model has no known price for a comparison with worker models.";
-    if (!this.#orchestraModels(v)) return "No cheaper enabled model with tool support and a known price can take worker tasks.";
+    if (!this.#orchestraModels(v)) return "No eligible worker model is enabled. A worker needs a known tier, tool support and a known price no higher than the leader's.";
     return undefined;
   }
 
@@ -2752,6 +2752,10 @@ export class Agent {
         return after;
       }
       const model = this.#o.providers.modelById(v.modelId);
+      if (turn.steps === 0 && turn.trigger === "user" && !v.parentSessionId && explicitDelegation(this.#taskMessage(run).text)) {
+        const unavailable = this.#orchestraUnavailable(v, model.passport);
+        if (unavailable) return this.#close(run, "error", unavailable);
+      }
       const { standard, ceiling, unfinished } = this.#stepBudget(v, model.passport.tier);
       if (turn.steps >= ceiling) {
         const left = unfinished.length > 0
@@ -3188,12 +3192,15 @@ export class Agent {
     // P14: the orchestra's tools only for a strong leader with a cheaper model to give work to, never in a worker.
     const orchestraUnavailable = this.#orchestraUnavailable(v, passport);
     if (orchestraUnavailable) for (const t of ORCHESTRA_TOOLS) keep.delete(t);
-    if (/\borchestrat\w*\b|\b(?:subagents?|worker agents?|parallel agents?)\b|ارکستراسیون|ارکستر|چند[‌ ]عامل|عامل[‌ ]های موازی/iu.test(latestText)) {
+    const delegate = !worker && explicitDelegation(currentText);
+    if (delegate || /\borchestrat\w*\b|\b(?:subagents?|worker agents?|parallel agents?)\b|ارکستراسیون|ارکستر|چند[‌ ]عامل|عامل[‌ ]های موازی/iu.test(latestText)) {
       layers.slow.push([
         "## Cairn live orchestration access",
         "Cairn orchestrates inside the desktop session using its own tools. Shell commands and CLI installations do not tell you whether those tools are available. For an informational question, answer from this status without starting tools or workers.",
+        "A fresh child session belongs to this task. These tools cannot open an independent top-level chat or send a message to an existing session.",
         `Setting: ${this.orchestraSetting()}. ${orchestraUnavailable ?? "The split_task and spawn_worker tools are available. Use split_task to offer eligible work under Cairn’s approval rules before spawning workers."}`,
       ].join("\n"));
+      if (delegate) layers.slow.push("For this delegation, call split_task first with the requested brief, even for one part. Follow the choice. After approval use spawn_worker and report the actual reply. Never probe the shell, credentials or configuration for session access.");
     }
     // SP2 (D-SP2-01): the criteria tool only where the contract applies (checks define done, not a worker): elsewhere it
     // would cost every request its description for nothing.
@@ -3208,6 +3215,9 @@ export class Agent {
       if (t?.kind !== "mcp") continue;
       if (mcpRestriction || t.mcp?.level === "block" || (t.mcp?.serverId === "upfork" && !upforkOpen)) keep.delete(name);
       else mcpExposed.add(name);
+    }
+    if (delegate && !v.orchestra?.chosen) {
+      for (const name of keep) if (name !== SPLIT_TASK && name !== "ask_user") keep.delete(name);
     }
     const tools = this.#tools.definitions().filter((d) => keep.has(d.name));
     if (reference || /\bmcp\b|ابزار.{0,20}(اتصال|متصل|دسترسی)|سرور.{0,20}(اتصال|متصل|دسترسی)/iu.test(latestText)) {
@@ -3617,6 +3627,10 @@ export class Agent {
       return "next";
     }
     const { tool, input } = check;
+    if (!run.view.parentSessionId && !run.view.orchestra?.chosen && tool.name !== SPLIT_TASK && tool.name !== "ask_user" && explicitDelegation(this.#taskMessage(run).text)) {
+      this.#write(run, [result(false, "Use split_task for this delegation. Session access is managed by Cairn.", "denied")]);
+      return "next";
+    }
     const consequential = writesSomething(tool, input) || tool.kind === "browser" || tool.kind === "mcp" || tool.name === SPAWN_WORKER;
     const review = consequential ? this.#o.memory?.workerStepReviewForSession?.(run.sessionId) : undefined;
     if (review) {
@@ -4401,6 +4415,14 @@ interface SpawnInput {
   title: string;
   brief: string;
   folder?: string | undefined;
+}
+
+/** Match direct requests, not questions about capabilities or mentions in a project brief. */
+function explicitDelegation(text: string): boolean {
+  const request = text.trim();
+  return /^(?:please\s+)?(?:open|start|create|launch|spawn)\s+(?:a\s+)?(?:new|fresh)\s+(?:child\s+)?session\b.{0,80}\b(?:send|message|ask)\b/iu.test(request)
+    || /^(?:please\s+)?(?:delegate\b|(?:start|spawn|launch|use)\s+(?:a\s+)?(?:worker|subagent)\b)/iu.test(request)
+    || /^(?:لطفاً?\s+)?(?:یک\s+|یه\s+)?(?:سشن|جلسه|نشست)\s+(?:جدید|تازه).{0,40}(?:باز کن|بساز|شروع کن).{0,60}(?:پیام|بپرس)/u.test(request);
 }
 
 /** The person's answer to the offer: a choice's words, its name, or "continue" (Ramin's word for accepting the orchestra). */
