@@ -154,11 +154,42 @@ export interface SessionProps {
   welcome?: ReactNode;
 }
 
+function SessionActivity({ sessionId, onOpenSession }: { sessionId: string; onOpenSession: (id: string) => void }) {
+  const store = useLive();
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<Extract<import("@cairn/protocol").SessionOpResult, { op: "memory.activity" }> | undefined>();
+  const [error, setError] = useState(false);
+  const toggle = () => {
+    setOpen(!open);
+    if (!open) void store.op({ op: "memory.activity", sessionId }).then(setView, () => setError(true));
+  };
+  return <div className={cx(COLUMN, "pb-1 text-[12px]")} data-testid="session-activity">
+    <button type="button" className="text-muted-foreground underline decoration-dotted" aria-expanded={open} onClick={toggle}>Current memory activity</button>
+    {open && <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border p-2">
+      <p className="text-muted-foreground">Current permitted sources; these may have changed since the opening request.</p>
+      {error ? <p>Activity is unavailable.</p> : !view ? <p>Reading…</p> : !view.activity ? <p>Memory is off or unavailable.</p> : <>
+        {view.warmSourceIds.length > 0 && <p className="mt-1 text-muted-foreground">Warm-up selected these source events as possible grounds for suggestions: {view.warmSourceIds.join(", ")}.</p>}
+        {view.activity.sharedProjects.map((project) => <p key={project.projectId} className="mt-1">Shared project: {project.projectName}</p>)}
+        {view.activity.sources.concat(view.activity.shared).map((source) => <p key={`${source.entityId}:${source.revision}`} className="mt-1 break-words"><span>{source.projectName ?? "This project"} · {source.kind} · {source.eventTime ?? "time unknown"} · revision {source.revision}: {source.text}</span>{" "}<button type="button" className="underline" onClick={() => onOpenSession(source.sourceSessionId)}>Source {source.sourceEventId}</button></p>)}
+        {view.activity.work.concat(view.activity.sharedWork).map((item) => <p key={item.workId} className="mt-1 break-words">{item.projectName ?? "This project"} · {item.status} · {item.title} · work {item.workId} · {item.eventTime} · <button type="button" className="underline" onClick={() => onOpenSession(item.sourceSessionId)}>Source {item.sourceEventId}</button></p>)}
+        {!view.activity.sources.length && !view.activity.shared.length && !view.activity.work.length && !view.activity.sharedProjects.length && <p>No current activity.</p>}
+      </>}
+    </div>}
+  </div>;
+}
+
 /** The centre of the frame: the session's timeline, its task list and the composer, all from the live store. */
 export function Session({ target, onStarted, onPickFolder, onPickEnvironment, onNewEnvironment, onOpenTab, onConnect, welcome }: SessionProps) {
   const store = useLive();
   const toast = useToast();
   const sessionId = target.kind === "session" ? target.id : undefined;
+  const [openingId] = useState(() => globalThis.crypto.randomUUID());
+  const openingSent = useRef(false);
+  const opening = () => {
+    if (openingSent.current) return {};
+    openingSent.current = true;
+    return { openingId };
+  };
   const timeline: Timeline | undefined = sessionId ? store.timelines.get(sessionId) : undefined;
   const shutdownAt = timeline?.desktopPower?.state === "countdown" ? timeline.desktopPower.at : undefined;
   const shutdownClock = useClock(shutdownAt !== undefined);
@@ -231,6 +262,19 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
 
   const currentAutoChoice = () => autoChoice(models.filter((m) => !timeline?.withdrawnModels.has(m.id)));
   const resolve = (value: string): PickModel | undefined => (value === AUTO ? currentAutoChoice()?.model : models.find((m) => m.ref === value));
+  const warmModel = sessionId ? current : resolve(draftModel);
+  const warmProject = target.kind === "draft" ? target.environmentId : undefined;
+  const warmFolder = target.kind === "draft" ? target.folder : undefined;
+  const warmed = useRef("");
+  useEffect(() => {
+    if (openingSent.current || !warmModel || (!sessionId && !warmProject && !warmFolder)) return;
+    const key = `${sessionId ?? warmProject ?? warmFolder}:${warmModel.id}`;
+    if (warmed.current === key) return;
+    warmed.current = key;
+    if (running) return;
+    void store.op({ op: "session.memory-warm", openingId, ...(sessionId ? { sessionId } : {}), ...(warmProject ? { projectId: warmProject } : {}),
+      ...(warmFolder ? { folder: warmFolder } : {}), model: { accountId: warmModel.accountId, modelKey: warmModel.modelKey } }).catch(() => undefined);
+  }, [sessionId, warmProject, warmFolder, warmModel, running, store, openingId]);
 
   const onModel = async (value: string) => {
     if (!sessionId || !timeline) {
@@ -287,7 +331,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       const environmentId = target.kind === "draft" ? target.environmentId : undefined;
       const model = resolve(draftModel);
       if ((!folder && !environmentId) || !model) throw new Error("Choose a project and model before sending.");
-      const id = await store.run({ action: "start", title: "New session", autoTitle: true, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...message });
+      const id = await store.run({ action: "start", title: "New session", autoTitle: true, model: { accountId: model.accountId, modelKey: model.modelKey }, folders: environmentId ? [] : [folder!], ...(environmentId ? { environmentId } : {}), mode: draftMode, autoModel: draftModel === AUTO, ...opening(), ...message });
       onStarted(id);
       return;
     }
@@ -298,7 +342,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
       if (choice && choice.model.id !== timeline.modelId) await store.op({ op: "model", sessionId, model: { accountId: choice.model.accountId, modelKey: choice.model.modelKey }, by: "auto", reason: choice.reason });
     }
     follow();
-    await store.run({ action: "send", sessionId, ...message });
+    await store.run({ action: "send", sessionId, ...opening(), ...message });
   };
 
   const onAnswer = useCallback(
@@ -390,7 +434,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           modelName={modelName}
           models={row.kind === "notice" && row.icon === "fallback" ? models : undefined}
           onChooseModel={row.kind === "notice" && row.icon === "fallback" ? chooseReplacement : undefined}
-          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && running) || (row.kind === "held" && running) || (row.kind === "assumption" && running) || (row.kind === "ask" && running && !!timeline?.stoppedFor)}
+          waiting={((row.kind === "tool" || row.kind === "contract") && row.callId === waitingCall && (running || (row.kind === "tool" && !!row.offer))) || (row.kind === "held" && running) || (row.kind === "assumption" && running) || (row.kind === "ask" && running && !!timeline?.stoppedFor)}
           onRunChecks={row.kind === "proof" && !running && row.id === lastCard ? runChecks : undefined}
           folders={folders}
           onOpenTab={onOpenTab}
@@ -577,6 +621,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
         </div>
       )}
       {folder && !!checks?.timingSuggestions?.length && <div className={cx(COLUMN, "pb-2")}><TimingSuggestionCards folder={folder} suggestions={checks.timingSuggestions} /></div>}
+      {sessionId && <SessionActivity sessionId={sessionId} onOpenSession={onStarted} />}
       <TurnActivity activity={activity} onOutput={() => onOpenTab("output")} />
       {sessionId && timeline?.desktopPower && timeline.desktopPower.state !== "cancelled" && (
         <div className={cx(COLUMN, "pb-2")}>
@@ -650,7 +695,7 @@ export function Session({ target, onStarted, onPickFolder, onPickEnvironment, on
           }}
           effectiveModel={sessionId ? (followsAuto ? currentAutoChoice()?.model : undefined) ?? models.find((model) => model.id === timeline?.modelId) : resolve(draftModel)}
           onStop={() => sessionId && void store.cancel(sessionId)}
-          onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
+          onContinue={sessionId && !running ? () => void store.run({ action: "continue", sessionId, ...opening() }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           modelName={modelName}
           onQueue={sessionId ? (text, when) => void store.op({ op: "queue.add", sessionId, text, ...(when !== "after" ? { when } : {}) }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}
           onQueueChange={sessionId ? (queueId, change) => void store.op({ op: "queue.change", sessionId, queueId, ...change }).catch((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" })) : undefined}

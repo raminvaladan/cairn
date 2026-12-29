@@ -11,6 +11,7 @@
  *  4. D (P13's flaky send): a message typed before the folder dialog answers is kept, and the send button works.
  * Screenshots of every new surface in both themes under artifacts/p14/.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,6 +144,74 @@ function project(): string {
   writeFileSync(join(dir, "test", "base.test.js"), 'const test = require("node:test");\ntest("the project runs", () => {});\n');
   return dir;
 }
+
+test("A Persian session test opens an independent visible session and reports its reply", async () => {
+  const shop = project();
+  current = await launch();
+  const { app, page } = current;
+  await addAccount(page);
+  await newSessionIn(app, page, shop);
+  await page.getByTestId("checks-card").getByTestId("checks-confirm").click();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId(`model-option-${LEAD}`).click();
+  // Title generation and idle classification can also use the fake. Check the target's own log below.
+  load(Array.from({ length: 6 }, () => say("پیام دریافت شد")));
+  const start = performance.now();
+  await send(page, "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده");
+  await expect.poll(async () => {
+    const result = await page.evaluate(() => window.cairn.sessions.op({ op: "list" }));
+    if (!result.ok || result.result.op !== "list") return 0;
+    return result.result.sessions.filter((s) => !s.parentSessionId).length;
+  }, { timeout: 60_000 }).toBe(2);
+  console.log("Visible session (ms)", performance.now() - start);
+  await expect(page.getByText("پیام دریافت شد").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("[data-testid=session-row]:not([data-worker])")).toHaveCount(2);
+  const supervisor = await page.getByTestId("session").getAttribute("data-session");
+  const child = await page.evaluate(async (supervisorId) => {
+    const list = await window.cairn.sessions.op({ op: "list" });
+    if (!list.ok || list.result.op !== "list") return "list failed";
+    const target = list.result.sessions.find((s) => s.id !== supervisorId);
+    if (!target) return "missing session";
+    const history = await window.cairn.sessions.op({ op: "read", sessionId: target.id });
+    if (!history.ok || history.result.op !== "read") return "read failed";
+    const recorded = history.result.events.some((e) => e.type === "session.created" && JSON.stringify(e.payload).includes(supervisorId!));
+    const responded = history.result.events.some((e) => e.type === "message.model.completed" && JSON.stringify(e.payload).includes("پیام دریافت شد"));
+    return { recorded, responded, types: history.result.events.map((e) => e.type) };
+  }, supervisor);
+  expect(child).toMatchObject({ recorded: true, responded: true });
+  console.log("Reply (ms)", performance.now() - start);
+});
+
+test("P14: a saved orchestra choice remains actionable after the core restarts", async () => {
+  const shop = project();
+  current = await launch();
+  const { app, page } = current;
+  await addAccount(page);
+  await newSessionIn(app, page, shop);
+  const checks = page.getByTestId("checks-card");
+  await expect(checks).toContainText("npm run test");
+  await checks.getByTestId("checks-confirm").click();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId(`model-option-${LEAD}`).click();
+  await page.getByTestId("mode-picker").click();
+  await page.getByTestId("mode-option-accept_edits").click();
+  load([calls({ name: "split_task", args: { parts: (["price", "tax"] as Part[]).map((part) => ({ title: PARTS[part].title, brief: brief(part) })), reason: "Independent parts." } })]);
+  await send(page, "Delegate adding the shop price and tax helpers to workers.");
+  const choose = page.getByTestId("orchestra-choose-orchestra");
+  await expect(choose).toBeEnabled({ timeout: 60_000 });
+  const before = await page.evaluate(() => window.cairn.ping());
+  if (!before.ok) throw new Error("The core was not ready before the simulated restart.");
+  execFileSync("taskkill", ["/PID", String(before.core.pid), "/F"], { stdio: "ignore" });
+  await expect.poll(async () => {
+    const ping = await page.evaluate(() => window.cairn.ping());
+    return ping.ok && ping.core.pid !== before.core.pid;
+  }, { timeout: 30_000 }).toBe(true);
+  await expect(choose).toBeEnabled();
+  load([spawn("price"), doPart("price"), say("Price helper complete."), say("The worker added the helper.")]);
+  await choose.click();
+  await expect(page.getByTestId("orchestra-offer")).toHaveAttribute("data-chosen", "orchestra");
+  await expect(page.getByTestId("worker-step")).toHaveAttribute("data-child", /^[0-9A-HJKMNP-TV-Z]{26}$/, { timeout: 60_000 });
+});
 
 test("P14: the three-way offer, the standing permission and its revoke, workers judged by their checks (one lying), parent and children, the forecast against the real cost", async () => {
   test.setTimeout(900_000);

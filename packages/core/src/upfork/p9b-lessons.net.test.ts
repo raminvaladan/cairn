@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { LessonDraftFields, Mode, SessionOp, StoredEvent } from "@cairn/protocol";
+import { SessionOp, type LessonDraftFields, type Mode, type StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
 import { FakeProvider } from "@cairn/providers/fake";
@@ -115,7 +115,7 @@ describe("P9b: the draft dialog's two buttons, through UpFork's lesson intake", 
     expect(published).toMatchObject({ outcome: "sent", state: "published", number: expect.stringMatching(/^L-/), words: expect.stringContaining("labelled “unverified”") });
     const posts = upfork.lessonPosts();
     expect(posts.map((p) => p.json!["publish"])).toEqual([false, true]);
-    for (const p of posts) expect(p.json).toMatchObject({ key: expect.stringMatching(/^[0-9a-f-]{36}$/), source: "cairn", appVersion: "0.1.0", model: "fake-model", learnedBy: "ai", topic: "testing" });
+    for (const p of posts) expect(p.json).toMatchObject({ key: expect.stringMatching(/^[0-9a-f-]{36}$/), source: "cairn", appVersion: "0.1.0", model: "Cairn desktop", learnedBy: "ai", topic: "testing" });
     expect(posts[0]!.json!["key"]).not.toBe(posts[1]!.json!["key"]);
     expect(upfork.calls("draft_lesson")).toEqual([]);
     // The log records the person's button and what UpFork made of it.
@@ -216,33 +216,10 @@ describe("P9b: the draft dialog's two buttons, through UpFork's lesson intake", 
     expect(dropped.lessons[1]!.state).toBe("dropped");
   }, 90_000);
 
-  it("ST1 (U1d): Publish a waiting lesson on the author's click: the kill switch's own sentence and still waiting; then published with its number; a retry is the same success; an unknown one is said and the list read again", async () => {
-    await setup();
-    await signIn();
-    const a = await solvedSession();
-    await op({ op: "lesson.draft.send", sessionId: a.r.sessionId, draftId: a.drafted!.draftId, fields: edited(a.drafted!.fields), publish: false });
-    const waiting = ((await op({ op: "upfork.lessons" })) as { lessons: { id: string; state: string }[] }).lessons[0]!;
-    expect(waiting.state).toBe("waiting");
-    upfork.intakePublish = false;
-    const off = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { lessons: { state: string }[]; words: string; refused?: string };
-    expect(off.refused).toBe("publishing_off");
-    expect(off.words).toBe("UpFork isn't publishing lessons from Cairn right now, so it was saved as a draft: publish it yourself at upfork.dev/account/lessons, where it waits.");
-    expect(off.lessons[0]!.state).toBe("waiting");
-    upfork.intakePublish = true;
-    const on = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { lessons: { state: string; number: string | null }[]; words: string; refused?: string };
-    expect(on.refused).toBeUndefined();
-    expect(on.lessons[0]).toMatchObject({ state: "published", number: "L-STAA" });
-    expect(on.words).toBe("Published as L-STAA.");
-    const again = (await op({ op: "upfork.lessons.publish", id: waiting.id })) as { words: string; refused?: string };
-    expect(again).toMatchObject({ words: "Already published as L-STAA." });
-    expect(again.refused).toBeUndefined();
-    // Sent only on the person's click, with the app's version as UpFork asks.
-    const posts = upfork.log.filter((r) => r.path.endsWith("/publish") && r.method === "POST");
-    expect(posts).toHaveLength(3);
-    expect(posts[0]!.json).toEqual({ appVersion: "0.1.0" });
-    const gone = (await op({ op: "upfork.lessons.publish", id: "00000000-0000-4000-8000-0000000000ff" })) as { words: string; refused?: string };
-    expect(gone).toMatchObject({ refused: "not_found", words: "That lesson isn't one Cairn sent from this account any more. The list was read again." });
-  }, 90_000);
+  it("has no saved-draft publish IPC path because UpFork's account list cannot bind its current text", () => {
+    expect(SessionOp.safeParse({ op: "upfork.lessons.publish", id: "00000000-0000-4000-8000-000000000001" }).success).toBe(false);
+    expect(upfork.log.filter((r) => r.path.endsWith("/publish"))).toEqual([]);
+  });
 
   it("ST1 (U1d): the card and map sizes from /config by tier name, in any key order; an invalid or absent value is Cairn's own; the 7 % cap still holds", async () => {
     await setup();

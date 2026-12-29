@@ -48,6 +48,20 @@ function newSession(db: CairnDatabase): string {
 }
 
 describe("migrations", () => {
+  it("upgrades a populated version 10 without inventing continuity or modifying event history", () => {
+    const db = open();
+    migrate(db, { to: 10 });
+    const session = newSession(db);
+    const events = new EventStore(db);
+    const original = events.append(session, { type: "message.user", payload: { text: "Maybe use SQLite", attachments: [], lang: "en" } });
+    migrate(db);
+    expect(db.userVersion).toBe(12);
+    expect(events.read(session)).toEqual([original]);
+    expect(db.get<Row>("SELECT count(*) AS n FROM continuity_revisions")?.["n"]).toBe(0);
+    expect(db.get<Row>("SELECT count(*) AS n FROM continuity_work")?.["n"]).toBe(0);
+    expect(events.verifyIntegrity(session).ok).toBe(true);
+  });
+
   it("brings an empty database to the latest version and records each migration", () => {
     const db = open();
     const result = migrate(db);

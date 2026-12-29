@@ -50,6 +50,7 @@ describe("M1 filing signals", () => {
       ev("tool.call.requested", { callId: "c2", tool: "run_command", input: { command: "pnpm test" }, modelId: "m" }),
       ev("tool.result", { callId: "c2", ok: true, exitCode: 0, output: "ok", durationMs: 1 }),
       ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Use pnpm", rule: "If npm says missing script, use pnpm." }),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: true, passed: 4, failed: 0, skipped: 0 }, command: "pnpm test", exitCode: 0 }], build: { ok: true }, verdict: "done" }),
       ev("lesson.rated", { lessonNumber: "L-AB12", helped: true }),
       ev("tool.call.requested", { callId: "c3", tool: "run_command", input: { command: "rm -rf dist" }, modelId: "m" }),
       ev("permission.answered", { callId: "c3", decision: "deny", by: "user", remember: false, words: "Never delete dist, the deploy reads it." }),
@@ -60,13 +61,56 @@ describe("M1 filing signals", () => {
     const r = fileWindow({ events, afterSeq: -1 });
     const byType = (t: string) => r.candidates.filter((c) => c.type === t);
     expect(byType("command")[0]).toMatchObject({ layer: "project", origin: "tool", fact: "`pnpm test` works here; `npm test` failed.", detail: expect.stringContaining("Missing script") });
-    expect(byType("lesson")[0]).toMatchObject({ origin: "mcp", fact: expect.stringContaining("L-AB12 helped here") });
+    expect(byType("lesson")[0]).toMatchObject({ origin: "mcp", fact: expect.stringContaining("Validated UpFork lesson L-AB12"), detail: expect.stringContaining("pnpm test, exit 0, 4 passed, 0 failed"), sourceEventId: expect.any(String) });
     expect(byType("forbidden")[0]).toMatchObject({ origin: "person", layer: "project", fact: "Never delete dist, the deploy reads it." });
     expect(r.candidates.filter((c) => c.type === "correction").map((c) => c.how)).toEqual(["a change you reverted", "a comment you made on a line of a change"]);
     expect(byType("task")[0]).toMatchObject({ layer: "history", fact: "Task: Run the tests." });
     expect(r.corrected).toBe(true);
     // Nothing from a tool's output enters the person layer.
     expect(r.candidates.filter((c) => c.layer === "person")).toEqual([]);
+  });
+
+  it("refuses to retain a helpful lesson rating without applied-source and green proof evidence", () => {
+    seq = 0;
+    const events = [
+      ev("message.user", { text: "Fix the parser test.", attachments: [], lang: "en" }),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Use pnpm", rule: "Use pnpm for tests." }),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: false, passed: 0, failed: 1, skipped: 0 }, command: "pnpm test", exitCode: 1 }], build: "not_run", verdict: "failed" }),
+      ev("lesson.rated", { lessonNumber: "L-AB12", helped: true }),
+    ];
+    expect(fileWindow({ events, afterSeq: -1 }).candidates.filter((candidate) => candidate.type === "lesson")).toEqual([]);
+  });
+
+  it("does not borrow a later unrelated green turn to validate an earlier lesson", () => {
+    seq = 0;
+    const events = [
+      ev("message.user", { text: "Fix the parser test.", attachments: [], lang: "en" }, "T1"),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Use pnpm", rule: "Use pnpm for tests." }, "T1"),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: false, passed: 0, failed: 1, skipped: 0 }, command: "pnpm test", exitCode: 1 }], build: "not_run", verdict: "failed" }, "T1"),
+      ev("message.user", { text: "Unrelated task.", attachments: [], lang: "en" }, "T2"),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: true, passed: 9, failed: 0, skipped: 0 }, command: "pnpm test", exitCode: 0 }], build: { ok: true }, verdict: "done" }, "T2"),
+      ev("lesson.rated", { lessonNumber: "L-AB12", applicationTurnId: "T1", helped: true }, "T1"),
+    ];
+    expect(fileWindow({ events, afterSeq: -1 }).candidates.filter((candidate) => candidate.type === "lesson")).toEqual([]);
+  });
+
+  it("keeps provenance from the exact applied lesson turn when the same lesson number appears again", () => {
+    seq = 0;
+    const events = [
+      ev("message.user", { text: "Fix the generated module check.", attachments: [], lang: "en" }, "T1"),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "error", stepId: null, title: "Create the missing module", rule: "Generate src/generated.ts before checking.", page: "https://upfork.dev/lessons/L-AB12", trust: "confirmed" }, "T1"),
+      ev("proof.card", { files: [], checks: [{ kind: "tests", result: { ok: true, passed: 1, failed: 0, skipped: 0 }, command: "pnpm test", exitCode: 0 }], build: { ok: true }, verdict: "done" }, "T1"),
+      ev("lesson.applied", { lessonNumber: "L-AB12", trigger: "preflight", stepId: null, title: "Different later title", rule: "Use a different approach.", page: "https://upfork.dev/lessons/other", trust: "doubtful" }, "T2"),
+      ev("lesson.rated", { lessonNumber: "L-AB12", applicationTurnId: "T1", helped: true }, "T1"),
+    ];
+    const lesson = fileWindow({ events, afterSeq: -1 }).candidates.find((candidate) => candidate.type === "lesson");
+    expect(lesson?.fact).toContain("Generate src/generated.ts before checking.");
+    expect(lesson?.fact).not.toContain("Use a different approach");
+    expect(lesson?.detail).toContain("Create the missing module");
+    expect(lesson?.detail).toContain("https://upfork.dev/lessons/L-AB12, trust confirmed");
+    expect(lesson?.detail).not.toContain("Different later title");
+    expect(lesson?.detail).not.toContain("trust doubtful");
+    expect(lesson?.sourceEventId).toBe(events[1]!.id);
   });
 
   it("normalises words the same way for filing and search", () => {

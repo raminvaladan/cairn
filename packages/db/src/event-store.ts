@@ -52,7 +52,7 @@ export class EventStore {
   }
 
   /** Append several events in one transaction; their `seq` values are contiguous. Returns the stored events. */
-  appendMany(sessionId: string, events: readonly NewEvent[]): StoredEvent[] {
+  appendMany(sessionId: string, events: readonly NewEvent[], project?: (events: readonly StoredEvent[]) => void): StoredEvent[] {
     if (events.length === 0) return [];
     // Validate every payload before opening the transaction, so a bad event never half-writes a batch.
     for (const e of events) parseNewEventPayload(e.type, e.payload);
@@ -111,6 +111,7 @@ export class EventStore {
         } as StoredEvent);
         seq++;
       }
+      project?.(stored);
       return stored;
     });
   }

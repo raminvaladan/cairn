@@ -42,6 +42,7 @@ export interface AskRow extends RowBase {
   callId: string;
   title: string;
   questions: AskQuestion[];
+  workChoices?: EventPayload<"ask.opened">["workChoices"];
   going: boolean;
   blocks: string[];
   others: number;
@@ -126,7 +127,7 @@ export interface ToolRow extends RowBase {
   /** P14: a `split_task` call carries the three-way offer and the choice. */
   offer?: { offered: EventPayload<"orchestra.offered">; chosen?: EventPayload<"orchestra.chosen"> };
   /** P14: a `spawn_worker` call carries its child session and, when it ended, how its checks judged it. */
-  worker?: { childSessionId: string; title: string; modelId?: string; by?: "standing" | "user"; folders: string[]; report?: EventPayload<"worker.reported"> };
+  worker?: { childSessionId: string; title: string; modelId?: string; by?: "standing" | "user"; folders: string[]; workId?: string; workStepId?: string; workAttemptId?: string; report?: EventPayload<"worker.reported"> };
 }
 
 /** P14: an orchestrated task's forecast beside its real cost, split by model. */
@@ -239,6 +240,7 @@ export interface KnowledgeRow extends RowBase {
   kind: "knowledge";
   variant: "lesson" | "state" | "products" | "draft";
   lesson?: EventPayload<"lesson.applied"> & { rated?: { helped: boolean; sent: boolean; words?: string | undefined } };
+  lessonTurnId?: string | null;
   state?: EventPayload<"knowledge.checked">;
   products?: EventPayload<"knowledge.products">["products"];
   draft?: EventPayload<"lesson.drafted"> & { outcome?: EventPayload<"lesson.sent">["outcome"]; words?: string; state?: string; number?: string; publish?: boolean };
@@ -670,7 +672,7 @@ export class Timeline {
         return true;
       case "ask.opened": {
         const p = e.payload;
-        const row: AskRow = { kind: "ask", id: `k:${p.askId}`, seq: e.seq, lastSeq: e.seq, at, askId: p.askId, callId: p.callId, title: p.title, ...(p.replacementModels ? { replacement: true } : {}), questions: p.questions, going: p.going, blocks: p.blocks, others: p.others, ...(p.defaultAt ? { defaultAt: p.defaultAt } : {}) };
+        const row: AskRow = { kind: "ask", id: `k:${p.askId}`, seq: e.seq, lastSeq: e.seq, at, askId: p.askId, callId: p.callId, title: p.title, ...(p.replacementModels ? { replacement: true } : {}), questions: p.questions, ...(p.workChoices ? { workChoices: p.workChoices } : {}), going: p.going, blocks: p.blocks, others: p.others, ...(p.defaultAt ? { defaultAt: p.defaultAt } : {}) };
         this.#push(row);
         this.asks = [...this.asks, row];
         return true;
@@ -748,7 +750,7 @@ export class Timeline {
         else this.#notice(e, at, "orchestra", "neutral", "You took the standing permission back: running workers go on, and the next worker asks first.", undefined);
         return true;
       case "worker.spawned":
-        this.#call(e.payload.callId ?? "", e.seq, (r) => ({ ...r, worker: { childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", ...(e.payload.modelId ? { modelId: e.payload.modelId } : {}), ...(e.payload.by ? { by: e.payload.by } : {}), folders: e.payload.folders ?? [] } }));
+        this.#call(e.payload.callId ?? "", e.seq, (r) => ({ ...r, worker: { childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", ...(e.payload.modelId ? { modelId: e.payload.modelId } : {}), ...(e.payload.by ? { by: e.payload.by } : {}), folders: e.payload.folders ?? [], ...(e.payload.workId ? { workId: e.payload.workId } : {}), ...(e.payload.workStepId ? { workStepId: e.payload.workStepId } : {}), ...(e.payload.workAttemptId ? { workAttemptId: e.payload.workAttemptId } : {}) } }));
         return true;
       case "worker.reported":
         this.#call(e.payload.callId ?? "", e.seq, (r) => (r.worker ? { ...r, worker: { ...r.worker, report: e.payload } } : r));
@@ -758,7 +760,7 @@ export class Timeline {
         return true;
       case "lesson.applied":
         this.lessons = [...this.lessons, { lessonNumber: e.payload.lessonNumber, seq: e.seq, trigger: e.payload.trigger }];
-        this.#push({ kind: "knowledge", variant: "lesson", id: `l:${e.payload.lessonNumber}`, seq: e.seq, lastSeq: e.seq, at, lesson: e.payload });
+        this.#push({ kind: "knowledge", variant: "lesson", id: `l:${e.payload.lessonNumber}`, seq: e.seq, lastSeq: e.seq, at, lesson: e.payload, lessonTurnId: e.turnId });
         return true;
       case "lesson.rated": {
         const row = this.#get<KnowledgeRow>(`l:${e.payload.lessonNumber}`);

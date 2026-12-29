@@ -125,7 +125,7 @@ export function WorkerStep({ row, modelName, onOpenSession, folders }: { row: To
   const cost = r?.byModel?.reduce((s, m) => s + m.cost, 0);
   const lied = r && r.claimed && !r.verified;
   return (
-    <div className="my-1.5 ml-8 rounded-xl border bg-card px-3 py-2.5 shadow-xs" data-testid="worker-step" data-child={w.childSessionId} data-verified={r ? String(r.verified) : undefined}>
+    <div className="my-1.5 ml-8 rounded-xl border bg-card px-3 py-2.5 shadow-xs" data-testid="worker-step" data-child={w.childSessionId} data-work-id={w.workId} data-work-step-id={w.workStepId} data-verified={r ? String(r.verified) : undefined}>
       <div className="flex min-w-0 items-center gap-2.5">
         <StateIcon state={state} />
         <div className="min-w-0 flex-1">

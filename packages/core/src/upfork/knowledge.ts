@@ -3,8 +3,9 @@
  *
  *  - automatically, and only while "UpFork knowledge" is on (the master switch, on by default; a project can turn it off
  *    for itself), the person is signed in, the feature is on and the quota is not spent: `preflight` at the start of a
- *    task with the project's dependencies and the task's first sentence; `search_lessons` with the exact error text when
- *    a command or a check fails; `search_products` before a component is built (install before writing);
+ *    task with app-selected general engineering signals and vetted public package versions; `search_lessons` with a
+ *    a fixed identifier for a recognized error shape (never its free-text message) when a command or check fails;
+ *    `search_products` before a component is built, using only allowlisted general terms;
  *  - on the person's action only: a search they type, "helped" / "did not help" sent as `confirm_lesson` /
  *    `dispute_lesson`, a bare lesson sent through UpFork's lesson intake (`lessons.ts`, P9b; policy item 14).
  *
@@ -24,6 +25,7 @@ import type { RemoteConfig } from "./config.js";
 import { UpForkError, upforkCause, type UpForkHttp } from "./http.js";
 import { readSharing } from "./lessons.js";
 import { QuotaSpentError, UPFORK_SERVER, type McpHub } from "./mcp.js";
+import { knownErrorSignature, safePackageVersions, safeTaskSignals, safeVersionSummary } from "./outbound.js";
 
 const ENABLED_KEY = "upfork.knowledge.enabled";
 const PROJECTS_KEY = "upfork.knowledge.projects";
@@ -207,17 +209,20 @@ export class KnowledgeEngine {
     const skip = this.skip(input.environmentId);
     if (skip) return { ok: false, ...skip };
     const deps = projectDependencies(input.folder);
-    const args: Record<string, unknown> = { task: firstSentence(input.task) };
-    if (deps.dependencies) args["dependencies"] = deps.dependencies;
-    if (deps.devDependencies) args["devDependencies"] = deps.devDependencies;
+    const task = safeTaskSignals(input.task);
+    const packages = safePackageVersions(deps);
+    if (task.length === 0 && packages.length === 0) return { ok: false, state: "unavailable", words: "No general engineering context was safe and useful to send; continuing locally." };
+    const args: Record<string, unknown> = { task: [...task, ...packages.map((p) => `${p.name}@${p.version}`)].join(" ").slice(0, 200) };
     return this.#lessons("preflight", args, signal, this.#o.timeouts?.preflightMs ?? 20_000);
   }
 
-  /** `search_lessons` with the exact error text (cut to what UpFork reads of a paste: 200 characters). */
+  /** `search_lessons` with an app-selected generic signature; unknown errors stay local. */
   async searchError(errorText: string, environmentId: string | undefined, signal: AbortSignal): Promise<KnowledgeAnswer<LessonHit[]>> {
     const skip = this.skip(environmentId);
     if (skip) return { ok: false, ...skip };
-    return this.#lessons("search_lessons", { query: errorText.slice(0, 200) }, signal, this.#o.timeouts?.errorMs ?? 15_000);
+    const signature = knownErrorSignature(errorText);
+    if (!signature) return { ok: false, state: "unavailable", words: "No safe general error signal was found, so no search was sent; continuing locally." };
+    return this.#lessons("search_lessons", { query: signature }, signal, this.#o.timeouts?.errorMs ?? 15_000);
   }
 
   /** Install before writing: UpFork's products that may fit, before a component is built (not metered). */
@@ -225,7 +230,9 @@ export class KnowledgeEngine {
     const skip = this.skip(environmentId);
     if (skip) return { ok: false, ...skip };
     if (!this.#o.config.feature("install_before_writing")) return { ok: false, state: "unavailable", words: "UpFork has turned the product search off." };
-    const res = await this.#call("search_products", { query: firstSentence(task).slice(0, 200), pageSize: 3 }, signal, this.#o.timeouts?.productsMs ?? 15_000);
+    const terms = safeTaskSignals(task);
+    if (terms.length === 0) return { ok: true, value: [] };
+    const res = await this.#call("search_products", { query: terms.join(" ").slice(0, 200), pageSize: 3 }, signal, this.#o.timeouts?.productsMs ?? 15_000);
     if (!res.ok) return res;
     const items = ((res.value as { products?: unknown[] } | undefined)?.products ?? []).slice(0, 3);
     const hits: ProductHit[] = [];
@@ -320,8 +327,8 @@ export class KnowledgeEngine {
   async sendRating(input: { lessonNumber: string; helped: boolean; versions: string; model: string; note?: string }): Promise<{ ok: boolean; words: string }> {
     if (!this.#o.auth.signedIn) return { ok: false, words: "Sign in to UpFork to send this. It is recorded in this session either way." };
     const args = input.helped
-      ? { number: input.lessonNumber, versions: input.versions, model: input.model, ...(input.note ? { note: input.note } : {}) }
-      : { number: input.lessonNumber, versions: input.versions, model: input.model, why: input.note?.trim() || "It did not hold in this project." };
+      ? { number: input.lessonNumber, versions: safeVersionSummary(input.versions), model: "Cairn desktop", ...(input.note ? { note: input.note } : {}) }
+      : { number: input.lessonNumber, versions: safeVersionSummary(input.versions), model: "Cairn desktop", why: input.note?.trim() || "It did not hold in this project." };
     try {
       const res = await this.#o.hub.call(UPFORK_SERVER, input.helped ? "confirm_lesson" : "dispute_lesson", args);
       return res.ok ? { ok: true, words: input.helped ? `Sent to UpFork: ${input.lessonNumber} helped here.` : `Sent to UpFork: ${input.lessonNumber} did not help here.` } : { ok: false, words: `UpFork did not take it: ${res.text.slice(0, 300)}` };

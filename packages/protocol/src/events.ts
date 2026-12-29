@@ -167,6 +167,13 @@ export const AskQuestion = z.strictObject({
 export type AskQuestion = z.infer<typeof AskQuestion>;
 
 export const EventPayloads = {
+  /** Encrypted application-owned continuity operation; the contents are data, never instructions. */
+  "continuity.recorded": z.strictObject({
+    operationId: Ulid,
+    ciphertext: z.string().min(1).max(1500000),
+    algorithm: z.string().max(64),
+    projectionVersion: z.literal(1),
+  }),
   "session.created": z.strictObject({
     environmentId: Ulid,
     folders: z.array(z.string().max(4096)).max(64),
@@ -175,7 +182,11 @@ export const EventPayloads = {
     modelId: z.string().max(200),
     autoModel: z.boolean().optional(),
     parentSessionId: Ulid.nullable().optional(),
+    supervisedBy: z.strictObject({ sessionId: Ulid, turnId: Ulid, callId: z.string().max(64) }).optional(),
     brief: z.string().max(100_000).optional(),
+    workId: Ulid.optional(),
+    workStepId: Ulid.optional(),
+    workAttemptId: Ulid.optional(),
     /**
      * P11: the worktrees this session works in. Each `path` is also in `folders` (in the place of its `source`), so the
      * guards are scoped to the worktree, never the person's own checkout. Names and paths only; never a variable.
@@ -312,6 +323,12 @@ export const EventPayloads = {
     callId: z.string().min(1).max(64),
     question: z.string().max(4000),
     options: z.array(z.string().max(400)).max(10),
+    reconcilesCallId: z.string().min(1).max(64).optional(),
+  }),
+  "operation.reconciled": z.strictObject({
+    uncertainCallId: z.string().min(1).max(64),
+    retryCallId: z.string().min(1).max(64),
+    resolution: z.enum(["user_verified_applied", "user_authorized_retry", "user_declined"]),
   }),
   "question.answered": z.strictObject({
     callId: z.string().min(1).max(64),
@@ -532,6 +549,8 @@ export const EventPayloads = {
     others: z.number().int().nonnegative(),
     defaultAt: IsoUtc.optional(),
     replacementModels: z.array(z.string().max(200).nullable()).min(2).max(4).optional(),
+    /** App-owned project follow-up selector; IDs remain data and are validated again when chosen. */
+    workChoices: z.array(z.strictObject({ workId: Ulid, childSessionId: Ulid, title: z.string().max(120), status: z.string().max(40) })).min(2).max(4).optional(),
   }),
   /**
    * Q1: the card was answered: by the person (one click on an option, or their own words), by its default after its
@@ -683,6 +702,8 @@ export const EventPayloads = {
   /** "Helped" / "Did not help" (P9). `sent`: the person also chose to send it to UpFork, and what came of it. */
   "lesson.rated": z.strictObject({
     lessonNumber: z.string().max(32),
+    /** The exact turn that received this lesson; ties the later user rating to that turn's proof card. */
+    applicationTurnId: Ulid.optional(),
     helped: z.boolean(),
     sent: z.boolean().optional(),
     words: z.string().max(800).optional(),
@@ -699,7 +720,7 @@ export const EventPayloads = {
     state: z.enum(["off", "project_off", "signed_out", "unavailable", "spent", "unreachable"]).optional(),
     words: z.string().max(800).optional(),
     count: z.number().int().nonnegative(),
-    /** For `error`: the text searched (as UpFork reads a paste, 200 characters) and the call that failed. */
+    /** For `error`: the local error text (never necessarily sent) and the call that failed. */
     query: z.string().max(400).optional(),
     callId: z.string().max(64).optional(),
     /** The command or check that failed, so its later pass can be recognised as the fix. */
@@ -898,6 +919,9 @@ export const EventPayloads = {
     folders: z.array(z.string().max(4096)).max(64).optional(),
     environmentId: z.string().max(64).optional(),
     by: z.enum(["standing", "user"]).optional(),
+    workId: Ulid.optional(),
+    workStepId: Ulid.optional(),
+    workAttemptId: Ulid.optional(),
   }),
   /**
    * P14: how a worker ended, judged by the checks that ran and never by its report. `claimed` is what its own last words

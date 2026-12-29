@@ -315,6 +315,18 @@ moved to another phase is struck through here and added there, with a line in `d
 - [x] e2e: the Memory page (edit, delete, forget a project), "N memories were used", the switches; screenshots in both themes
 - [x] Later (item 24): the project map, the symbol index, "what changed since last time": built in M2
 
+### Memory continuity retrieval — Phase 2
+
+- [x] Rebuildable keyed HMAC passage, revision and adjacent-phrase indexes; no plaintext private-content index; idle/chunked rebuild rather than first-query rebuild
+- [x] One scoped retrieval service for normal request context and tools; validate project, eligibility, effective time and current revision before ranking
+- [x] Bounded exact/lexical/related search snippets with original source UTF-16 offsets; range-paged open with source/access recheck
+- [x] Current/as-of history selection and effective source excerpts for the next eligible work step; structurally labelled as data
+- [x] Real in-process MCP `tools/list`/`tools/call`; provider safe-name bridge for `memory_search`, `memory_open`, `work_get_state`, independent of external MCP policy
+- [x] Proof: English and Persian variants, wrong-topic labels, common-term ordered-phrase million fixture, semantic-only related hit, duplicates/superseded/suggestion/project-restricted cases
+- [x] Proof: memory disabled, source deletion/index cascade, projection/index consistency, worker and resumed request tool exposure, all eligible tiers
+- [x] Measure million-fixture setup separately from local retrieval/provider; record exact retrieval p95 and limits
+- [x] Focused gates, typecheck, lint, build and final whole Vitest; record exit logs and Phase 2 handover
+
 ## M2 — Knowing the project (Ramin's policy item 24)
 
 - [x] The project map by code, refreshed only when the structure changes (file list and manifests): folders, entry points, package manager and scripts, frameworks with versions, tests, generated or ignored; in a marked data block at a task's start, sized by the passport (a lower tier gets the short form)

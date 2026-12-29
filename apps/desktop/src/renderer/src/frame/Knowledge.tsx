@@ -72,7 +72,7 @@ function LessonCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string }
   const rate = async (helped: boolean, send: boolean) => {
     setBusy(true);
     try {
-      const r = await store.op({ op: "lesson.rate", sessionId, lessonNumber: l.lessonNumber, helped, send, ...(note.trim() ? { note: note.trim().slice(0, 1000) } : {}) });
+      const r = await store.op({ op: "lesson.rate", sessionId, lessonNumber: l.lessonNumber, applicationTurnId: row.lessonTurnId ?? undefined, helped, send, ...(note.trim() ? { note: note.trim().slice(0, 1000) } : {}) });
       toast(r.words, { tone: "success" });
       setAsking(undefined);
     } catch (e) {
@@ -143,10 +143,10 @@ function LessonCard({ row, sessionId }: { row: KnowledgeRow; sessionId: string }
         }
       >
         <p className="text-[12.5px] text-muted-foreground">
-          Sending tells UpFork the lesson's number, {asking ? "that it worked" : "that it did not hold, and why"}, the packages and versions of this project, and the model's name. Nothing else from this session.
+          Sending tells UpFork the lesson number, your rating, vetted public package names and numeric versions, and the generic model label “Cairn desktop”. If you enter a note, it is sent exactly as shown above. Nothing else from this session.
         </p>
         <label className="mt-3 block text-[12px] font-medium text-muted-foreground" htmlFor="lesson-note">
-          {asking ? "A note (optional)" : "What happened instead (sent with it)"}
+          {asking ? "A note (optional; sent as written)" : "What happened instead (sent as written)"}
         </label>
         <textarea id="lesson-note" className={cx(FIELD, "mt-1 h-20 resize-none")} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} placeholder={asking ? "It fixed the build on the first try." : "The same error came back after the fix."} />
       </Dialog>

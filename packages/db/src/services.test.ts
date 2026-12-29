@@ -160,7 +160,10 @@ describe("structural no-secret guard (brief §5.8)", () => {
     // ciphertext under the master key, HMACs, line numbers and counts; a file the scanner flags is never indexed (D-M2-02).
     // SP1: cmd_times is the same again: the command sealed under the master key, an HMAC, numbers; a command the logs' scanner
     // would redact is never stored (D-SP1-01, proved in packages/core/src/timing/timing.test.ts).
-    const exceptions = new Set(["events", "secrets", "_migrations", "memories", "memory_terms", "memory_links", "memory_tombstones", "memory_events", "know_projects", "know_files", "know_defs", "know_uses", "cmd_times"]);
+    const exceptions = new Set(["events", "secrets", "_migrations", "memories", "memory_terms", "memory_links", "memory_tombstones", "memory_events", "know_projects", "know_files", "know_defs", "know_uses", "cmd_times", "continuity_passage_terms", "continuity_revision_terms", "continuity_phrase_terms"]);
+    // Continuity tables hold ciphertext and structured identifiers, like M1. Their service validates and scans
+    // inputs before writing; a direct regression for that contract lives in continuity.test.ts.
+    for (const table of ["continuity_commands", "continuity_work", "continuity_steps", "continuity_step_dependencies", "continuity_attempts", "continuity_checkpoints", "continuity_revisions", "continuity_forgotten", "continuity_expirations", "continuity_inputs", "continuity_passages", "continuity_topics", "continuity_topic_links", "continuity_classification_jobs"]) exceptions.add(table);
     const domain = new Set(tables.filter((t) => !exceptions.has(t)));
     expect(new Set(Object.keys(writes))).toEqual(domain);
   });

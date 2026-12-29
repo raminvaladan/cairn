@@ -103,7 +103,7 @@ function Section({ title, count, children, testId, action }: { title: string; co
   );
 }
 
-function MemoryItem({ m, onEdit, onDelete, onOpenSession }: { m: MemoryView; onEdit: () => void; onDelete: () => void; onOpenSession?: ((id: string) => void) | undefined }) {
+function MemoryItem({ m, onEdit, onDelete, onOpenSession, onKind }: { m: MemoryView; onEdit: () => void; onDelete: () => void; onOpenSession?: ((id: string) => void) | undefined; onKind: (kind: NonNullable<MemoryView["profileKind"]>) => void }) {
   return (
     <li className="flex min-w-0 items-start gap-3 px-3.5 py-2.5" data-testid="memory-item" data-id={m.id} data-layer={m.layer} data-type={m.type} data-state={m.state}>
       <div className="min-w-0 flex-1">
@@ -122,6 +122,7 @@ function MemoryItem({ m, onEdit, onDelete, onOpenSession }: { m: MemoryView; onE
           {m.state === "stale" && <Badge tone="warning">Stale</Badge>}
           {m.edited && <Badge>Edited by you</Badge>}
           {m.proposed && <Badge tone="warning">Proposed: waiting for you</Badge>}
+          {m.profileKind && <Badge>{({ standing: "Standing profile", candidate: "Inferred candidate", temporary: "Temporary context", unclassified: "Unclassified legacy entry" } as const)[m.profileKind]}</Badge>}
           <span>
             {m.how} · from {ORIGIN_WORD[m.origin]} · {when(m.createdAt)}
             {m.usedAt ? ` · last used ${when(m.usedAt)}` : " · not used yet"}
@@ -135,6 +136,12 @@ function MemoryItem({ m, onEdit, onDelete, onOpenSession }: { m: MemoryView; onE
         {m.stateWhy && m.state !== "active" && <p className="mt-0.5 text-[11.5px] text-warning">{m.stateWhy}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-1 pt-0.5">
+        {m.layer === "person" && <Menu label="Profile category" trigger={<span>Category</span>} items={[
+          { id: "standing", label: "Standing profile", onSelect: () => onKind("standing") },
+          { id: "candidate", label: "Inferred candidate", onSelect: () => onKind("candidate") },
+          { id: "temporary", label: "Temporary context", onSelect: () => onKind("temporary") },
+          { id: "unclassified", label: "Unclassified", onSelect: () => onKind("unclassified") },
+        ]} />}
         <Button size="sm" variant="ghost" onClick={onEdit} aria-label="Edit this memory" data-testid="memory-edit">
           <PenLine aria-hidden className="size-3.5" />
           Edit
@@ -150,6 +157,24 @@ function MemoryItem({ m, onEdit, onDelete, onOpenSession }: { m: MemoryView; onE
 
 type LayerFilter = "all" | MemoryLayer;
 
+function ProjectActivity({ projectId, onOpenSession }: { projectId: string; onOpenSession?: ((id: string) => void) | undefined }) {
+  const store = useLive();
+  const [view, setView] = useState<Extract<import("@cairn/protocol").SessionOpResult, { op: "memory.sharing" }> | undefined>();
+  const [error, setError] = useState("");
+  const load = useCallback(() => { void store.op({ op: "memory.sharing", projectId }).then(setView, (e: unknown) => setError(String(e))); }, [projectId, store]);
+  useEffect(load, [load]);
+  const save = (enabled: boolean, entityId?: string) => {
+    void store.op({ op: "memory.share", projectId, enabled, ...(entityId ? { entityId } : {}) }).then(load, (e: unknown) => setError(String(e)));
+  };
+  if (!view) return <p className="px-3 py-2 text-xs text-muted-foreground">{error || "Reading project activity…"}</p>;
+  return <div className="w-full space-y-3 px-3 py-2 text-[12.5px]" data-testid="project-activity">
+    {error && <p role="alert">{error}</p>}
+    <div className="flex items-center gap-2"><Switch on={view.shared} label="Allow this project to be visible to other projects" onChange={(on) => save(on)} /><span>Share this project’s name and work status with other projects. Share references individually below.</span></div>
+    <div><p className="font-medium">Work</p>{view.work.length === 0 ? <p className="text-muted-foreground">No recorded work.</p> : <ul>{view.work.map((item) => <li key={item.workId} className="py-1 break-words"><Badge>{item.status === "open" ? "Active" : item.status}</Badge> {item.title}<span className="block text-subtle-foreground">{when(item.eventTime)} · source {item.sourceEventId} · work {item.workId} · <button type="button" className="underline" onClick={() => onOpenSession?.(item.sourceSessionId)}>Open source session</button></span></li>)}</ul>}</div>
+    <div><p className="font-medium">References</p>{view.references.length === 0 ? <p className="text-muted-foreground">No current references.</p> : <ul>{view.references.map((ref) => <li key={ref.entityId} className="flex items-start gap-2 py-1"><span className="min-w-0 flex-1 break-words">{ref.text}<span className="block text-subtle-foreground">{ref.kind} · {ref.sourceKind} · revision {ref.revision} · {ref.eventTime ? when(ref.eventTime) : "time unknown"} · recorded {when(ref.recordedAt)} · source {ref.sourceEventId} · <button type="button" className="underline" onClick={() => onOpenSession?.(ref.sourceSessionId)}>Open source session</button></span></span><Switch on={ref.shared} label="Share this reference with other projects" onChange={(on) => save(on, ref.entityId)} /></li>)}</ul>}</div>
+  </div>;
+}
+
 export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => void }) {
   const store = useLive();
   const toast = useToast();
@@ -161,14 +186,18 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
   const [layer, setLayer] = useState<LayerFilter>("all");
   const [type, setType] = useState<MemoryType | undefined>(undefined);
   const [project, setProject] = useState<string | undefined>(undefined);
+  const [activityProject, setActivityProject] = useState<string | undefined>(undefined);
+  const [warmup, setWarmup] = useState(false);
   const [archived, setArchived] = useState(false);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<MemoryView | undefined>(undefined);
+  const [addingProfile, setAddingProfile] = useState(false);
   const [draft, setDraft] = useState({ fact: "", detail: "" });
   const [deleting, setDeleting] = useState<MemoryView | undefined>(undefined);
   const [forgetting, setForgetting] = useState<{ scope: "project" | "all"; id?: string; name?: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => toast(e instanceof Error ? e.message : String(e), { tone: "danger" }), [toast]);
   const seq = useRef(0);
+  useEffect(() => { void store.op({ op: "memory.warm-setting" }).then((result) => setWarmup(result.enabled), () => undefined); }, [store]);
 
   const loadOverview = useCallback(() => {
     setOverviewFailed(false);
@@ -245,6 +274,14 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
           Memory is off: Cairn reads nothing from it and files nothing new. What it already holds stays here until you delete it. Sessions show “Memory off”.
         </p>
       )}
+      <div className="flex items-center gap-3 rounded-lg border px-3 py-2 text-[12.5px]">
+        <Switch on={warmup} label="Prepare suggestions when a session opens" testId="memory-warmup" onChange={(enabled) => { void store.op({ op: "memory.warm-setting", enabled }).then((result) => setWarmup(result.enabled), fail); }} />
+        <span>Prepare suggestions when a session opens. This can send an extra model request before you type.</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-[12.5px]">
+        <p className="min-w-0 flex-1">Introduce yourself and describe your work or a standing preference. This is kept locally as information you provided.</p>
+        <Button size="sm" data-testid="profile-add" disabled={!overview?.available || !master} onClick={() => { setDraft({ fact: "", detail: "" }); setAddingProfile(true); }}>Add to your profile</Button>
+      </div>
       {overview && overview.skipped.length > 0 && (
         <p className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning-soft px-3 py-2 text-[12.5px]" data-testid="memory-skipped">
           <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -302,6 +339,7 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
       </div>
 
       <Section title={query.trim() ? `Found for “${query.trim()}”` : "Memories"} count={memories ? total : undefined} testId="memory-list">
+        {layer === "person" && <p className="px-3.5 py-2 text-[12px] text-muted-foreground">Profile entries keep their source. Candidates and temporary context are not automatically recalled; classify standing preferences explicitly. Older entries remain unclassified.</p>}
         {listFailed && <WorkspaceMessage retry={loadList}>Cairn couldn’t read the memories.</WorkspaceMessage>}
         {!memories ? (
           !listFailed && <WorkspaceMessage loading>Reading memory…</WorkspaceMessage>
@@ -316,6 +354,7 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
                 key={m.id}
                 m={m}
                 onOpenSession={onOpenSession}
+                onKind={(kind) => { void store.op({ op: "memory.profile-kind", id: m.id, kind }).then(() => refresh(), fail); }}
                 onEdit={() => {
                   setDraft({ fact: m.fact, detail: m.detail ?? "" });
                   setEditing(m);
@@ -346,7 +385,9 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
                     <Archive aria-hidden className="size-3.5" />
                     Forget this project…
                   </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setActivityProject(activityProject === p.id ? undefined : p.id)} aria-expanded={activityProject === p.id}>Work and sharing</Button>
                   <Switch on={on} label={`Memory for ${p.name} is ${on ? "on" : "off"}`} testId="memory-project-switch" onChange={(v) => store.op({ op: "memory.switch", enabled: v, projectId: p.id }).then((r) => setOverview(r.overview), fail)} />
+                  {activityProject === p.id && <ProjectActivity projectId={p.id} onOpenSession={onOpenSession} />}
                 </li>
               );
             })}
@@ -378,6 +419,24 @@ export function MemoryPage({ onOpenSession }: { onOpenSession?: (id: string) => 
           Forget everything…
         </Button>
       </div>
+
+      <Dialog
+        open={addingProfile}
+        onClose={() => setAddingProfile(false)}
+        title="Add to your profile"
+        description="Describe yourself, your work or a standing preference. Cairn records that you entered it here. It remains data, not permission to act."
+        width="lg"
+        testId="profile-add-dialog"
+        actions={<><Button onClick={() => setAddingProfile(false)}>Cancel</Button><Button variant="primary" disabled={!draft.fact.trim()} data-testid="profile-add-save" onClick={() => {
+          void store.op({ op: "memory.profile-add", fact: draft.fact.trim(), ...(draft.detail.trim() ? { detail: draft.detail.trim() } : {}) }).then(() => { setAddingProfile(false); refresh(); toast("Added to your profile.", { tone: "success" }); }, fail);
+        }}>Save</Button></>}
+      >
+        <div className="flex flex-col gap-2.5"><label className="flex flex-col gap-1 text-[12px] font-medium text-muted-foreground">About you or how you work
+          <textarea value={draft.fact} onChange={(e) => setDraft({ ...draft, fact: e.target.value })} rows={2} maxLength={400} dir="auto" placeholder="For example: I design mobile apps." className={cx(FIELD, "resize-none")} data-testid="profile-add-fact" />
+        </label><label className="flex flex-col gap-1 text-[12px] font-medium text-muted-foreground">More detail (optional)
+          <textarea value={draft.detail} onChange={(e) => setDraft({ ...draft, detail: e.target.value })} rows={3} maxLength={2000} dir="auto" className={cx(FIELD, "resize-none")} data-testid="profile-add-detail" />
+        </label></div>
+      </Dialog>
 
       <Dialog
         open={editing !== undefined}

@@ -6,6 +6,10 @@
 export { CairnDatabase, openDatabase, type OpenOptions, type Row, type StatementSync } from "./sqlite.js";
 export { migrate, latestVersion, MIGRATIONS, DatabaseTooNewError, type Migration, type MigrateResult } from "./migrate.js";
 export { EventStore, type ReadRange, type IntegrityReport, rowToEvent } from "./event-store.js";
+export { ContinuityStore, type ContinuityRevisionInput } from "./continuity.js";
+export { ClassificationQueue, type Classifier } from "./classification.js";
+export { ContinuityWorkStore, type WorkCommand } from "./continuity-work.js";
+export { rebuildContinuity } from "./continuity-rebuild.js";
 export {
   createRepositories,
   type Repositories,

@@ -54,7 +54,7 @@ export interface CallState {
   started: boolean;
   result?: ResultEntry;
   permission?: { asked: boolean; decision?: "allow" | "deny"; /** False when "always" was not offered (D-P12-01). */ always?: boolean; /** Offered read-only folder scope choices. */ offersReadFolderScope?: boolean; readFolderScope?: "once" | "session"; /** M1: the person's words with a refusal. */ words?: string };
-  question?: { question: string; options: string[]; answered: boolean };
+  question?: { question: string; options: string[]; answered: boolean; reconcilesCallId?: string };
 }
 
 /** Q1 (item 28): a message the person sent while the model worked, and when it is read. */
@@ -153,7 +153,7 @@ export interface OrchestraState {
   offered?: EventPayload<"orchestra.offered"> & { seq: number };
   chosen?: EventPayload<"orchestra.chosen">;
   permission?: EventPayload<"orchestra.permission"> & { seq: number };
-  workers: { childSessionId: string; title: string; callId?: string | undefined; seq: number; folders: string[]; report?: EventPayload<"worker.reported"> | undefined }[];
+  workers: { childSessionId: string; title: string; callId?: string | undefined; seq: number; folders: string[]; workId?: string; workStepId?: string; workAttemptId?: string; report?: EventPayload<"worker.reported"> | undefined }[];
   fromSeq: number;
 }
 
@@ -200,6 +200,7 @@ export class SessionView {
   orchestra: OrchestraState | undefined;
   /** P14: the leader's session when this session is a worker. */
   parentSessionId: string | undefined;
+  supervisedBy: EventPayload<"session.created">["supervisedBy"];
   doneByUser: { kind: string; command: string }[] | undefined;
   readonly queue: QueuedMessage[] = [];
   /** Q1 (item 32): the question cards of this session (open and answered), the gates' refusals, and the assumptions. */
@@ -307,6 +308,7 @@ export class SessionView {
         this.autoModel = e.payload.autoModel ?? false;
         this.mode = e.payload.mode;
         this.parentSessionId = e.payload.parentSessionId ?? undefined;
+        this.supervisedBy = e.payload.supervisedBy;
         return;
       case "mode.changed":
         this.mode = e.payload.to;
@@ -341,7 +343,7 @@ export class SessionView {
         this.#orch(e.seq).permission = { ...e.payload, seq: e.seq };
         return;
       case "worker.spawned":
-        this.#orch(e.seq).workers.push({ childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", callId: e.payload.callId, seq: e.seq, folders: e.payload.folders ?? [] });
+        this.#orch(e.seq).workers.push({ childSessionId: e.payload.childSessionId, title: e.payload.title ?? "Worker", callId: e.payload.callId, seq: e.seq, folders: e.payload.folders ?? [], ...(e.payload.workId ? { workId: e.payload.workId } : {}), ...(e.payload.workStepId ? { workStepId: e.payload.workStepId } : {}), ...(e.payload.workAttemptId ? { workAttemptId: e.payload.workAttemptId } : {}) });
         return;
       case "worker.reported": {
         const w = this.#orch(e.seq).workers.find((x) => x.childSessionId === e.payload.childSessionId);
@@ -409,7 +411,7 @@ A criterion with no check yet stays unproved: name the test that proves it with 
         if (e.payload.trigger === "preflight" && e.turnId) this.knowledgeTurns.add(e.turnId);
         if (e.payload.trigger === "error" && e.payload.query) {
           this.errorsSearched.add(errorKey(e.payload.query));
-          if (e.payload.outcome === "none") {
+          if (e.payload.outcome === "none" || (e.payload.outcome === "skipped" && (e.payload.state === "unavailable" || e.payload.state === "unreachable"))) {
             const command = e.payload.command ?? (e.payload.callId ? commandOf(this.calls.get(e.payload.callId)?.input) : undefined);
             this.unsolved.push({ query: e.payload.query, callId: e.payload.callId, seq: e.seq, ...(command ? { command } : {}) });
           }
@@ -574,7 +576,7 @@ Their comment: ${e.payload.text}]`,
       }
       case "question.asked": {
         const c = this.calls.get(e.payload.callId);
-        if (c) c.question = { question: e.payload.question, options: e.payload.options, answered: false };
+        if (c) c.question = { question: e.payload.question, options: e.payload.options, answered: false, ...(e.payload.reconcilesCallId ? { reconcilesCallId: e.payload.reconcilesCallId } : {}) };
         return;
       }
       case "question.answered": {

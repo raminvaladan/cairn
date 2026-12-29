@@ -156,7 +156,7 @@ export interface LiveAccount {
   maxAttempts: number;
 }
 
-export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount; limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; timing?: boolean; machine?: AgentOptions["machine"]; heavy?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
+export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount; limits?: Partial<AgentLimits>; passport?: Partial<ModelPassport>; models?: string[]; policyText?: string; dir?: string; onRequest?: AgentOptions["onRequest"]; realTools?: boolean; extraTools?: AgentOptions["tools"]; toolOverrides?: AgentOptions["tools"]; shell?: AgentOptions["shell"]; browser?: AgentOptions["browser"]; environments?: boolean; github?: GitHubConfig; skills?: boolean; skillsDir?: string; memory?: boolean; timing?: boolean; machine?: AgentOptions["machine"]; heavy?: boolean; knowing?: boolean | { workerPath?: string }; architecture?: boolean; connectivity?: Connectivity; upfork?: { baseUrl: string; redirect?: "loopback" | "scheme"; onUpForkRequest?: (method: string, tool?: string) => void; timeouts?: { preflightMs: number; errorMs: number; productsMs: number }; route?: (url: string) => Promise<import("@cairn/providers").Route> } } = {}): Promise<Kit> {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "cairn-loop-"));
   const opened = openAndMigrate(join(dir, "cairn.db"));
   const encryptor = createAesGcmEncryptor(randomBytes(32));
@@ -183,8 +183,8 @@ export async function makeKit(fake: FakeProvider | null, o: { live?: LiveAccount
   // The real tools (file + command tools) with the real permission engine (no injected gate) and the P3 backup store,
   // for integration proofs; or the in-memory test tools with an allow-all gate, for the loop proofs.
   const realToolExtras = o.realTools
-    ? { tools: createDefaultTools({ background: new BackgroundProcesses() }), backups: new BackupStore(join(dir, "backups")) }
-    : { tools: testTools(files), gate: allowAll };
+    ? { tools: [...createDefaultTools({ background: new BackgroundProcesses() }).filter((tool) => !o.toolOverrides?.some((replacement) => replacement.name === tool.name)), ...(o.toolOverrides ?? []), ...(o.extraTools ?? [])], backups: new BackupStore(join(dir, "backups")) }
+    : { tools: [...testTools(files), ...(o.extraTools ?? [])], gate: allowAll };
   let agentRef: Agent | undefined;
   const environments = new EnvironmentService({ opened, secrets: () => secrets, dataDir: dir, isRunning: (id) => agentRef?.isRunning(id) ?? false, log });
   const envExtras = o.environments ? { dataDir: dir, variables: (id: string) => environments.variablesFor(id) } : {};

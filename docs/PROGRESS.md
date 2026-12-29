@@ -2,6 +2,27 @@
 
 Build log, one section per phase, newest last. Each ends with a Handover for the next phase.
 
+## Memory and work continuity redesign — Phase 1 (2026-12-13)
+
+Added migration 11 and encrypted, source-linked decision/artifact/proposal revisions; explicit work, ordered steps, dependencies, pinned inputs, attempts/checkpoints and evidence-gated completion; replay/rebuild and retry-safe bounded classifier queue. The existing architecture confirmation path commits the decision projection with its source event. Project memory controls gate writes and classifier materialization. Forgetting knowledge erases readable content while preserving active workflow pins/state and event history. No conversation splitting is inferred. Details and focused evidence: `docs/MEMORY-REDESIGN-PHASE-1.md`.
+
+| Check | Result |
+|---|---|
+| DB store/migration suite | 21 passed |
+| DB continuity/store/services | 49 passed |
+| DB continuity incl. replay and attempts/checkpoints | 11 passed |
+| Architecture confirmation then classifier | 1 passed |
+| Memory service classifier access revocation and work entry points | 2 passed |
+| `pnpm build` | Passed |
+| `pnpm lint` | Passed, exit 0 |
+| `pnpm typecheck` | Passed, exit 0 |
+| Full serial Vitest | 116 files: 111 passed, 1 failed, 4 skipped; 1,124 passed, 2 failed, 15 skipped. Two P14 orchestra tests hit 60 s; cleanup hooks reported EBUSY on their temp folders. |
+| Isolated P14 retry | Both exact failing tests passed with current assertions: 2 passed, 17 skipped, 14.77 s |
+
+Known limits: work creation stays caller-driven; CLI has an explicit classifier entry point but no automatic timer. Retrieval indexes, MCP, worker resume integration and opening context remain later phases. No dependency or lesson added. No product decision blocks this additive phase.
+
+Handover: full-suite failure remains unresolved under the repo's BUILD-RULES (which requires repeating a failing whole run and investigating each `[diagnose]` record). No commit made. Phase 2 remains out of scope; do not treat proposed classifications as confirmed facts.
+
 ## P0 — Plan (2026-11-12)
 
 ### What was written
@@ -6941,3 +6962,90 @@ UpFork preflight returned L-R71P, L-4HFF, L-GXV3, L-9PV9, L-Q05T, L-J33K, L-9GNP
 Handover. Hosted execution still requires an authorized text gateway. The current catalog and check endpoint only support preview. Cairn and Studio retain separate plan and quota buckets under one account. No change to funding policy, live switches or public distribution.
 
 Verification. Typecheck, changed-file ESLint, production build and 51 distinct targeted tests passed. The installed Windows test passed with synthetic accounts, catalog publication and removal, a voice switch, an offline preview, schema rejection, sign-out and a second account on the free pool. The uninstaller removed the test installation. The isolation report found no remaining Cairn processes or ports and no writes to the personal profile. The release owner still controls signing, deployment and publication.
+## Memory and work continuity redesign — Phase 0 (2026-12-12)
+
+Baseline and architecture contract only; no product implementation. Work was performed from the dedicated `codex/cairn-memory-v2` checkout at `107f9e0`. The requested root `AGENTS.md` was absent; `docs/BUILD-RULES.md` and redesign prompt revision 0.5 were read, as were the linked Cairn/UpFork workspace notes and the M1/M2/P14/P14b/Q1 architecture, decisions, and plan sections. Existing event, memory, context, tool, worker and reconnect paths were traced.
+
+The initial focused memory + worker reconnect check passed 29/29 across two files. The supervisor then asked for a joined baseline, now in the same P14b fake-provider fixture. It calls the real `fetch_url` implementation against two controlled loopback pages, makes a comparison and explicit user confirmation in successive parent turns, starts a checked worker, and cuts the provider connection during its request. The joined check passed: site counts `/a=1`, `/b=1`; two parent artifact-result events; worker brief exactly `Apply the confirmed Report A decision.`; three worker model requests; the interrupted request/retry bodies are byte-identical; neither report passage is in the resumed request; one write and result; no repeated site calls during this in-process resume. The independent supervisor rerun counted four ordinary `memory.filed` events across the parent session and no `architecture.decided` event. M1 filing is not a versioned confirmed-decision record with scope, source links, revisions or pinned dependencies. The fixture also does not prove durable work-graph recovery after process restart or model change. The full captured trail and limitations are in `docs/MEMORY-REDESIGN-PHASE-0.md`.
+
+| Check | Result |
+|---|---|
+| `pnpm exec vitest run packages/core/src/session/p14b-alive.net.test.ts packages/core/src/memory/m1-memory.net.test.ts --maxWorkers=1` | 2 files, 29 passed, 0 failed; 76.60 s |
+| `pnpm exec vitest run packages/core/src/session/p14b-alive.net.test.ts -t "captures two local research" --maxWorkers=1 --silent=false` | 1 passed, 13 skipped; emitted integrated site/request/event receipt |
+| `pnpm exec vitest run packages/core/src/session/p13-loop.net.test.ts --maxWorkers=1` | 9/9 passed; resolves the P13 failures seen only in the full run when isolated serially |
+| Initial `pnpm test` | 115 files: 1 failed, 110 passed, 4 skipped; 1,107 passed, 4 failed, 15 skipped. Four P13 timeouts at 20 s; three cleanup hooks reported `EBUSY` removing temp sample folders. |
+| Normal-deadline serial `pnpm exec vitest run --maxWorkers=1` | 115 files: 1 failed, 110 passed, 4 skipped; 1,110 passed, 2 failed, 15 skipped. Two P14 permission tests hit 20 s and their cleanup hooks reported `EBUSY`. |
+| Isolated P14 permission tests | Unchanged assertions passed in 10.863 s and 3.930 s. The full P14 file passed 19/19 with a 60 s CLI-only timeout; measured those two tests at 8.082 s and 3.427 s. CPU sample after a run was 90%. |
+| `pnpm exec vitest run --maxWorkers=1 --testTimeout=60000` | Final serial suite: 115 files, 111 passed, 4 skipped; 1,112 passed, 15 skipped, 0 failed; 823.52 s. Temporary CLI-only deadline; no repo/test timeout or assertions changed. |
+| `pnpm typecheck && pnpm lint && pnpm build` | All passed. |
+| `pnpm test:resume` | 35 abrupt ends, 35 resumed correctly, 0 failed (7 interruption points × 5 repetitions); event integrity and no duplicate side effects held. |
+
+Architecture contract, migration/view boundary, time/provenance semantics, initial context, three internal MCP tools, security boundary, fixture matrix and reversible defaults are in `docs/MEMORY-REDESIGN-PHASE-0.md`. No Phase 1 blocker is identified if it retains those hooks. Private project/reference visibility, conversation splitting heuristics, research freshness, legacy reconstruction depth, index choice/performance budgets, UpFork default and warm-up opt-in remain open for their later phases.
+
+No UpFork preflight tool is configured in this session; no dependency was introduced, so no package preflight or lesson was applicable. No lesson was recorded: the phase established no new reproducible package/tool surprise. Handover for Phase 1: implement only the additive SQLite projections and evidence-linked proposal model, preserving the compatibility and security contract in the handover doc; then prove replay/idempotency and immediate user decision capture before moving to retrieval.
+## Memory and work continuity redesign — Phase 2 (2026-12-13)
+
+Implemented the scoped retrieval service for automatic model context and the internal read tools. Migration 12 adds rebuildable revision, passage, token and adjacent-phrase postings keyed with HMAC; source revisions and passages stay encrypted, and no plaintext private-content index is written. Index work is chunked and deferred to the idle runtime. Eligibility (project, state, temporal validity and supersession) is applied before ranking; open repeats scope and eligibility checks. Exact phrase hits come from ordered blind postings and are verified against decrypted source before returning original UTF-16 offsets and a bounded snippet. Persian normalization variants preserve the original source range. Search results are bounded passages; open is explicitly ranged/paged. The service supports direct IDs, current and as-of search, explicit historical opens, structured work state, and a small deterministic English/Persian related lexicon. Semantic-only hits are labelled related; this is evaluated local paraphrase coverage, not an embedding or general semantic model.
+
+Normal eligible model turns receive compact ordered context with current effective source excerpts pinned to the next eligible work step, structured work state, and a structural memory_data boundary. The three read-only internal tools are visible at eligible tiers, including workers and resumed requests, independent of external MCP policy; unsupported tool calling still disables tools. A real SDK McpServer is connected to its client with InMemoryTransport and tested using tools/list and tools/call. The provider wire maps memory_search to memory.search, memory_open to memory.open, and work_get_state to work.get_state; both paths use the same permission-scoped handlers and the app's tool gateway. Provider search accepts optional asOf.
+
+The small/unknown-tier request initially exceeded its existing context ceiling after adding always-visible tool definitions. The definitions and redundant nested schema descriptions were compacted; the existing memory card semantics and real ceiling were retained. The final regression proves all three definitions reach the small model and that it proceeds. UpFork preflight returned no package-specific lesson for the two MCP SDK packages. For the existing zod@4.6.7 schema, lesson L-6THQ applied: keep nested field descriptions only where they add meaning beyond the field name/type. The schema compaction and unchanged small-tier proof held. No new lesson was recorded.
+
+### Evidence
+
+| Check | Result |
+|---|---|
+| Exact/Persian/MCP/source-access regressions | Passed: English and Persian diacritic/Arabic-letter/whitespace variants, original offsets, bounded open, actual SDK list/call, project isolation, memory-off, forgetting, source deletion/index cascade and HMAC projection consistency |
+| Retrieval quality and time regressions | Passed: wrong-topic exact source, reverse-order same-term decoys, distinct passages within one revision, semantic-only related, restricted suggestions, duplicate/superseded sources, future/current selection, pre-observation no-result, known-by cutoff and explicit history |
+| Runtime and request regressions | Passed: eligible tier tool visibility, unknown/small-tier context ceiling, worker and resumed requests, one idle rebuild timer and retry after an active runtime becomes idle |
+| Focused suite before final full run | DB/migration/services/time/lint-boundary 104/104; focused retrieval/card/context 4/4; worker exposure 1/1; resumed exposure 1/1; busy rebuild retry 1/1. Exact commands/results are retained in artifacts/phase2 where logged. |
+| Million-passage ordered phrase benchmark | Exit 0; 1,000,000 passages, fixture setup 150,082.17 ms, local exact-search p95 2.49 ms, provider not in path, verified exact source at ordinal 999,999. Benchmark is opt-in and separate from the full suite. |
+| Direct work-based context service | Evidence-only temporary fixture, exit 0: 10 warmups and 100 calls to MemoryService.searchForSession with actual work state and a pinned source; p50 4.042 ms, p95 7.865 ms, max 20.796 ms. Database seed and provider call excluded. The prompt layer's JSON serialization was outside this timed segment. Log/exit: artifacts/phase2/context-assembly-bench.log and context-assembly-bench.exit. |
+| SQLite query plan | Candidate selection uses sqlite_autoindex_continuity_phrase_terms_1 (term=?); exact passage fetch uses idx_continuity_phrase_terms_lookup (entity_id=? AND revision=? AND term=?). Assertions are in m1-memory.net.test.ts. |
+| pnpm typecheck | Exit 0 (artifacts/phase2/typecheck.log and typecheck.exit) |
+| pnpm lint | Exit 0 (artifacts/phase2/lint.log and lint.exit) |
+| pnpm build | Exit 0; existing renderer chunk-size advisory (artifacts/phase2/build.log and build.exit) |
+| Final full pnpm exec vitest run --testTimeout=60000 | Exit 0; 112 files passed, 4 skipped; 1,130 passed, 16 skipped, 0 failed; 956.04 s. Vitest start 16:29:45; completion/exit artifact 16:45:41 (artifacts/phase2/test-final.log and test-final.exit). |
+| Initial full run | Exit 1; 1,125 passed, 4 failed, 16 skipped. Failures: v10-to-v12 migration expectation, HMAC projection inventory, changed Phase 1 interval semantics, and a lint-boundary case exceeding 20 s under whole-run load. The first three test/code expectations were corrected while preserving Phase 1 defaults; the lint test timeout was not changed. Its exact filtered group passed five isolated repeats. Final whole run used only CLI-wide 60 s timeout. (artifacts/phase2/test.log and test.exit) |
+| Independent supervisor focused review | Passed 6/6 for MCP/Persian source, temporal correctness, busy idle retry, small-tier cap, resumed provider and worker provider. No competing Vitest process was launched. |
+
+### Limits and open items
+
+The direct work-based MemoryService.searchForSession p95 was 7.865 ms, below the provisional 100 ms target for common direct local context assembly. Prompt-layer serialization and the rest of request construction were not timed, so this is a service-segment result, not end-to-end request p95. The million fixture is synthetic: it proves one ordered phrase with 999,999 reverse-order same-term decoys, not corpus-wide recall/precision or all high-duplication distributions. The deterministic related-term lexicon covers tested English/Persian paraphrases and is not a general semantic model. CPU/power state was not captured beside the million benchmark. No profile UI, startup warm-up, worker handoff recovery, or UpFork implementation was part of this phase. Cross-project/reference visibility defaults and semantic scope remain deferred design decisions; no product decision blocks this phase.
+
+The full-suite run passed after the idle-timer fix. The direct context measurement used a temporary evidence-only test that has been removed; the captured log/exit remain under ignored artifacts. The documentation-only handover commit follows the full and focused test evidence and does not change executable code. Phase start time was not retained; exact typecheck/lint/build stage starts are also unavailable. Full-suite timestamps are retained above.
+
+UpFork preflight: initial MCP package query found no package-specific lessons; installed-workspace query returned L-6THQ for zod@4.6.7, which was read and applied to recurring nested tool schemas. The other returned lessons were unrelated. No lesson was recorded.
+
+### Handover
+
+Phase 2 retrieval, bounded context, real internal MCP, provider mapping, access checks and regression gates are implemented and locally committed. The measured direct work context service is under the provisional 100 ms target; review the excluded prompt serialization boundary and synthetic benchmark limits before making an end-to-end performance claim. Do not start Phase 3 until the supervisor authorizes it.
+
+## Memory and work continuity redesign — Phase 3 (2026-12-13)
+
+Implemented worker handoff and reliable resume in the dedicated `codex/cairn-memory-v2` worktree; local implementation commit `f58159b`, no push. Stable work/step/attempt IDs join normal orchestration events to encrypted project work records and the existing worker card. The worker receives bounded, structurally labelled decision, explicitly pinned research, checkpoint, criteria and next-step data from durable IDs on first request and resume. Successful research is versioned immediately, report pins are selected from explicit decision references, and unrelated fetched reports stay out. Restart reconciliation surfaces unknown consequential outcomes and enforces a person’s resolution before a matching operation can be reissued. A genuinely generic project-level resume with multiple open items presents an app-owned question card before any provider request; selection is revalidated and routes by work ID to the existing child session. The intent matcher is narrow; ordinary “continue explaining the pricing formula” follows the normal model path.
+
+### Evidence and snapshot boundaries
+
+- The supervisor independently ran the full suite against the final implementation `f58159b`: `pnpm exec vitest run --maxWorkers=1`, exit 0; 112 files passed, 4 skipped; 1,132 tests passed, 16 skipped, 0 failed; 851.08 seconds. Evidence: `artifacts/phase3/supervisor-full-exact.log` and `artifacts/phase3/supervisor-full-exact.exit.txt`.
+- After the final matcher and ordinary-phrase regression: focused one-process Vitest run across `p14b-alive.net.test.ts`, `m1-memory.net.test.ts`, and `proofs.net.test.ts`: 3 files passed; 6 tests passed, 37 skipped, 0 failed. Included the short-brief/two-report/outage flow, same-database new-core in-flight mock-send recovery, app-owned multi-work selector (no provider call before selection, selected work ID routed), ordinary continue prompt, lower-tier card ceiling, and the 60-turn/3,000-token budget proof.
+- Final matcher-revision typecheck and lint passed: `artifacts/phase3/typecheck-final.log` / `typecheck-final.exit.txt`, `lint-final.log` / `lint-final.exit.txt` (exit 0).
+- The supervisor independently verified the final implementation `f58159b` with four focused tests and `pnpm build`. Evidence: `artifacts/phase3/supervisor-focused.log` and `artifacts/phase3/supervisor-build.log`. The renderer reported its existing chunk-size advisory.
+
+See `docs/MEMORY-REDESIGN-PHASE-3.md` for design details and limits. Original checkout, main, and remotes remained untouched. Phase 4 was not started.
+
+## Memory redesign Phase 4 — local handoff (2026-12-14)
+
+Implemented the editable user profile, project/work visibility and individually shared references, opening activity and opt-in tool-free warm-up. Typecheck, lint and build passed. The independent full serial rerun on `2fd6d1a` passed with 1,139 tests passed, 16 skipped and zero failures. The independent unpacked Windows test passed with a clean isolation report. See `docs/MEMORY-REDESIGN-PHASE-4.md` for exact evidence, earlier test failures, decisions and limits. No push or Phase 5 work.
+
+## Memory redesign Phase 5 — validated learning and selective UpFork (2026-12-14)
+
+Implemented allowlisted automatic and model-directed UpFork requests, encrypted proof-backed lesson episodes with source and validation evidence, immediate desktop rating filing, and offline recall/open/resume coverage. Cairn’s Sent Lessons page retains asked-first drop/take-off and opens UpFork’s account for saved-draft publication because UpFork permits remote edits while Cairn’s list returns metadata only. The direct lesson-send dialog still offers editable exact-text preview before publication. Focused Vitest and installed-app checks pass; typecheck, lint and build evidence is in [the Phase 5 handover](MEMORY-REDESIGN-PHASE-5.md). Committed locally only; no push; Phase 6 not started.
+
+Follow-up tied lesson provenance to the exact applied event on the rated turn and replaced the fixture-only diagnostic with TS2307. The independent full serial suite on `d281aa4` passed with 1,147 tests passed, 16 skipped, and zero failures. The 10,000-record recall benchmark passed with its existing 20 ms threshold after an earlier failure reproduced on the Phase 4 baseline. The [Phase 5 handover](MEMORY-REDESIGN-PHASE-5.md) records the exact runs and evidence.
+
+## Memory redesign Phase 6 — scripted verification (2026-12-14)
+
+The joined loopback fixture covers unchanged and changed decisions, two interruptions, a worker model switch, preserved work and research IDs, and a fresh opening using the same durable records. Cairn now blocks consequential calls and completion for a worker step with a stale pin. It retains read-only inspection and reports the confirmed decision source. The saved attempt is interrupted for review, pending a same-step revalidation workflow.
+
+Independent testing on `8e1220a` returned 1,150 passes, 16 skips, and zero failures. An additional exact-retrieval benchmark passed on one million synthetic passages with a local p95 of 2.35 ms. Live-model release evidence remains open. [Phase 6 evidence](MEMORY-REDESIGN-PHASE-6.md)

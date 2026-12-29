@@ -74,8 +74,8 @@ export class LessonIntake {
 
   /** One request to Cairn's API with the member's token; one refresh and one repeat after a 401 (U1's rule). */
   async #api(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown, headers: Record<string, string> = {}): Promise<UpForkResponse | undefined> {
+    let token = await this.#o.auth.accessToken();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const token = attempt === 0 ? await this.#o.auth.accessToken() : await this.#o.auth.afterUnauthorized();
       if (!token) return undefined;
       this.#o.onRequest?.(method, path, body);
       const res = await this.#o.http.request(`${this.#o.baseUrl}${API}${path}`, {
@@ -85,6 +85,7 @@ export class LessonIntake {
       });
       if (res.status !== 401) return res;
       await res.text();
+      if (attempt === 0) token = await this.#o.auth.afterUnauthorized(token);
     }
     return undefined;
   }
@@ -101,7 +102,8 @@ export class LessonIntake {
       key,
       source: "cairn",
       appVersion: this.#o.appVersion,
-      model: input.model.slice(0, 60),
+      // The provider/model display string can contain account or workspace identifiers.
+      model: "Cairn desktop",
       publish: input.publish,
       title: f.title,
       kind: f.kind,
@@ -141,6 +143,7 @@ export class LessonIntake {
       }
       if (res.status === 200 || res.status === 201) {
         this.#forget(input.draftId);
+        const id = typeof json["id"] === "string" ? json["id"].slice(0, 64) : "";
         const state = String(json["state"] ?? "waiting").slice(0, 40);
         const number = typeof json["number"] === "string" ? json["number"].slice(0, 16) : undefined;
         const notPublished = typeof json["notPublished"] === "string" && json["notPublished"] ? json["notPublished"].slice(0, 800) : undefined;
@@ -154,7 +157,7 @@ export class LessonIntake {
               : input.publish
                 ? `Saved on UpFork as a draft, not published: an earlier try of this lesson had reached UpFork as a draft.${again} Publish it at upfork.dev (Account → Lessons), or drop it from Sent lessons.`
                 : `Saved on UpFork as a draft on your account. It stays yours alone until you publish it at upfork.dev (Account → Lessons); you can drop it from Sent lessons.${again}`;
-        return { ok: true, words: words.slice(0, 800), id: String(json["id"] ?? "").slice(0, 64), state, ...(number ? { number } : {}), ...(notPublished ? { notPublished } : {}), replayed };
+        return { ok: true, words: words.slice(0, 800), id, state, ...(number ? { number } : {}), ...(notPublished ? { notPublished } : {}), replayed };
       }
       if (res.status === 409) {
         return { ok: false, reason: "conflict", words: "UpFork already holds a different lesson under this lesson's key: an earlier try reached it before the text was changed. Cairn did not send it again, so nothing was made twice. Look in Sent lessons and drop the earlier one if you like, then choose “Send as a new lesson”." };
@@ -227,46 +230,6 @@ export class LessonIntake {
     }
     const after = await this.list();
     return { lessons: after.lessons, words };
-  }
-
-  /**
-   * ST1 (the Cairn side of U1d): the author's own "Publish" of a lesson Cairn sent from their account that still waits
-   * as a draft (`POST /lessons/{id}/publish`, UpFork's docs/cairn-api.md §1, read 2026-11-21 at 89a492e). Only on the
-   * person's click; idempotent on UpFork's side (`replayed: true` is the same success). A refusal is said in UpFork's
-   * own sentence; `409 publishing_off` keeps the row waiting; a 404 reads the list again.
-   */
-  async publish(id: string): Promise<{ lessons: SentLesson[]; words: string; refused?: string }> {
-    let words: string;
-    let refused: string | undefined;
-    try {
-      const res = await this.#api("POST", `/lessons/${encodeURIComponent(id)}/publish`, { appVersion: this.#o.appVersion });
-      if (!res) {
-        words = "UpFork ended this sign-in, so nothing was published. Sign in again, then try.";
-        refused = "signed_out";
-      } else {
-        const json = ((await res.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-        const said = typeof json["error_description"] === "string" ? json["error_description"].slice(0, 600) : undefined;
-        if (res.status === 200) {
-          const number = typeof json["number"] === "string" ? json["number"].slice(0, 16) : undefined;
-          words = json["replayed"] === true ? `Already published${number ? ` as ${number}` : ""}.` : `Published${number ? ` as ${number}` : ""}.`;
-        } else {
-          refused = typeof json["error"] === "string" ? json["error"].slice(0, 40) : String(res.status);
-          words =
-            refused === "publishing_off"
-              ? (said ?? "UpFork isn't publishing lessons from Cairn right now. It keeps waiting on your account.")
-              : res.status === 403
-                ? "This sign-in cannot publish lessons. Sign in to UpFork again, then try."
-                : res.status === 404
-                  ? "That lesson isn't one Cairn sent from this account any more. The list was read again."
-                  : (said ?? `UpFork did not publish it (${res.status}). Nothing changed.`);
-        }
-      }
-    } catch (error) {
-      words = `${(upforkCause(error)?.message ?? "UpFork could not be reached").replace(/\.$/, "")}. Nothing was published; try again when the connection is back.`;
-      refused = "unreachable";
-    }
-    const after = await this.list();
-    return { lessons: after.lessons, words, ...(refused ? { refused } : {}) };
   }
 
   /** The sharing deal: the person's choice (`PUT /sharing`), read back from UpFork's answer. */

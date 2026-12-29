@@ -105,6 +105,24 @@ test("M1: corrections and decisions filed by code; “N memories were used” in
   const { app, page } = current;
   await addFakeAccount(page, fake);
 
+  // A new installation can introduce its owner before any session has filed a memory.
+  await page.getByTestId("memory-button").click();
+  const initialMemory = page.getByTestId("memory-page");
+  await initialMemory.getByTestId("profile-add").click();
+  await page.getByTestId("profile-add-fact").fill("I design mobile apps.");
+  await page.getByTestId("profile-add-save").click();
+  const profile = initialMemory.getByTestId("memory-item").filter({ hasText: "I design mobile apps." });
+  await expect(profile).toContainText("you entered this directly in your profile");
+  await profile.getByTestId("memory-edit").click();
+  await page.getByTestId("memory-edit-fact").fill("I design accessible mobile apps.");
+  await page.getByTestId("memory-edit-save").click();
+  const editedProfile = initialMemory.getByTestId("memory-item").filter({ hasText: "I design accessible mobile apps." });
+  await expect(editedProfile).toBeVisible();
+  await editedProfile.getByTestId("memory-delete").click();
+  await page.getByTestId("memory-delete-confirm").click();
+  await expect(editedProfile).toHaveCount(0);
+  await dismissToasts(page);
+
   // ── 1. Project A: a task, the person's correction, a decision with its reason ──
   await newSessionIn(app, page, A);
   script(fake, [say("I wrote the greeting."), say("Understood: British English from now on."), say("Noted.")]);
@@ -135,6 +153,9 @@ test("M1: corrections and decisions filed by code; “N memories were used” in
   await expect(used.getByTestId("memory-row-items")).toContainText("how you work");
   // The decision belongs to project A: never shown in B.
   await expect(used.getByTestId("memory-row-items")).not.toContainText("Postgres");
+  await page.getByTestId("session-activity").getByRole("button", { name: "Current memory activity" }).click();
+  await expect(page.getByTestId("session-activity")).toContainText("Current permitted sources");
+  await page.getByTestId("session-activity").getByRole("button", { name: "Current memory activity" }).click();
   await shoot(app, page, "02-session-memories-used");
 
   // ── 2. The Memory page ──
@@ -148,6 +169,11 @@ test("M1: corrections and decisions filed by code; “N memories were used” in
   await expect(items.filter({ hasText: `Task: ${CORRECTION}` })).toHaveCount(1);
   await expect(items.filter({ hasText: "Postgres for the guest book" }).filter({ hasText: "Decision" })).toHaveCount(1);
   await expect(correction.filter({ hasText: CORRECTION })).toContainText("a correction you typed after the model's reply");
+  await expect(mp.getByTestId("memory-warmup")).toHaveAttribute("aria-checked", "false");
+  await mp.getByTestId("memory-warmup").click();
+  await expect(mp.getByTestId("memory-warmup")).toHaveAttribute("aria-checked", "true");
+  await mp.getByTestId("memory-warmup").click();
+  await expect(mp.getByTestId("memory-warmup")).toHaveAttribute("aria-checked", "false");
   await shoot(app, page, "03-memory-page");
   // Filter by layer: only the person's.
   await mp.getByTestId("memory-layer").getByRole("radio", { name: /^You/ }).click();
@@ -187,6 +213,11 @@ test("M1: corrections and decisions filed by code; “N memories were used” in
   // Forget everything about project A, asked first with what it means.
   const projA = mp.locator("[data-testid=memory-project][data-project=greeting-site]");
   await expect(projA).toBeVisible();
+  await projA.getByRole("button", { name: "Work and sharing" }).click();
+  await expect(projA.getByTestId("project-activity")).toBeVisible();
+  await expect(projA.getByTestId("project-activity")).toContainText("References");
+  await shoot(app, page, "phase4-project-sharing");
+  await projA.getByRole("button", { name: "Work and sharing" }).click();
   await projA.getByTestId("memory-forget-project").click();
   const forget = page.getByTestId("memory-forget-dialog");
   await expect(forget).toContainText("What Cairn remembers about you in every project stays");

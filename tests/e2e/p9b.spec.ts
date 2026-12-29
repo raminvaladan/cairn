@@ -216,6 +216,17 @@ test("the draft dialog's two buttons: nothing sent before a click; “Draft only
   const keys = upfork.lessonPosts().map((p) => p.json?.["key"]);
   expect(new Set(keys).size).toBe(2);
   await shoot(app, page, "draft-sent-both", drafts.nth(1));
+
+  // UpFork permits account-side edits and Cairn's list returns titles only, so publishing opens the account page.
+  await openMcp(page);
+  await page.getByTestId("sent-lessons-open").click();
+  const sent = page.getByTestId("sent-lesson");
+  await expect(sent).toHaveCount(2, { timeout: 20_000 });
+  const waiting = sent.filter({ has: page.getByText("The gauge check needs gauge.flag before it passes") });
+  await waiting.getByTestId("sent-lesson-review-publish").click();
+  const opened = await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened.at(-1) ?? "");
+  expect(opened).toBe("http://127.0.0.1:7312/account/lessons");
+  expect(upfork.log.filter((r) => r.path.endsWith("/publish"))).toEqual([]);
 });
 
 test("the sharing question after the first sign-in; the switch with its deal; “Unlimited while you share”; off restores the quota (light and dark)", async () => {

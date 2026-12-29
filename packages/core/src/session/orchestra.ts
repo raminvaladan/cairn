@@ -55,10 +55,10 @@ const Part = z.strictObject({
 export const splitTaskTool = defineTool({
   name: SPLIT_TASK,
   description:
-    "Use this once, before starting, when the task has two or more parts that could be done separately. Describe each part with a written brief. " +
+    "Use this once, before starting, for independent parts or an explicit request for a single worker. Describe each part with a written brief. " +
     "Cairn then shows the person three ways to do the task, with cost forecasts: you alone, one cheaper model for all of it, or you leading cheaper workers (spawn_worker). " +
     "The answer says which way was chosen. Follow it.",
-  input: z.strictObject({ parts: z.array(Part).min(2).max(12), reason: z.string().trim().max(2000).optional().describe("Why the task splits this way, in one sentence.") }),
+  input: z.strictObject({ parts: z.array(Part).min(1).max(12), reason: z.string().trim().max(2000).optional().describe("Why the task splits this way, in one sentence.") }),
   kind: "loop",
   origin: "app",
   run: () => Promise.resolve({ kind: "result", ok: false, output: "split_task is answered by Cairn itself." }),

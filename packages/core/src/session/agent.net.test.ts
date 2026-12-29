@@ -519,7 +519,7 @@ describe("trimming", () => {
 
 describe("resume", () => {
   it("a stuck tool's session, reopened by a new agent, is not run again and goes on", async () => {
-    const k = await kit();
+    const k = await kit({ memory: true });
     fake.load({ turns: [calls({ name: "hang", args: {} }), say("Recovered.")] });
     const started = new Promise<string>((resolve) => void start(k, "Hang", { onEvent: (e) => e.type === "tool.started" && resolve(e.sessionId) }));
     const sessionId = await started;
@@ -531,6 +531,8 @@ describe("resume", () => {
     expect(events.find((e) => e.type === "session.resumed")?.payload).toMatchObject({ reason: "crash" });
     expect(events.find((e) => e.type === "tool.result")?.payload).toMatchObject({ code: "interrupted", ok: false });
     expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("This call was interrupted: Cairn stopped while it was running");
+    const resumedRequest = JSON.parse(fake.requests.filter((request) => request.path.endsWith("/chat/completions"))[1]!.body) as { tools?: { function: { name: string } }[] };
+    expect(resumedRequest.tools?.map((tool) => tool.function.name)).toEqual(expect.arrayContaining(["memory_search", "memory_open", "work_get_state"]));
   });
 
   it("a message sent to a session left with an open turn is kept and read after the interrupted work", async () => {

@@ -262,7 +262,7 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
   await settings.getByRole("button", { name: "Done" }).click();
   await expect(settings).toHaveCount(0);
 
-  // ── U1d: Publish a waiting lesson on the author's click, against the fake UpFork ──
+  // ── Phase 5: a saved draft exposes no Cairn publish action when the API returns only its title ──
   await page.getByTestId("mcp-button").click();
   await expect(page.getByTestId("mcp-page")).toBeVisible();
   await page.getByTestId("upfork-signin").first().click();
@@ -283,19 +283,9 @@ test("ST1 in the packaged app: old sessions, the settings window, the settings f
   await page.getByTestId("sent-lessons-open").click();
   const lesson = page.getByTestId("sent-lesson");
   await expect(lesson).toHaveCount(1, { timeout: 20_000 });
-  await lesson.getByTestId("sent-lesson-publish").click();
-  const ask = page.getByTestId("sent-lesson-publish-confirm");
-  await expect(ask).toContainText("in your name");
-  expect(upfork.log.filter((r) => r.path.endsWith("/publish"))).toEqual([]); // nothing before the click
-  await ask.getByTestId("sent-lesson-publish-yes").click();
-  await expect(lesson.getByTestId("sent-lesson-refused")).toHaveText("UpFork isn't publishing lessons from Cairn right now, so it was saved as a draft: publish it yourself at upfork.dev/account/lessons, where it waits.", { timeout: 20_000 });
+  await expect(page.getByTestId("sent-lesson-review-publish")).toBeVisible();
+  await expect(page.getByTestId("sent-lessons-page")).toContainText("UpFork can edit drafts in your account, while Cairn's list shows titles only");
+  expect(upfork.log.filter((r) => r.path.endsWith("/publish"))).toEqual([]);
   await expect(lesson).toHaveAttribute("data-state", "waiting");
-  await both("09-publish-refused-by-the-kill-switch");
-  upfork.intakePublish = true;
-  await lesson.getByTestId("sent-lesson-publish").click();
-  await ask.getByTestId("sent-lesson-publish-yes").click();
-  await expect(lesson).toHaveAttribute("data-state", "published", { timeout: 20_000 });
-  await expect(lesson).toContainText("L-STAA");
-  expect(upfork.log.filter((r) => r.path.endsWith("/publish")).map((r) => r.json)).toEqual([{ appVersion: expect.any(String) }, { appVersion: expect.any(String) }]);
-  await both("10-published");
+  await both("09-saved-draft-review-boundary");
 });

@@ -62,7 +62,7 @@ export interface UpForkServiceOptions {
 
 /** Lesson ops that write to a session's log go through the agent (the one writer of the log). */
 export interface KnowledgeRecorder {
-  rate(sessionId: string, input: { lessonNumber: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
+  rate(sessionId: string, input: { lessonNumber: string; applicationTurnId?: string; helped: boolean; sent: boolean; words: string }): { events: unknown[] };
   draftSent(
     sessionId: string,
     input: { draftId: string; outcome: "sent" | "failed" | "dismissed"; words: string; upforkDraftId?: string; publish?: boolean; state?: string; number?: string; notPublished?: string },
@@ -97,7 +97,11 @@ export class UpForkService {
       appVersion: o.appVersion,
       updateWords: () => this.config.updateWords(),
       ...(o.redirect ? { redirect: o.redirect } : {}),
-      onChanged: () => {
+      onChanged: (change) => {
+
+        o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
+        // The MCP transport reads the current token on every request. Rotation can occur inside an active call.
+        if (change === "renewed") return;
         this.models.reset();
         // The tools a signed-in member sees differ from a guest's: forget the list, so the next use lists them again.
         // Nothing is sent from here (with the master switch off nothing at all goes to UpFork on its own).
@@ -107,7 +111,6 @@ export class UpForkService {
         });
         if (o.background && this.auth.signedIn) this.config.start();
         else this.config.stop();
-        o.onCredentialsChanged?.(UPFORK_ACCOUNT_ID);
       },
     });
     this.models = new UpForkModels({ auth: this.auth, http: this.http, baseUrl: this.baseUrl, unsupported: () => !!this.config.updateWords() });
@@ -117,7 +120,7 @@ export class UpForkService {
       log: o.log,
       upforkUrl: `${this.baseUrl}/mcp`,
       upforkToken: () => this.auth.accessToken(),
-      upforkUnauthorized: () => this.auth.afterUnauthorized(),
+      upforkUnauthorized: (rejected) => this.auth.afterUnauthorized(rejected),
       upforkSignedIn: () => this.auth.signedIn,
       locks: () => this.config.state.locks,
       metered: () => this.config.state.body.knowledgeTools,
@@ -284,7 +287,7 @@ export class UpForkService {
           sent = r.ok;
           words = r.words;
         }
-        const { events } = rec.rate(op.sessionId, { lessonNumber: op.lessonNumber, helped: op.helped, sent, words });
+        const { events } = rec.rate(op.sessionId, { lessonNumber: op.lessonNumber, ...(op.applicationTurnId ? { applicationTurnId: op.applicationTurnId } : {}), helped: op.helped, sent, words });
         return { op: "lesson.rate", events: events as never, words };
       }
       case "lesson.draft.send": {
@@ -322,10 +325,6 @@ export class UpForkService {
       case "upfork.lessons.remove": {
         const r = await this.lessons.remove(op.id);
         return { op: "upfork.lessons.remove", lessons: r.lessons, words: r.words };
-      }
-      case "upfork.lessons.publish": {
-        const r = await this.lessons.publish(op.id);
-        return { op: "upfork.lessons.publish", lessons: r.lessons, words: r.words, ...(r.refused ? { refused: r.refused } : {}) };
       }
       case "upfork.sharing": {
         const r = await this.lessons.setSharing(op.enabled);
