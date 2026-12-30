@@ -109,3 +109,8 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
     source: "conservative",
   };
 }
+
+export function isSarvamGlm(baseUrl: string, model: string): boolean {
+  return /^glm5\.3(?:-flash)?$/.test(model)
+    && URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.sarvam.ai";
+}

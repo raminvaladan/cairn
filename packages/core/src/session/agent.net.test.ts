@@ -3,9 +3,11 @@
  * task list, ask_user, the step ceiling, the loop detector, cancellation at every point, a failed call followed by a
  * model switch, the Persian paragraph, the policy layer, trimming with read_output, and resume without a crash.
  */
+import { SettingsService } from "@cairn/db";
 import { randomBytes } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createLogger } from "@cairn/logging";
+import { openaiAdapter } from "@cairn/providers";
 import { FakeProvider } from "@cairn/providers/fake";
 import type { RunOutcome, StoredEvent } from "@cairn/protocol";
 import { PERSIAN_PARAGRAPH } from "../prompt/system.js";
@@ -88,6 +90,53 @@ describe("the loop", () => {
     });
     expect(estimate(png)).toBeGreaterThan(0);
     expect(estimate("A".repeat(2 * 1024 * 1024))).toBe(estimate(png));
+  });
+
+  it("saves a preference per model without sending unsupported levels", async () => {
+    const k = await kit({ models: ["fake-model", "fake-other"], passport: { thinking: "none" } });
+    const [first, second] = k.providers.list()[0]!.models;
+    runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: first!.id, choice: "medium" });
+    expect(k.providers.list()[0]!.models[0]!.reasoningChoice).toBe("medium");
+    expect(k.providers.list()[0]!.models[1]!.reasoningChoice).toBe("default");
+    fake.load({ turns: [say("First."), say("Second.")] });
+    await start(k, "Try this");
+    expect(bodies(fake)[0]).not.toHaveProperty("reasoning_effort");
+    const other = k.providers.modelFor(k.accountId, second!.modelKey);
+    k.opened.repos.providers.updatePassport(k.accountId, other.modelKey, { ...other.passport, thinking: "effort" });
+    runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: other.id, choice: "low" });
+    await start(k, "Try again", { model: other.modelKey });
+    expect(bodies(fake).at(-1)).toMatchObject({ reasoning_effort: "low" });
+    expect(k.providers.list()[0]!.models[0]!.reasoningChoice).toBe("medium");
+  });
+
+  it("applies Sarvam GLM levels without metadata and treats old medium as Auto", async () => {
+    const k = await kit({ models: ["glm5.3", "glm5.3-flash"], passport: { thinking: "none" } });
+    const account = k.opened.repos.providers.getAccount(k.accountId)!;
+    const getAccount = k.opened.repos.providers.getAccount.bind(k.opened.repos.providers);
+    const accounts = vi.spyOn(k.opened.repos.providers, "getAccount").mockImplementation(id =>
+      id === account.id ? { ...account, baseUrl: "https://api.sarvam.ai/v2" } : getAccount(id));
+    const request = openaiAdapter.chatRequest;
+    const adapter = vi.spyOn(openaiAdapter, "chatRequest").mockImplementation((endpoint, ...args) => {
+      const built = request(endpoint, ...args);
+      return { ...built, url: fake.baseUrl + "/chat/completions" };
+    });
+    try {
+      fake.load({ turns: [say("Low."), say("High."), say("Auto.")] });
+      for (const [model, choice] of [["glm5.3", "low"], ["glm5.3-flash", "high"]] as const) {
+        const id = k.providers.modelFor(k.accountId, model).id;
+        runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: id, choice });
+        await start(k, "Try this", { model });
+        expect(bodies(fake).at(-1)).toMatchObject({ reasoning_effort: choice });
+      }
+      const id = k.providers.modelFor(k.accountId, "glm5.3").id;
+      expect(() => runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: id, choice: "medium" })).toThrow(/Auto, Low and High/);
+      new SettingsService(k.opened.db).set(`reasoning.${id}`, "medium");
+      await start(k, "Try again", { model: "glm5.3" });
+      expect(bodies(fake).at(-1)).not.toHaveProperty("reasoning_effort");
+    } finally {
+      adapter.mockRestore();
+      accounts.mockRestore();
+    }
   });
 
   it("sends the selected effort for the chosen model and restores its default", async () => {

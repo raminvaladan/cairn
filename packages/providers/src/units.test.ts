@@ -9,6 +9,7 @@ import { costOf, estimateCost } from "./cost.js";
 import { parseRetryAfter, safeProviderText } from "./errors.js";
 import { testPassport } from "./fake/test-passport.js";
 import { envProxyResolver, parseProxyRules } from "./network.js";
+import { isSarvamGlm } from "./catalog.js";
 import { openaiAdapter } from "./openai.js";
 import { Assembler, backoffMs, parseToolInput } from "./runner.js";
 import { parseSse } from "./sse.js";
@@ -150,6 +151,46 @@ const REQ: ChatRequest = {
 };
 const EP = { baseUrl: "https://api.example.com/v1/", apiKey: "PLACEHOLDER.units.key" };
 const body = (r: { body?: string }): Record<string, unknown> => JSON.parse(r.body ?? "{}") as Record<string, unknown>;
+
+describe("Sarvam GLM reasoning", () => {
+  const baseUrl = "https://api.sarvam.ai/v2";
+  const passport = testPassport("openai", { thinking: "effort" });
+
+  it("matches only the exact service host and model IDs", () => {
+    expect(isSarvamGlm(baseUrl, "glm5.3")).toBe(true);
+    expect(isSarvamGlm(baseUrl, "glm5.3-flash")).toBe(true);
+    expect(isSarvamGlm(baseUrl, "glm5.3-other")).toBe(false);
+    expect(isSarvamGlm("https://api.sarvam.ai.example.com", "glm5.3")).toBe(false);
+    expect(isSarvamGlm("invalid", "glm5.3")).toBe(false);
+  });
+
+  it.each(["glm5.3", "glm5.3-flash"])("omits only medium for %s", (model) => {
+    for (const effort of ["low", "medium", "high"] as const) {
+      const request = { ...REQ, model, reasoning: { effort } };
+      const payload = body(openaiAdapter.chatRequest({ ...EP, baseUrl }, request, passport, true));
+      if (effort === "medium") expect(payload).not.toHaveProperty("reasoning_effort");
+      else expect(payload["reasoning_effort"]).toBe(effort);
+    }
+  });
+
+  it("keeps medium for other models and hosts", () => {
+    const request = { ...REQ, model: "glm5.3", reasoning: { effort: "medium" as const } };
+    const other = openaiAdapter.chatRequest({ ...EP, baseUrl }, { ...request, model: "kimi" }, passport, true);
+    expect(body(other)["reasoning_effort"]).toBe("medium");
+    const similar = { ...EP, baseUrl: "https://api.sarvam.ai.example.com/v2" };
+    expect(body(openaiAdapter.chatRequest(similar, request, passport, true))["reasoning_effort"]).toBe("medium");
+  });
+
+  it("classifies the access error without forwarding provider text", () => {
+    const message = "This model runs on Provisioned Throughput and is not enabled for your organisation.";
+    const response = JSON.stringify({ error: { message, code: EP.apiKey } });
+    const failure = openaiAdapter.mapError(400, {}, response).toFailure();
+    expect(failure.code).toBe("provisioned_throughput_disabled");
+    expect(JSON.stringify(failure)).not.toContain(EP.apiKey);
+    expect(failure.message).not.toContain(message);
+    expect(openaiAdapter.mapError(422, {}, response).toFailure().code).not.toBe(failure.code);
+  });
+});
 
 describe("anthropic request shape (docs read 2026-11-12)", () => {
   it("sends the documented headers, no temperature, and the key only in x-api-key", () => {

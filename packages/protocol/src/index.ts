@@ -672,6 +672,7 @@ export const ModelView = z.strictObject({
   contextWindowSource: ContextWindowSource.optional(),
   thinking: z.enum(["none", "adaptive", "budget", "effort"]).optional(),
   reasoningChoice: ReasoningChoice.optional(),
+  noMediumEffort: z.boolean().optional(),
   prices: ModelPrices.nullable(),
   inCatalog: z.boolean(),
   example: z.boolean(),

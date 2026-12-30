@@ -108,6 +108,15 @@ export function stopNotice(provider: string, f: ProviderFailure, cls: "negative"
     case "not_found":
       return { what: `${provider} does not know this model or address.`, why: "The model was removed, or the account's base address is wrong.", guess: true, doing: `${stopped} It does not retry.`, can: "Check the account's base address, or switch to another model and continue." };
     case "bad_request":
+      if (f.status === 400 && f.code === "provisioned_throughput_disabled") {
+        return {
+          what: `${provider} denied access to this model (400).`,
+          why: "Your organisation does not have Provisioned Throughput enabled for this model.",
+          guess: false,
+          doing: `${stopped} It does not retry the same request.`,
+          can: "Ask your organisation's administrator to enable access, or switch to another model and continue.",
+        };
+      }
       return { what: `${provider} rejected Cairn's request as malformed${f.status ? ` (${f.status})` : ""}.`, why: "Cairn sent something this provider does not accept: a fault in Cairn, not in your code.", guess: false, doing: `${stopped} It does not retry the same request.`, can: "Switch to another model and continue, and tell UpFork if it happens again." };
     case "refused":
       return { what: `${provider} refused to answer this request${f.status ? ` (${f.status})` : ""}.`, why: f.message, guess: false, doing: `${stopped} It does not retry the same request.`, can: "Rephrase the task, or switch to another model and continue." };

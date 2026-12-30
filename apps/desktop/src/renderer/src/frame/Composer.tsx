@@ -322,6 +322,12 @@ export function Composer(p: ComposerProps) {
   const autoSelection = p.timeline?.replacement ?? p.timeline?.autoSwitch;
   const autoChip = p.modelValue === AUTO ? (autoSelection?.to === p.timeline?.modelId && autoSelection ? { name: p.modelName(autoSelection.to), reason: autoSelection.reason } : auto ? { name: auto.model.displayName, reason: auto.reason } : undefined) : undefined;
 
+  const model = p.effectiveModel;
+  const reasoningUnavailable = model && (!model.thinking || model.thinking === "none" ||
+    (model.thinking === "budget" && model.maxOutputTokens <= 1024));
+  const reasoningHint = !model ? "Select a model to set its reasoning preference."
+    : reasoningUnavailable ? "Saved for this model. Its provider does not currently support applying a reasoning level."
+    : "Reasoning effort for this model. Auto uses the provider’s default.";
   const contextWindow = p.effectiveModel?.contextWindow ?? p.context?.budget;
   const placeholder = text.length === 0 && p.followup ? "" : p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error";
   const contextSource = p.effectiveModel?.contextWindowSource;
@@ -469,19 +475,24 @@ export function Composer(p: ComposerProps) {
               ]}
               footer={<div className="space-y-1"><AccountSummary view={visibleHosted} /><p role="status">{hostedStatus}</p><p>Key rates in USD per million tokens · Input / output · Ctrl+D to favourite</p></div>}
               trigger={<TriggerLabel icon={p.modelValue === AUTO ? <Bot aria-hidden className="size-3.5" /> : undefined}>{modelLabel}</TriggerLabel>}
-              triggerClassName={cx(PICKER_TRIGGER, "shrink-0 max-w-[13rem]")}
+              triggerClassName={cx(PICKER_TRIGGER, "min-w-0 shrink max-w-[13rem]")}
             />
-            {p.effectiveModel?.thinking && p.effectiveModel.thinking !== "none" &&
-              (p.effectiveModel.thinking !== "budget" || p.effectiveModel.maxOutputTokens > 1024) &&
-              <select aria-label="Reasoning effort" className="max-w-28 rounded bg-transparent px-1 text-xs"
-                value={p.effectiveModel.reasoningChoice ?? "default"} disabled={p.running || sending}
-                onChange={event => {
-                  const value = event.target.value;
-                  if (value === "default" || value === "low" || value === "medium" || value === "high") p.onReasoning(p.effectiveModel!.id, value);
-                }}>
-                <option value="default">Reasoning · Auto</option>
-                <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
-              </select>}
+            <select aria-label="Reasoning effort" aria-description={reasoningHint} title={reasoningHint}
+              className="h-7 shrink-0 rounded-lg bg-transparent px-1 text-xs hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              value={p.effectiveModel?.reasoningChoice ?? "default"} disabled={!p.effectiveModel || p.running || sending}
+              onChange={event => {
+                const value = event.target.value;
+                if (p.effectiveModel && (value === "default" || value === "low" || value === "medium" || value === "high")) {
+                  p.onReasoning(p.effectiveModel.id, value);
+                }
+              }}>
+              <option value="default">Reasoning · Auto</option>
+              <option value="low">Low</option>
+              {!p.effectiveModel?.noMediumEffort && <option value="medium">Medium</option>}
+              <option value="high">High</option>
+            </select>
+            {reasoningUnavailable && model.reasoningChoice && model.reasoningChoice !== "default" &&
+              <span className="shrink-0 text-xs text-muted-foreground" title={reasoningHint}>Saved only</span>}
             {autoChip && (
               <span title={autoChip.reason} data-testid="auto-chip" className="inline-flex h-6 max-w-[9rem] min-w-[3.5rem] shrink items-center gap-1 rounded-full border border-info/25 bg-info-soft px-2 text-[11.5px] font-medium text-info">
                 <span className="min-w-0 truncate">{autoChip.name}</span>

@@ -7,7 +7,8 @@
  */
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
-import { ModelPassport, ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
+import { isSarvamGlm } from "@cairn/providers";
+import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, DEFAULT_NO_PROGRESS_ROUNDS, KEEP_AWAKE_KEY, LEARNING_KEY, NO_PROGRESS_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { DEFAULT_ASK_MINUTES } from "./ask.js";
 import { AUTO_REPLACE_KEY, BACKUP_MODEL_KEY, CHECKER_MODEL_KEY } from "./model-policy.js";
@@ -181,10 +182,12 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       deleteSession(opened, agent, op.sessionId);
       return { op: "delete" };
     case "model.reasoning": {
-      const row = opened.repos.providers.accounts().flatMap(a => opened.repos.providers.models(a.id)).find(m => m.id === op.modelId);
-      const passport = ModelPassport.safeParse(row?.passport);
-      if (!row?.enabled || !passport.success || passport.data.thinking === "none" ||
-        (passport.data.thinking === "budget" && passport.data.maxOutputTokens <= 1024)) throw new Error("Reasoning controls are unavailable for this model.");
+      const row = opened.repos.providers.getModel(op.modelId);
+      if (!row?.enabled) throw new Error("Choose an enabled model to save its reasoning preference.");
+      const account = opened.repos.providers.getAccount(row.providerAccountId);
+      if (op.choice === "medium" && account?.format === "openai" && isSarvamGlm(account.baseUrl ?? "", row.modelKey)) {
+        throw new Error("Sarvam GLM supports Auto, Low and High in Cairn.");
+      }
       settings.set(`reasoning.${row.id}`, op.choice);
       return { op: op.op };
     }

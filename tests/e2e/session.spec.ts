@@ -40,6 +40,31 @@ test.afterEach(async () => {
 
 const script = (turns: Turn[]): void => load(fake, turns);
 
+test("composer saves reasoning independently for models without reasoning metadata", async () => {
+  project = makeProject();
+  current = await launch();
+  const { page } = current;
+  await addFakeAccount(page);
+  const effort = page.getByRole("combobox", { name: "Reasoning effort" });
+  const choose = async (key: string) => {
+    await page.getByTestId("model-picker").click();
+    await page.getByTestId(`model-option-${key}`).click();
+    await expect(page.getByTestId("model-picker")).toContainText(key);
+  };
+  await choose("fake-model");
+  await expect(effort).toBeEnabled();
+  await expect(effort).toHaveAccessibleDescription(/does not currently support/);
+  await effort.selectOption("high");
+  await expect(page.getByText("Saved only", { exact: true })).toBeVisible();
+  await choose("fake-other");
+  await expect(effort).toHaveValue("default");
+  await effort.selectOption("low");
+  await choose("fake-model");
+  await expect(effort).toHaveValue("high");
+  await effort.selectOption("default");
+  await expect(page.getByText("Saved only", { exact: true })).toHaveCount(0);
+});
+
 test("composer displays the provider context window and marks the one-million fallback", async () => {
   project = makeProject();
   current = await launch();

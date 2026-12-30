@@ -14,6 +14,7 @@
  */
 import type { ChatMessage, ContentPart, StopReason } from "@cairn/protocol";
 import { dig, int, joinUrl, str, tryJson, type Adapter, type AdapterEvent, type Endpoint, type ListedModel } from "./adapter.js";
+import { isSarvamGlm } from "./catalog.js";
 import { PLAIN, ProviderError, parseRetryAfter, safeProviderText } from "./errors.js";
 import { parseSse } from "./sse.js";
 import type { HttpRequest } from "./transport.js";
@@ -123,7 +124,12 @@ export const openaiAdapter: Adapter = {
     // Fixed key order with `messages` last: the cache test checks two requests share their bytes up to the change.
     const body: Record<string, unknown> = { model: request.model };
     body[passport.wire?.maxTokensField ?? "max_completion_tokens"] = request.maxOutputTokens;
-    if (request.reasoning && passport.thinking === "effort" && request.reasoning.effort) body["reasoning_effort"] = request.reasoning.effort;
+    const effort = request.reasoning?.effort;
+    if (passport.thinking === "effort" && effort) {
+      // Sarvam GLM rejects medium. Omitting it lets the service choose its default.
+      const useDefault = effort === "medium" && isSarvamGlm(endpoint.baseUrl, request.model);
+      if (!useDefault) body["reasoning_effort"] = effort;
+    }
     if (request.temperature !== undefined && passport.thinking !== "effort") body["temperature"] = request.temperature;
     if (request.tools.length > 0) {
       body["tools"] = request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
@@ -394,6 +400,11 @@ function errorFrom(status: number, hdrs: Record<string, string>, json: unknown):
   // describe it in words. Unproved against a live server (PROGRESS, P4 "unproved").
   if (status === 413 || code === "context_length_exceeded" || /context length|context window|maximum context|too many tokens|prompt is too long/i.test(text))
     return new ProviderError("context_too_long", PLAIN.context_too_long, extra);
+  if (status === 400 && text.trim() === "This model runs on Provisioned Throughput and is not enabled for your organisation.") {
+    return new ProviderError("bad_request", "This organisation lacks access to the selected model.", {
+      status, code: "provisioned_throughput_disabled",
+    });
+  }
   if (status === 400 || status === 422) return new ProviderError("bad_request", words("bad_request"), extra);
   if (status >= 500 || status === 0)
     return new ProviderError(
