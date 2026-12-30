@@ -155,19 +155,34 @@ test("A Persian session test opens an independent visible session and reports it
   await page.getByTestId("model-picker").click();
   await page.getByTestId(`model-option-${LEAD}`).click();
   // Title generation and idle classification can also use the fake. Check the target's own log below.
-  load(Array.from({ length: 6 }, () => say("پیام دریافت شد")));
+  load(Array.from({ length: 6 }, () => say("سلام رامین")));
+  await send(page, "سلام");
+  await expect(page.getByText("سلام رامین").first()).toBeVisible({ timeout: 60_000 });
+  await expect.poll(async () => {
+    const list = await page.evaluate(() => window.cairn.sessions.op({ op: "list" }));
+    return list.ok && list.result.op === "list" && list.result.sessions[0]?.state;
+  }).toBe("done");
+  load([calls({ name: "start_session", args: { title: "Test", message: "پیام آزمایشی", complexity: "simple" } }), ...Array.from({ length: 6 }, () => say("پیام دریافت شد"))]);
   const start = performance.now();
-  await send(page, "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده");
+  await send(page, "عزیزم لطفا برام یه سشن جدید باز کن و بهش یه پیام تست بده و نتیجه رو بگو");
+  const permission = page.getByTestId("permission-question");
+  await expect(permission).toBeVisible({ timeout: 60000 });
+  const wire = fake.requests.filter((r) => r.path.endsWith("/chat/completions")).map((r) => JSON.parse(r.body)).find((r) => r.tools?.some((t: { function: { name: string } }) => t.function.name === "start_session"));
+  expect(wire.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(expect.arrayContaining(["start_session", "send_session_message", "session_progress", "split_task", "spawn_worker"]));
+  console.log("Permission shown (ms)", performance.now() - start);
+  const approved = performance.now();
+  await permission.getByTestId("permission-allow").click();
   await expect.poll(async () => {
     const result = await page.evaluate(() => window.cairn.sessions.op({ op: "list" }));
     if (!result.ok || result.result.op !== "list") return 0;
     return result.result.sessions.filter((s) => !s.parentSessionId).length;
   }, { timeout: 60_000 }).toBe(2);
   console.log("Visible session (ms)", performance.now() - start);
+  console.log("From approval to visible session (ms)", performance.now() - approved);
   await expect(page.getByText("پیام دریافت شد").first()).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("[data-testid=session-row]:not([data-worker])")).toHaveCount(2);
   const supervisor = await page.getByTestId("session").getAttribute("data-session");
-  const child = await page.evaluate(async (supervisorId) => {
+  await expect.poll(() => page.evaluate(async (supervisorId) => {
     const list = await window.cairn.sessions.op({ op: "list" });
     if (!list.ok || list.result.op !== "list") return "list failed";
     const target = list.result.sessions.find((s) => s.id !== supervisorId);
@@ -177,8 +192,7 @@ test("A Persian session test opens an independent visible session and reports it
     const recorded = history.result.events.some((e) => e.type === "session.created" && JSON.stringify(e.payload).includes(supervisorId!));
     const responded = history.result.events.some((e) => e.type === "message.model.completed" && JSON.stringify(e.payload).includes("پیام دریافت شد"));
     return { recorded, responded, types: history.result.events.map((e) => e.type) };
-  }, supervisor);
-  expect(child).toMatchObject({ recorded: true, responded: true });
+  }, supervisor)).toMatchObject({ recorded: true, responded: true });
   console.log("Reply (ms)", performance.now() - start);
 });
 

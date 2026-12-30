@@ -17,7 +17,7 @@ const loop = {
 export const supervisorTools = [
   defineTool({
     ...loop, name: START_SESSION,
-    description: "Open one independent visible session and send its first message. Use only for the person's explicit request. Omit project for this project, model for automatic selection. Wait for its response.",
+    description: "Open one independent visible session and send its first message. Use only for the person's explicit request. Cairn asks before opening it. Omit project for this project, model for automatic selection. Wait for its response.",
     input: z.strictObject({
       title: z.string().trim().min(1).max(120),
       message,
@@ -47,26 +47,13 @@ export type SupervisorInput = {
   sessionId?: string;
 };
 
-/** Only the person's own current message can authorize an operation. */
-export function sessionIntent(text: string): string | undefined {
-  const request = text.trim();
-  if (/^(?:please\s+)?(?:open|create|start|launch)\s+(?:a\s+)?(?:new|fresh|independent|separate)\s+(?:independent\s+)?(?:session|chat)\b/iu.test(request)
-    || /^(?:لطفاً?\s+)?(?:یک\s+|یه\s+)?(?:سشن|جلسه|نشست|گفت[‌ ]?وگو)\s+(?:جدید|تازه|مستقل).{0,40}(?:باز کن|بساز|شروع کن)/u.test(request)) return START_SESSION;
-  if (/^(?:please\s+)?(?:check|inspect|report|show)\b.{0,45}\b(?:session|chat)\b|^(?:وضعیت|پیشرفت|نتیجه).{0,35}(?:سشن|جلسه|نشست)/iu.test(request)) return SESSION_PROGRESS;
-  if (/^(?:please\s+)?(?:send|ask|follow up)\b.{0,80}\b(?:session|chat)\b|^(?:به|برای).{0,35}(?:سشن|جلسه|نشست).{0,65}(?:بفرست|بگو|بپرس|بده)/iu.test(request)) return SEND_SESSION;
-  return undefined;
-}
-
 type Enabled = ReturnType<ProviderService["enabledModels"]>[number];
-export function selectSessionModel(models: Enabled[], input: SupervisorInput, request: string): Enabled | undefined {
-  const named = models.filter((m) => [m.modelKey, m.displayName, m.id].some((name) => name && request.toLowerCase().includes(name.toLowerCase())));
-  if (input.model || named.length || /\b(?:model|using model)\b|مدل/iu.test(request)) {
-    const matches = input.model
-      ? models.filter((m) => [m.id, m.modelKey, m.displayName].includes(input.model!))
-      : named;
-    return matches.length === 1 && named.length === 1 && named.includes(matches[0]!) ? matches[0] : undefined;
+export function selectSessionModel(models: Enabled[], input: SupervisorInput): Enabled | undefined {
+  if (input.model) {
+    const matches = models.filter(m => [m.id, m.modelKey, m.displayName].includes(input.model!));
+    return matches.length === 1 ? matches[0] : undefined;
   }
-  const simple = input.complexity === "simple" || /test message|پیام تست|پیام آزمایشی/iu.test(request);
+  const simple = input.complexity === "simple";
   const candidates = models.filter((m) => simple || m.passport.tools.supported !== "no");
   const strong = candidates.filter((m) => m.passport.tier === "strong" || m.passport.tier === "frontier");
   const pool = !simple && strong.length ? strong : candidates;

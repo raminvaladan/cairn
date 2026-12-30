@@ -25,6 +25,7 @@ import { detectShell } from "@cairn/tools";
 import { FakeProvider, testPassport } from "@cairn/providers/fake";
 import { allValid, bodies, calls, contract, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { listSessions, runSessionOp } from "./ops.js";
+
 import { ORCHESTRA_KEY, claimsSuccess, forecastOffer, secondModel, workerModel, type Priced } from "./orchestra.js";
 
 const fake = new FakeProvider({ script: {} });
@@ -90,6 +91,29 @@ const read = (id: string) => kit.opened.events.read(id);
 const lastCard = (events: readonly StoredEvent[]) => of(events, "proof.card").at(-1)?.payload;
 
 describe("Independent session supervision", () => {
+  it("advertises identical native delegation tools across languages and later turns without starting work", async () => {
+    await setup();
+    const events: StoredEvent[] = [];
+    load(say("Ready."));
+    const parent = await start("Hello", "manual", events);
+    const inventory = () => {
+      const body = JSON.parse(fake.requests.find(r => r.path.endsWith("/chat/completions"))!.body);
+      return body.tools.map((t: { function: { name: string } }) => t.function.name)
+        .filter((name: string) => ["start_session", "send_session_message", "session_progress", "split_task", "spawn_worker"].includes(name)).sort();
+    };
+    const expected = inventory();
+    expect(expected).toHaveLength(5);
+    for (const text of ["یه سشن جدید باز کن", "एक नया सत्र खोलो", "Ouvre une session", "新しい会話を始めて", "What is the weather?", "«یه سشن جدید باز کن»", "Do not open a session"]) {
+      load(say("Ready."));
+      await kit.agent.run({ action: "send", sessionId: parent.sessionId, text }, { onQuestion: "stop" });
+      expect(inventory()).toEqual(expected);
+    }
+    load(calls({ name: "start_session", args: { title: "Unrequested", message: "Test" } }), say("Denied."));
+    const proposed = await kit.agent.run({ action: "send", sessionId: parent.sessionId, text: "What is a session?" }, { onQuestion: "stop" });
+    expect(proposed.outcome.reason).toBe("permission");
+    await answer(parent.sessionId, "deny", events);
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+  });
   it("does not borrow a model enabled only on a second account", async () => {
     await setup();
     const added = await kit.providers.add({ provider: "custom", format: "openai", label: "Second account", baseUrl: fake.baseUrl, apiKey: KEY });
@@ -105,9 +129,9 @@ describe("Independent session supervision", () => {
 
   const ping = "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده";
 
-  it("dispatches a Persian test directly, with a visible session and a real reply", async () => {
+  it("dispatches a Persian test through native tool calls, with a visible session and a real reply", async () => {
     await setup();
-    load(say("پیام رسید"), say("پاسخ دریافت شد"));
+    load(calls({ name: "start_session", args: { title: "Test", message: "تست", complexity: "simple" } }), say("پیام رسید"), say("پاسخ دریافت شد"));
     const events: StoredEvent[] = [];
     const started = performance.now();
     let dispatched = 0;
@@ -115,6 +139,12 @@ describe("Independent session supervision", () => {
       action: "start", title: "Supervisor", model: { accountId: kit.accountId, modelKey: "worker-model" },
       folders: [project], text: ping, mode: "manual",
     }, { onQuestion: "stop", onEvent: (event) => {
+      events.push(event);
+      if (event.type === "session.created" && event.payload.supervisedBy) dispatched = performance.now() - started;
+    } });
+    expect(result.outcome.reason).toBe("permission");
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+    await kit.agent.run({ action: "answer", sessionId: result.sessionId, text: "allow" }, { onQuestion: "stop", onEvent: (event) => {
       events.push(event);
       if (event.type === "session.created" && event.payload.supervisedBy) dispatched = performance.now() - started;
     } });
@@ -127,8 +157,8 @@ describe("Independent session supervision", () => {
     const opened = sessions.find((s) => s.id !== result.sessionId)!;
     expect(opened.parentSessionId).toBeUndefined();
     expect(opened.mode).toBe("manual");
-    expect(bodies(fake).map((body) => body.model)).toEqual(["worker-model", "worker-model"]);
-    expect(JSON.stringify(bodies(fake)[1])).toContain("پیام رسید");
+    expect(bodies(fake).map((body) => body.model)).toEqual(["worker-model", "worker-model", "worker-model"]);
+    expect(JSON.stringify(bodies(fake)[2])).toContain("پیام رسید");
     expect(of(events, "worker.spawned")).toHaveLength(0);
     expect(of(events, "tool.started")).toHaveLength(1);
     expect(kit.agent.view(opened.id).supervisedBy?.sessionId).toBe(result.sessionId);
@@ -142,24 +172,26 @@ describe("Independent session supervision", () => {
     load(calls({ name: "start_session", args: input }, { name: "start_session", args: input }), say("Reviewed."), say("Done."));
     const events: StoredEvent[] = [];
     const result = await start("Open a new session in Second with lead-model to review the design.", "manual", events);
+    await answer(result.sessionId, "allow", events);
     const sessions = listSessions(kit.opened, kit.agent);
     expect(sessions).toHaveLength(2);
     const target = sessions.find((s) => s.environmentId === second.id)!;
     expect(bodies(fake)[1]?.model).toBe("lead-model");
     expect(of(events, "tool.started")).toHaveLength(1);
     load(calls({ name: "send_session_message", args: { sessionId: target.id, message: "What changed?" } }), say("Nothing changed."), say("No changes."));
-    const follow = await kit.agent.run({ action: "send", sessionId: result.sessionId, text: "Send a follow-up to session " + target.id + " asking what changed." }, { onQuestion: "stop" });
-    expect(follow.outcome.status, follow.outcome.detail).toBe("done");
+    const follow = await kit.agent.run({ action: "send", sessionId: result.sessionId, text: "لطفا به سشن " + target.id + " پیام بفرست" }, { onQuestion: "stop" });
+    expect(follow.outcome.reason).toBe("permission");
+    await answer(result.sessionId, "allow", events);
     expect(of(read(result.sessionId), "tool.result").at(-1)?.payload.ok).toBe(true);
     expect(kit.agent.view(target.id).lastText).toBe("Nothing changed.");
     load(calls({ name: "session_progress", args: { sessionId: target.id } }), say("It ended."));
-    await kit.restart().run({ action: "send", sessionId: result.sessionId, text: "Check session " + target.id }, { onQuestion: "stop" });
+    await kit.restart().run({ action: "send", sessionId: result.sessionId, text: "نتیجه سشن " + target.id + " رو بگو" }, { onQuestion: "stop" });
     expect(JSON.stringify(bodies(fake).at(-1))).toContain("Nothing changed.");
   });
 
   it("cancels the supervised turn and prevents another dispatch", async () => {
     await setup();
-    load(say("Should not be sent."));
+    load(calls({ name: "start_session", args: { title: "Test", message: "Test" } }), say("Should not be sent."));
     const events: StoredEvent[] = [];
     const result = await kit.agent.run({
       action: "start", title: "Supervisor", model: { accountId: kit.accountId, modelKey: "lead-model" },
@@ -168,16 +200,21 @@ describe("Independent session supervision", () => {
       events.push(event);
       if (event.type === "session.created" && event.payload.supervisedBy) kit.agent.cancel(event.payload.supervisedBy.sessionId);
     } });
-    expect(result.outcome.status).toBe("cancelled");
+    const cancelled = await kit.agent.run({ action: "answer", sessionId: result.sessionId, text: "allow" }, { onQuestion: "stop", onEvent: (event) => {
+      events.push(event);
+      if (event.type === "session.created" && event.payload.supervisedBy) kit.agent.cancel(event.payload.supervisedBy.sessionId);
+    } });
+    expect(cancelled.outcome.status).toBe("cancelled");
     expect(of(events, "turn.ended").map((e) => e.payload.reason)).toEqual(["cancelled", "cancelled"]);
-    expect(bodies(fake)).toHaveLength(0);
+    expect(bodies(fake)).toHaveLength(1);
   });
 
   it("keeps a supervised session from delegating again even if the model invents a call", async () => {
     await setup();
-    load(calls({ name: "start_session", args: { title: "Extra", message: "Extra task." } }), say("Reply."), say("Done."));
+    load(calls({ name: "start_session", args: { title: "Test", message: "Test" } }), calls({ name: "start_session", args: { title: "Extra", message: "Extra task." } }), say("Reply."), say("Done."));
     const events: StoredEvent[] = [];
-    await start(ping, "manual", events);
+    const result = await start(ping, "manual", events);
+    await answer(result.sessionId, "allow", events);
     expect(listSessions(kit.opened, kit.agent)).toHaveLength(2);
     expect(of(events, "tool.result").some((e) => e.payload.code === "denied")).toBe(true);
   });
@@ -193,6 +230,7 @@ describe("Independent session supervision", () => {
     await kit.agent.run({ action: "send", sessionId: result.sessionId, text: "Open a new session in Missing." }, { onQuestion: "stop" });
     const env = kit.agent.view(result.sessionId).created!.environmentId;
     kit.opened.repos.permissionRules.create({ environmentId: env, tool: "start_session", decision: "deny", pattern: "*" });
+    load(calls({ name: "start_session", args: { title: "Test", message: "Test" } }), say("Denied."));
     await kit.agent.run({ action: "send", sessionId: result.sessionId, text: ping }, { onQuestion: "stop" });
     expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
     expect(of(read(result.sessionId), "tool.result").map((e) => e.payload.ok)).toEqual([false, false, false]);
@@ -209,19 +247,19 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
     expect(of(events, "worker.spawned")).toHaveLength(0);
     const request = JSON.parse(fake.requests.find((entry) => entry.path.endsWith("/chat/completions"))!.body);
     expect(JSON.stringify(request.messages)).toContain("fresh child session");
-    expect(request.tools.map((tool: { function: { name: string } }) => tool.function.name)).not.toContain("run_command");
+    expect(request.tools.map((tool: { function: { name: string } }) => tool.function.name)).toContain("split_task");
     await answer(result.sessionId, "orchestra", events);
     expect(of(events, "worker.spawned")).toHaveLength(1);
     expect(JSON.stringify(of(events, "tool.result"))).toContain("Pong from the child.");
   });
 
-  it("stops an unavailable explicit delegation before asking a model to probe the machine", async () => {
+  it("reports unavailable delegation without exposing its tools", async () => {
     await setup({ setting: "never" });
     load(say("No worker."));
     const events: StoredEvent[] = [];
     const result = await start("یک کارگر جدید شروع کن و یک پیام تست بفرست", "manual", events);
-    expect(result.outcome.detail).toContain("turned off");
-    expect(bodies(fake)).toHaveLength(0);
+    expect(JSON.stringify(bodies(fake))).toContain("turned off");
+    expect(bodies(fake)).toHaveLength(1);
     expect(of(events, "worker.spawned")).toHaveLength(0);
   });
 
