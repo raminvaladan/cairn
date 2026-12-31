@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, join, relative, resolve, isAbsolute } from "node:path";
-import { git, samePath } from "./git.js";
+import { git, readHead, samePath } from "./git.js";
 
 export interface WorktreeSpec {
   source: string;
@@ -59,9 +59,9 @@ export function insideWorktrees(dataDir: string, path: string): boolean {
 
 /** Makes the worktree of `source` for a new session. `token` makes the name unique (the session's own letters). */
 export async function createWorktree(o: { dataDir: string; source: string; title: string; token: string }): Promise<WorktreeSpec> {
-  const head = await git(["rev-parse", "--verify", "HEAD^{commit}"], o.source);
-  if (!head.ok) throw new Error(`A worktree of ${o.source} could not be made: it has no commit to start from.`);
-  const base = head.stdout.trim();
+  const head = await readHead(o.source);
+  if ("why" in head) throw new Error(`A worktree of ${o.source} could not be made: ${head.why}`);
+  const base = head.commit;
   const name = `${slugOf(o.title)}-${o.token.slice(-6).toLowerCase()}`;
   let branch = `cairn/${name}`;
   for (let i = 2; (await git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], o.source)).ok && i < 100; i++) branch = `cairn/${name}-${i}`;

@@ -18,6 +18,8 @@ const fake = new FakeProvider({ script: {} });
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 let sample: Sample;
 let kit: Kit;
+let pending: ReturnType<Kit["agent"]["run"]> | undefined;
+let activeId: string | undefined;
 
 beforeAll(() => fake.start(7313));
 afterAll(() => fake.stop());
@@ -26,10 +28,15 @@ beforeEach(async () => {
   sample = nodeScript();
   kit = await makeKit(fake, { realTools: true, shell: detectShell() });
 });
-afterEach(() => {
+afterEach(async () => {
+  // A timed-out test can still have a check running with the sample as its cwd.
+  if (activeId) kit.agent.cancel(activeId);
+  await pending?.catch(() => undefined);
+  pending = undefined;
+  activeId = undefined;
   kit.close();
   sample.remove();
-});
+}, 60_000);
 
 const op = (o: Parameters<typeof runSessionOp>[2]) => runSessionOp(kit.opened, kit.agent, o);
 /** How the log names a file: relative to the session's folder, with the platform's separator (P6's display form). */
@@ -50,7 +57,10 @@ function confirm(): void {
 }
 
 async function start(text: string, events: StoredEvent[]) {
-  return kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
+  pending = kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: [sample.dir], mode: "bypass", text }, {
+    onQuestion: "stop", onAccepted: id => { activeId = id; }, onEvent: e => events.push(e),
+  });
+  return pending;
 }
 
 const card = (events: StoredEvent[]): EventPayload<"proof.card"> => events.filter((e) => e.type === "proof.card").at(-1)!.payload as EventPayload<"proof.card">;
@@ -135,7 +145,7 @@ describe("P8 verify loop and proof card (node script sample, real checks)", () =
     if (list.op !== "list") throw new Error("wrong op");
     expect(list.sessions[0]!.state).toBe("failed");
     expect(list.sessions[0]!.verdict).toBe("failed");
-  });
+  }, 120_000); // Three real check rounds plus an independent npm run, as in samples.net.test.ts.
 
   it("a confirmed check that does not define done is on the card as not run, never as passed", async () => {
     const found = op({ op: "checks", folder: sample.dir });

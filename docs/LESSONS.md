@@ -2523,3 +2523,29 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - fix: Apply the v2 policy on discovery and on saved rows. Use max_completion_tokens, serial tools and usage reporting. Replay reasoning_content only with tool calls from the same model row.
 - check: The streamed fixture and the worker test cover the tool result, restart and switch to a different model.
 - evidence: The owner's nine model checks on 2026-12-30 and the scripted worker in p14-orchestra.net.test.ts.
+
+## Context budgets — count the actual request
+
+- kind: design
+- rule: Budget the rendered card and fixed prompt together with the tool schemas and pinned history.
+- applies_to: Cairn session assembly and memory
+- packages: no dependency change
+- assumed: The card selection and renderer used the same limits, and the session catalog was harmless context.
+- happened: The card reached 2,061 characters against 2,000. Session choices exposed unrelated project IDs. The replay stopped before asking its question and a 3,000-token session stopped on turn two.
+- why: The unknown tier used different line lengths. The catalog sent IDs alongside names. Fixed instructions and repeated tool descriptions consumed the space needed for history.
+- fix: Share card formatting, list project names, answer informational questions from the supplied status and use compact instructions at budgets up to 4,000 tokens. Keep custom policies and input schemas intact.
+- check: The 92-event replay matched. All 120 calls fit with both pins retained and a largest estimate of 2,696 tokens. All four card ceilings held.
+- evidence: Serial Vitest run on 2026-12-31. Reading each term's ULIDs as one SQLite value also reduced row allocation. The 10,000-memory proof measured a 5.99 ms median and 10.87 ms maximum.
+
+## Integration checks — wait for the actual operation
+
+- kind: tools
+- rule: Match the request target, distinguish process failures from missing data and wait for active checks before removing their working directory.
+- applies_to: Cairn worker recovery, worktrees and P8 verification on Windows
+- packages: vitest@5.1.0
+- assumed: A worker name anywhere in a body meant the worker had started. A failed HEAD read meant an empty branch. A timed-out test had finished its subprocesses.
+- happened: The cut sometimes landed before the worker request. A committed fixture reported no commit. Three check rounds exceeded 20 seconds and cleanup raised EBUSY.
+- why: The leader lists worker names. The probe collapsed different Git failures into one message. Vitest timeout does not cancel the agent. The original Git process error was unavailable.
+- fix: Match the parsed model field, confirm failed HEAD reads once, and cancel and await pending checks before cleanup. Use the real-process fixture timeout for the multi-round proof.
+- check: The interruption produced three requests and one write. Both Git probe cases and all P8 assertions passed.
+- evidence: pnpm test --reporter=default --maxWorkers=1 passed 1,209 tests with 16 existing opt-in skips and zero failures.

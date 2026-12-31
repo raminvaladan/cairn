@@ -273,21 +273,23 @@ export class MemoryStore {
     const linkMacs = (q.links ?? []).slice(0, 32).map((l) => this.#linkMac(l));
     if (termMacs.length === 0 && linkMacs.length === 0) return [];
     // 1. The word index alone (its primary key covers it): which memories hold each word, and so how rare each word is.
-    // The count is read as a count, not as rows: SQLite walks an index range cheaply, while handing back one JS object
-    // per row is what a common word costs (measured: 0.07 ms against 1.4 ms for 1,900 rows, 2026-12-07).
+    // Read the ordered ULIDs in one value per term. Returning thousands of JS row objects for
+    // common words dominates recall time. ULIDs never contain the comma separator.
     const total = this.#total();
-    const howMany = this.#stmt("SELECT COUNT(*) AS n FROM memory_terms WHERE term = ?");
+    const postings = this.#stmt("SELECT group_concat(memory_id) AS ids FROM memory_terms WHERE term = ?");
     const cand = new Map<string, { w: number; words: number; links: number }>();
     for (const mac of new Set(termMacs)) {
-      const n = Number(howMany.get(mac)?.["n"] ?? 0);
-      if (n === 0) continue;
+      const packed = postings.get(mac)?.["ids"];
+      if (typeof packed !== "string") continue;
+      const ids = packed.split(",");
+      const n = ids.length;
       const idf = Math.log(1 + (total - n + 0.5) / (n + 0.5));
       // A memory counted for this word at least once (the primary key makes each pair unique).
-      for (const r of this.#stmt("SELECT memory_id FROM memory_terms WHERE term = ?").all(mac) as { memory_id: string }[]) {
-        const h = cand.get(r.memory_id) ?? { w: 0, words: 0, links: 0 };
+      for (const id of ids) {
+        const h = cand.get(id) ?? { w: 0, words: 0, links: 0 };
         h.w += idf;
         h.words += 1;
-        cand.set(r.memory_id, h);
+        cand.set(id, h);
       }
     }
     const byLink = this.#stmt("SELECT memory_id FROM memory_links WHERE link = ?");

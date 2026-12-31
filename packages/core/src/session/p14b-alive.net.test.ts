@@ -392,10 +392,10 @@ describe("P14b orchestrated: a cut while a worker runs pauses and resumes the wo
     const events: StoredEvent[] = [];
     const run = kit.agent.run({ action: "start", title: "Two parts", model: { accountId: kit.accountId, modelKey: "lead-model" }, folders: [folder], mode: "accept_edits", text: "Create a.txt and b.txt." }, { onQuestion: "stop", onEvent: (e) => events.push(e) });
     // The worker's first request is in flight: the path closes.
-    for (;;) {
-      if (fake.requests.some((q) => q.method === "POST" && q.body.includes("worker-model"))) break;
-      await sleep(10);
-    }
+    // The leader's prompt lists available models, including the worker. Match the actual target.
+    await expect.poll(() => fake.requests.some(q =>
+      q.path.endsWith("/chat/completions") && JSON.parse(q.body).model === "worker-model"
+    ), { timeout: 20_000 }).toBe(true);
     await sleep(200);
     await fake.cut();
     await sleep(1_200);

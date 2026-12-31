@@ -67,6 +67,19 @@ export interface RepoProbe {
   why?: string;
 }
 
+/** A failed Git process alone is not evidence that a branch is unborn. Confirm a failed
+ * read once before reporting it, without repeating any worktree mutation. */
+export async function readHead(folder: string, run = git): Promise<{ commit: string } | { why: string }> {
+  const args = ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"];
+  const first = await run(args, folder, 10_000);
+  const head = first.ok ? first : await run(args, folder, 10_000);
+  if (head.ok && head.stdout.trim()) return { commit: head.stdout.trim() };
+  if (first.code === 1 && head.code === 1 && !first.stderr && !head.stderr) {
+    return { why: "This repository has no commit yet. Make a first commit, then a worktree can start from it." };
+  }
+  return { why: "Git could not verify the current commit. Check the repository and try again." };
+}
+
 /** Whether a worktree can be made from `folder`: it must be a git repository's top folder with at least one commit. */
 export async function probeRepo(folder: string): Promise<RepoProbe> {
   const top = await git(["rev-parse", "--show-toplevel"], folder, 10_000);
@@ -75,7 +88,6 @@ export async function probeRepo(folder: string): Promise<RepoProbe> {
     return { git: false, why: "This folder is not a git repository, so a session cannot have a worktree of it." };
   }
   if (!samePath(top.stdout.trim(), folder)) return { git: false, why: `This folder is inside a git repository whose top folder is ${top.stdout.trim()}. Add that folder to use a worktree.` };
-  const head = await git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], folder, 10_000);
-  if (!head.ok) return { git: false, why: "This repository has no commit yet. Make a first commit, then a worktree can start from it." };
-  return { git: true };
+  const head = await readHead(folder);
+  return "why" in head ? { git: false, why: head.why } : { git: true };
 }
