@@ -7,7 +7,7 @@
  */
 import type { OpenedDatabase } from "@cairn/db";
 import { SettingsService } from "@cairn/db";
-import { isSarvamGlm } from "@cairn/providers";
+import { isSarvamGlm, sarvamPolicy } from "@cairn/providers";
 import { ArchitectureRecord, CheckKind, Mode, type HomeView, type SessionOp, type SessionOpResult, type SessionState, type SessionSummary } from "@cairn/protocol";
 import { ASK_DEFAULT_KEY, ASK_NO_ASSUME_KEY, ASK_STOPS_KEY, DEFAULT_NO_PROGRESS_ROUNDS, KEEP_AWAKE_KEY, LEARNING_KEY, NO_PROGRESS_KEY, NOTIFY_KEY, type Agent } from "./agent.js";
 import { DEFAULT_ASK_MINUTES } from "./ask.js";
@@ -185,8 +185,12 @@ export function runSessionOp(opened: OpenedDatabase, agent: Agent, op: SessionOp
       const row = opened.repos.providers.getModel(op.modelId);
       if (!row?.enabled) throw new Error("Choose an enabled model to save its reasoning preference.");
       const account = opened.repos.providers.getAccount(row.providerAccountId);
-      if (op.choice === "medium" && account?.format === "openai" && isSarvamGlm(account.baseUrl ?? "", row.modelKey)) {
-        throw new Error("Sarvam GLM supports Auto, Low and High in Cairn.");
+      const policy = account?.format === "openai" ? sarvamPolicy(account.baseUrl ?? "", row.modelKey) : undefined;
+      if (policy?.chat === false) throw new Error("Choose a Sarvam chat model.");
+      if (op.choice !== "default" && policy?.thinking === "none") throw new Error("This model only supports Auto.");
+      if (op.choice === "medium" && policy?.noMedium) {
+        const name = isSarvamGlm(account?.baseUrl ?? "", row.modelKey) ? "Sarvam GLM" : "Gemma 4";
+        throw new Error(`${name} supports Auto, Low and High in Cairn.`);
       }
       settings.set(`reasoning.${row.id}`, op.choice);
       return { op: op.op };

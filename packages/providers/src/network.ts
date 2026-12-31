@@ -7,6 +7,7 @@ import type { LookupFunction } from "node:net";
 import type { ConnectionReport, ConnectionStep, NetworkSettings, ProxySetting } from "@cairn/protocol";
 import type { Adapter, Endpoint } from "./adapter.js";
 import { ProviderError } from "./errors.js";
+import { isSarvamHost, sarvamPolicy } from "./sarvam.js";
 import { networkError, send, type Phase, type Route } from "./transport.js";
 
 /**
@@ -168,6 +169,11 @@ export async function testConnection(opts: ConnectionTestOptions): Promise<Conne
       return fail(error);
     }
     const parsed = opts.adapter.parseModels(JSON.parse(body) as unknown);
+    if (opts.adapter.format === "openai" && isSarvamHost(opts.endpoint.baseUrl)) {
+      const count = parsed.models.filter(m => sarvamPolicy(opts.endpoint.baseUrl, m.id)?.chat !== false).length;
+      add("models", true, performance.now() - started, `Listed ${count} chat models.`);
+      return { ok: true, summary: `Connected to ${host}. Listed ${count} chat models. Provisioned Throughput requires separate access.`, steps, models: count };
+    }
     add("models", true, performance.now() - started, `${STEP_WORDS.models}: ${parsed.models.length}`);
     return { ok: true, summary: `Connected to ${host}; the key works and can use ${parsed.models.length} models.`, steps, models: parsed.models.length };
   } catch (caught) {

@@ -217,6 +217,20 @@ describe("Auto's rule", () => {
     example: false,
     enabled: true,
   });
+  it("keeps provisioned models out of Auto until access is confirmed", () => {
+    const [limited, regular] = mineModels([{
+      id: "a1", provider: "custom", format: "openai", label: "Sarvam", baseUrl: "https://api.sarvam.ai/v2", hasKey: true,
+      models: [model("deepseekv4-pro", "frontier", 1), model("glm5.3", "strong", 2)],
+    }]);
+    if (!limited || !regular) throw new Error("Missing test models");
+    for (const provisionedAccess of ["unknown", "denied"] as const) {
+      const restricted = { ...limited, provisionedAccess };
+      expect(autoChoice([restricted])).toBeUndefined();
+      expect(autoChoice([restricted, regular])?.model).toBe(regular);
+    }
+    expect(autoChoice([{ ...limited, provisionedAccess: "confirmed" }, regular])?.model.modelKey).toBe(limited.modelKey);
+  });
+
   it("takes the strongest tier, then the cheapest; only models with a key and ticked", () => {
     const models = mineModels([
       { id: "a1", provider: "custom", format: "openai", label: "A", baseUrl: "", hasKey: true, models: [model("fast-1", "fast", 1), model("strong-dear", "strong", 15), model("strong-cheap", "strong", 4)] },

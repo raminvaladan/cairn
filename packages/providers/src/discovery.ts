@@ -5,6 +5,7 @@
 import type { ChatRequest, ConnectionReport, ModelPassport, NetworkTimeouts } from "@cairn/protocol";
 import type { Adapter, Endpoint, ListedModel } from "./adapter.js";
 import type { Catalog } from "./catalog.js";
+import { sarvamPassport, sarvamPolicy } from "./sarvam.js";
 import { ProviderError } from "./errors.js";
 import { testConnection } from "./network.js";
 import { runChatToEnd, type RetryPolicy } from "./runner.js";
@@ -87,9 +88,10 @@ export async function discoverModels(opts: DiscoverOptions & { retryPauseMs?: nu
   const seen = new Set<string>();
   const models = listed
     .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
+    .filter((m) => opts.adapter.format !== "openai" || sarvamPolicy(opts.endpoint.baseUrl, m.id)?.chat !== false)
     .map((m) => {
       const known = opts.catalog.find(opts.provider, m.id);
-      const passport = opts.catalog.passportFor(opts.provider, opts.adapter.format, m);
+      const passport = sarvamPassport(opts.endpoint.baseUrl, opts.catalog.passportFor(opts.provider, opts.adapter.format, m));
       return { passport: m.chatImageOutput ? { ...passport, chatImageOutput: true } : passport, inCatalog: known !== undefined };
     })
     .sort((a, b) => Number(b.inCatalog) - Number(a.inCatalog) || a.passport.displayName.localeCompare(b.passport.displayName));

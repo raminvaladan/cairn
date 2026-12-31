@@ -30,7 +30,8 @@ import {
   discoverModels,
   currentModelList,
   listedContext,
-  isSarvamGlm,
+  sarvamPolicy,
+  sarvamPassport,
   type ListedModel,
   probeCapabilities,
   resolveRoute,
@@ -139,7 +140,9 @@ export class ProviderService {
       label: account.label,
       baseUrl: account.baseUrl ?? "",
       hasKey,
-      models: this.repos.providers.models(account.id).map(m => modelView(m, account, new SettingsService(this.o.opened.db))),
+      models: this.repos.providers.models(account.id)
+        .filter(m => policyFor(account, m.modelKey)?.chat !== false)
+        .map(m => modelView(m, account, new SettingsService(this.o.opened.db))),
     };
   }
 
@@ -206,6 +209,7 @@ export class ProviderService {
     }
     if (!account.secretRef) throw new Error("This account has no stored key to replace. Remove it and add it again.");
     this.o.secrets().set(account.secretRef, apiKey);
+    this.resetAccess(account);
     this.o.log.info("provider key entered again", { accountId });
     await this.refreshModelContexts(accountId, true);
     this.o.onCredentialsChanged?.(accountId);
@@ -248,12 +252,23 @@ export class ProviderService {
 
   /** P14b: every account with a ticked model (what the indicator checks). */
   accountsInUse(): string[] {
-    return this.repos.providers.accounts().filter((a) => this.repos.providers.models(a.id).some((m) => m.enabled)).map((a) => a.id);
+    return this.repos.providers.accounts().filter((a) => this.repos.providers.models(a.id).some((m) => m.enabled && policyFor(a, m.modelKey)?.chat !== false)).map((a) => a.id);
   }
 
   setModels(accountId: string, modelKeys: readonly string[]): void {
+    const account = this.repos.providers.getAccount(accountId);
+    if (account && modelKeys.some(key => policyFor(account, key)?.chat === false)) {
+      throw new Error("Choose a Sarvam chat model. SystemOne and embedding models cannot run chat or workers.");
+    }
     this.repos.providers.setEnabledModels(accountId, modelKeys);
     this.o.log.info("models ticked", { accountId, count: modelKeys.length });
+  }
+
+  private resetAccess(account: ProviderAccount): void {
+    const settings = new SettingsService(this.o.opened.db);
+    for (const row of this.repos.providers.models(account.id)) {
+      if (policyFor(account, row.modelKey)?.provisioned) settings.delete(accessKey(row.id));
+    }
   }
 
   remove(accountId: string): void {
@@ -263,6 +278,7 @@ export class ProviderService {
     } catch {
       // Locked storage: the row goes anyway; the orphaned ciphertext is useless without the account.
     }
+    if (account) this.resetAccess(account);
     this.repos.providers.deleteAccount(accountId);
     this.o.log.info("provider account removed", { accountId });
   }
@@ -271,7 +287,7 @@ export class ProviderService {
     if (accountId === "upfork") throw new Error("UpFork subscription model execution is not available yet.");
     const row = this.repos.providers.models(accountId).find((m) => m.modelKey === modelKey);
     if (!row) throw new Error("No such model on this account: the provider no longer lists it, or it was never added. Cairn did nothing. Pick another model.");
-    return { ...row, passport: applyProvisionalTier(ModelPassportSchema.parse(row.passport)) };
+    return configuredModel(row, this.repos.providers.getAccount(accountId));
   }
 
   /** A model of an account with its passport (P5: what a session is started on). */
@@ -280,13 +296,17 @@ export class ProviderService {
   }
 
   /** Every ticked model of every account, with its passport (P14: the worker model and the second model are chosen among them). */
-  enabledModels(): (Model & { passport: ModelPassport })[] {
+  enabledModels(explicit = false): (Model & { passport: ModelPassport })[] {
     const out: (Model & { passport: ModelPassport })[] = [];
+    const settings = new SettingsService(this.o.opened.db);
     for (const a of this.repos.providers.accounts())
       for (const m of this.repos.providers.models(a.id)) {
-        if (!m.enabled) continue;
+        const policy = policyFor(a, m.modelKey);
+        if (!m.enabled || policy?.chat === false) continue;
+        // A listing is not an entitlement. Only an explicit successful call unlocks automatic selection.
+        if (!explicit && policy?.provisioned && settings.get(accessKey(m.id)) !== "confirmed") continue;
         const p = ModelPassportSchema.safeParse(m.passport);
-        if (p.success) out.push({ ...m, passport: applyProvisionalTier(p.data) });
+        if (p.success) out.push({ ...m, passport: effectivePassport(a, p.data) });
       }
     return out;
   }
@@ -295,7 +315,7 @@ export class ProviderService {
   modelById(id: string): Model & { passport: ModelPassport } {
     const row = this.repos.providers.getModel(id);
     if (!row) throw new Error("This session's model is no longer configured. Add its key again, or continue on another model.");
-    return { ...row, passport: applyProvisionalTier(ModelPassportSchema.parse(row.passport)) };
+    return configuredModel(row, this.repos.providers.getAccount(row.providerAccountId));
   }
 
   /** Runs the capability probe on a model the catalog does not know, and stores what it found. */
@@ -332,9 +352,10 @@ export class ProviderService {
     const model = this.model(opts.accountId, opts.modelKey);
     const settings = this.network();
     const route = await resolveRoute(endpoint.baseUrl, settings.proxy, this.o.systemProxy);
-    const sarvamGlm = account.format === "openai" && isSarvamGlm(endpoint.baseUrl, opts.modelKey);
-    const passport = sarvamGlm ? { ...model.passport, thinking: "effort" as const } : model.passport;
-    const choice = reasoningChoice(new SettingsService(this.o.opened.db), model.id, sarvamGlm);
+    const policy = policyFor(account, opts.modelKey);
+    const passport = model.passport;
+    const preferences = new SettingsService(this.o.opened.db);
+    const choice = reasoningChoice(preferences, model.id, policy);
     const reasoning = choice === "default" || !opts.sessionId || passport.thinking === "none"
       ? undefined
       : passport.thinking === "budget"
@@ -355,6 +376,11 @@ export class ProviderService {
     });
     for await (const event of events) {
       if (event.type === "done" || event.type === "failed") {
+        if (policy?.provisioned && this.repos.providers.getModel(model.id)) {
+          const access = event.type === "done" ? "confirmed"
+            : event.failure.code === "provisioned_throughput_disabled" ? "denied" : undefined;
+          if (access && preferences.get(accessKey(model.id)) !== access) preferences.set(accessKey(model.id), access);
+        }
         const attempts = event.type === "done" ? event.result.attempts : event.attempts;
         for (const a of attempts) if (a.usage) this.recordUsage(opts.sessionId, a.requestId, model, a.usage);
       }
@@ -385,21 +411,42 @@ export class ProviderService {
   }
 }
 
-function reasoningChoice(settings: SettingsService, id: string, sarvamGlm: boolean) {
+function policyFor(account: ProviderAccount | undefined, key: string) {
+  return account?.format === "openai" ? sarvamPolicy(account.baseUrl ?? "", key) : undefined;
+}
+
+function effectivePassport(account: ProviderAccount | undefined, passport: ModelPassport): ModelPassport {
+  const rated = applyProvisionalTier(passport);
+  return account?.format === "openai" ? sarvamPassport(account.baseUrl ?? "", rated) : rated;
+}
+
+function configuredModel(row: Model, account: ProviderAccount | undefined) {
+  if (policyFor(account, row.modelKey)?.chat === false) {
+    throw new Error("This Sarvam model cannot run chat or workers. Choose a chat model.");
+  }
+  return { ...row, passport: effectivePassport(account, ModelPassportSchema.parse(row.passport)) };
+}
+
+function accessKey(id: string): string {
+  return `sarvam.access.${id}`;
+}
+
+function reasoningChoice(settings: SettingsService, id: string, policy: ReturnType<typeof sarvamPolicy>) {
   const choice = ReasoningChoice.catch("default").parse(settings.get(`reasoning.${id}`));
-  return sarvamGlm && choice === "medium" ? "default" : choice;
+  return policy?.thinking === "none" || (policy?.noMedium && choice === "medium") ? "default" : choice;
 }
 
 function modelView(m: Model, account: ProviderAccount, settings: SettingsService): ModelView {
-  const sarvamGlm = account.format === "openai" && isSarvamGlm(account.baseUrl ?? "", m.modelKey);
+  const policy = policyFor(account, m.modelKey);
   const p = ModelPassportSchema.safeParse(m.passport);
-  const passport = p.success ? applyProvisionalTier(p.data) : undefined;
+  const passport = p.success ? effectivePassport(account, p.data) : undefined;
+  const access = policy?.provisioned ? settings.get(accessKey(m.id)) : undefined;
   return {
     id: m.id,
     modelKey: m.modelKey,
     displayName: m.displayName,
     maxOutputTokens: p.success ? p.data.maxOutputTokens : 1,
-    tools: p.success ? p.data.tools.supported === "yes" : false,
+    tools: passport?.tools.supported === "yes",
     vision: p.success ? p.data.vision : false,
     search: p.success ? p.data.builtInSearch : false,
     tier: passport?.tier ?? "unknown",
@@ -407,9 +454,11 @@ function modelView(m: Model, account: ProviderAccount, settings: SettingsService
     ...(p.success && p.data.working ? { working: p.data.working } : {}),
     contextWindow: p.success ? p.data.contextWindow : 1,
     ...(passport?.contextWindowSource ? { contextWindowSource: passport.contextWindowSource } : {}),
-    thinking: sarvamGlm ? "effort" : passport?.thinking ?? "none",
-    ...(sarvamGlm ? { noMediumEffort: true } : {}),
-    reasoningChoice: reasoningChoice(settings, m.id, sarvamGlm),
+    thinking: passport?.thinking ?? "none",
+    ...(policy?.noMedium ? { noMediumEffort: true } : {}),
+    ...(policy?.thinking === "none" ? { noEffort: true } : {}),
+    ...(policy?.provisioned ? { provisionedAccess: access === "confirmed" || access === "denied" ? access : "unknown" } : {}),
+    reasoningChoice: reasoningChoice(settings, m.id, policy),
     prices: p.success ? p.data.prices : null,
     inCatalog: p.success ? p.data.source === "catalog" : false,
     example: p.success ? p.data.example === true : false,

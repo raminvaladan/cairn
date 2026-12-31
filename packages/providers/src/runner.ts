@@ -343,7 +343,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
       const retryAfter = error.extra.retryAfterMs;
       const tooLong = retryAfter !== undefined && retryAfter > policy.maxRetryAfterMs;
       // A provider that refuses the continuation itself (a model that takes no prefill) gets one plain restart.
-      const prefillRefused = prefill !== undefined && error.kind === "bad_request";
+      const prefillRefused = prefill !== undefined && error.kind === "bad_request" && failure.code !== "provisioned_throughput_disabled";
       // P14b: the network changed under the call: the old connection is gone; ask again at once, from the start.
       if (error.extra.code === NETWORK_CHANGED && !opts.signal?.aborted) {
         if (attempt >= policy.maxAttempts) {

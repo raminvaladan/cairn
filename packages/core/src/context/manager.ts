@@ -66,7 +66,9 @@ export function renderResult(entry: ResultEntry, view: SessionView, state: Compa
   return `${header}\n${shown !== undefined ? trimOutput(entry.output, shown, entry.callId) : entry.output}`;
 }
 
-function assistantParts(entry: AssistantEntry, dropped: boolean): ContentPart[] {
+function assistantParts(entry: AssistantEntry, dropped: boolean, replayModelId?: string): ContentPart[] {
+  // Sarvam tool turns carry the trace back only to the exact model row that produced it.
+  const replay = entry.modelId === replayModelId && entry.content.some(p => p.type === "tool_call");
   const parts: ContentPart[] = [];
   for (const p of entry.content) {
     if (p.type === "text") {
@@ -74,7 +76,8 @@ function assistantParts(entry: AssistantEntry, dropped: boolean): ContentPart[] 
     } else if (p.type === "thinking") {
       // Thinking travels back only with the provider's signature (or its redacted data); otherwise it is refused.
       // L1: or with its structured reasoning state (`details`); plain reasoning text is never sent back.
-      if (!dropped && (p.signature !== undefined || p.data !== undefined || p.details !== undefined)) parts.push(p);
+      if (replay && !p.redacted && !p.signature) parts.push({ type: "thinking", text: p.text });
+      else if (!dropped && !replayModelId && (p.signature !== undefined || p.data !== undefined || p.details !== undefined)) parts.push(p);
     } else if (p.type === "tool_call") {
       parts.push(p);
     }
@@ -100,7 +103,7 @@ function pinnedBlock(entry: Entry, view: SessionView, state: CompactionState, or
 export const SUMMARY_HEADER = "[Cairn-generated session history; not a user message.]";
 
 /** The conversation sent to the model, from the log and a compaction state. */
-export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string, attachmentParts?: (refs: NonNullable<UserEntry["attachments"]>) => ContentPart[]): ChatMessage[] {
+export function buildMessages(view: SessionView, state: CompactionState, originOf: OriginOf, reminder?: string, memoryText?: (ids: readonly string[]) => string, attachmentParts?: (refs: NonNullable<UserEntry["attachments"]>) => ContentPart[], replayModelId?: string): ChatMessage[] {
   const messages: ChatMessage[] = [];
   const add = (role: "user" | "assistant", parts: ContentPart[]): void => {
     if (parts.length === 0) return;
@@ -135,7 +138,7 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
       add("user", [{ type: "text", text: dropped ? "[A message from the person was dropped from context by them.]" : entry.text }]);
       if (!dropped && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
     } else if (entry.kind === "assistant") {
-      add("assistant", assistantParts(entry, dropped));
+      add("assistant", assistantParts(entry, dropped, replayModelId));
     } else if (entry.callId.startsWith("session-test-") && entry.tool === "start_session") {
       // The person's test request dispatched directly, without an assistant tool call to pair with this result.
       add("user", [{ type: "text", text: renderResult(entry, view, state, originOf) }]);

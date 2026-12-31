@@ -18,10 +18,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventPayload, Mode, StoredEvent } from "@cairn/protocol";
 import { SettingsService } from "@cairn/db";
 import { detectShell } from "@cairn/tools";
+import { openaiAdapter } from "@cairn/providers";
 import { FakeProvider, testPassport } from "@cairn/providers/fake";
 import { allValid, bodies, calls, contract, KEY, makeKit, resetCallIds, say, type Kit, type Turn } from "../__test__/kit.js";
 import { listSessions, runSessionOp } from "./ops.js";
@@ -238,6 +239,51 @@ describe("Independent session supervision", () => {
 });
 
 describe("P14 a leader and two workers finish a three-part task (proof 1)", () => {
+  it("runs a Sarvam worker through a tool result and a restart, keeping its trace local to that model", async () => {
+    await setup();
+    const worker = "deepseekv4.1-flash-1017";
+    const repo = kit.opened.repos.providers;
+    const saved = kit.providers.modelFor(kit.accountId, "worker-model").passport;
+    repo.addModel({ providerAccountId: kit.accountId, modelKey: worker, displayName: worker,
+      passport: { ...saved, modelKey: worker, thinking: "none", wire: { maxTokensField: "max_tokens" } }, enabled: true });
+    repo.setEnabledModels(kit.accountId, ["lead-model", worker]);
+    kit.opened.db.run("UPDATE provider_accounts SET base_url = ? WHERE id = ?", "https://api.sarvam.ai/v2", kit.accountId);
+    const request = openaiAdapter.chatRequest;
+    const adapter = vi.spyOn(openaiAdapter, "chatRequest").mockImplementation((endpoint, ...args) =>
+      ({ ...request(endpoint, ...args), url: fake.baseUrl + "/chat/completions" }));
+    try {
+      fake.load({ dialect: "router", turns: [
+        split("price"), spawn("price"),
+        { reply: { kind: "tool_calls", thinking: "Worker trace", calls: [{ name: "read_file", arguments: '{"path":"package.json"}', id: "read_package" }] } },
+        say("Pong from the child."), say("The worker replied."),
+      ] });
+      const events: StoredEvent[] = [];
+      const result = await start("Open a new child session, send a test message and report the reply.", "manual", events);
+      await answer(result.sessionId, "orchestra", events);
+      const child = of(events, "worker.spawned")[0]!.payload.childSessionId;
+      const requests = fake.requests.filter(r => r.path.endsWith("/chat/completions")).map(r => JSON.parse(r.body));
+      const turns = requests.filter(r => r.model === worker);
+      expect(turns).toHaveLength(2);
+      expect(turns[0]).toMatchObject({ max_completion_tokens: 4096, tool_choice: "auto", parallel_tool_calls: false, stream_options: { include_usage: true } });
+      expect(turns[1].messages).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "assistant", reasoning_content: "Worker trace", tool_calls: [expect.objectContaining({ id: "read_package" })] }),
+        expect.objectContaining({ role: "tool", tool_call_id: "read_package" }),
+      ]));
+      expect(JSON.stringify(requests.filter(r => r.model !== worker))).not.toContain("Worker trace");
+      const restarted = kit.restart();
+      fake.load({ turns: [say("After restart."), say("After switch.")] });
+      await restarted.run({ action: "send", sessionId: child, text: "Continue" }, { onQuestion: "stop" });
+      expect(JSON.stringify(bodies(fake)[0]?.messages)).toContain("Worker trace");
+      restarted.switchModel(child, { accountId: kit.accountId, modelKey: "lead-model" }, "user", "Switch");
+      await restarted.run({ action: "send", sessionId: child, text: "Review" }, { onQuestion: "stop" });
+      const switched = JSON.stringify(bodies(fake)[1]?.messages);
+      expect(switched).toContain("read_package");
+      expect(switched).not.toContain("Worker trace");
+    } finally {
+      adapter.mockRestore();
+    }
+  });
+
   it("offers a single worker for an explicit session test and returns its reply", async () => {
     await setup();
     load(split("price"), spawn("price"), say("Pong from the child."), say("The worker replied."));
@@ -257,7 +303,7 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
     await setup({ setting: "never" });
     load(say("No worker."));
     const events: StoredEvent[] = [];
-    const result = await start("یک کارگر جدید شروع کن و یک پیام تست بفرست", "manual", events);
+    await start("یک کارگر جدید شروع کن و یک پیام تست بفرست", "manual", events);
     expect(JSON.stringify(bodies(fake))).toContain("turned off");
     expect(bodies(fake)).toHaveLength(1);
     expect(of(events, "worker.spawned")).toHaveLength(0);

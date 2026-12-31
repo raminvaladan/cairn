@@ -375,6 +375,10 @@ export class LiveStore {
     for (const { sessionId, outcome } of batch.outcomes) {
       this.running.delete(sessionId);
       this.outcomes.set(sessionId, outcome);
+      const modelId = this.timelines.get(sessionId)?.modelId;
+      if (this.accounts.some(a => a.models.some(m => m.id === modelId && m.provisionedAccess))) {
+        void this.refreshAccounts();
+      }
       listChanged = true;
       this.#contextSoon(sessionId);
     }

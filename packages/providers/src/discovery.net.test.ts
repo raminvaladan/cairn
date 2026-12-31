@@ -1,6 +1,7 @@
 /** Adding a key (brief §4.3) and the capability probe (brief §4.2), against the fake provider on 7313. */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { adapterFor } from "./index.js";
+import * as network from "./network.js";
 import { Catalog, conservativePassport } from "./catalog.js";
 import { RECOMMEND_ALL, discoverModels, probeCapabilities } from "./discovery.js";
 import { FakeProvider } from "./fake/server.js";
@@ -23,6 +24,28 @@ describe("discovery", () => {
     ]);
     expect(d.models[0]?.passport.prices).not.toBeNull();
     expect(d.recommendation).toBe(RECOMMEND_ALL);
+  });
+
+  it("discovers only chat models on Sarvam without inferring access from the listing", async () => {
+    const ids = ["clef", "sarvam-prism", "embeddinggemma-2", "deepseekv4-pro", "kimi-k3.1-pro", "gemma4", "glm5.3", "new-chat"];
+    fake.load({ acceptKeys: [KEY], models: ids.map(id => ({ id })) });
+    const connection = vi.spyOn(network, "testConnection").mockResolvedValue({ ok: true, steps: [], summary: "Fixture" });
+    try {
+      const adapter = adapterFor("openai");
+      const d = await discoverModels({
+        adapter: { ...adapter, modelsRequest: () => adapter.modelsRequest({ baseUrl: fake.baseUrl, apiKey: KEY }) },
+        endpoint: { baseUrl: "https://api.sarvam.ai/v2", apiKey: KEY },
+        route: { kind: "direct" }, timeouts: TIMEOUTS, catalog: Catalog.bundled(), provider: "custom",
+      });
+      expect(d.report.models).toBe(5);
+      const models = new Map(d.models.map(m => [m.passport.modelKey, m.passport]));
+      expect([...models.keys()].sort()).toEqual(ids.slice(3).sort());
+      expect(models.get("gemma4")).toMatchObject({ thinking: "effort", tools: { supported: "yes" } });
+      expect(models.get("deepseekv4-pro")?.tools.supported).toBe("unknown");
+      expect(models.get("new-chat")?.wire?.maxTokensField).toBe("max_tokens");
+    } finally {
+      connection.mockRestore();
+    }
   });
 
   it("a wrong key discovers nothing and says why", async () => {

@@ -42,8 +42,9 @@ export function mineModels(accounts: readonly AccountView[]): PickModel[] {
 }
 
 export function autoChoice(models: readonly PickModel[]): { model: PickModel; reason: string } | undefined {
-  if (models.length === 0) return undefined;
-  const sorted = [...models].sort((a, b) => {
+  const candidates = models.filter(m => !m.provisionedAccess || m.provisionedAccess === "confirmed");
+  if (candidates.length === 0) return undefined;
+  const sorted = candidates.sort((a, b) => {
     const t = (TIER_RANK[a.tier] ?? 9) - (TIER_RANK[b.tier] ?? 9);
     if (t !== 0) return t;
     const pa = a.prices?.outputPerMTok ?? Number.POSITIVE_INFINITY;

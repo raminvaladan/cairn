@@ -97,6 +97,11 @@ export function modelOptions(models: readonly PickModel[], hosted?: HostedCatalo
         below: <div className="mt-1 pl-12 text-xs text-muted-foreground">
           <p>{contextWords(m.maxOutputTokens)} output{m.thinking && m.thinking !== "none" ? ` · Reasoning ${m.reasoningChoice ?? "default"}` : ""}
             {m.prices && ` · Cache read $${m.prices.cachedInputPerMTok}${m.prices.cacheWritePerMTok !== undefined ? ` · Write $${m.prices.cacheWritePerMTok}` : ""}`}</p>
+          {m.provisionedAccess && <p className="leading-snug">
+            Provisioned Throughput · {m.provisionedAccess === "confirmed" ? "Access confirmed" :
+              m.provisionedAccess === "denied" ? "Access denied. Ask your organisation to enable this model." :
+                "Access unverified. Select explicitly to check."}
+          </p>}
           {isRoutedFree(m) && <p className="leading-snug" data-testid={`model-note-${m.modelKey}`}>{ROUTED_FREE_NOTE}</p>}
         </div>,
         trailing: (

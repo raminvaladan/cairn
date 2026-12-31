@@ -14,7 +14,7 @@
  */
 import type { ChatMessage, ContentPart, StopReason } from "@cairn/protocol";
 import { dig, int, joinUrl, str, tryJson, type Adapter, type AdapterEvent, type Endpoint, type ListedModel } from "./adapter.js";
-import { isSarvamGlm } from "./catalog.js";
+import { sarvamPassport, sarvamPolicy } from "./sarvam.js";
 import { PLAIN, ProviderError, parseRetryAfter, safeProviderText } from "./errors.js";
 import { parseSse } from "./sse.js";
 import type { HttpRequest } from "./transport.js";
@@ -53,20 +53,23 @@ function documentPart(p: Extract<ContentPart, { type: "document" }>): Record<str
 }
 
 /** One internal message can become several wire messages: tool results are `tool` messages of their own. */
-function wireMessages(m: ChatMessage): Record<string, unknown>[] {
+function wireMessages(m: ChatMessage, sarvam: ReturnType<typeof sarvamPolicy>): Record<string, unknown>[] {
   if (m.role === "assistant") {
     const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("");
     const calls = m.content.flatMap((p) =>
       p.type === "tool_call" ? [{ id: p.id, type: "function", function: { name: p.name, arguments: p.rawInput ?? JSON.stringify(p.input) } }] : [],
     );
-    // "content … Required unless tool_calls … is specified." Plain reasoning never travels back (it is not the
-    // conversation, and would be read as the model's words); structured reasoning state does, unchanged, on the message
-    // it belongs to (numes.ai docs, features/reasoning "Preserve reasoning across turns", read 2026-11-17).
-    const details = m.content.flatMap((p) => (p.type === "thinking" && p.details ? p.details : []));
+    // Routers replay structured reasoning_details. Sarvam v2 carries reasoning_content on the
+    // tool turn itself. The session builder restricts that trace to its original model row.
+    const details = sarvam ? [] : m.content.flatMap((p) => (p.type === "thinking" && p.details ? p.details : []));
+    const reasoning = sarvam?.thinking === "effort" && calls.length > 0
+      ? m.content.map((p) => p.type === "thinking" && !p.redacted ? p.text : "").join("")
+      : "";
     return [
       {
         role: "assistant",
         content: text === "" && calls.length > 0 ? null : text,
+        ...(reasoning ? { reasoning_content: reasoning } : {}),
         ...(details.length > 0 ? { reasoning_details: details } : {}),
         ...(calls.length > 0 ? { tool_calls: calls } : {}),
       },
@@ -122,21 +125,23 @@ export const openaiAdapter: Adapter = {
 
   chatRequest(endpoint, request, passport, stream): HttpRequest {
     // Fixed key order with `messages` last: the cache test checks two requests share their bytes up to the change.
+    const policy = sarvamPolicy(endpoint.baseUrl, request.model);
+    if (policy?.chat === false) throw new ProviderError("bad_request", "This Sarvam model does not support chat or workers.");
+    if (policy) passport = sarvamPassport(endpoint.baseUrl, { ...passport, modelKey: request.model });
     const body: Record<string, unknown> = { model: request.model };
     body[passport.wire?.maxTokensField ?? "max_completion_tokens"] = request.maxOutputTokens;
     const effort = request.reasoning?.effort;
     if (passport.thinking === "effort" && effort) {
-      // Sarvam GLM rejects medium. Omitting it lets the service choose its default.
-      const useDefault = effort === "medium" && isSarvamGlm(endpoint.baseUrl, request.model);
+      const useDefault = effort === "medium" && policy?.noMedium;
       if (!useDefault) body["reasoning_effort"] = effort;
     }
     if (request.temperature !== undefined && passport.thinking !== "effort") body["temperature"] = request.temperature;
     if (request.tools.length > 0) {
       body["tools"] = request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
-      const choice = request.toolChoice ?? "auto";
+      const choice = policy ? "auto" : request.toolChoice ?? "auto";
       body["tool_choice"] =
         typeof choice === "object" ? (passport.tools.forced ? { type: "function", function: { name: choice.name } } : "auto") : choice === "required" && !passport.tools.forced ? "auto" : choice;
-      body["parallel_tool_calls"] = request.parallelToolCalls ?? passport.tools.parallel;
+      body["parallel_tool_calls"] = policy ? false : request.parallelToolCalls ?? passport.tools.parallel;
     }
     if (passport.chatImageOutput && request.requestImageOutput) body["modalities"] = ["text", "image"];
     if (stream) {
@@ -144,7 +149,7 @@ export const openaiAdapter: Adapter = {
       // "an additional chunk will be streamed before the data: [DONE] message" with the whole request's usage.
       if (passport.wire?.streamUsage !== false) body["stream_options"] = { include_usage: true };
     }
-    body["messages"] = [...request.system.map((b) => ({ role: "system", content: b.text })), ...request.messages.flatMap(wireMessages)];
+    body["messages"] = [...request.system.map((b) => ({ role: "system", content: b.text })), ...request.messages.flatMap((m) => wireMessages(m, policy))];
     return { url: joinUrl(endpoint.baseUrl, "chat/completions"), method: "POST", headers: headers(endpoint), body: JSON.stringify(body) };
   },
 
@@ -400,7 +405,10 @@ function errorFrom(status: number, hdrs: Record<string, string>, json: unknown):
   // describe it in words. Unproved against a live server (PROGRESS, P4 "unproved").
   if (status === 413 || code === "context_length_exceeded" || /context length|context window|maximum context|too many tokens|prompt is too long/i.test(text))
     return new ProviderError("context_too_long", PLAIN.context_too_long, extra);
-  if (status === 400 && text.trim() === "This model runs on Provisioned Throughput and is not enabled for your organisation.") {
+  const accessMessage = "This model runs on Provisioned Throughput and is not enabled for your organisation.";
+  const accessHelp = "To request access, contact us: https://docs.sarvam.ai/api/getting-started/help";
+  const message = text.trim();
+  if (status === 400 && (message === accessMessage || message === `${accessMessage} ${accessHelp}`)) {
     return new ProviderError("bad_request", "This organisation lacks access to the selected model.", {
       status, code: "provisioned_throughput_disabled",
     });

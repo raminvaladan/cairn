@@ -326,6 +326,7 @@ export function Composer(p: ComposerProps) {
   const reasoningUnavailable = model && (!model.thinking || model.thinking === "none" ||
     (model.thinking === "budget" && model.maxOutputTokens <= 1024));
   const reasoningHint = !model ? "Select a model to set its reasoning preference."
+    : model.noEffort ? "This model uses its default reasoning setting."
     : reasoningUnavailable ? "Saved for this model. Its provider does not currently support applying a reasoning level."
     : "Reasoning effort for this model. Auto uses the provider’s default.";
   const contextWindow = p.effectiveModel?.contextWindow ?? p.context?.budget;
@@ -479,7 +480,7 @@ export function Composer(p: ComposerProps) {
             />
             <select aria-label="Reasoning effort" aria-description={reasoningHint} title={reasoningHint}
               className="h-7 shrink-0 rounded-lg bg-transparent px-1 text-xs hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
-              value={p.effectiveModel?.reasoningChoice ?? "default"} disabled={!p.effectiveModel || p.running || sending}
+              value={p.effectiveModel?.reasoningChoice ?? "default"} disabled={!p.effectiveModel || p.effectiveModel.noEffort || p.running || sending}
               onChange={event => {
                 const value = event.target.value;
                 if (p.effectiveModel && (value === "default" || value === "low" || value === "medium" || value === "high")) {
@@ -487,9 +488,11 @@ export function Composer(p: ComposerProps) {
                 }
               }}>
               <option value="default">Reasoning · Auto</option>
-              <option value="low">Low</option>
-              {!p.effectiveModel?.noMediumEffort && <option value="medium">Medium</option>}
-              <option value="high">High</option>
+              {!model?.noEffort && <>
+                <option value="low">Low</option>
+                {!model?.noMediumEffort && <option value="medium">Medium</option>}
+                <option value="high">High</option>
+              </>}
             </select>
             {reasoningUnavailable && model.reasoningChoice && model.reasoningChoice !== "default" &&
               <span className="shrink-0 text-xs text-muted-foreground" title={reasoningHint}>Saved only</span>}

@@ -109,6 +109,65 @@ describe("the loop", () => {
     expect(k.providers.list()[0]!.models[0]!.reasoningChoice).toBe("medium");
   });
 
+  it("filters saved Sarvam models and normalizes old reasoning preferences", async () => {
+    const blocked = ["clef", "sarvam-prism", "embeddinggemma-2"];
+    const k = await kit({ models: [...blocked, "gemma4", "sarvam-105b-conversations"], passport: { thinking: "effort" } });
+    k.opened.db.run("UPDATE provider_accounts SET base_url = ? WHERE id = ?", "https://api.sarvam.ai/v2", k.accountId);
+    for (const key of blocked) {
+      expect(() => k.providers.modelFor(k.accountId, key)).toThrow(/cannot run chat/);
+      expect(() => k.providers.setModels(k.accountId, [key])).toThrow(/chat model/);
+      await expect(start(k, "Try this", { model: key })).rejects.toThrow(/cannot run chat/);
+    }
+    expect(bodies(fake)).toHaveLength(0);
+    expect(k.providers.enabledModels().map(m => m.modelKey).sort()).toEqual(["gemma4", "sarvam-105b-conversations"]);
+    const settings = new SettingsService(k.opened.db);
+    for (const [modelKey, choice] of [["gemma4", "medium"], ["sarvam-105b-conversations", "high"]] as const) {
+      const modelId = k.providers.modelFor(k.accountId, modelKey).id;
+      settings.set(`reasoning.${modelId}`, choice);
+      expect(() => runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId, choice })).toThrow(/Auto/);
+    }
+    expect(k.providers.list()[0]?.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({ modelKey: "gemma4", thinking: "effort", noMediumEffort: true, reasoningChoice: "default" }),
+      expect.objectContaining({ modelKey: "sarvam-105b-conversations", thinking: "none", reasoningChoice: "default" }),
+    ]));
+    expect(k.providers.list()[0]?.models).toHaveLength(2);
+  });
+
+  it.each(["deepseekv4-pro", "kimi-k3.1-pro"])("stops once on denied Sarvam access for %s, then switches only on request", async (model) => {
+    const k = await kit({ models: [model, "glm5.3"] });
+    k.opened.db.run("UPDATE provider_accounts SET base_url = ? WHERE id = ?", "https://api.sarvam.ai/v2", k.accountId);
+    const request = openaiAdapter.chatRequest;
+    const adapter = vi.spyOn(openaiAdapter, "chatRequest").mockImplementation((endpoint, ...args) =>
+      ({ ...request(endpoint, ...args), url: fake.baseUrl + "/chat/completions" }));
+    const map = openaiAdapter.mapError;
+    const message = "This model runs on Provisioned Throughput and is not enabled for your organisation. To request access, contact us: https://docs.sarvam.ai/api/getting-started/help";
+    const error = vi.spyOn(openaiAdapter, "mapError").mockImplementation((status, headers) =>
+      map(status, headers, JSON.stringify({ error: { message } })));
+    try {
+      const access = () => k.providers.list()[0]?.models.find(m => m.modelKey === model)?.provisionedAccess;
+      expect(access()).toBe("unknown");
+      expect(k.providers.enabledModels().map(m => m.modelKey)).toEqual(["glm5.3"]);
+      fake.load({ turns: [{ reply: { kind: "error", error: "context_too_long" } }, say("Unexpected retry")] });
+      const first = await start(k, "Stay on this model", { model });
+      expect(first.outcome).toMatchObject({ status: "failed", failure: { code: "provisioned_throughput_disabled" } });
+      expect(first.outcome.detail).toContain("Provisioned Throughput");
+      expect(bodies(fake).map(b => b.model)).toEqual([model]);
+      expect(types(k.opened.events.read(first.sessionId))).not.toContain("model.switched");
+      expect(access()).toBe("denied");
+      expect(k.providers.enabledModels().map(m => m.modelKey)).toEqual(["glm5.3"]);
+      fake.load({ turns: [say("Switched."), say("Access granted.")] });
+      const second = await k.agent.run({ action: "continue", sessionId: first.sessionId, switchTo: { accountId: k.accountId, modelKey: "glm5.3" } }, { onQuestion: "stop" });
+      expect(second.outcome.status).toBe("done");
+      expect(bodies(fake)[0]?.model).toBe("glm5.3");
+      await start(k, "Check access again", { model });
+      expect(access()).toBe("confirmed");
+      expect(k.providers.enabledModels().map(m => m.modelKey)).toContain(model);
+    } finally {
+      error.mockRestore();
+      adapter.mockRestore();
+    }
+  });
+
   it("applies Sarvam GLM levels without metadata and treats old medium as Auto", async () => {
     const k = await kit({ models: ["glm5.3", "glm5.3-flash"], passport: { thinking: "none" } });
     const account = k.opened.repos.providers.getAccount(k.accountId)!;

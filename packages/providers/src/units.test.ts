@@ -10,6 +10,7 @@ import { parseRetryAfter, safeProviderText } from "./errors.js";
 import { testPassport } from "./fake/test-passport.js";
 import { envProxyResolver, parseProxyRules } from "./network.js";
 import { isSarvamGlm } from "./catalog.js";
+import { sarvamPassport } from "./sarvam.js";
 import { openaiAdapter } from "./openai.js";
 import { Assembler, backoffMs, parseToolInput } from "./runner.js";
 import { parseSse } from "./sse.js";
@@ -181,9 +182,69 @@ describe("Sarvam GLM reasoning", () => {
     expect(body(openaiAdapter.chatRequest(similar, request, passport, true))["reasoning_effort"]).toBe("medium");
   });
 
+  it.each([
+    ["glm5.3", false], ["glm5.3-flash", false], ["gemma4", false],
+    ["sarvam-105b", true], ["sarvam-105b-conversations", false],
+    ["deepseekv4.1-flash-1017", true], ["deepseekv4.1-flash-1017-interactive", true],
+    ["deepseekv4.1-flash-1214", true], ["qwen38-27b", true],
+    ["deepseekv4-pro", true], ["kimi-k3.1-pro", true],
+  ] as const)("normalizes a stale passport and request for %s", (model, medium) => {
+    const stale = conservativePassport("custom", "openai", { id: model, tools: { supported: false, parallel: true, forced: true } });
+    const updated = sarvamPassport(baseUrl, stale);
+    expect(updated.thinking).toBe(model === "sarvam-105b-conversations" ? "none" : "effort");
+    expect(updated.tools.parallel).toBe(false);
+    const request = { ...REQ, model, reasoning: { effort: "medium" as const }, parallelToolCalls: true, toolChoice: "required" as const };
+    const wire = openaiAdapter.chatRequest({ ...EP, baseUrl }, request, stale, true);
+    expect(wire.headers["authorization"]).toBe(`Bearer ${EP.apiKey}`);
+    expect(body(wire)).toMatchObject({ model, max_completion_tokens: 2000, stream: true,
+      stream_options: { include_usage: true }, tool_choice: "auto", parallel_tool_calls: false });
+    expect(body(wire)).not.toHaveProperty("max_tokens");
+    expect(body(wire)["reasoning_effort"]).toBe(medium ? "medium" : undefined);
+    const high = body(openaiAdapter.chatRequest({ ...EP, baseUrl }, { ...request, reasoning: { effort: "high" } }, stale, true));
+    expect(high["reasoning_effort"]).toBe(model === "sarvam-105b-conversations" ? undefined : "high");
+  });
+
+  it("replays a streamed tool trace and keeps the same call ID across the tool result", async () => {
+    const model = "deepseekv4.1-flash-1017";
+    const packet = (delta: object, finish_reason: string | null = null) =>
+      `data: ${JSON.stringify({ model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    const stream = openaiAdapter.parseStream(from(
+      packet({ reasoning_content: "First " }), packet({ reasoning_content: "step" }),
+      packet({ tool_calls: [{ index: 0, id: "call_1", function: { name: "a", arguments: "{}" } }] }, "tool_calls"),
+      'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":6,"total_tokens":18}}\n\n',
+      "data: [DONE]\n\n",
+    ));
+    const asm = new Assembler();
+    for await (const event of stream) asm.push(event);
+    asm.finishTools();
+    expect(asm.usage).toMatchObject({ inputTokens: 12, outputTokens: 6 });
+    const request: ChatRequest = { ...REQ, model, messages: [
+      ...REQ.messages, asm.message(),
+      { role: "user", content: [{ type: "tool_result", toolCallId: "call_1", content: "Result" }] },
+    ] };
+    const payload = body(openaiAdapter.chatRequest({ ...EP, baseUrl }, request, passport, true));
+    expect(payload["messages"]).toEqual(expect.arrayContaining([
+      { role: "assistant", content: null, reasoning_content: "First step",
+        tool_calls: [{ id: "call_1", type: "function", function: { name: "a", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call_1", content: "Result" },
+    ]));
+    expect(JSON.stringify(body(openaiAdapter.chatRequest(EP, request, passport, true)))).not.toContain("First step");
+  });
+
+  it.each(["clef", "sarvam-prism", "embeddinggemma-2"])("rejects %s at the chat boundary only on Sarvam", (model) => {
+    const request = { ...REQ, model };
+    expect(() => openaiAdapter.chatRequest({ ...EP, baseUrl }, request, passport, true)).toThrow(/does not support chat/);
+    expect(body(openaiAdapter.chatRequest(EP, request, passport, true))["model"]).toBe(model);
+  });
+
   it("classifies the access error without forwarding provider text", () => {
     const message = "This model runs on Provisioned Throughput and is not enabled for your organisation.";
-    const response = JSON.stringify({ error: { message, code: EP.apiKey } });
+    const full = message + " To request access, contact us: https://docs.sarvam.ai/api/getting-started/help";
+    const response = JSON.stringify({ error: { message: full, code: EP.apiKey } });
+    expect(openaiAdapter.mapError(400, {}, JSON.stringify({ error: { message } })).toFailure().code).toBe("provisioned_throughput_disabled");
+    for (const other of [full + " extra", full.replace("docs.sarvam.ai", "docs.sarvam.ai.invalid"), "Provisioned Throughput"]) {
+      expect(openaiAdapter.mapError(400, {}, JSON.stringify({ error: { message: other } })).toFailure().code).not.toBe("provisioned_throughput_disabled");
+    }
     const failure = openaiAdapter.mapError(400, {}, response).toFailure();
     expect(failure.code).toBe("provisioned_throughput_disabled");
     expect(JSON.stringify(failure)).not.toContain(EP.apiKey);

@@ -231,6 +231,8 @@ export const ModelPassport = z.strictObject({
       maxTokensField: z.enum(["max_completion_tokens", "max_tokens"]).optional(),
       /** Whether the server accepts `stream_options.include_usage`. */
       streamUsage: z.boolean().optional(),
+      /** Replay the same model’s reasoning alongside its tool calls. */
+      replayToolReasoning: z.boolean().optional(),
     })
     .optional(),
   /**

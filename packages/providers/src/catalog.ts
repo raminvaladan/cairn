@@ -7,6 +7,7 @@
 import { CatalogSnapshot, type ApiFormat, type CatalogProvider, type ModelPassport } from "@cairn/protocol";
 import type { ListedModel } from "./adapter.js";
 import { BUNDLED_SNAPSHOT } from "./catalog-snapshot.js";
+import { isSarvamHost } from "./sarvam.js";
 
 /** Where the catalog comes from. P4 ships the bundled one only; the runtime source is a later phase's. */
 export interface CatalogSource {
@@ -112,5 +113,5 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
 
 export function isSarvamGlm(baseUrl: string, model: string): boolean {
   return /^glm5\.3(?:-flash)?$/.test(model)
-    && URL.canParse(baseUrl) && new URL(baseUrl).hostname === "api.sarvam.ai";
+    && isSarvamHost(baseUrl);
 }

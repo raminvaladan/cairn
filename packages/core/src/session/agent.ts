@@ -2196,6 +2196,9 @@ export class Agent {
     let worker: Priced;
     try {
       worker = this.#o.providers.modelById(o.offered.workerModelId);
+      if (!this.#o.providers.enabledModels().some(m => m.id === worker.id)) {
+        return fail("The offered worker is no longer eligible. Check its availability before starting it.");
+      }
     } catch {
       return fail("The worker model is no longer set up. Do the task in this session, or add the model again.");
     }
@@ -3238,8 +3241,12 @@ export class Agent {
       if (status) layers.slow.push(status);
     }
     const reminder = lowTier && v.taskList.length > 0 ? taskListReminder(v.taskList) : undefined;
-    const build = (state = currentState(v)) =>
-      layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation: buildMessages(v, state, this.#originOf, reminder, (ids) => memText(ids, "task"), (refs) => attachmentParts(refs, this.#o.backups, passport.vision)) }, { maxOutputTokens: limits.maxOutputTokens });
+    const build = (state = currentState(v)) => {
+      const conversation = buildMessages(v, state, this.#originOf, reminder,
+        (ids) => memText(ids, "task"), (refs) => attachmentParts(refs, this.#o.backups, passport.vision),
+        passport.wire?.replayToolReasoning ? v.modelId : undefined);
+      return layoutContext(modelKey, { stable: layers.stable, slow: layers.slow, tools, conversation }, { maxOutputTokens: limits.maxOutputTokens });
+    };
     return { limits, build, selected: skills.selected };
   }
 
@@ -3532,14 +3539,14 @@ export class Agent {
     const next = run.nextModel;
     if (!next) return;
     delete run.nextModel;
-    const model = this.#eligibleModels().find((m) => m.id === next.id);
+    const model = this.#eligibleModels(true).find((m) => m.id === next.id);
     const from = run.view.modelId;
     if (model && (model.id !== from || run.view.autoModel)) this.#write(run, [{ type: "model.switched", turnId, payload: { from, to: model.id, by: "user", reason: next.reason } }]);
   }
 
-  #eligibleModels(): ConfiguredModel[] {
+  #eligibleModels(explicit = false): ConfiguredModel[] {
     const accounts = new Set(this.#o.providers.list().filter((a) => a.hasKey).map((a) => a.id));
-    return this.#o.providers.enabledModels().filter((m) => accounts.has(m.providerAccountId));
+    return this.#o.providers.enabledModels(explicit).filter((m) => accounts.has(m.providerAccountId));
   }
 
   #replaceWithdrawn(run: Run, original: ConfiguredModel, listed: NonNullable<Awaited<ReturnType<ProviderService["currentModelList"]>>>, turnId: string | null): RunOutcome | undefined {

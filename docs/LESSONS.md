@@ -2497,3 +2497,29 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - fix: Combine the copy-ready fence instruction with the existing completion guidance in one concise line.
 - check: The unchanged 60-turn focused proof passed with 120 requests, an estimated maximum of 2,723 tokens and both pinned items retained.
 - evidence: artifacts/cairn-redesign-phase3-final.log records the failure.
+
+## Sarvam v2 — A listed model can still require Provisioned Throughput
+
+- kind: design
+- rule: Use the account's chat response to establish access. Match the full entitlement error with or without the documented help suffix.
+- applies_to: Sarvam v2 Chat Completions, model discovery and worker selection
+- packages: no dependency change
+- assumed: Models returned by the list are usable, and the 400 message ends after the organisation sentence.
+- happened: Both deepseekv4-pro and kimi-k3.1-pro returned HTTP 400 with the help URL appended. Cairn treated the longer message as a malformed request.
+- why: A model listing describes offers. Provisioned Throughput depends on the organisation, and the exact comparison accepted only the shorter message.
+- fix: Recognize the two exact messages, report the entitlement failure once and exclude unverified or denied models from automatic choices. Clear access evidence when replacing the key.
+- check: The provider and session tests cover both messages, near misses, a single failed call, explicit switching and a later successful request.
+- evidence: The owner's v2 checks on 2026-12-30 and the offline fixtures in units.test.ts and agent.net.test.ts.
+
+## Sarvam v2 — Tool turns need their original model's trace
+
+- kind: design
+- rule: Preserve the trace on the assistant tool call when replaying that turn to its original model. Keep tool IDs and results paired.
+- applies_to: Sarvam v2 workers and resumed sessions
+- packages: no dependency change
+- assumed: The generic OpenAI-compatible request and the saved model metadata were sufficient for all tool turns.
+- happened: Saved conservative passports used max_tokens and the context builder discarded plain reasoning before the next call.
+- why: The adapter recognized reasoning_content on input, but only structured reasoning_details reached a later request.
+- fix: Apply the v2 policy on discovery and on saved rows. Use max_completion_tokens, serial tools and usage reporting. Replay reasoning_content only with tool calls from the same model row.
+- check: The streamed fixture and the worker test cover the tool result, restart and switch to a different model.
+- evidence: The owner's nine model checks on 2026-12-30 and the scripted worker in p14-orchestra.net.test.ts.
