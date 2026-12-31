@@ -243,6 +243,7 @@ Press the question-mark button in the top bar for in-app help; the guide and the
 | [Guided review](docs/REVIEW-P19.md) | A guided walkthrough of a small real task and the evidence it produces |
 | [Stack](docs/STACK.md) | Every dependency with its pinned version, licence and reason |
 | [Decisions](docs/DECISIONS.md) | Every choice the brief left open, with the reason |
+| [Version verification](docs/VERIFY-VERSION.md) | Check the checkout, version and commit before investigating a fix |
 | [Lessons](docs/LESSONS.md) | Real, reproducible surprises met while building |
 
 ## Security and privacy
