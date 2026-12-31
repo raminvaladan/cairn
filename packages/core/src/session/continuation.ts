@@ -8,6 +8,11 @@ export function visibleText(entry: AssistantEntry): string {
   return entry.content.map(p => p.type === "text" ? p.text : "").join("");
 }
 
+/** Compare fragments without changing the answer or its replay, including emoji joiners and code indentation. */
+export function progressKey(text: string): string {
+  return text.replace(/[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+}
+
 /** Only consecutive fragments of the same answer can be joined. A tool result or a user message breaks the chain. */
 export function precedingText(view: SessionView): string {
   const parts: string[] = [];
@@ -53,8 +58,8 @@ export function stalledCuts(view: SessionView): number {
       seen.clear();
     }
     if (entry.kind !== "assistant" || !isCut(entry.stopReason)) continue;
-    const text = visibleText(entry).trim();
-    stalled = text && !seen.has(text) && /[\p{L}\p{N}]/u.test(text) ? 0 : stalled + 1;
+    const text = progressKey(visibleText(entry));
+    stalled = text && !seen.has(text) ? 0 : stalled + 1;
     if (text) seen.add(text);
   }
   return stalled;
@@ -75,8 +80,8 @@ export function madeProgress(view: SessionView, window: number): boolean {
       const call = calls.get(entry.callId);
       if (call) key = call.key + "\u0000" + call.outputHash;
     } else if (entry.kind === "assistant" && isCut(entry.stopReason)) {
-      const text = visibleText(entry).trim();
-      if (/[\p{L}\p{N}]/u.test(text)) key = "text:" + text;
+      const text = progressKey(visibleText(entry));
+      if (text) key = "text:" + text;
     }
     if (!key) continue;
     if (entry.seq >= first && !seen.has(key)) return true;

@@ -17,7 +17,7 @@ import type { ChatMessage, ContentPart, NewEvent } from "@cairn/protocol";
 import type { Origin } from "@cairn/tools";
 import { canonical, toolCalls, type AssistantEntry, type Entry, type ResultEntry, type SessionView, type Summary, type UserEntry } from "../session/view.js";
 import { estimateTokens } from "./tokens.js";
-import { continuationNote, isCut, visibleText } from "../session/continuation.js";
+import { continuationNote, isCut, progressKey, visibleText } from "../session/continuation.js";
 
 export interface ContextLimits {
   /** Tokens the whole request (system, tools, conversation) may take. */
@@ -145,7 +145,7 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
       add("assistant", assistantParts(entry, dropped, replayModelId));
       // A continuation is a request-local instruction, never attributed to the person or stored as their message.
       if (isCut(entry.stopReason) && !dropped) {
-        add("user", [{ type: "text", text: continuationNote(entry.stopReason, !!visibleText(entry).trim()) }]);
+        add("user", [{ type: "text", text: continuationNote(entry.stopReason, !!progressKey(visibleText(entry))) }]);
       }
     } else if (entry.callId.startsWith("session-test-") && entry.tool === "start_session") {
       // The person's test request dispatched directly, without an assistant tool call to pair with this result.

@@ -2588,3 +2588,16 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - fix: Reject cut, empty and malformed replies separately. Keep the queue's schema validation and bounded retries.
 - check: The loopback classifier rejected a length-limited array, empty text and an unfinished array, then accepted a complete array.
 - evidence: output-limit.net.test.ts, 2026-12-31.
+
+## TC.4 — A closing brace can earn another continuation window
+
+- kind: bug
+- rule: Use the same visible fragment comparison for the stalled-cut guard and the step budget.
+- applies_to: other: Cairn session continuation
+- packages: vitest@5.1.0
+- assumed: A fragment needed a letter or digit to show progress.
+- happened: A closing brace and a standalone emoji both failed that check. A model could stop mid-answer even while adding new symbols.
+- why: Both guards tested Unicode letters and numbers independently.
+- fix: Ignore whitespace, control and format characters and default-ignorable code points in the comparison key only. Keep the exact text for storage and replay. Remember prior keys so padding cannot keep a loop alive.
+- check: Thirty distinct symbols earned step 31. Repeated braces, padded emoji and invisible controls stopped. A repeated tool call was denied after the symbol sequence.
+- evidence: output-limit.net.test.ts, 23 passing tests on 2026-12-31.

@@ -23,6 +23,61 @@ const cut = { reply: { kind: "text" as const, text: "", thinking: "Planning a ve
 const start = (kit: Kit) => kit.agent.run({ action: "start", title: "t", model: { accountId: kit.accountId, modelKey: "fake-model" }, folders: ["C:/work/demo"], mode: "manual", text: "Write the module." }, { onQuestion: "stop" });
 
 describe("a reply cut at the output limit", () => {
+  it.each([
+    ["Persian", ["سلام", "،", "  می‌", "خواهم", " بنویسم", "؟", "\nپایان."]],
+    ["English", ["Wait", "…", "  then", "\tgo", "!", "\r\nNext", "."]],
+    ["Hindi", ["नम", "स्ते", "!", "  आप", " कैसे", " हैं", "?"]],
+    ["Chinese", ["你好", "，", "世界", "！", "\n", "再见", "。"]],
+    ["code", ["if (ok) {\n", "\treturn 1", ";", "\n", "}", "\n// done", "\n"]],
+    ["emoji", ["👩", "\u200d", "💻", " ", "👍🏽", "🇮🇳", "❤️", "🎉"]],
+  ] as const)("preserves every %s fragment and the original language on replay", async (_, pieces) => {
+    k = await makeKit(fake, {});
+    const answer = pieces.join("");
+    fake.load({ turns: [...pieces.slice(0, -1).map(part), say(answer)] });
+    const { sessionId, outcome } = await start(k);
+    expect(outcome).toMatchObject({ status: "done", steps: pieces.length, lastText: answer });
+    expect(k.restart().view(sessionId).lastText).toBe(answer);
+    for (const [index, body] of bodies(fake).entries()) {
+      const previous = body.messages.filter(m => m.role === "assistant").map(m => m.content).join("");
+      expect(previous).toBe(pieces.slice(0, index).join(""));
+      if (index) expect(JSON.stringify(body)).toContain("in its original language");
+    }
+  });
+
+  it("extends the step budget when the last window contains only new symbols", async () => {
+    k = await makeKit(fake, { passport: { tier: "unknown" } });
+    const pieces = Array.from("!@#$%^&*()_+-=[]{}|:;<>?,./~🙂🎉");
+    expect(pieces).toHaveLength(30);
+    fake.load({ turns: [...pieces.map(part), say("✓")] });
+    const { sessionId, outcome } = await start(k);
+    const answer = pieces.join("") + "✓";
+    expect(outcome).toMatchObject({ status: "done", steps: 31, lastText: answer });
+    expect(k.restart().view(sessionId).lastText).toBe(answer);
+  });
+
+  it("advances across standalone symbols and emoji without rerunning a completed tool", async () => {
+    k = await makeKit(fake, {});
+    const act = calls({ name: "echo", args: { text: "once" } });
+    const pieces = ["}", ";", "!", "…", "👩‍💻", "🎉"];
+    fake.load({ turns: [act, ...pieces.map(part), act, say("Done.")] });
+    const { sessionId, outcome } = await start(k);
+    expect(outcome.status).toBe("done");
+    const events = k.opened.events.read(sessionId);
+    expect(events.filter(e => e.type === "tool.started")).toHaveLength(1);
+    expect(events.filter(e => e.type === "tool.result").at(-1)?.payload).toMatchObject({ ok: false, code: "denied" });
+  });
+
+  it.each([
+    ["invisible controls", [" \t", "\u200b", "\u202e", "\u0000\uFE0F"], 4],
+    ["repeated brace", ["}", "}", "}", "}", "}"], 5],
+    ["padded emoji", ["🎉", " 🎉", "🎉\u200b", "\t🎉", "\u2066🎉"], 5],
+  ] as const)("stops on %s", async (_, pieces, steps) => {
+    k = await makeKit(fake, {});
+    fake.load({ turns: [...pieces.map(part), say("Unexpected.")] });
+    expect((await start(k)).outcome).toMatchObject({ status: "failed", steps });
+    expect(bodies(fake)).toHaveLength(steps);
+  });
+
   it("honours an explicit step ceiling even when the output is advancing", async () => {
     k = await makeKit(fake, { limits: { stepCeiling: 2 } });
     fake.load({ turns: [part("پاسخ"), part(" ادامه دارد"), say("تمام.")] });
