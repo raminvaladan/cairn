@@ -7049,3 +7049,56 @@ Follow-up tied lesson provenance to the exact applied event on the rated turn an
 The joined loopback fixture covers unchanged and changed decisions, two interruptions, a worker model switch, preserved work and research IDs, and a fresh opening using the same durable records. Cairn now blocks consequential calls and completion for a worker step with a stale pin. It retains read-only inspection and reports the confirmed decision source. The saved attempt is interrupted for review, pending a same-step revalidation workflow.
 
 Independent testing on `8e1220a` returned 1,150 passes, 16 skips, and zero failures. An additional exact-retrieval benchmark passed on one million synthetic passages with a local p95 of 2.35 ms. Live-model release evidence remains open. [Phase 6 evidence](MEMORY-REDESIGN-PHASE-6.md)
+
+## Turn continuity (2026-12-31)
+
+Branch `codex/turn-continuity` from `ce9ccf2`. Replaced the turn-local cut counter with a
+replayable continuation path for both the agent and workers. Saved interrupted text, protected
+tool dispatch, and made tier thresholds progress checkpoints. Added the output budget to the
+model prompt, checked rendered requests against the context budget and separated memory
+classifier errors. See D-TC-01 through D-TC-04 and TC.1 through TC.3.
+
+### UpFork preflight
+
+- L-0MA0 — When confirming a previously saved criteria list in a headless proof, use the saved IDs from the session view.
+- L-C5E6 — When enabling a default that adds a model request, update fixtures that script a fixed number of replies and set the mode explicitly in unrelated tests.
+- L-E0WW — Parse independently applicable remote settings field by field. A mismatched Zod field can fail the entire object, even with `.partial()`.
+- L-AH08 — If an import boundary relies on `no-restricted-imports`, add a rule for `import("x")` and `require("x")`: the built-in rule lets `return import("electron")` pass with exit 0.
+- L-DKAB — If tsc fails inside node_modules with TS5097 after adding @modelcontextprotocol/client, your customConditions "source" matches a dependency's own "source" export: rename yours (e.g. "cairn-source").
+- L-5JTE — If Agent.run stops for a contract in headless mode, set the criteria and then run the explicit answer action. Resume alone reaches the same unanswered question.
+- L-6E1R — With Learning mode on, script distinct task and explanation replies. Scope content checks to the corresponding transcript row.
+- L-6THQ — If a tool every request carries gets a nested schema, count its JSON Schema: each `.describe()` on a nested field is sent every time; keep notes only where the field name cannot say it.
+- L-GPEG — If pnpm warns "deprecated eslint@9" and eslint-config-next's plugins peer-require ESLint ≤9, use ESLint 10 and add peerDependencyRules.allowedVersions for those plugins: their rules work.
+- L-ZBW4 — When a mapped event union yields `never` for a payload in a TypeScript switch, validate the event envelope first and then select the payload schema from a map keyed by the envelope's type.
+
+L-C5E6 applied to the scripted requests. L-6THQ applied to budgeting the full request.
+L-6E1R informed the replay assertions. No new packages or event types were required.
+The search for Unexpected end of JSON input returned no exact lesson.
+
+### Verification
+
+Local Windows loopback only. No live accounts, personal profile or package release.
+Focused tests covered a 94-step turn, Persian fragments, worker replay, an interrupted stream,
+partial tool batches, repeated calls, a hard override, a near-full context and classifier failures.
+The first focused run overlapped typecheck and lint and timed out on two existing integration
+tests. Both passed in the serial retry. The near-window fixture and the stream's chunk size
+were adjusted to exercise the intended cases. All 12 output-limit tests passed at 17:58.
+The first serial suite started at 17:59. It exposed two obsolete expectations about discarding
+visible text and a card budget regression. The final suite is recorded below.
+
+The card check measured 2,127 characters against 2,000 because it included the new output
+instruction. The instruction now precedes the card. The connection and router fixtures now
+check preserved fragments, and the provider retry budget follows a rebuilt request. The
+timeline fixture starts at sequence zero to avoid a synthetic gap.
+
+| Check | Result |
+| --- | --- |
+| Focused rerun at 18:14 | 30 passed, including all five failures from the first serial run |
+| pnpm test --maxWorkers=1 --reporter=verbose | 117 files passed, 4 skipped. 1,223 tests passed, 16 opt-in skips, zero failures, exit 0. Started at 18:14:25, duration 685.53 s. |
+| pnpm typecheck, pnpm lint, pnpm build | All exited 0. Vite reported a chunk-size warning over 500 kB and plugin timing information. |
+
+### Handover
+
+The original classifier log does not establish why its JSON was unfinished. The new diagnostics
+distinguish empty, malformed and length-limited results. The original GLM-5.3 listing may lack
+output provenance. A refreshed explicit limit wins. Live provider verification remains open.

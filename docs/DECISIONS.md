@@ -1848,3 +1848,30 @@ account API supplies a thumbnail. The fixture supplies the optional image field 
 **D-R1-04. Use a darker light-mode muted foreground.** The reference #6b7280 measured 4.23–4.44:1 for
 muted text on tinted surfaces in the packaged window. Cairn uses #606875 for that token and the light window
 caption symbols. Near-black, white and the cool blue active state remain the shared palette.
+
+## Turn continuity (2026-12-31)
+
+**D-TC-01. Continue from visible text.** This supersedes D-P19-13. Keep the text of a limited
+reply as a completed fragment. A temporary disconnect with visible text takes the same path
+when the adapter cannot prefill. The next request uses the preserved assistant text and a
+request-local continuation instruction. A length stop invalidates the entire tool batch, even
+when the arguments parse. Never replay its reasoning. Four consecutive cuts without new text
+or a successful tool result pause the turn. The worker and leader use the same log projection.
+
+**D-TC-02. Check progress at tier thresholds.** Keep the plan's 12-step finishing allowance.
+Past the first threshold, each 12-step window requires a new successful tool result or new
+answer text. Retain explicit step overrides, loop detection, user cancellation, approvals,
+provider retry policies and quota failures. A forecast remains an estimate. The app has no
+separate monetary ceiling for a turn.
+
+**D-TC-03. Measure the request.** Reserve a minimum output allowance in the context budget and
+reduce the requested output when the estimated prompt plus margin leaves less room. Tell the
+model the actual number and that reasoning counts. Preserve the current instruction across
+summaries. Trim oversized recent tool results with a read_output offset. Pause if the request
+still exceeds the input budget. The token estimate is local and approximate.
+
+**D-TC-04. Preserve output provenance.** The Sarvam v2 GLM-5.3 fallback is 8,192 tokens, bounded
+by the agent, explicit listing, and context. The [model reference](https://docs.sarvam.ai/api/token-factory/models/glm-5-3)
+was checked on 2026-12-31. A legacy conservative or probed row with exactly 4,096 and no
+source is indistinguishable from a listing with the same limit. Treat it as the old fallback
+until a fresh model listing supplies the limit. Other models retain their own limits.

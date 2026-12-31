@@ -38,7 +38,7 @@ export function connectionNotice(provider: string, f: ProviderFailure, why: { wh
     what: `The connection to ${provider} was lost: ${cause(f)}${f.code ? ` (${f.code})` : ""}.`,
     ...(why.why ? { why: capital(why.why), guess: why.guess === true } : {}),
     doing:
-      "Cairn is waiting with the task kept exactly where it was. It checks every few seconds, without using the model, and sends the same request again the moment the connection is back. A command already running goes on; a half-received reply is discarded.",
+      "Cairn checks every few seconds without using the model. It continues from the saved text when the connection is back. A command already running goes on.",
     can: "Nothing, if you can wait: the work goes on by itself. Or press Stop, or switch to another model.",
   };
 }

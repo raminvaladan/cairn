@@ -185,7 +185,7 @@ describe("the loop", () => {
         const id = k.providers.modelFor(k.accountId, model).id;
         runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: id, choice });
         await start(k, "Try this", { model });
-        expect(bodies(fake).at(-1)).toMatchObject({ reasoning_effort: choice });
+        expect(bodies(fake).at(-1)).toMatchObject({ reasoning_effort: choice, max_completion_tokens: model === "glm5.3" ? 8192 : 4096 });
       }
       const id = k.providers.modelFor(k.accountId, "glm5.3").id;
       expect(() => runSessionOp(k.opened, k.agent, { op: "model.reasoning", modelId: id, choice: "medium" })).toThrow(/Auto, Low and High/);
@@ -366,10 +366,10 @@ describe("the loop", () => {
     const { sessionId, outcome } = await start(k, "Research it and report your verdict");
     expect(outcome).toMatchObject({ status: "done", steps: 32, lastText: "Final verdict." });
     expect(consistent(k, sessionId).taskList.map((item) => item.state)).toEqual(["completed", "completed"]);
-    expect(JSON.stringify(bodies(fake)[30])).toContain("You are in the final steps allowed for this turn.");
+    expect(JSON.stringify(bodies(fake)[30])).toContain("Review progress on the plan.");
   });
 
-  it("stops once the bounded finishing allowance is exhausted without completing the last item", async () => {
+  it("stops once the finishing allowance is exhausted without new results", async () => {
     const k = await kit({ passport: { tier: "unknown" } });
     const plan = calls({
       name: "task_list",
@@ -380,7 +380,7 @@ describe("the loop", () => {
     });
     fake.load({ turns: [
       plan,
-      ...Array.from({ length: 42 }, (_, n) => calls({ name: "echo", args: { text: `Result ${n}` } })),
+      ...Array.from({ length: 42 }, (_, n) => calls({ name: "missing_tool", args: { text: `Result ${n}` } })),
     ] });
     const { sessionId, outcome } = await start(k, "Research it and report your verdict");
     expect(outcome).toMatchObject({ status: "stopped", reason: "step_ceiling", steps: 42 });

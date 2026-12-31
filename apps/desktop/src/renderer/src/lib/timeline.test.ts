@@ -12,6 +12,35 @@ function ev(type: string, payload: unknown, extra: Partial<StoredEvent> = {}, at
 const created = () => ev("session.created", { environmentId: SID, folders: ["C:/p"], title: "t", mode: "manual", modelId: "m1" });
 
 describe("Timeline", () => {
+  it("keeps visible fragments and continuation status when replayed", () => {
+    seq = 0;
+    const recorded = [created(), ev("turn.started", { trigger: "user" })];
+    const live = Timeline.from(recorded);
+    for (const [i, reason] of ["max_tokens", "stream_interrupted", "end"].entries()) {
+      const messageId = `M${i}`;
+      const text = ["سلام", " و", " درود"][i]!;
+      const events = [
+        ev("message.model.delta", { text, modelId: "m1" }, { stepId: messageId }),
+        ev("message.model.completed", { messageId, modelId: "m1", stopReason: reason, content: [{ type: "text", text }] }),
+      ];
+      recorded.push(...events);
+      live.applyAll(events);
+      if (i < 2) expect(turnActivity(live, true)?.label).toBe("Continuing the response");
+    }
+    expect(live.rows.filter(row => row.kind === "assistant")).toMatchObject([
+      { text: "سلام", continuation: "limit" }, { text: " و", continuation: "connection" }, { text: " درود" },
+    ]);
+    expect(Timeline.from(recorded).rows).toEqual(live.rows);
+  });
+
+  it("shows an empty cut as a notice instead of a blank assistant message", () => {
+    seq = 0;
+    const t = Timeline.from([created(), ev("turn.started", { trigger: "user" }),
+      ev("message.model.completed", { messageId: "M1", modelId: "m1", stopReason: "max_tokens_tool", content: [] })]);
+    expect(t.rows.at(-1)).toMatchObject({ kind: "notice", text: "Output limit reached. Incomplete tool calls discarded." });
+    expect(t.rows.some(row => row.kind === "assistant")).toBe(false);
+  });
+
   it("replays an image-only assistant reply without inventing text", () => {
     seq = 0;
     const media = [{ mediaType: "image/png", hash: "a".repeat(64) }];

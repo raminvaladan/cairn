@@ -118,6 +118,7 @@ export class ProviderService {
   private async loadModelContexts(accountId: string): Promise<void> {
     const listed = await this.currentModelList(accountId, AbortSignal.timeout(8_000));
     if (!listed) return;
+    const account = this.repos.providers.getAccount(accountId);
     this.o.opened.db.transaction(() => {
       for (const row of this.repos.providers.models(accountId)) {
         const model = listed.get(row.modelKey);
@@ -125,9 +126,16 @@ export class ProviderService {
         if (!model || !parsed.success) continue;
         const context = listedContext(model);
         const saved = parsed.data;
-        if (context.contextWindowSource === "default" && saved.contextWindowSource === "provider") continue;
-        if (context.contextWindow === saved.contextWindow && context.contextWindowSource === saved.contextWindowSource) continue;
-        this.repos.providers.updatePassport(accountId, row.modelKey, { ...saved, ...context });
+        const keepContext = context.contextWindowSource === "default" && saved.contextWindowSource === "provider";
+        const output = model.maxOutputTokens;
+        const updateOutput = policyFor(account, row.modelKey)?.chat
+          && row.modelKey === "glm5.3" && output !== undefined && output > 0 && Number.isSafeInteger(output)
+          && (saved.maxOutputTokens !== output || saved.maxOutputTokensSource !== "provider");
+        if (!updateOutput && (keepContext || (context.contextWindow === saved.contextWindow && context.contextWindowSource === saved.contextWindowSource))) continue;
+        this.repos.providers.updatePassport(accountId, row.modelKey, {
+          ...saved, ...(keepContext ? {} : context),
+          ...(updateOutput ? { maxOutputTokens: output, maxOutputTokensSource: "provider" } : {}),
+        });
       }
     });
   }
@@ -336,7 +344,8 @@ export class ProviderService {
     // Discovery may have refreshed the model's limit while the capability probe was running.
     const latest = ModelPassportSchema.safeParse(this.repos.providers.getModel(id)?.passport);
     const updated = latest.success
-      ? { ...outcome.passport, contextWindow: latest.data.contextWindow, contextWindowSource: latest.data.contextWindowSource }
+      ? { ...outcome.passport, contextWindow: latest.data.contextWindow, contextWindowSource: latest.data.contextWindowSource,
+          maxOutputTokens: latest.data.maxOutputTokens, maxOutputTokensSource: latest.data.maxOutputTokensSource }
       : outcome.passport;
     if (latest.success) this.repos.providers.updatePassport(accountId, modelKey, updated);
     this.o.log.info("capability probe", { accountId, modelKey, tools: updated.tools.supported, finding: outcome.finding });
@@ -347,7 +356,7 @@ export class ProviderService {
    * One model call (P5 drives it): streams events, and records each attempt's usage and cost — in the usage table and,
    * for a session, as a `usage.recorded` event (brief §4.4). The model id recorded is the `models` row id.
    */
-  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; sessionId?: string; signal?: AbortSignal; stream?: boolean; interrupt?: () => AbortSignal | undefined; stopOn503?: () => Promise<boolean> }): AsyncGenerator<StreamEvent> {
+  async *chat(opts: { accountId: string; modelKey: string; request: Omit<ChatRequest, "model">; preservePartial?: boolean; attemptsUsed?: number; sessionId?: string; signal?: AbortSignal; stream?: boolean; interrupt?: () => AbortSignal | undefined; stopOn503?: () => Promise<boolean> }): AsyncGenerator<StreamEvent> {
     const { account, endpoint } = this.endpoint(opts.accountId);
     const model = this.model(opts.accountId, opts.modelKey);
     const settings = this.network();
@@ -370,6 +379,7 @@ export class ProviderService {
       timeouts: settings.timeouts,
       retry: { maxAttempts: settings.maxAttempts, baseDelayMs: 500, maxDelayMs: 8_000, maxRetryAfterMs: 60_000 },
       ...(opts.stream !== undefined ? { stream: opts.stream } : {}),
+      ...(opts.preservePartial ? { preservePartial: true, attemptsUsed: opts.attemptsUsed ?? 0 } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.interrupt ? { interrupt: opts.interrupt } : {}),
       ...(opts.stopOn503 ? { stopOn503: opts.stopOn503 } : {}),
@@ -445,7 +455,7 @@ function modelView(m: Model, account: ProviderAccount, settings: SettingsService
     id: m.id,
     modelKey: m.modelKey,
     displayName: m.displayName,
-    maxOutputTokens: p.success ? p.data.maxOutputTokens : 1,
+    maxOutputTokens: passport?.maxOutputTokens ?? 1,
     tools: passport?.tools.supported === "yes",
     vision: p.success ? p.data.vision : false,
     search: p.success ? p.data.builtInSearch : false,

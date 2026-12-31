@@ -203,6 +203,7 @@ export const ModelPassport = z.strictObject({
   provider: z.string().min(1).max(64),
   contextWindow: z.number().int().positive(),
   contextWindowSource: ContextWindowSource.optional(),
+  maxOutputTokensSource: ContextWindowSource.optional(),
   maxOutputTokens: z.number().int().positive(),
   /** `forced`: the model accepts "you must call a tool" (some reject it with a 400; the adapter then asks with auto). */
   tools: z.strictObject({ supported: z.enum(["yes", "no", "unknown"]), parallel: z.boolean(), forced: z.boolean() }),

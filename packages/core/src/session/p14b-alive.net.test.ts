@@ -81,10 +81,10 @@ const write = (path: string, content: string, id?: string) => calls({ name: "wri
 const held = (t: Turn): Turn => ({ ...t, delivery: { headersDelayMs: 4_000 } });
 
 describe("P14b a closed path: the session waits, and resumes by itself", () => {
-  it("a stream dropped mid-reply and a cut of N s: waiting shown, no model request while cut, the half reply discarded, resumed, and the card says it waited once", async () => {
+  it("a stream dropped mid-reply and a cut of N s: waiting shown, no model request while cut, the visible text preserved, resumed, and the card says it waited once", async () => {
     await setup({ realTools: true });
     load(
-      { reply: { kind: "text", text: "This half reply must never be kept as a message, it is cut in the middle of streaming." }, chunkChars: 4, delivery: { eventDelayMs: 30 } },
+      { reply: { kind: "text", text: "This half reply is cut in the middle of streaming and saved for the next request." }, chunkChars: 4, delivery: { eventDelayMs: 30 } },
       write("hello.txt", "hello\n"),
       say("Wrote hello.txt."),
     );
@@ -105,14 +105,18 @@ describe("P14b a closed path: the session waits, and resumes by itself", () => {
     expect(waiting.payload).toMatchObject({ reason: "connection", provider: "Fake" });
     const w = waiting as Extract<StoredEvent, { type: "connection.waiting" }>;
     expect(w.payload.notice.what).toMatch(/^The connection to Fake was lost: /);
-    expect(w.payload.notice.doing).toContain("sends the same request again the moment the connection is back");
+    expect(w.payload.notice.doing).toContain("continues from the saved text when the connection is back");
     expect(w.payload.notice.can).toContain("goes on by itself");
     const log = read(r.sessionId);
-    // The half reply: abandoned (connection), never a completed message.
-    expect(of(log, "message.model.abandoned").map((e) => e.payload.reason)).toContain("connection");
-    const completed = of(log, "message.model.completed").map((e) => JSON.stringify(e.payload.content));
-    expect(completed.some((c) => c.includes("This half reply"))).toBe(false);
-    expect(JSON.stringify(bodies(fake).at(-1)?.messages)).not.toContain("This half reply");
+    const visible = of(log, "message.model.delta").filter(e => e.stepId === of(log, "message.model.delta")[0]!.stepId)
+      .map(e => e.payload.text).join("");
+    expect(visible).toContain("This half reply");
+    const saved = of(log, "message.model.completed")[0]!.payload;
+    expect(saved).toMatchObject({ stopReason: "stream_interrupted", content: [{ type: "text", text: visible }] });
+    const resumedRequest = JSON.stringify(bodies(fake)[chatsAtCut]?.messages);
+    expect(resumedRequest).toContain(visible);
+    expect(resumedRequest).toContain("The stream was interrupted");
+    expect(of(log, "tool.started").filter(e => e.payload.callId === of(log, "tool.call.requested")[0]!.payload.callId)).toHaveLength(1);
     // Resumed by itself; the card counts the pause.
     const resumed = of(log, "connection.resumed")[0]!.payload;
     expect(resumed).toMatchObject({ reason: "connection", how: "path_open" });

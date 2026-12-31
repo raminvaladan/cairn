@@ -165,6 +165,16 @@ describe("Sarvam GLM reasoning", () => {
     expect(isSarvamGlm("invalid", "glm5.3")).toBe(false);
   });
 
+  it("upgrades the GLM fallback while preserving explicit listing limits", () => {
+    const model = (maxOutputTokens?: number) => conservativePassport("custom", "openai", { id: "glm5.3", ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }) });
+    const legacy = { ...model(), source: "probed" as const, maxOutputTokensSource: undefined };
+    expect(sarvamPassport(baseUrl, legacy).maxOutputTokens).toBe(8192);
+    expect(sarvamPassport(baseUrl, model()).maxOutputTokens).toBe(8192);
+    expect(sarvamPassport(baseUrl, model(4096)).maxOutputTokens).toBe(4096);
+    expect(sarvamPassport(baseUrl, model(2048)).maxOutputTokens).toBe(2048);
+    expect(sarvamPassport("https://example.org/v2", legacy).maxOutputTokens).toBe(4096);
+  });
+
   it.each(["glm5.3", "glm5.3-flash"])("omits only medium for %s", (model) => {
     for (const effort of ["low", "medium", "high"] as const) {
       const request = { ...REQ, model, reasoning: { effort } };

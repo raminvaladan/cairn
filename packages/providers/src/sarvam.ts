@@ -40,8 +40,14 @@ export function sarvamPassport(baseUrl: string, passport: ModelPassport): ModelP
   if (passport.format !== "openai") return passport;
   const policy = sarvamPolicy(baseUrl, passport.modelKey);
   if (!policy?.chat) return passport;
+  // GLM-5.3 chat counts reasoning against the output budget. Sarvam documents a shared
+  // 1,048,576-token window (2026-12-31, https://docs.sarvam.ai/api/token-factory/models/glm-5-3).
+  // Older conservative/probed passports lack provenance. Upgrade only the old fallback.
+  const fallback = passport.modelKey === "glm5.3" && passport.source !== "catalog"
+    && passport.maxOutputTokens === 4096 && passport.maxOutputTokensSource !== "provider";
   return {
     ...passport,
+    ...(fallback ? { maxOutputTokens: 8192, maxOutputTokensSource: "default" as const } : {}),
     thinking: policy.thinking,
     tools: { supported: policy.provisioned ? passport.tools.supported : "yes", parallel: false, forced: false },
     resume: "restart",

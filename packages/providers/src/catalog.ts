@@ -91,6 +91,7 @@ export function conservativePassport(provider: string, format: ApiFormat, listed
     provider,
     ...listedContext(listed),
     maxOutputTokens: listed.maxOutputTokens ?? 4_096,
+    maxOutputTokensSource: listed.maxOutputTokens === undefined ? "default" : "provider",
     tools: listed.tools?.supported === false ? { supported: "no", parallel: false, forced: false } : { supported: "unknown", parallel: listed.tools?.parallel ?? false, forced: listed.tools?.forced ?? false },
     vision: listed.vision ?? false,
     ...(listed.chatImageOutput ? { chatImageOutput: true } : {}),

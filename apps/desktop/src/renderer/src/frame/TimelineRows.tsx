@@ -289,6 +289,11 @@ function AssistantMessage({ row, lessons, sessionId }: { row: AssistantRow; less
       {media}
       {!row.streaming && row.text.trim() && <CopyAction label="Copy message" text={row.text} />}
       {row.cut && <p className="mt-1 text-[12px] text-muted-foreground">Stopped here by you.</p>}
+      {row.continuation && <p className="mt-1 text-[12px] text-muted-foreground">
+        {row.continuation === "connection" ? "Connection interrupted · partial response saved"
+          : row.continuation === "tool" ? "Output limit reached · incomplete tool calls discarded"
+          : "Output limit reached · response saved here"}
+      </p>}
     </div>
   );
 }

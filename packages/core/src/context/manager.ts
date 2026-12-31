@@ -17,6 +17,7 @@ import type { ChatMessage, ContentPart, NewEvent } from "@cairn/protocol";
 import type { Origin } from "@cairn/tools";
 import { canonical, toolCalls, type AssistantEntry, type Entry, type ResultEntry, type SessionView, type Summary, type UserEntry } from "../session/view.js";
 import { estimateTokens } from "./tokens.js";
+import { continuationNote, isCut, visibleText } from "../session/continuation.js";
 
 export interface ContextLimits {
   /** Tokens the whole request (system, tools, conversation) may take. */
@@ -37,6 +38,7 @@ export interface ContextLimits {
 export interface CompactionState {
   summary: Summary | undefined;
   dropped: ReadonlySet<string>;
+  trims?: ReadonlyMap<string, number>;
 }
 
 export function currentState(view: SessionView): CompactionState {
@@ -62,7 +64,7 @@ export function renderResult(entry: ResultEntry, view: SessionView, state: Compa
   if (state.dropped.has(entry.id) && !view.pins.has(entry.id)) {
     return `${header}\n[Dropped from context to save room (${entry.output.length} characters). Call read_output with callId "${entry.callId}" to read it again.]`;
   }
-  const shown = view.trims.get(entry.callId);
+  const shown = state.trims?.get(entry.callId) ?? view.trims.get(entry.callId);
   return `${header}\n${shown !== undefined ? trimOutput(entry.output, shown, entry.callId) : entry.output}`;
 }
 
@@ -113,9 +115,11 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
   };
   const cut = state.summary?.coversBeforeSeq ?? 0;
   if (state.summary) {
-    const pinnedEntries = view.entries.filter((e) => e.seq < cut && view.pins.has(e.id));
+    // A summary may omit older history, but the active instruction must survive even a deep cut.
+    const latest = view.entries.findLast(e => e.kind === "user" && e.turnId === view.openTurn?.turnId && !view.dropped.has(e.id));
+    const pinnedEntries = view.entries.filter((e) => e.seq < cut && (view.pins.has(e.id) || e === latest));
     const pinned = pinnedEntries.map((e) => pinnedBlock(e, view, state, originOf));
-    add("user", [{ type: "text", text: `${SUMMARY_HEADER}\n${state.summary.text}${pinned.length > 0 ? `\n\n[Pinned items, kept in full:]\n\n${pinned.join("\n\n")}` : ""}` }]);
+    add("user", [{ type: "text", text: `${SUMMARY_HEADER}\n${state.summary.text}${pinned.length > 0 ? `\n\n[Pinned items and current instructions, kept in full:]\n\n${pinned.join("\n\n")}` : ""}` }]);
     for (const entry of pinnedEntries) {
       if (entry.kind === "user" && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
     }
@@ -139,6 +143,10 @@ export function buildMessages(view: SessionView, state: CompactionState, originO
       if (!dropped && entry.attachments) add("user", attachmentParts?.(entry.attachments) ?? []);
     } else if (entry.kind === "assistant") {
       add("assistant", assistantParts(entry, dropped, replayModelId));
+      // A continuation is a request-local instruction, never attributed to the person or stored as their message.
+      if (isCut(entry.stopReason) && !dropped) {
+        add("user", [{ type: "text", text: continuationNote(entry.stopReason, !!visibleText(entry).trim()) }]);
+      }
     } else if (entry.callId.startsWith("session-test-") && entry.tool === "start_session") {
       // The person's test request dispatched directly, without an assistant tool call to pair with this result.
       add("user", [{ type: "text", text: renderResult(entry, view, state, originOf) }]);
@@ -286,6 +294,21 @@ export function planCompaction(view: SessionView, limits: ContextLimits, measure
     if (chosen) {
       events.push({ type: "context.compacted", payload: { step: "summarise", dropped: [], summarised: chosen.ids.slice(0, 1000), tokensBefore: tokens, tokensAfter: chosenTokens, summary: chosen.text, summaryItemId: id } });
       tokens = chosenTokens;
+      state = chosen.state;
+    }
+  }
+  // A single recent tool result can still be too large. Preserve the call/result pair and a
+  // resumption offset in the log, rather than silently dropping the result or its source.
+  if (tokens > limits.budget) {
+    for (const entry of visible) {
+      if (entry.kind !== "result" || entry.seq < (state.summary?.coversBeforeSeq ?? 0) || view.pins.has(entry.id) || state.dropped.has(entry.id)) continue;
+      const shown = Math.min(entry.output.length, view.trims.get(entry.callId) ?? entry.output.length);
+      if (shown <= 512) continue;
+      const shownChars = 512;
+      events.push({ type: "context.trimmed", payload: { itemId: entry.id, callId: entry.callId, shownChars, totalChars: entry.output.length } });
+      state = { ...state, trims: new Map(state.trims).set(entry.callId, shownChars) };
+      tokens = measure(state);
+      if (tokens <= limits.budget) break;
     }
   }
   return { events, tokensBefore, tokensAfter: tokens, full: tokens > limits.budget };

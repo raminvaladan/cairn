@@ -24,7 +24,7 @@ export type StreamEvent =
   /** The next attempt began: continuing the kept text, or from the start (replace what was shown). */
   | { type: "resumed"; attempt: number; mode: "prefill" | "restart" }
   | { type: "done"; result: ChatResult }
-  | { type: "failed"; failure: ProviderFailure; partial: ChatMessage; attempts: AttemptRecord[] };
+  | { type: "failed"; failure: ProviderFailure; partial: ChatMessage; attempts: AttemptRecord[]; retryFromPartial?: true };
 
 export interface AttemptRecord {
   attempt: number;
@@ -64,6 +64,9 @@ export interface CallOptions {
   route: Route;
   timeouts: NetworkTimeouts;
   retry?: RetryPolicy;
+  /** Ask the session loop to rebuild and budget the next request when a plain restart would erase visible output. */
+  preservePartial?: boolean;
+  attemptsUsed?: number;
   stopOn503?: () => Promise<boolean>;
   stream?: boolean;
   signal?: AbortSignal;
@@ -283,7 +286,7 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
   let request = opts.request;
   let prefill: ChatMessage | undefined;
 
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1 + (opts.attemptsUsed ?? 0); ; attempt++) {
     const asm = new Assembler(prefill);
     try {
       const res = await send(opts.adapter.chatRequest(opts.endpoint, request, opts.passport, stream), {
@@ -351,6 +354,10 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
           return;
         }
         yield { type: "retry", attempt, maxAttempts: policy.maxAttempts, failure, waitMs: 0, kept };
+        if (opts.preservePartial && kept.content.some(p => p.type === "text" && p.text.trim())) {
+          yield { type: "failed", failure, partial: kept, attempts, retryFromPartial: true };
+          return;
+        }
         request = opts.request;
         prefill = undefined;
         if (kept.content.length > 0) yield { type: "resumed", attempt: attempt + 1, mode: "restart" };
@@ -378,6 +385,10 @@ export async function* runChat(opts: CallOptions): AsyncGenerator<StreamEvent> {
         prefill = continued.messages.at(-1);
         yield { type: "resumed", attempt: attempt + 1, mode: "prefill" };
       } else {
+        if (opts.preservePartial && kept.content.some(p => p.type === "text" && p.text.trim())) {
+          yield { type: "failed", failure, partial: kept, attempts, retryFromPartial: true };
+          return;
+        }
         request = opts.request;
         prefill = undefined;
         if (kept.content.length > 0) yield { type: "resumed", attempt: attempt + 1, mode: "restart" };

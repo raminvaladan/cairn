@@ -8,6 +8,7 @@ import type { ContentPart, Criterion, EventPayload, StoredEvent, ToolCallPart } 
 import type { TaskItem } from "@cairn/tools";
 import { sha256Hex } from "@cairn/db";
 import { renderCriteria } from "./contract.js";
+import { precedingText } from "./continuation.js";
 
 export interface UserEntry {
   kind: "user";
@@ -538,17 +539,17 @@ Their comment: ${e.payload.text}]`,
         return;
       case "message.model.completed": {
         const content = e.payload.content ?? [];
+        const prefix = precedingText(this);
         this.entries.push({ kind: "assistant", id: `a:${e.payload.messageId}`, messageId: e.payload.messageId, seq: e.seq, turnId: e.turnId, content, stopReason: e.payload.stopReason, modelId: e.payload.modelId });
         this.partial = undefined;
         if (this.openTurn) this.openTurn.steps++;
         const text = content.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
-        if (text) this.lastText = text;
+        if (text || prefix) this.lastText = prefix + text;
         return;
       }
       case "message.model.abandoned": {
         if (this.partial?.messageId === e.payload.messageId) this.partial = undefined;
-        // P19 follow-up: a completed reply cut at the output limit is abandoned after the fact and leaves the
-        // conversation (it was already counted as a step).
+        // Older logs could abandon a completed reply after the fact. Keep replay compatible.
         const i = this.entries.findIndex((x) => x.kind === "assistant" && x.messageId === e.payload.messageId);
         if (i >= 0) {
           this.entries.splice(i, 1);

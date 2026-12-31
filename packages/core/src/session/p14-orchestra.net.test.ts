@@ -284,6 +284,21 @@ describe("P14 a leader and two workers finish a three-part task (proof 1)", () =
     }
   });
 
+  it("continues a worker answer across output limits and reports the whole reply", async () => {
+    await setup();
+    const parts = ["پاسخ", " این", " کارگر", " کامل", " است."];
+    load(split("price"), spawn("price"), ...parts.slice(0, -1).map(text => ({
+      reply: { kind: "text" as const, text, cutAtLimit: true },
+    })), say(parts.at(-1)!), say("The worker replied."));
+    const events: StoredEvent[] = [];
+    const result = await start("Open a new child session, send a test message and report the reply.", "manual", events);
+    await answer(result.sessionId, "orchestra", events);
+    const child = of(events, "worker.spawned")[0]!.payload.childSessionId;
+    expect(kit.restart().view(child).lastText).toBe(parts.join(""));
+    expect(of(read(child), "turn.ended").at(-1)?.payload).toMatchObject({ reason: "stop", steps: 5 });
+    expect(JSON.stringify(bodies(fake).at(-1))).toContain(parts.join(""));
+  });
+
   it("offers a single worker for an explicit session test and returns its reply", async () => {
     await setup();
     load(split("price"), spawn("price"), say("Pong from the child."), say("The worker replied."));

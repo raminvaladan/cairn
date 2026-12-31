@@ -76,6 +76,7 @@ export interface AssistantRow extends RowBase {
   streaming: boolean;
   /** The person stopped it while it streamed. */
   cut: boolean;
+  continuation?: "limit" | "connection" | "tool";
   modelId: string;
   /** Learning mode's explanation of the task (P8, principle 8). */
   learning?: boolean;
@@ -828,13 +829,22 @@ export class Timeline {
         const id = `a:${e.payload.messageId}`;
         const text = (e.payload.content ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("");
         const row = this.#get<AssistantRow>(id);
-        const { media } = e.payload;
+        const { media, stopReason } = e.payload;
+        const continuation = stopReason === "max_tokens" ? "limit"
+          : stopReason === "max_tokens_tool" ? "tool"
+          : stopReason === "stream_interrupted" ? "connection" : undefined;
         const visible = text.trim() !== "" || !!media?.length;
         if (row) {
           if (!visible) this.#remove(id);
-          else this.#set({ ...row, text, media, streaming: false, cut: e.payload.stopReason === "cancelled", lastSeq: e.seq });
+          else this.#set({ ...row, text, media, streaming: false, cut: stopReason === "cancelled", ...(continuation ? { continuation } : {}), lastSeq: e.seq });
         } else if (visible) {
-          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, media, streaming: false, cut: e.payload.stopReason === "cancelled", modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
+          this.#push({ kind: "assistant", id, seq: e.seq, lastSeq: e.seq, at, text, media, streaming: false, cut: stopReason === "cancelled", ...(continuation ? { continuation } : {}), modelId: e.payload.modelId, ...(this.#learningNext ? { learning: true } : {}) });
+        }
+        if (!visible && continuation) {
+          const message = continuation === "tool" ? "Output limit reached. Incomplete tool calls discarded."
+            : continuation === "connection" ? "Connection interrupted."
+            : "Output limit reached before new text arrived.";
+          this.#notice(e, at, "resumed", "info", message, undefined);
         }
         if (visible) this.#learningNext = false;
         if (this.openTurn) this.openTurn.steps++;
@@ -1076,7 +1086,7 @@ function tail(text: string): string {
 export const MODE_NAMES: Record<string, string> = { manual: "Manual", accept_edits: "Accept edits", plan: "Plan", bypass: "Bypass", auto: "Auto" };
 
 const STOP_WORDS: Record<string, string> = {
-  step_ceiling: "Stopped at the step limit for one turn.",
+  step_ceiling: "Paused at a progress check.",
   loop_detected: "Paused after repeated steps.",
   context_full: "Stopped: the context is full.",
   checks_failed: "Not done: the checks still fail.",
@@ -1170,6 +1180,7 @@ export function turnActivity(timeline: Timeline | undefined, running: boolean): 
     : tool?.kind === "tool" ? `Working · ${toolTitle(tool)}`
     : timeline.streaming ? "Receiving the model’s response"
     : lastRow?.kind === "thinking" && lastRow.streaming ? "Thinking"
+    : lastRow?.kind === "assistant" && lastRow.continuation ? "Continuing the response"
     : turn.steps > 0 ? "Waiting for the model’s next response"
     : "Waiting for the model’s first response";
   return { label, since: turn.startedAt, paused };

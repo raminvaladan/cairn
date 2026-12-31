@@ -83,14 +83,16 @@ describe("L1 the router's failures through the loop", () => {
     expect(resumed[0]!.payload.waitedMs).toBeGreaterThanOrEqual(950);
   }, 60_000);
 
-  it("a stream cut in-band by the router (200, then an error chunk): the half reply is discarded and the request sent again", async () => {
+  it("a stream cut in-band by the router (200, then an error chunk): the visible text is preserved and the request continues", async () => {
     const k = await setup();
-    load({ reply: { kind: "stream_error", text: "This half must not be kept as words.", error: "provider_unavailable" } }, { reply: { kind: "stream_error", text: "Again cut.", error: "provider_unavailable" } }, say("Whole answer."));
+    load({ reply: { kind: "stream_error", text: "This half is kept as words.", error: "provider_unavailable" } }, { reply: { kind: "stream_error", text: "Again cut.", error: "provider_unavailable" } }, say("Whole answer."));
     const events: StoredEvent[] = [];
     const r = await start(k, "Hi", events);
     expect(r.outcome.status).toBe("done");
     const completed = of(events, "message.model.completed").map((e) => JSON.stringify(e.payload.content));
-    expect(completed.some((c) => c.includes("This half"))).toBe(false);
+    expect(completed[0]).toContain("This half");
+    expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("This half");
+    expect(r.outcome.lastText).toBe("This half is kept as words.Again cut.Whole answer.");
     expect(completed.at(-1)).toContain("Whole answer.");
     expect(of(events, "connection.waiting")[0]!.payload.reason).toBe("provider_busy");
   }, 60_000);

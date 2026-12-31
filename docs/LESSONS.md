@@ -2549,3 +2549,42 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - fix: Match the parsed model field, confirm failed HEAD reads once, and cancel and await pending checks before cleanup. Use the real-process fixture timeout for the multi-round proof.
 - check: The interruption produced three requests and one write. Both Git probe cases and all P8 assertions passed.
 - evidence: pnpm test --reporter=default --maxWorkers=1 passed 1,209 tests with 16 existing opt-in skips and zero failures.
+
+## TC.1 — A length stop can contain a valid-looking tool call and a visible answer
+
+- kind: my-mistake
+- rule: Check the stop reason before dispatch. Keep visible text and discard all calls in a length-limited batch, even if one parses.
+- applies_to: other: Cairn agent and worker, OpenAI-compatible streaming
+- packages: vitest@5.1.0
+- assumed: A tool call among the parts meant the provider had finished the call.
+- happened: The fake sent a valid echo beside a cut JSON argument with finish_reason length. The old guard only handled replies with zero calls.
+- why: JSON validity describes one argument. It cannot prove the provider finished a batch.
+- fix: Project limited replies to text before assigning tool IDs. Derive the continuation and no-progress guard from the log.
+- check: output-limit.net.test.ts passed 12 tests. The truncated batch produced zero requests. Only the fresh complete call ran. Five Persian fragments survived replay.
+- evidence: Scripted loopback tests on 2026-12-31. A separate worker replay joined the same five-part pattern.
+
+## TC.2 — A stream restart needs a fresh context budget
+
+- kind: design
+- rule: After partial text on a restart-only model, return to the session loop to account for the attempt and rebuild the next request.
+- applies_to: other: Cairn providers and context manager
+- packages: vitest@5.1.0
+- assumed: A plain retry of the original request would preserve the visible answer.
+- happened: The old restart path removed the partial row. Adding a continuation consumes context that was absent from the original request.
+- why: The provider runner owns retries and the session loop owns compaction, tool results and context accounting.
+- fix: Hand the retry back after the provider delay. Save the visible fragment and rebuild the next request from the log.
+- check: The dropped stream resumed in Persian with a single echo execution. An oversized request stopped before dispatch. The smaller request included its calculated token allowance.
+- evidence: output-limit.net.test.ts passed 12 tests. The near-window fixture first measured 10,780 input tokens against 10,569 available.
+
+## TC.3 — A JSON parse error alone cannot identify a classifier output limit
+
+- kind: my-mistake
+- rule: Check the classifier finish reason and empty text before parsing. Report malformed JSON without including the source or reply in logs.
+- applies_to: other: Cairn memory classifier
+- packages: vitest@5.1.0
+- assumed: A completed provider event always carried a full JSON array.
+- happened: Both empty text and an unfinished array can reach JSON.parse with Unexpected end of JSON input. A length stop can also contain syntactically valid JSON.
+- why: The classifier used an independent 1,000-token ceiling and parsed every completed event.
+- fix: Reject cut, empty and malformed replies separately. Keep the queue's schema validation and bounded retries.
+- check: The loopback classifier rejected a length-limited array, empty text and an unfinished array, then accepted a complete array.
+- evidence: output-limit.net.test.ts, 2026-12-31.

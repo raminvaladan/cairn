@@ -22,6 +22,7 @@ import type { HttpRequest } from "./transport.js";
 const FINISH: Record<string, StopReason> = {
   stop: "end",
   length: "max_tokens",
+  max_tokens: "max_tokens",
   tool_calls: "tool_use",
   function_call: "tool_use",
   content_filter: "refusal",
@@ -343,7 +344,8 @@ function listedModel(m: unknown): ListedModel {
   const ctx = fields.map((field) => contextTokens(dig(m, field))).find((value) => value !== undefined)
     ?? contextTokens(dig(m, "top_provider", "context_length"));
   if (ctx) out.contextWindow = ctx;
-  const maxOut = int(dig(m, "top_provider", "max_completion_tokens")) ?? int(dig(m, "maximum_output_length"));
+  const maxOut = int(dig(m, "top_provider", "max_completion_tokens")) ?? int(dig(m, "maximum_output_length"))
+    ?? int(dig(m, "max_output_tokens")) ?? int(dig(m, "max_completion_tokens"));
   if (maxOut) out.maxOutputTokens = maxOut;
   // Prices are strings of dollars per token ("0.00000033"); a missing or unparsable one leaves the price unknown.
   const perMTok = (k: string): number | undefined => {
