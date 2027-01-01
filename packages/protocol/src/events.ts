@@ -512,9 +512,8 @@ export const EventPayloads = {
     /**
      * Q1 (item 28): when it is read. `after` (absent: the same) when this task ends, P8's queue; `now` at the first safe
      * point (between two steps: after a tool result, before the next model call); `stop` the model's current step is
-     * stopped and the message read at once. A model whose passport says it does not take a message mid-work keeps every
-     * message `after`, and `held` says why in plain words.
-     */
+     * stopped and the message read at once. Legacy held messages keep their original timing.
+   */
     when: QueueWhen.optional(),
     held: z.string().max(300).optional(),
   }),
@@ -603,7 +602,8 @@ export const EventPayloads = {
   "midwork.delivered": z.strictObject({
     what: z.enum(["message", "answer", "assumption"]),
     ids: z.array(z.string().max(64)).min(1).max(64),
-    text: z.string().max(200_000),
+    // A single queue message can be 1,000,000 characters, plus the delivery note and step label.
+    text: z.string().max(1_002_000),
     /** `stop`: a message that stopped the model's step to be read (item 28's "Stop and read this"). */
     stopped: z.boolean().optional(),
   }),

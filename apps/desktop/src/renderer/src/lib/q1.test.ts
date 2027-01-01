@@ -10,7 +10,6 @@ import { awaySummary } from "./away";
 import { statusLine, defaultLine } from "../frame/Ask";
 import { queueLabel, whenWords } from "../frame/Composer";
 import { waitingCount } from "../frame/Decisions";
-import { takesMidWork } from "./models";
 
 let seq = 0;
 const SID = "01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -76,8 +75,8 @@ describe("Q1 on screen", () => {
       ev("queue.changed", { queueId: "A", text: "one, edited", when: "stop" }),
     ]);
     expect(t.queue.map((q) => q.text)).toEqual(["two", "one, edited"]);
-    expect(whenWords(t.queue[0]!)).toBe("When this task ends (this model takes no message mid-work)");
-    expect(whenWords(t.queue[1]!)).toBe("Stops the current step, read at once");
+    expect(whenWords(t.queue[0]!)).toBe("When this task ends (previously held)");
+    expect(whenWords(t.queue[1]!)).toBe("Stops the reply or waits for the running tool to finish");
     expect(whenWords({ when: "after" })).toBe("When this task ends");
     expect(whenWords({ when: "now" })).toBe("At the model's next step");
     // A "Tell it now" message is read first: it says "Soon"; the ones read when the task ends are numbered among themselves.
@@ -107,14 +106,6 @@ describe("Q1 on screen", () => {
     expect(s.left).toBe("Left: 2 steps of 3 left (now: “Write the README”).");
     expect(s.decision).toBe("Needs you: an answer to “The database”; the work goes on meanwhile.");
     expect(s.needed).toBe(true);
-  });
-
-  it("a model takes a message mid-work by its measured switch, else by tier (strong yes, fast and unknown no)", () => {
-    expect(takesMidWork({ tier: "strong" })).toBe(true);
-    expect(takesMidWork({ tier: "frontier" })).toBe(true);
-    expect(takesMidWork({ tier: "fast" })).toBe(false);
-    expect(takesMidWork({ tier: "unknown" })).toBe(false);
-    expect(takesMidWork({ tier: "fast", working: { openQuestion: true, assumptions: true, midWorkMessages: true, by: "bench" } })).toBe(true);
   });
 
   it("the sidebar counts what waits for the person, never an assumption", () => {

@@ -64,7 +64,7 @@ export interface QueuedMessage {
   text: string;
   seq: number;
   when: "after" | "now" | "stop";
-  /** Why it waits for the end of the task though the person asked for sooner (the model does not take it mid-work). */
+  /** Legacy reason for deferring a message to the end of the task. */
   held?: string;
 }
 

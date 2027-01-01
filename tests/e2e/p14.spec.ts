@@ -46,8 +46,8 @@ test.afterEach(async () => {
 
 const load = (turns: Turn[]) => fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: LEAD }, { id: WORK }], turns });
 
-async function addAccount(page: Page): Promise<void> {
-  load([]);
+async function addAccount(page: Page, models = [LEAD, WORK]): Promise<void> {
+  fake.load({ acceptKeys: [FAKE_KEY], models: models.map(id => ({ id })), turns: [] });
   const id = await page.evaluate(
     async (a) => {
       const r = await window.cairn.providers.add({ provider: "openai", format: "openai", label: "Fake provider", baseUrl: a.url, apiKey: a.key });
@@ -56,7 +56,7 @@ async function addAccount(page: Page): Promise<void> {
       if (!set.ok) throw new Error(set.error);
       return r.outcome.account.id;
     },
-    { url: fake.baseUrl, key: FAKE_KEY, models: [LEAD, WORK] },
+    { url: fake.baseUrl, key: FAKE_KEY, models },
   );
   expect(id).toBeTruthy();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -144,6 +144,60 @@ function project(): string {
   writeFileSync(join(dir, "test", "base.test.js"), 'const test = require("node:test");\ntest("the project runs", () => {});\n');
   return dir;
 }
+
+test("An unknown model offers all queue timings and handles a stop at a session permission", async () => {
+  const shop = project();
+  current = await launch();
+  const { app, page } = current;
+  const model = "glm5.3";
+  const worker = "deepseekv4.1-flash-1017";
+  await addAccount(page, [model, worker]);
+  await newSessionIn(app, page, shop);
+  await page.getByTestId("checks-card").getByTestId("checks-confirm").click();
+  await page.getByTestId("model-picker").click();
+  await page.getByTestId("model-option-" + model).click();
+  const script = (turns: Turn[]) => fake.load({ acceptKeys: [FAKE_KEY], models: [{ id: model }, { id: worker }], turns });
+  // Background title and classification requests have no session tools.
+  const requests = () => fake.requests.filter(r => r.path.endsWith("/chat/completions")).map(r => JSON.parse(r.body)).filter(r => r.tools?.length);
+  const choice = page.getByTestId("queue-when-choice");
+  const queue = async (text: string, label: string) => {
+    await choice.getByRole("radio", { name: label }).click();
+    await page.locator("#composer").fill(text);
+    await page.getByTestId("queue-button").click();
+  };
+  const done = page.getByTestId("session-status");
+  script(Array.from({ length: 6 }, () => say("Ready.")));
+  await send(page, "Hello");
+  await expect(page.getByText("Ready.").first()).toBeVisible({ timeout: 60_000 });
+  await expect(done).toHaveAttribute("data-state", "done");
+  script([
+    calls({ name: "start_session", args: { title: "Review", model: worker, message: "Review the design." } }),
+    say("Understood the change."), say("Handled the next task."),
+  ]);
+  await send(page, "در یک سشن تازه با مدل deepseekv4.1-flash-1017 طرح را بررسی کن");
+  const permission = page.getByTestId("permission-question");
+  await expect(permission).toBeVisible({ timeout: 60_000 });
+  await expect(permission).toContainText(worker);
+  expect(requests()[0].model).toBe(model);
+  expect(JSON.stringify(requests()[0].tools)).toContain("start_session");
+  await expect(choice.getByRole("radio")).toHaveCount(3);
+  await queue("Next task only.", "After this task");
+  await queue("Update the current task.", "Tell it now");
+  await expect(page.getByTestId("queue-item")).toHaveCount(2);
+  await expect(permission).toBeVisible();
+  await queue("Cancel the session request.", "Stop and read this");
+  await expect(permission).toHaveCount(0);
+  await expect(page.getByText("Handled the next task.").first()).toBeVisible({ timeout: 60_000 });
+  await expect(done).toHaveAttribute("data-state", "done");
+  await expect(page.getByTestId("queue-item")).toHaveCount(0);
+  await expect(page.getByTestId("session-row")).toHaveCount(1);
+  const wire = requests();
+  expect(JSON.stringify(wire[1].messages)).toContain("Update the current task.");
+  expect(JSON.stringify(wire[1].messages)).toContain("Cancel the session request.");
+  expect(JSON.stringify(wire[1].messages)).not.toContain("Next task only.");
+  expect(JSON.stringify(wire[2].messages)).toContain("Next task only.");
+  expect(wire.every(r => r.model === model)).toBe(true);
+});
 
 test("A Persian session test opens an independent visible session and reports its reply", async () => {
   const shop = project();

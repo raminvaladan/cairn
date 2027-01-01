@@ -239,8 +239,7 @@ export const ModelPassport = z.strictObject({
   /**
    * Q1 (items 32.9, 28.4): how this model works while the person decides. `openQuestion`: it goes on with other steps
    * while a question is open; `assumptions`: a decision that can be undone becomes an assumption card instead of a
-   * question; `midWorkMessages`: it takes a message while it works ("Tell it now", "Stop and read this"). Measured by
-   * Bench later (`by: "bench"`); absent, the tier's safe default ({@link workingOf}).
+   * question. The legacy midWorkMessages field is retained for saved passports. Queue timing is a user choice.
    */
   working: z.strictObject({ openQuestion: z.boolean(), assumptions: z.boolean(), midWorkMessages: z.boolean(), by: z.enum(["default", "bench"]) }).optional(),
   /** `catalog` (from the snapshot), `conservative` (unknown model, safe defaults), `probed` (after the probe). */
@@ -253,15 +252,11 @@ export const ModelPassport = z.strictObject({
 });
 export type ModelPassport = z.infer<typeof ModelPassport>;
 
-/**
- * Q1 (D-Q1-01): a model's working switches. Until Bench measures a model, the safe default is by tier: a frontier or
- * strong model goes on with an open question, makes assumption cards and takes a message mid-work; a fast model or one
- * of unknown capability does none of it (it asks and stops, and every message waits for the end of the task).
- */
+/** Question and assumption defaults still depend on tier. The queue is handled by the session loop. */
 export function workingOf(p: Pick<ModelPassport, "tier" | "working">): { openQuestion: boolean; assumptions: boolean; midWorkMessages: boolean; by: "default" | "bench" } {
-  if (p.working) return p.working;
+  if (p.working) return { ...p.working, midWorkMessages: true };
   const on = p.tier === "frontier" || p.tier === "strong";
-  return { openQuestion: on, assumptions: on, midWorkMessages: on, by: "default" };
+  return { openQuestion: on, assumptions: on, midWorkMessages: true, by: "default" };
 }
 
 // ─── Network settings (brief §7.2) ─────────────────────────────────────────────────────────────────────────────

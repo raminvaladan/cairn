@@ -393,7 +393,7 @@ describe("Q1 item 28: a message while the model works", () => {
   });
 
   it("'Stop and read this': the model's step in flight is stopped, the half reply dropped, the message read at once", async () => {
-    const k = await kit();
+    const k = await kit({ passport: { tier: "unknown" } });
     fake.load({ turns: [{ reply: { kind: "text", text: "Writing a very long answer that will be cut" }, delivery: { headersDelayMs: 3_000 } }, say("Stopped and switched to the blue button.")] as never });
     const r = await live(k, "Make the form");
     await until(() => r.events.some((e) => e.type === "usage.recorded") || r.events.length >= 3);
@@ -411,7 +411,7 @@ describe("Q1 item 28: a message while the model works", () => {
   });
 
   it("'Stop and read this' while a tool runs: it finishes, the rest of the message's calls are not run, the message is read", async () => {
-    const k = await kit();
+    const k = await kit({ passport: { tier: "unknown" } });
     load(calls({ name: "slow", args: { ms: 500 } }, { name: "echo", args: { text: "after" } }), say("Read it."));
     const r = await live(k, "Go");
     await until(() => of(r.events, "tool.started")[0]);
@@ -423,18 +423,62 @@ describe("Q1 item 28: a message while the model works", () => {
     expect(results[1]!.payload.output).toMatch(/stopped your work to tell you something/);
   });
 
-  it("a model whose passport says it takes no message mid-work keeps it for the end of the task, and says why", async () => {
-    const k = await kit({ passport: { tier: "fast" } });
+  it.each(["fast", "unknown"] as const)("delivers now at the next step and after in a new turn for %s", async (tier) => {
+    const k = await kit({ passport: { tier, working: { openQuestion: false, assumptions: false, midWorkMessages: false, by: "bench" } } });
     load(calls({ name: "slow", args: { ms: 300 } }), say("First task done."), say("Second message handled."));
     const r = await live(k, "Go");
     await until(() => of(r.events, "tool.started")[0]);
+    op(k, { op: "queue.add", sessionId: r.sessionId, text: "Next task." });
     op(k, { op: "queue.add", sessionId: r.sessionId, text: "Also add a footer.", when: "now" });
-    expect(of(r.events, "queue.added")[0]?.payload).toMatchObject({ when: "now", held: expect.stringMatching(/does not take a message while it works/) });
     await r.done;
     const events = log(k, r.sessionId);
-    expect(of(events, "midwork.delivered")).toHaveLength(0);
-    // Read when the task ended, as a new task (P8's queue).
-    expect(of(events, "message.user").at(-1)?.payload).toMatchObject({ text: "Also add a footer.", source: "queue" });
+    expect(of(events, "queue.added")[1]?.payload).not.toHaveProperty("held");
+    expect(of(events, "midwork.delivered")).toHaveLength(1);
+    expect(of(events, "tool.started")).toHaveLength(1);
+    expect(of(events, "turn.started")).toHaveLength(2);
+    expect(of(events, "message.user").at(-1)?.payload).toMatchObject({ text: "Next task.", source: "queue" });
+    const wire = bodies(fake);
+    expect(JSON.stringify(wire[1]?.messages)).toContain("Also add a footer.");
+    expect(JSON.stringify(wire[1]?.messages)).not.toContain("Next task.");
+    expect(JSON.stringify(wire[2]?.messages)).toContain("Next task.");
+  });
+
+  it.each(["now", "stop"] as const)("keeps permission explicit when a %s message arrives at the gate", async (when) => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    load(calls({ name: "start_session", args: { title: "Review", message: "Check this." } }), say("Read the update."));
+    const r = await live(k, "Open a session to review.", { folders: [k.dir] });
+    await until(() => of(r.events, "permission.asked")[0]);
+    op(k, { op: "queue.add", sessionId: r.sessionId, text: "Change the plan.", when });
+    if (when === "now") {
+      expect(k.agent.isWaiting(r.sessionId)).toBe(true);
+      expect(of(r.events, "midwork.delivered")).toHaveLength(0);
+      expect(k.agent.answer(r.sessionId, "deny")).toBe(true);
+    }
+    await r.done;
+    const events = log(k, r.sessionId);
+    expect(of(events, "tool.started")).toHaveLength(0);
+    expect(of(events, "tool.result")[0]?.payload.code).toBe(when === "stop" ? "cancelled" : "denied");
+    expect(of(events, "midwork.delivered")).toHaveLength(1);
+    expect(JSON.stringify(bodies(fake)[1]?.messages)).toContain("Change the plan.");
+    expect(k.agent.answer(r.sessionId, "allow")).toBe(false);
+  });
+
+  it("replays held queue entries without interrupting and preserves full batches", async () => {
+    const k = await kit({ passport: { tier: "unknown" } });
+    load(calls({ name: "slow", args: { ms: 500 } }), say("Read."), say("Legacy."));
+    const r = await live(k, "Go");
+    await until(() => of(r.events, "tool.started")[0]);
+    k.opened.events.appendMany(r.sessionId, [{ type: "queue.added", payload: { queueId: "old", text: "Legacy message", when: "stop", held: "Deferred" } }]);
+    for (let i = 0; i < 64; i++) k.agent.queueAdd(r.sessionId, "Update " + i, "now");
+    k.agent.queueAdd(r.sessionId, "x".repeat(200_000) + "Last words", "now");
+    await r.done;
+    const events = log(k, r.sessionId);
+    const delivered = of(events, "midwork.delivered");
+    expect(delivered.map(e => e.payload.ids.length)).toEqual([64, 1]);
+    expect(delivered[1]?.payload.text).toContain("Last words");
+    expect(delivered.some(e => e.payload.stopped)).toBe(false);
+    expect(of(events, "message.user").at(-1)?.payload.text).toBe("Legacy message");
+    expect(SessionView.from(events).queue).toHaveLength(0);
   });
 
   it("the queue: edit, move, and change when it is read", async () => {

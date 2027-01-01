@@ -8,7 +8,7 @@ import { DraftAttachment } from "./Attachments";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CheckKind, CheckSpec, HostedCatalogView, MessageAttachment, Mode, OrchestraSetting, QueueWhen } from "@cairn/protocol";
 import { forecast } from "../lib/forecast";
-import { AUTO, autoChoice, takesMidWork as modelTakesMidWork, contextWords, type PickModel } from "../lib/models";
+import { AUTO, autoChoice, contextWords, type PickModel } from "../lib/models";
 import { timeRemaining } from "../lib/remaining";
 import { CHECK_NAMES, MODE_NAMES, formatCost, formatDuration, sessionCostWords, type QueuedView, type Timeline } from "../lib/timeline";
 import { idleStatus } from "../lib/status";
@@ -180,8 +180,6 @@ export function Composer(p: ComposerProps) {
   const [bypassAsk, setBypassAsk] = useState(false);
   // Q1 (item 28): when a message sent while the model works is read; "after this task" unless the person chooses.
   const [when, setWhen] = useState<QueueWhen>("after");
-  const sessionModel = p.timeline ? p.models.find((m) => m.id === p.timeline!.modelId) : undefined;
-  const takesMidWork = sessionModel ? modelTakesMidWork(sessionModel) : false;
   const area = useRef<HTMLTextAreaElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hosted, setHosted] = useState<HostedCatalogView>();
@@ -266,7 +264,7 @@ export function Composer(p: ComposerProps) {
   };
   const send = async () => {
     if (canQueue) {
-      p.onQueue!(text.trim(), takesMidWork ? when : "after");
+      p.onQueue!(text.trim(), when);
       setWhen("after");
       setText("");
       return;
@@ -330,7 +328,7 @@ export function Composer(p: ComposerProps) {
     : reasoningUnavailable ? "Saved for this model. Its provider does not currently support applying a reasoning level."
     : "Reasoning effort for this model. Auto uses the provider’s default.";
   const contextWindow = p.effectiveModel?.contextWindow ?? p.context?.budget;
-  const placeholder = text.length === 0 && p.followup ? "" : p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Queue the next message; it is sent when this turn ends" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error";
+  const placeholder = text.length === 0 && p.followup ? "" : p.folder === null ? "Open a folder first, then describe a task" : p.running ? "Write a message and choose when to send it" : p.timeline ? "Reply, or describe the next change" : "Describe a change, ask a question, or paste an error";
   const contextSource = p.effectiveModel?.contextWindowSource;
   const used = p.context ? p.context.fixedTokens + p.context.items.filter((i) => i.state === "in" || i.state === "trimmed").reduce((n, i) => n + i.tokens, 0) : 0;
 
@@ -351,24 +349,18 @@ export function Composer(p: ComposerProps) {
       )}
       {p.running && p.onQueue && (
         <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[12px] text-muted-foreground" data-testid="queue-when">
-          {takesMidWork ? (
-            <>
-              <span className="shrink-0">Read your message:</span>
-              <Segmented<QueueWhen>
-                label="When the model reads your message"
-                testId="queue-when-choice"
-                value={when}
-                onChange={setWhen}
-                options={[
-                  { value: "after", label: "After this task" },
-                  { value: "now", label: "Tell it now" },
-                  { value: "stop", label: "Stop and read this" },
-                ]}
-              />
-            </>
-          ) : (
-            <span data-testid="queue-when-held">This model reads a message when its task ends: it does not take one mid-work (its passport says so until Bench measures it).</span>
-          )}
+          <span className="shrink-0">Read your message:</span>
+          <Segmented<QueueWhen>
+            label="When the model reads your message"
+            testId="queue-when-choice"
+            value={when}
+            onChange={setWhen}
+            options={[
+              { value: "after", label: "After this task" },
+              { value: "now", label: "Tell it now" },
+              { value: "stop", label: "Stop and read this" },
+            ]}
+          />
         </div>
       )}
       <div
@@ -540,7 +532,7 @@ export function Composer(p: ComposerProps) {
             <button
               type="button"
               aria-label="Queue this message"
-              title="Queue (Enter): sent when this turn ends"
+              title={`Queue (Enter): ${whenWords({ when })}`}
               onClick={send}
               data-testid="queue-button"
               className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-full border border-input bg-card text-foreground transition-colors duration-150 hover:bg-accent"
@@ -633,8 +625,8 @@ function useLiveSpeed(timeline: Timeline | undefined, running: boolean): number 
 
 /** When a queued message is read, in plain words (item 28). */
 export function whenWords(q: Pick<QueuedView, "when" | "held">): string {
-  if (q.held) return "When this task ends (this model takes no message mid-work)";
-  return q.when === "now" ? "At the model's next step" : q.when === "stop" ? "Stops the current step, read at once" : "When this task ends";
+  if (q.held) return "When this task ends (previously held)";
+  return q.when === "now" ? "At the model's next step" : q.when === "stop" ? "Stops the reply or waits for the running tool to finish" : "When this task ends";
 }
 
 /**

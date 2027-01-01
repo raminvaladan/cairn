@@ -17,7 +17,7 @@ const loop = {
 export const supervisorTools = [
   defineTool({
     ...loop, name: START_SESSION,
-    description: "Open one independent visible session and send its first message. Use only for the person's explicit request. Cairn asks before opening it. Omit project for this project, model for automatic selection. Wait for its response.",
+    description: "Open one independent visible session and send its first message. For this request use start_session first, without setting project criteria or splitting work. Use only for the person's explicit request. Cairn asks before opening it. Omit project for this project, model for automatic selection. Wait for its response.",
     input: z.strictObject({
       title: z.string().trim().min(1).max(120),
       message,
@@ -49,12 +49,12 @@ export type SupervisorInput = {
 
 type Enabled = ReturnType<ProviderService["enabledModels"]>[number];
 export function selectSessionModel(models: Enabled[], input: SupervisorInput): Enabled | undefined {
+  const candidates = models.filter(m => m.passport.tools.supported !== "no");
   if (input.model) {
-    const matches = models.filter(m => [m.id, m.modelKey, m.displayName].includes(input.model!));
+    const matches = candidates.filter(m => [m.id, m.modelKey, m.displayName].includes(input.model!));
     return matches.length === 1 ? matches[0] : undefined;
   }
   const simple = input.complexity === "simple";
-  const candidates = models.filter((m) => simple || m.passport.tools.supported !== "no");
   const strong = candidates.filter((m) => m.passport.tier === "strong" || m.passport.tier === "frontier");
   const pool = !simple && strong.length ? strong : candidates;
   const price = (m: Enabled) => m.passport.prices ? m.passport.prices.inputPerMTok + m.passport.prices.outputPerMTok : Infinity;

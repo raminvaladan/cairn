@@ -2601,3 +2601,29 @@ if (last.kind === "assistant" && toolCalls(last).length === 0 && last.stopReason
 - fix: Ignore whitespace, control and format characters and default-ignorable code points in the comparison key only. Keep the exact text for storage and replay. Remember prior keys so padding cannot keep a loop alive.
 - check: Thirty distinct symbols earned step 31. Repeated braces, padded emoji and invisible controls stopped. A repeated tool call was denied after the symbol sequence.
 - evidence: output-limit.net.test.ts, 23 passing tests on 2026-12-31.
+
+## SC.1 — A native session request and a worker request have different eligibility
+
+- kind: bug
+- rule: Check the actual provider body for the tools and the instructions together. Use the session tools for a direct request before setting project criteria.
+- applies_to: other: Cairn 0.1.17, independent sessions and Sarvam v2
+- packages: vitest@5.1.0
+- assumed: The missing session came from a tier check in the independent session gate.
+- happened: On e11a81c the tier check was in the orchestra gate. The reported GLM turn selected criteria and supplied a string estimate. The independent session tool was never called.
+- why: Both operations shared a status paragraph. A project with confirmed checks also exposed criteria.
+- fix: Put the explicit first action and approval rule under Independent sessions. Put the worker restriction under Internal task splitting.
+- check: The loopback GLM body for fast and unknown includes criteria and all three session tools. The scripted start_session waits for approval, opens Second with DeepSeek and returns the reply.
+- evidence: p14-orchestra.net.test.ts, Sarvam GLM cases. The actual model's tool choice still needs live verification.
+
+## SC.2 — A queued message can be longer than its delivery event
+
+- kind: bug
+- rule: Keep queue removal atomic with complete delivery. Respect the per-event ID limit and the maximum size of one queue message.
+- applies_to: other: Cairn 0.1.17 queue
+- packages: vitest@5.1.0
+- assumed: Merging the queue into a single note preserves the text.
+- happened: The input accepts 1,000,000 characters. The earlier loop sliced the merged note at 200,000 and removed every message. The event accepts only 64 IDs.
+- why: The queue and delivery schemas used different limits.
+- fix: Batch at message boundaries, allow a full single message plus the note header and preserve a full task list.
+- check: A batch of 65 messages including a 200,000-character prefix and a final marker produced two delivery events with 64 and 1 IDs. The marker survived and the legacy held entry started a later turn.
+- evidence: q1-ask.net.test.ts, held queue replay.

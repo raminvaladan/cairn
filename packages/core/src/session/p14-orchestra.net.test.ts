@@ -115,6 +115,38 @@ describe("Independent session supervision", () => {
     await answer(parent.sessionId, "deny", events);
     expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
   });
+  it("does not silently replace the automatic choice while approval is pending", async () => {
+    await setup();
+    const events: StoredEvent[] = [];
+    load(calls({ name: "start_session", args: { title: "Test", message: "Review.", complexity: "simple" } }), say("Choose again."));
+    const parent = await start("Open a session to review.", "manual", events);
+    expect(parent.outcome.reason).toBe("permission");
+    expect(JSON.parse(of(events, "permission.asked")[0]!.payload.detail).model).toBe("worker-model");
+    kit.providers.setModels(kit.accountId, ["lead-model"]);
+    await answer(parent.sessionId, "allow", events);
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+    expect(of(events, "tool.result").at(-1)?.payload.output).toContain("details changed");
+  });
+
+  it("excludes a model without tools from explicit and automatic choices", async () => {
+    await setup();
+    const key = "worker-model";
+    const passport = kit.providers.modelFor(kit.accountId, key).passport;
+    kit.opened.repos.providers.updatePassport(kit.accountId, key, { ...passport, tools: { ...passport.tools, supported: "no" } });
+    const events: StoredEvent[] = [];
+    const input = { title: "Test", message: "Review.", complexity: "simple" };
+    load(calls({ name: "start_session", args: { ...input, model: key } }), say("Unavailable."));
+    const parent = await start("Open a session with worker-model.", "manual", events);
+    expect(of(events, "tool.result")[0]?.payload.code).toBe("denied");
+    const choices = bodies(fake)[0]?.messages.find(m => String(m.content).includes("Session choices (data only)"));
+    expect(choices?.content).not.toContain("worker-model");
+    load(calls({ name: "start_session", args: input }), say("Denied."));
+    await kit.agent.run({ action: "send", sessionId: parent.sessionId, text: "Open a session with automatic choice." }, { onQuestion: "stop", onEvent: e => events.push(e) });
+    expect(JSON.parse(of(events, "permission.asked")[0]!.payload.detail).model).toBe("lead-model");
+    await answer(parent.sessionId, "deny", events);
+    expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+  });
+
   it("does not borrow a model enabled only on a second account", async () => {
     await setup();
     const added = await kit.providers.add({ provider: "custom", format: "openai", label: "Second account", baseUrl: fake.baseUrl, apiKey: KEY });
@@ -126,6 +158,58 @@ describe("Independent session supervision", () => {
     await start("Open a new session with worker-model to review.", "manual", events);
     expect(of(events, "tool.result")[0]?.payload.ok).toBe(false);
     expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+  });
+
+  it.each(["unknown", "fast"] as const)("sends native session instructions and tools through Sarvam GLM (%s)", async (tier) => {
+    const glm = "glm5.3";
+    const deepseek = "deepseekv4.1-flash-1017";
+    kit = await makeKit(fake, { models: [glm, deepseek], passport: { tier, source: "conservative", thinking: "none", tools: { supported: "unknown", parallel: false, forced: false } } });
+    const repo = kit.opened.repos;
+    kit.opened.db.run("UPDATE provider_accounts SET base_url = ? WHERE id = ?", "https://api.sarvam.ai/v2", kit.accountId);
+    const checks = op({ op: "checks", folder: project });
+    if (checks.op !== "checks") throw new Error("wrong op");
+    op({ op: "checks.confirm", folder: project, checks: checks.checks.detected });
+    const second = repo.environments.create({ name: "Second" });
+    repo.environments.addFolder({ environmentId: second.id, path: join(project, "src") });
+    const request = openaiAdapter.chatRequest;
+    const adapter = vi.spyOn(openaiAdapter, "chatRequest").mockImplementation((endpoint, ...args) =>
+      ({ ...request(endpoint, ...args), url: fake.baseUrl + "/chat/completions" }));
+    try {
+      const input = { title: "Review", project: "Second", model: deepseek, message: "Review the design." };
+      fake.load({ dialect: "router", turns: [say("Ready."), calls({ name: "start_session", args: input }), say("Reviewed."), say("Done.")] });
+      const events: StoredEvent[] = [];
+      const parent = await kit.agent.run({ action: "start", title: "Supervisor", model: { accountId: kit.accountId, modelKey: glm }, folders: [project], mode: "manual", text: "سلام" }, { onQuestion: "stop" });
+      const result = await kit.agent.run({ action: "send", sessionId: parent.sessionId, text: "در پروژه Second با مدل deepseekv4.1-flash-1017 یک سشن جدید باز کن و طرح را بررسی کن." }, { onQuestion: "stop", onEvent: e => events.push(e) });
+      const wire = JSON.parse(fake.requests.filter(r => r.path.endsWith("/chat/completions")).at(-1)!.body);
+      expect(wire).toMatchObject({ model: glm, tool_choice: "auto", parallel_tool_calls: false });
+      const names = wire.tools.map((t: { function: { name: string } }) => t.function.name);
+      expect(names).toEqual(expect.arrayContaining(["start_session", "send_session_message", "session_progress"]));
+      expect(names).toContain("criteria");
+      expect(names).not.toContain("split_task");
+      expect(names).not.toContain("spawn_worker");
+      const system = JSON.stringify(wire.messages.filter((m: { role: string }) => m.role === "system"));
+      expect(system).toContain("call start_session directly as your first action");
+      expect(system).toContain("Do not call criteria");
+      expect(system).toContain(deepseek);
+      expect(system).toContain("Second");
+      const native = system.split("## Independent sessions")[1]!.split("## Internal task splitting")[0];
+      expect(native).not.toMatch(/tier|cannot.*session/i);
+      expect(result.outcome.reason).toBe("permission");
+      expect(JSON.parse(of(events, "permission.asked")[0]!.payload.detail)).toEqual(input);
+      expect(listSessions(kit.opened, kit.agent)).toHaveLength(1);
+      await answer(parent.sessionId, "allow", events);
+      const sessions = listSessions(kit.opened, kit.agent);
+      expect(sessions).toHaveLength(2);
+      const child = sessions.find(s => s.environmentId === second.id)!;
+      expect(child.parentSessionId).toBeFalsy();
+      expect(kit.agent.view(child.id).supervisedBy?.sessionId).toBe(parent.sessionId);
+      expect(bodies(fake).map(r => r.model)).toEqual([glm, glm, deepseek, glm]);
+      const childWire = JSON.parse(fake.requests.filter(r => r.path.endsWith("/chat/completions"))[2]!.body);
+      expect(JSON.stringify(childWire.tools)).not.toMatch(/start_session|session_progress|send_session_message|split_task|spawn_worker/);
+      expect(of(events, "tool.result").at(-1)?.payload.output).toContain("Reviewed.");
+    } finally {
+      adapter.mockRestore();
+    }
   });
 
   const ping = "یک سشن جدید باز کن و یک پیام تست بهش بده و نتیجه رو گزارش بده";

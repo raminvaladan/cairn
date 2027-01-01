@@ -7102,3 +7102,20 @@ timeline fixture starts at sequence zero to avoid a synthetic gap.
 The original classifier log does not establish why its JSON was unfinished. The new diagnostics
 distinguish empty, malformed and length-limited results. The original GLM-5.3 listing may lack
 output provenance. A refreshed explicit limit wins. Live provider verification remains open.
+
+## SC — Independent sessions and queue timing (2027-01-01)
+
+Branch `codex/session-controls` from `e11a81c`, desktop 0.1.17. The running installation's app.asar also reports 0.1.17. The checkout and installed revision were checked separately. This worktree used the pinned Electron 45.3.1 distribution from the local checkout.
+
+The Sarvam v2 adapter sent a Persian request with GLM, confirmed project checks, three independent session tools and criteria. The fake selected start_session. The parent waited for approval, dispatched DeepSeek in the registered Second project and received its reply. A separate desktop scenario used an unknown model and exercised the three timing controls at a permission gate.
+
+| Check | Result |
+| --- | --- |
+| pnpm build and local test package | Passed. Vite reported the chunk-size warning. The unpacked build was used with temporary data. |
+| Playwright, p14.spec.ts | Both selected scenarios passed. The initial unknown-model assertion included a background request with no tools. Filtering for tool-bearing requests fixed the test. |
+| pnpm lint and pnpm typecheck | Passed. |
+| pnpm test --maxWorkers=1 | Started at 14:04:51, 1143.79 s. 117 files passed, 4 skipped. 1241 passed, 16 skipped, zero failures. |
+
+### Handover
+
+SC.1 and SC.2 document the request and queue findings. The loopback tests exercise the real adapter and scripted responses. A sanitized request is available for the supervisor's live test. Whether GLM chooses start_session on its own remains open. The supervisor owns review, merge and versioning.

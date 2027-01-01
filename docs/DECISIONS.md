@@ -1875,3 +1875,7 @@ by the agent, explicit listing, and context. The [model reference](https://docs.
 was checked on 2026-12-31. A legacy conservative or probed row with exactly 4,096 and no
 source is indistinguishable from a listing with the same limit. Treat it as the old fallback
 until a fresh model listing supplies the limit. Other models retain their own limits.
+
+**D-SC-01. Independent sessions and splitting.** The live request describes independent sessions separately from the orchestra. A direct request to open one starts with `start_session`, even in a project with confirmed checks. The project, model, title and message are shown for approval. The loop checks those details again before dispatch. A changed automatic choice requires a new request. The current account, registered local projects, tool capability, permissions and ownership still constrain the operation. The setting Never disables both forms of delegation. D-P14-05 applies to internal workers.
+
+**D-SC-02. Queue timing.** This supersedes the mid-work switch in D-Q1-01. Cairn controls the timing for every model. D-Q1-07 still defines a safe point. Stop withdraws an unstarted permission request, finishes a running tool and interrupts an in-flight reply. An ordinary message waits for the permission decision. An old queue event carrying `held` stays deferred until its timing is changed. Keep the passport field for compatibility. A full plan keeps all 64 rows. The message remains in the conversation.
